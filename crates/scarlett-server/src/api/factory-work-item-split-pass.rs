@@ -40,7 +40,10 @@ const PAGE_SQL: &str = "SELECT l.id::text, l.org_id, l.factory_project_id FROM w
 
 type Candidate = (String, String, String);
 
-pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -> Result<usize, Error> {
+pub(crate) async fn complete_legacy_split(
+    pool: &PgPool,
+    window: &SplitWindow,
+) -> Result<usize, Error> {
     let Some(through) = begin_split_window(pool, window).await? else {
         return Ok(0);
     };
@@ -54,9 +57,14 @@ pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -
     Ok(copied)
 }
 
-async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Option<String>, sqlx::Error> {
+async fn begin_split_window(
+    pool: &PgPool,
+    window: &SplitWindow,
+) -> Result<Option<String>, sqlx::Error> {
     let mut tx = split_transaction(pool).await?;
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL).fetch_one(&mut *tx).await?;
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *tx)
+        .await?;
     if !exists {
         tx.commit().await?;
         window.set(false);
@@ -71,7 +79,11 @@ async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Optio
         sqlx::query("DELETE FROM factory_work_item_split_state WHERE id IN ('work_item_split_v2', 'work_item_split')")
             .execute(&mut *tx)
             .await?;
-        Some(sqlx::query_scalar(LATEST_ID_SQL).fetch_one(&mut *tx).await?)
+        Some(
+            sqlx::query_scalar(LATEST_ID_SQL)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
     };
     tx.commit().await?;
     window.set(through.is_some());
@@ -80,13 +92,19 @@ async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Optio
 
 async fn split_transaction(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
-    sqlx::query("SET LOCAL statement_timeout = '60s'").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SET LOCAL statement_timeout = '60s'")
+        .execute(&mut *tx)
+        .await?;
     Ok(tx)
 }
 
 async fn lock_legacy(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE").execute(conn).await?;
+    sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE")
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -109,7 +127,11 @@ struct Batch {
     written: usize,
 }
 
-async fn split_batch(pool: &PgPool, after: Option<&str>, through: &str) -> Result<Option<Batch>, Error> {
+async fn split_batch(
+    pool: &PgPool,
+    after: Option<&str>,
+    through: &str,
+) -> Result<Option<Batch>, Error> {
     let mut tx = split_transaction(pool).await?;
     lock_legacy(&mut tx).await?;
     let page = candidates(&mut tx, after, Some(through), PAGE_SIZE).await?;

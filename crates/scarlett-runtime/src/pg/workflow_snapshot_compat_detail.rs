@@ -60,14 +60,8 @@ pub async fn read_v2_workflow_run_detail_with_header_owner(
     owner_key: &str,
     owner: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(
-        pool,
-        workflow,
-        run,
-        None,
-        Some((owner_key, owner)),
-    )
-    .await
+    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None, Some((owner_key, owner)))
+        .await
 }
 
 async fn read_v2_workflow_run_detail_with_scope(

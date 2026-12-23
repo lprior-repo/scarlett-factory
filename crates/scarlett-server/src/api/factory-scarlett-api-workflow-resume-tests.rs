@@ -244,7 +244,14 @@ fn generic_resume_refuses_processor_suspension_and_foreign_checkpoints() {
 fn generic_resume_refuses_terminal_processor_runs() {
     for status in ["success", "failed", "canceled"] {
         let snapshot = seeded(ProcessorWorkflow::Output, status, json!({}), &[]);
-        rejected("resume", OUTPUT, true, &snapshot, None, ReplayError::WrongState);
+        rejected(
+            "resume",
+            OUTPUT,
+            true,
+            &snapshot,
+            None,
+            ReplayError::WrongState,
+        );
     }
 }
 

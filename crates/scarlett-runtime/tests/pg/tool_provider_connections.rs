@@ -8,7 +8,8 @@ use std::error::Error;
 mod support;
 
 const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-scarlett.sql");
-const CONNECTION_TABLE: &str = "CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections";
+const CONNECTION_TABLE: &str =
+    "CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections";
 
 type TestResult = Result<(), Box<dyn Error>>;
 

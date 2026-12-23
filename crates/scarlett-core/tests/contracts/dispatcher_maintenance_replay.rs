@@ -5,8 +5,6 @@ use scarlett_core::contracts::factory_dispatch_maintenance::{
 use serde_json::Value;
 use std::error::Error;
 
-
-
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn scenario<'a>(capture: &'a Value, prefix: &str) -> Result<&'a Value, Box<dyn Error>> {
@@ -41,8 +39,6 @@ fn steps(scenario: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
         .as_array()
         .ok_or_else(|| "scenario without steps".into())
 }
-
-
 
 fn card_read(card: &Value, role: &str) -> Result<bool, Unreadable> {
     if card.as_str() == Some("throws") {
@@ -83,10 +79,6 @@ fn session_read(session: &Value) -> Result<Option<SessionFacts<'_>>, Unreadable>
         })),
     }
 }
-
-
-
-
 
 #[test]
 fn reconcile_in_flight_blocks_without_advancing_clock() -> TestResult {

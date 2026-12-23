@@ -104,7 +104,11 @@ pub async fn record_run_history(
     end: Option<(&str, serde_json::Value)>,
 ) -> Result<(), EventError> {
     let mut target = json!({"type": "work_item", "id": run.work_item_id});
-    if let Some(name) = run.work_item_name.as_deref().filter(|name| !name.is_empty()) {
+    if let Some(name) = run
+        .work_item_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
         target["name"] = json!(name);
     }
     let mut metadata = json!({

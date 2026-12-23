@@ -15,8 +15,5 @@ pub(super) fn router() -> Router<Original> {
         .route("/web/slack/status", any(handler::status))
         .route("/connect/slack", any(handler::connect))
         .route("/connect/slack/oidc/start", any(handler::oidc_start))
-        .route(
-            "/connect/slack/oidc/callback",
-            any(handler::oidc_callback),
-        )
+        .route("/connect/slack/oidc/callback", any(handler::oidc_callback))
 }

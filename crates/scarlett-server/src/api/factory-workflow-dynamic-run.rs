@@ -356,10 +356,7 @@ pub(in crate::units) async fn lookup(
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
-    let result = async {
-        factory_workflow_live_catalog::get_active(&storage.pool, id).await
-    }
-    .await;
+    let result = async { factory_workflow_live_catalog::get_active(&storage.pool, id).await }.await;
     match result {
         Ok(Some(definition)) => Ok(definition),
         Ok(None) => Err(error(StatusCode::NOT_FOUND, "Workflow not found", headers)),
@@ -380,12 +377,7 @@ pub(in crate::units) fn run_new<'a>(
     body: &'a Value,
 ) -> BoxFuture<'a, Result<Value, Response>> {
     Box::pin(async move {
-        let workflow = lookup(
-            services.storage,
-            workflow_id,
-            services.headers,
-        )
-        .await?;
+        let workflow = lookup(services.storage, workflow_id, services.headers).await?;
         let run_id = uuid::Uuid::new_v4().to_string();
         let run = MountedRun {
             pool: &services.storage.pool,

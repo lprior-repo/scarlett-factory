@@ -87,7 +87,14 @@ mod tests {
         for kind in ["step", "agent", "tool", "classifier", "mapping", "workflow"] {
             assert!(is_single_step(&json!({"type": kind})), "{kind}");
         }
-        for kind in ["parallel", "conditional", "loop", "foreach", "sleep", "unknown"] {
+        for kind in [
+            "parallel",
+            "conditional",
+            "loop",
+            "foreach",
+            "sleep",
+            "unknown",
+        ] {
             assert!(!is_single_step(&json!({"type": kind})), "{kind}");
         }
         assert!(!is_single_step(&json!({"type": 7})));

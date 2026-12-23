@@ -22,9 +22,11 @@ mod admission_tests {
         let semaphore = Semaphore::new(1);
         let held = semaphore.acquire().await;
         let waiting = wait_for_admission(&semaphore, Duration::from_millis(10));
-        assert!(tokio::time::timeout(Duration::from_millis(20), waiting)
-            .await
-            .is_ok_and(|result| result.is_err()));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), waiting)
+                .await
+                .is_ok_and(|result| result.is_err())
+        );
         drop(held);
     }
 
@@ -49,14 +51,19 @@ pub(super) async fn assert_queued_admission_busy(
     body: &'static str,
     expected: serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode, header}};
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
     use tower::ServiceExt as _;
 
     let request = Request::post(path)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;
-    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    let permits = OBSERVABILITY_ADMISSION
+        .acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32)
+        .await?;
     tokio::time::pause();
     let response = router.clone().oneshot(request);
     tokio::pin!(response);
@@ -67,8 +74,15 @@ pub(super) async fn assert_queued_admission_busy(
     drop(permits);
     let response = response?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(response.headers().get(header::RETRY_AFTER).and_then(|value| value.to_str().ok()), Some("1"));
-    let payload: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+    assert_eq!(
+        response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        Some("1")
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
     assert_eq!(payload, expected);
     Ok(())
 }
@@ -79,7 +93,8 @@ pub(super) enum AdmissionReply<T> {
 }
 
 pub(super) const OBSERVABILITY_ADMISSION_LIMIT: usize = 2;
-pub(super) const OBSERVABILITY_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(super) const OBSERVABILITY_ADMISSION_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(10);
 pub(super) static OBSERVABILITY_ADMISSION: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(OBSERVABILITY_ADMISSION_LIMIT);
 

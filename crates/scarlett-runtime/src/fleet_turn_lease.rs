@@ -1,13 +1,20 @@
-use std::{future::Future, path::Path, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{
+    future::Future,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use sqlx::PgPool;
 use thiserror::Error;
-use tokio::{sync::{oneshot, watch}, time::{interval, timeout, MissedTickBehavior}};
+use tokio::{
+    sync::{oneshot, watch},
+    time::{MissedTickBehavior, interval, timeout},
+};
 
 use crate::fleet_workspace::{WorkspaceError, WorkspaceFence, WorkspaceScopes};
 use crate::pg::fleet::{
-    self, FleetError, FleetReceipt, FleetReservation, PromotionOutcome, ReserveOutcome,
-    ReserveRequest, ReservationFence, TerminalOutcome,
+    self, FleetError, FleetReceipt, FleetReservation, PromotionOutcome, ReservationFence,
+    ReserveOutcome, ReserveRequest, TerminalOutcome,
 };
 
 const RETRY_DELAY_MS: i64 = 1_000;
@@ -45,13 +52,31 @@ pub enum ProviderOutcome<T, E> {
 
 #[derive(Debug)]
 pub enum TurnExecution<T, E> {
-    Deferred { available_at_ms: i64 },
-    PreparationFailed { error: E },
-    Completed { output: T, receipt: FleetReceipt },
-    Failed { error: E, receipt: FleetReceipt },
-    KickoffFailed { error: E, receipt: FleetReceipt },
-    Cancelled { receipt: FleetReceipt },
-    Charged { error: Option<E>, reason: ChargeReason },
+    Deferred {
+        available_at_ms: i64,
+    },
+    PreparationFailed {
+        error: E,
+    },
+    Completed {
+        output: T,
+        receipt: FleetReceipt,
+    },
+    Failed {
+        error: E,
+        receipt: FleetReceipt,
+    },
+    KickoffFailed {
+        error: E,
+        receipt: FleetReceipt,
+    },
+    Cancelled {
+        receipt: FleetReceipt,
+    },
+    Charged {
+        error: Option<E>,
+        reason: ChargeReason,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +101,10 @@ pub enum TurnLeaseError {
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub enum ReserveTurnOutcome {
     Granted(ReservedTurn),
     Waiting { available_at_ms: i64 },
@@ -234,13 +262,31 @@ where
         ReserveTurnOutcome::Rejected(reason) => return Err(TurnLeaseError::Rejected(reason)),
     };
     execute_reserved_turn(
-        pool, schema, reserved, workspace_owner_id, worker_id, provider_run_id,
-        prepare, kickoff, provider,
-    ).await
+        pool,
+        schema,
+        reserved,
+        workspace_owner_id,
+        worker_id,
+        provider_run_id,
+        prepare,
+        kickoff,
+        provider,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn execute_reserved_turn<G, Prep, PrepFut, Kickoff, KickoffFut, Provider, ProviderFut, T, E>(
+pub async fn execute_reserved_turn<
+    G,
+    Prep,
+    PrepFut,
+    Kickoff,
+    KickoffFut,
+    Provider,
+    ProviderFut,
+    T,
+    E,
+>(
     pool: &PgPool,
     schema: &str,
     reserved: ReservedTurn,
@@ -271,12 +317,23 @@ where
     let (cancel_sender, cancel_receiver) = oneshot::channel();
     tokio::spawn(async move {
         let result = run_supervised(
-            &pool, &schema, reserved, &workspace_owner_id, &worker_id, &provider_run_id,
-            cancel_receiver, prepare, kickoff, provider,
-        ).await;
+            &pool,
+            &schema,
+            reserved,
+            &workspace_owner_id,
+            &worker_id,
+            &provider_run_id,
+            cancel_receiver,
+            prepare,
+            kickoff,
+            provider,
+        )
+        .await;
         let _ = sender.send(result);
     });
-    let result = receiver.await.map_err(|_| TurnLeaseError::SupervisorStopped)?;
+    let result = receiver
+        .await
+        .map_err(|_| TurnLeaseError::SupervisorStopped)?;
     drop(cancel_sender);
     result
 }
@@ -312,20 +369,44 @@ where
         caller_cancelled.try_recv(),
         Ok(()) | Err(oneshot::error::TryRecvError::Closed)
     ) {
-        return match release_pre_provider(pool, schema, &reservation.fence, TerminalOutcome::Cancelled).await? {
-            Some(_) => Ok(TurnExecution::Deferred { available_at_ms: retry_at_ms(current_time_ms()) }),
-            None => Ok(TurnExecution::Charged { error: None, reason: ChargeReason::CleanupUnconfirmed }),
+        return match release_pre_provider(
+            pool,
+            schema,
+            &reservation.fence,
+            TerminalOutcome::Cancelled,
+        )
+        .await?
+        {
+            Some(_) => Ok(TurnExecution::Deferred {
+                available_at_ms: retry_at_ms(current_time_ms()),
+            }),
+            None => Ok(TurnExecution::Charged {
+                error: None,
+                reason: ChargeReason::CleanupUnconfirmed,
+            }),
         };
     }
     let guard = match prepare(TurnPreparationContext {
         reservation: reservation.clone(),
         workspace_owner_id: workspace_owner_id.to_owned(),
-    }).await {
+    })
+    .await
+    {
         Ok(guard) => guard,
         Err(error) => {
-            return match release_pre_provider(pool, schema, &reservation.fence, TerminalOutcome::Cancelled).await? {
+            return match release_pre_provider(
+                pool,
+                schema,
+                &reservation.fence,
+                TerminalOutcome::Cancelled,
+            )
+            .await?
+            {
                 Some(_) => Ok(TurnExecution::PreparationFailed { error }),
-                None => Ok(TurnExecution::Charged { error: Some(error), reason: ChargeReason::CleanupUnconfirmed }),
+                None => Ok(TurnExecution::Charged {
+                    error: Some(error),
+                    reason: ChargeReason::CleanupUnconfirmed,
+                }),
             };
         }
     };
@@ -335,20 +416,45 @@ where
         Ok(()) | Err(oneshot::error::TryRecvError::Closed)
     ) {
         drop(guard);
-        return match release_pre_provider(pool, schema, &reservation.fence, TerminalOutcome::Cancelled).await? {
-            Some(_) => Ok(TurnExecution::Deferred { available_at_ms: retry_at_ms(current_time_ms()) }),
-            None => Ok(TurnExecution::Charged { error: None, reason: ChargeReason::CleanupUnconfirmed }),
+        return match release_pre_provider(
+            pool,
+            schema,
+            &reservation.fence,
+            TerminalOutcome::Cancelled,
+        )
+        .await?
+        {
+            Some(_) => Ok(TurnExecution::Deferred {
+                available_at_ms: retry_at_ms(current_time_ms()),
+            }),
+            None => Ok(TurnExecution::Charged {
+                error: None,
+                reason: ChargeReason::CleanupUnconfirmed,
+            }),
         };
     }
-    let running = match fleet::promote(pool, schema, &reservation.fence, worker_id, provider_run_id).await? {
-        PromotionOutcome::Promoted(running) => running,
-        PromotionOutcome::Rejected(_) => {
-            return match release_pre_provider(pool, schema, &reservation.fence, TerminalOutcome::Cancelled).await? {
-                Some(_) => Ok(TurnExecution::Deferred { available_at_ms: retry_at_ms(current_time_ms()) }),
-                None => Ok(TurnExecution::Charged { error: None, reason: ChargeReason::CleanupUnconfirmed }),
-            };
-        }
-    };
+    let running =
+        match fleet::promote(pool, schema, &reservation.fence, worker_id, provider_run_id).await? {
+            PromotionOutcome::Promoted(running) => running,
+            PromotionOutcome::Rejected(_) => {
+                return match release_pre_provider(
+                    pool,
+                    schema,
+                    &reservation.fence,
+                    TerminalOutcome::Cancelled,
+                )
+                .await?
+                {
+                    Some(_) => Ok(TurnExecution::Deferred {
+                        available_at_ms: retry_at_ms(current_time_ms()),
+                    }),
+                    None => Ok(TurnExecution::Charged {
+                        error: None,
+                        reason: ChargeReason::CleanupUnconfirmed,
+                    }),
+                };
+            }
+        };
 
     if matches!(
         caller_cancelled.try_recv(),
@@ -360,8 +466,12 @@ where
             schema,
             &running.fence,
             TerminalOutcome::Cancelled,
-        ).await? {
-            Some(_) => Ok(TurnExecution::Deferred { available_at_ms: retry_at_ms(current_time_ms()) }),
+        )
+        .await?
+        {
+            Some(_) => Ok(TurnExecution::Deferred {
+                available_at_ms: retry_at_ms(current_time_ms()),
+            }),
             None => Ok(TurnExecution::Charged {
                 error: None,
                 reason: ChargeReason::CleanupUnconfirmed,
@@ -380,7 +490,9 @@ where
                 schema,
                 &running.fence,
                 TerminalOutcome::Failed,
-            ).await? {
+            )
+            .await?
+            {
                 Some(receipt) => Ok(TurnExecution::KickoffFailed { error, receipt }),
                 None => Ok(TurnExecution::Charged {
                     error: Some(error),
@@ -391,10 +503,10 @@ where
     };
 
     let (cancel_sender, cancel_receiver) = watch::channel(false);
-    let mut provider_task = tokio::spawn(async move {
-        provider(guard, cancel_receiver).await
-    });
-    let lease_ms = request.lease_ms.clamp(fleet::MIN_LEASE_MS, fleet::MAX_LEASE_MS) as u64;
+    let mut provider_task = tokio::spawn(async move { provider(guard, cancel_receiver).await });
+    let lease_ms = request
+        .lease_ms
+        .clamp(fleet::MIN_LEASE_MS, fleet::MAX_LEASE_MS) as u64;
     let heartbeat_ms = (lease_ms / 3).max(1);
     let mut heartbeat = interval(Duration::from_millis(heartbeat_ms));
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -454,7 +566,12 @@ where
     };
     let provider_outcome = match provider_outcome {
         Ok(outcome) => outcome,
-        Err(_) => return Ok(TurnExecution::Charged { error: None, reason: ChargeReason::SupervisorFailed }),
+        Err(_) => {
+            return Ok(TurnExecution::Charged {
+                error: None,
+                reason: ChargeReason::SupervisorFailed,
+            });
+        }
     };
     if ownership_lost || renewal_unconfirmed {
         let reason = if ownership_lost {
@@ -475,18 +592,39 @@ where
             error: Some(error),
             reason: ChargeReason::ProviderOutcomeUncertain,
         }),
-        ProviderOutcome::Succeeded(output) => match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Succeeded).await? {
-            Some(receipt) => Ok(TurnExecution::Completed { output, receipt }),
-            None => Ok(TurnExecution::Charged { error: None, reason: ChargeReason::CleanupUnconfirmed }),
-        },
-        ProviderOutcome::Failed(error) => match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Failed).await? {
-            Some(receipt) => Ok(TurnExecution::Failed { error, receipt }),
-            None => Ok(TurnExecution::Charged { error: Some(error), reason: ChargeReason::CleanupUnconfirmed }),
-        },
-        ProviderOutcome::Cancelled => match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Cancelled).await? {
-            Some(receipt) => Ok(TurnExecution::Cancelled { receipt }),
-            None => Ok(TurnExecution::Charged { error: None, reason: ChargeReason::CleanupUnconfirmed }),
-        },
+        ProviderOutcome::Succeeded(output) => {
+            match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Succeeded)
+                .await?
+            {
+                Some(receipt) => Ok(TurnExecution::Completed { output, receipt }),
+                None => Ok(TurnExecution::Charged {
+                    error: None,
+                    reason: ChargeReason::CleanupUnconfirmed,
+                }),
+            }
+        }
+        ProviderOutcome::Failed(error) => {
+            match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Failed)
+                .await?
+            {
+                Some(receipt) => Ok(TurnExecution::Failed { error, receipt }),
+                None => Ok(TurnExecution::Charged {
+                    error: Some(error),
+                    reason: ChargeReason::CleanupUnconfirmed,
+                }),
+            }
+        }
+        ProviderOutcome::Cancelled => {
+            match release_after_provider(pool, schema, &running.fence, TerminalOutcome::Cancelled)
+                .await?
+            {
+                Some(receipt) => Ok(TurnExecution::Cancelled { receipt }),
+                None => Ok(TurnExecution::Charged {
+                    error: None,
+                    reason: ChargeReason::CleanupUnconfirmed,
+                }),
+            }
+        }
     }
 }
 
@@ -496,7 +634,12 @@ async fn release_pre_provider(
     fence: &ReservationFence,
     outcome: TerminalOutcome,
 ) -> Result<Option<FleetReceipt>, TurnLeaseError> {
-    match timeout(CLEANUP_TIMEOUT, fleet::release(pool, schema, fence, outcome)).await {
+    match timeout(
+        CLEANUP_TIMEOUT,
+        fleet::release(pool, schema, fence, outcome),
+    )
+    .await
+    {
         Ok(result) => Ok(result?),
         Err(_) => Ok(None),
     }

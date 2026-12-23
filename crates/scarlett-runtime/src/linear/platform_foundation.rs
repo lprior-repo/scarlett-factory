@@ -292,6 +292,4 @@ mod tests {
             other => Err(format!("unknown case type {other} in {name}").into()),
         }
     }
-
-    
 }

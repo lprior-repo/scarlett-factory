@@ -1,6 +1,9 @@
 use std::{
     error::Error,
-    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -14,10 +17,10 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tower::ServiceExt;
 
-use crate::units::{CustomProviders, DispatchRuntime, Original, ProjectReads};
 use crate::units::factory_scarlett_api_agent_controller::{
     TurnRuntime, ensure_thread, test_support::storage_at,
 };
+use crate::units::{CustomProviders, DispatchRuntime, Original, ProjectReads};
 
 const PROVIDER_ID: &str = "discovery-refusal-provider";
 const MODEL_ID: &str = "alpha";
@@ -85,11 +88,8 @@ async fn json_request(
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
-async fn provider_server() -> TestResult<(
-    String,
-    Arc<Observations>,
-    JoinHandle<std::io::Result<()>>,
-)> {
+async fn provider_server()
+-> TestResult<(String, Arc<Observations>, JoinHandle<std::io::Result<()>>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let observations = Arc::new(Observations::default());
@@ -103,8 +103,7 @@ async fn provider_server() -> TestResult<(
 
 #[tokio::test]
 async fn discovered_custom_model_passes_controller_readiness_then_persists_inference_refusal()
-    -> TestResult
-{
+-> TestResult {
     let (provider_url, observations, server) = provider_server().await?;
     let _server_guard = ServerGuard(server);
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -205,19 +204,24 @@ async fn discovered_custom_model_passes_controller_readiness_then_persists_infer
         .filter(|part| part["type"] == "error")
         .collect();
     assert_eq!(error_parts.len(), 1);
-    assert_eq!(error_parts[0]["error"], json!({"name": "ProviderStreamError"}));
+    assert_eq!(
+        error_parts[0]["error"],
+        json!({"name": "ProviderStreamError"})
+    );
     let user_signals: Vec<_> = messages
         .iter()
         .filter(|message| message["role"] == "signal")
         .collect();
     assert_eq!(user_signals.len(), 1);
-    assert!(user_signals[0]["content"]["parts"]
-        .as_array()
-        .is_some_and(|parts| {
-            parts
-                .iter()
-                .any(|part| part["type"] == "text" && part["text"] == PROMPT)
-        }));
+    assert!(
+        user_signals[0]["content"]["parts"]
+            .as_array()
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|part| part["type"] == "text" && part["text"] == PROMPT)
+            })
+    );
     assert!(!messages.iter().any(|message| {
         message["role"] == "assistant"
             && message["content"]["parts"].as_array().is_some_and(|parts| {
@@ -251,11 +255,7 @@ impl Drop for ServerGuard {
 fn app_router(
     storage: ProjectReads,
     provider_url: String,
-) -> (
-    Router,
-    DispatchRuntime,
-    tokio::sync::watch::Sender<bool>,
-) {
+) -> (Router, DispatchRuntime, tokio::sync::watch::Sender<bool>) {
     let (shutdown, stopped) = tokio::sync::watch::channel(false);
     let mut runtime = DispatchRuntime::new(storage.pool.clone(), stopped);
     runtime.turns = Arc::new(TurnRuntime::for_test_provider(

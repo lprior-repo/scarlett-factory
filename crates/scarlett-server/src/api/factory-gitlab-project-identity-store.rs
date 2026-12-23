@@ -8,7 +8,6 @@ use scarlett_core::contracts::gitlab_reference::decode_source_id;
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
-
 const INTEGRATION_ID: &str = "gitlab";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

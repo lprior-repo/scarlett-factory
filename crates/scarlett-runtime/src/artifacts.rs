@@ -8,16 +8,16 @@
 //! wins, never overwritten) and clears the live slot, so mutated bytes are
 //! never served and the content address can be re-ingested with verified bytes.
 
-use std::fs::{self, File};
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests {
-    use super::{read_bounded, ArtifactStore, MAX_ARTIFACT_BYTES};
     use super::access::{ArtifactAccessScope, AuthorizedAccess};
+    use super::{ArtifactStore, MAX_ARTIFACT_BYTES, read_bounded};
     use ring::signature::KeyPair;
     use std::fs;
     use std::io;
@@ -30,10 +30,18 @@ mod tests {
         fs::write(&file, b"proof")?;
 
         assert_eq!(read_bounded(&file, 5)?, b"proof");
-        assert_eq!(read_bounded(&file, 4).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&file, 4).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
         fs::write(&file, b"")?;
         assert_eq!(read_bounded(&file, 0)?, b"");
-        assert_eq!(read_bounded(&directory.path().join("missing"), 5).err().map(|error| error.kind()), Some(io::ErrorKind::NotFound));
+        assert_eq!(
+            read_bounded(&directory.path().join("missing"), 5)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
         Ok(())
     }
 
@@ -45,8 +53,16 @@ mod tests {
         fs::write(&regular, b"contents")?;
         let link = directory.path().join("link");
         std::os::unix::fs::symlink(&regular, &link)?;
-        assert_eq!(read_bounded(&link, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
-        assert_eq!(read_bounded(directory.path(), 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&link, 64).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert_eq!(
+            read_bounded(directory.path(), 64)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
 
         let fifo = directory.path().join("pipe");
         rustix::fs::mkfifoat(
@@ -54,7 +70,10 @@ mod tests {
             &fifo,
             rustix::fs::Mode::from_bits_retain(0o600),
         )?;
-        assert_eq!(read_bounded(&fifo, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&fifo, 64).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
         Ok(())
     }
 
@@ -72,7 +91,10 @@ mod tests {
     fn test_store(directory: &Path) -> io::Result<ArtifactStore> {
         let authority = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
-        ArtifactStore::initialize_with_trusted_caller_authority(directory, authority.public_key().as_ref())
+        ArtifactStore::initialize_with_trusted_caller_authority(
+            directory,
+            authority.public_key().as_ref(),
+        )
     }
 
     #[test]
@@ -126,21 +148,30 @@ mod tests {
         let store = test_store(directory.path())?;
         let access = test_access(&store)?;
         assert_eq!(
-            store.get_scoped("../escape", &access).err().map(|error| error.kind()),
+            store
+                .get_scoped("../escape", &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidInput)
         );
 
         let digest = store.put_scoped(&access, b"verified bytes")?;
         fs::write(store.object_path(&digest), b"altered bytes")?;
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
 
         let corrupt = store.put_scoped(&access, b"another artifact")?;
         fs::write(store.index_path(&corrupt), b"not an rkyv archive")?;
         assert_eq!(
-            store.get_scoped(&corrupt, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&corrupt, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         Ok(())
@@ -163,14 +194,23 @@ mod tests {
         fs::write(&second_index, &first_bytes)?;
 
         assert_eq!(
-            store.get_scoped(&first, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&first, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert_eq!(
-            store.get_scoped(&second, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&second, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
-        assert_eq!(store.get_scoped(&unaffected, &access)?, b"unaffected artifact");
+        assert_eq!(
+            store.get_scoped(&unaffected, &access)?,
+            b"unaffected artifact"
+        );
         Ok(())
     }
     #[test]
@@ -180,7 +220,10 @@ mod tests {
         let access = test_access(&store)?;
         let oversized = vec![0; MAX_ARTIFACT_BYTES + 1];
         assert_eq!(
-            store.put_scoped(&access, &oversized).err().map(|error| error.kind()),
+            store
+                .put_scoped(&access, &oversized)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidInput)
         );
         Ok(())
@@ -237,7 +280,10 @@ mod tests {
         fs::write(&object_path, b"mutated evidence")?;
 
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert!(!object_path.exists());
@@ -258,7 +304,10 @@ mod tests {
         let digest = store.put_scoped(&access, b"repairable evidence")?;
         fs::write(store.object_path(&digest), b"mutated evidence")?;
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
 
@@ -440,7 +489,10 @@ mod tests {
         fs::write(&index_path, b"corrupted index bytes")?;
 
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert!(!index_path.exists());
@@ -463,9 +515,9 @@ mod verification;
 pub use verification::{CachedEvidence, VerificationCache, VerificationInputs};
 pub mod access;
 pub mod action_key;
-pub mod tree;
 pub mod flight;
 pub mod rejection;
+pub mod tree;
 
 /// Largest accepted artifact. The limit is enforced before any disk writes and
 /// again while reading, including if a file grows after its metadata is read.
@@ -547,7 +599,12 @@ impl ArtifactStore {
         self.pin_with_lock(digest, false, false)
     }
 
-    fn pin_with_lock(&self, digest: &str, exclusive: bool, nonblocking: bool) -> io::Result<ArtifactPin> {
+    fn pin_with_lock(
+        &self,
+        digest: &str,
+        exclusive: bool,
+        nonblocking: bool,
+    ) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
         let reader = if nonblocking {
             self.try_lock_shard(digest, exclusive)?
@@ -742,7 +799,9 @@ impl ArtifactStore {
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
             self.quarantine_failed_pin_locked(digest)?;
-            return Err(invalid_data("pinned artifact index changed during its lifetime"));
+            return Err(invalid_data(
+                "pinned artifact index changed during its lifetime",
+            ));
         }
         drop(_writer);
         Ok(())
@@ -779,7 +838,10 @@ impl ArtifactStore {
         }
         let bytes = match read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound || error.kind() == io::ErrorKind::InvalidData => {
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    || error.kind() == io::ErrorKind::InvalidData =>
+            {
                 return self.quarantine_object(digest);
             }
             Err(error) => return Err(error),
@@ -842,7 +904,9 @@ impl ArtifactPin {
                 return Err(invalid_data("pinned artifact changed during its lifetime"));
             }
             if u64::try_from(bytes.len()).ok() != Some(index.length) {
-                return Err(invalid_data("pinned artifact index changed during its lifetime"));
+                return Err(invalid_data(
+                    "pinned artifact index changed during its lifetime",
+                ));
             }
             Ok(())
         })();
@@ -972,7 +1036,7 @@ fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
         u64::try_from(limit).map_err(|_| invalid_input("read limit is not representable"))?;
     #[cfg(unix)]
     let (file, length) = {
-        use rustix::fs::{fstat, open, FileType, Mode, OFlags};
+        use rustix::fs::{FileType, Mode, OFlags, fstat, open};
         use rustix::io::Errno;
 
         let descriptor = open(

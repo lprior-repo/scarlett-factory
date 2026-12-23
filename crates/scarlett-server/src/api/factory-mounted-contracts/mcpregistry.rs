@@ -33,9 +33,11 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
             .as_array()
             .is_some_and(|tools| tools.iter().any(|tool| tool["id"] == "list_agents"))
     );
-    assert!(tools["tools"].as_array().is_some_and(|tools| {
-        tools.iter().all(|tool| tool.get("annotations").is_none())
-    }));
+    assert!(
+        tools["tools"]
+            .as_array()
+            .is_some_and(|tools| { tools.iter().all(|tool| tool.get("annotations").is_none()) })
+    );
 
     let (status, descriptor) = send(
         &router,
@@ -53,15 +55,19 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
         json!({"jsonrpc":"2.0","method":"tools/list","id":1}),
     )
     .await?;
-    assert!(protocol_tools["result"]["tools"].as_array().is_some_and(|tools| {
-        tools.iter().any(|tool| {
-            tool["name"] == "list_agents" && tool["annotations"]["readOnlyHint"] == true
-        }) && tools.iter().any(|tool| {
-            tool["name"] == "cancel_workflow_run"
-                && tool["annotations"]["readOnlyHint"] == false
-                && tool["annotations"]["destructiveHint"] == true
-        })
-    }));
+    assert!(
+        protocol_tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| {
+                tools.iter().any(|tool| {
+                    tool["name"] == "list_agents" && tool["annotations"]["readOnlyHint"] == true
+                }) && tools.iter().any(|tool| {
+                    tool["name"] == "cancel_workflow_run"
+                        && tool["annotations"]["readOnlyHint"] == false
+                        && tool["annotations"]["destructiveHint"] == true
+                })
+            })
+    );
 
     let (status, execution) = send(
         &router,
@@ -138,8 +144,13 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, other) = send(&router, Method::GET, "/api/mcp/another/tools", None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{other}");
     assert_eq!(other["error"], "MCP server with ID 'another' not found");
-    let (status, retired) =
-        send(&unmounted_router, Method::GET, "/api/mcp/scarlett/tools", None).await?;
+    let (status, retired) = send(
+        &unmounted_router,
+        Method::GET,
+        "/api/mcp/scarlett/tools",
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{retired}");
     assert_eq!(retired["error"], "MCP server with ID 'scarlett' not found");
     Ok(())

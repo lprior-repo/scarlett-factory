@@ -123,7 +123,7 @@ async fn list_models(State(state): State<Arc<Mutex<Observations>>>) -> impl Into
                 "object": "list",
                 "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "acceptance"}]
             }))
-                .into_response()
+            .into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -173,17 +173,19 @@ async fn refuse_completion(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/event-stream"),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
 
 fn stream_events(lab: &Lab) -> Result<Vec<Value>> {
     let path = lab.file(&format!("events-{STREAM}"));
     let metadata = fs::metadata(&path).with_context(|| format!("read {STREAM} event stream"))?;
-    ensure!(metadata.len() <= EVENT_LIMIT, "oversized refusal event stream");
+    ensure!(
+        metadata.len() <= EVENT_LIMIT,
+        "oversized refusal event stream"
+    );
     let raw = fs::read_to_string(path)?;
     let completed = raw.rfind('\n').map_or(0, |index| index + 1);
     raw[..completed]
@@ -244,7 +246,9 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
     let models = lab
         .http(PORT, "/v1/models", None)
         .context("private model listing")?;
-    let listed = models["data"].as_array().context("model list has no data")?;
+    let listed = models["data"]
+        .as_array()
+        .context("model list has no data")?;
     ensure!(listed.len() == 1, "private model list is ambiguous");
     let model = listed[0]["id"]
         .as_str()
@@ -277,7 +281,10 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         &format!("{control}/{SESSION}/messages"),
         Some(&json!({"message": PRIVATE_PROMPT, "threadId": SESSION})),
     )?;
-    ensure!(submitted["ok"] == true, "native controller refused message submission");
+    ensure!(
+        submitted["ok"] == true,
+        "native controller refused message submission"
+    );
     let mut app = app;
     let mut stream = stream;
     let events = wait_for_terminal(lab, &mut app, &mut stream)?;
@@ -321,7 +328,9 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
     ensure!(
         endings.len() == 1
             && endings[0]["reason"] == "error"
-            && endings[0]["persistedErrorMessageId"].as_str().is_some_and(|id| !id.is_empty()),
+            && endings[0]["persistedErrorMessageId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()),
         "refused inference did not terminate with a persisted error"
     );
     let messages = transcript["messages"]
@@ -356,7 +365,10 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         .filter(|part| part["type"] == "text")
         .filter(|part| part["text"].as_str().is_some_and(|text| !text.is_empty()))
         .count();
-    ensure!(assistant_text == 0, "a fallback assistant reply was persisted");
+    ensure!(
+        assistant_text == 0,
+        "a fallback assistant reply was persisted"
+    );
 
     let artifacts = lab.file("artifacts");
     let receipts = lab.file("receipts");

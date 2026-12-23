@@ -468,7 +468,10 @@ async fn boot_preserves_live_agent_namespaces_and_imports_legacy_once()
     let before = source_rows(&pool).await?;
     assert_eq!(before.len(), 5);
     assert_eq!(complete(&pool).await?, 2);
-    assert!(source_is_empty(&pool).await?, "remaining source rows are live agent snapshots");
+    assert!(
+        source_is_empty(&pool).await?,
+        "remaining source rows are live agent snapshots"
+    );
     assert_eq!(source_rows(&pool).await?, before);
     let (legacy_source, legacy_native, archived): (bool, bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
@@ -490,14 +493,20 @@ async fn boot_preserves_live_agent_namespaces_and_imports_legacy_once()
     )
     .fetch_one(&pool)
     .await?;
-    assert!(custom_imported, "an unregistered native-looking name is legacy history");
+    assert!(
+        custom_imported,
+        "an unregistered native-looking name is legacy history"
+    );
     let archived_snapshot: String = sqlx::query_scalar(
         "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \
          WHERE source_schema = 'public' AND workflow_name = 'agentic-loop' AND run_id = 'legacy-terminal'",
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&archived_snapshot)?, legacy_snapshot);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&archived_snapshot)?,
+        legacy_snapshot
+    );
     pool.close().await;
 
     let pool = PgPool::connect(&db.url()).await?;

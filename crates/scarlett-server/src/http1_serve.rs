@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::Response;
-use futures_util::{future::BoxFuture, StreamExt};
+use futures_util::{StreamExt, future::BoxFuture};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
@@ -260,18 +260,18 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use futures_util::{future::BoxFuture, stream, StreamExt};
-    use tokio::sync::{watch, Notify};
+    use futures_util::{StreamExt, future::BoxFuture, stream};
+    use tokio::sync::{Notify, watch};
     use tower::service_fn;
 
     fn app(
         work_started: std::sync::Arc<Notify>,
     ) -> impl Service<
-             Request<Incoming>,
-             Response = Response,
-             Error = Infallible,
-             Future = BoxFuture<'static, Result<Response, Infallible>>,
-         > + Clone {
+        Request<Incoming>,
+        Response = Response,
+        Error = Infallible,
+        Future = BoxFuture<'static, Result<Response, Infallible>>,
+    > + Clone {
         service_fn(move |request: Request<Incoming>| {
             let path = request.uri().path().to_owned();
             let work_started = work_started.clone();

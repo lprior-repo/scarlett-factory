@@ -32,7 +32,6 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
     assert_eq!(initial["changeMessage"], "Initial version");
     let initial_id = initial["id"].as_str().ok_or("initial version has no id")?;
 
-
     let edited_instructions = "Compare evidence, then explain the score.";
     let edited_range = json!({"min": 1, "max": 5});
     let (status, edited) = send(

@@ -8,7 +8,9 @@ use std::sync::Arc;
 use rustix::fs::{self as rustix_fs, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use thiserror::Error;
 
-const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
 const NO_SYMLINK_BENEATH: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_SYMLINKS);
 const CONTAINED_CHECKOUT: ResolveFlags = NO_SYMLINK_BENEATH.union(ResolveFlags::NO_XDEV);
 const LOCK_DIRECTORY: &str = ".scarlett-fleet-workspace-fences";
@@ -82,7 +84,9 @@ impl WorkspaceRoot {
     pub fn open(path: &Path) -> Result<Self, WorkspaceError> {
         let canonical = canonical_directory(path)?;
         let system_root = File::open("/")?;
-        let relative = canonical.strip_prefix("/").map_err(|_| WorkspaceError::InvalidPath)?;
+        let relative = canonical
+            .strip_prefix("/")
+            .map_err(|_| WorkspaceError::InvalidPath)?;
         let directory = rustix_fs::openat2(
             &system_root,
             relative,
@@ -95,7 +99,10 @@ impl WorkspaceRoot {
         if metadata.dev() != stat.st_dev as u64 || metadata.ino() != stat.st_ino as u64 {
             return Err(WorkspaceError::NonCanonical(canonical));
         }
-        Ok(Self { path: canonical, directory: Arc::new(File::from(directory)) })
+        Ok(Self {
+            path: canonical,
+            directory: Arc::new(File::from(directory)),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -126,7 +133,11 @@ impl WorkspaceScope {
         if repo_id.trim().is_empty() || owner_id.trim().is_empty() {
             return Err(WorkspaceError::InvalidIdentity);
         }
-        Ok(Self { repo_id, owner_id, root })
+        Ok(Self {
+            repo_id,
+            owner_id,
+            root,
+        })
     }
 
     pub fn repo_id(&self) -> &str {
@@ -329,18 +340,26 @@ fn validate_writer_identity(identity: &WriterIdentity) -> Result<(), WorkspaceEr
     if identity.reservation_generation <= 0 {
         return Err(WorkspaceError::InvalidGeneration);
     }
-    if identity.worker_id.as_ref().is_some_and(|worker_id| worker_id.trim().is_empty()) {
+    if identity
+        .worker_id
+        .as_ref()
+        .is_some_and(|worker_id| worker_id.trim().is_empty())
+    {
         return Err(WorkspaceError::InvalidIdentity);
     }
     Ok(())
 }
 
 fn path_is_contained(root: &Path, checkout: &Path) -> bool {
-    checkout.strip_prefix(root).is_ok_and(|relative| !relative.as_os_str().is_empty())
+    checkout
+        .strip_prefix(root)
+        .is_ok_and(|relative| !relative.as_os_str().is_empty())
 }
 
 fn open_checkout(root: &WorkspaceRoot, checkout: &Path) -> Result<File, WorkspaceError> {
-    let relative = checkout.strip_prefix(&root.path).map_err(|_| WorkspaceError::OutsideRoot)?;
+    let relative = checkout
+        .strip_prefix(&root.path)
+        .map_err(|_| WorkspaceError::OutsideRoot)?;
     let descriptor = rustix_fs::openat2(
         root.directory.as_fd(),
         relative,
@@ -382,9 +401,19 @@ fn is_absolute_normalized(path: &Path) -> bool {
         .split(|byte| *byte == b'/')
         .all(|component| !component.is_empty() && component != b"." && component != b"..")
 }
-fn acquire_path_locks(path: &Path, checkout: &File, read_only: bool) -> Result<Vec<File>, WorkspaceError> {
+fn acquire_path_locks(
+    path: &Path,
+    checkout: &File,
+    read_only: bool,
+) -> Result<Vec<File>, WorkspaceError> {
     let directory = lock_directory()?;
-    let components: Vec<PathBuf> = path.ancestors().collect::<Vec<_>>().into_iter().rev().map(Path::to_owned).collect();
+    let components: Vec<PathBuf> = path
+        .ancestors()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(Path::to_owned)
+        .collect();
     let mut locks = Vec::with_capacity(components.len() + 1);
     let last = components.len().saturating_sub(1);
     for (index, component) in components.iter().enumerate() {
@@ -419,7 +448,11 @@ fn acquire_path_locks(path: &Path, checkout: &File, read_only: bool) -> Result<V
 fn lock_directory() -> Result<File, WorkspaceError> {
     let temp = rustix_fs::open("/tmp", DIRECTORY_FLAGS, Mode::empty())?;
     let directory_name = format!("{LOCK_DIRECTORY}-{}", rustix::process::geteuid().as_raw());
-    match rustix_fs::mkdirat(&temp, directory_name.as_str(), Mode::from_bits_retain(0o700)) {
+    match rustix_fs::mkdirat(
+        &temp,
+        directory_name.as_str(),
+        Mode::from_bits_retain(0o700),
+    ) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => (),
         Err(error) => return Err(WorkspaceError::System(error)),
     }
@@ -505,7 +538,10 @@ mod tests {
         let (_temp, _root, scopes, checkout) = setup();
         let link = checkout.parent().expect("parent").join("alias");
         std::os::unix::fs::symlink(&checkout, &link).expect("symlink");
-        assert!(matches!(WorkspaceRoot::open(&link), Err(WorkspaceError::NonCanonical(_))));
+        assert!(matches!(
+            WorkspaceRoot::open(&link),
+            Err(WorkspaceError::NonCanonical(_))
+        ));
         assert!(matches!(
             scopes.fence("repo-1", "owner-1", &link, identity("run")),
             Err(WorkspaceError::NonCanonical(_))
@@ -538,9 +574,11 @@ mod tests {
             repo_id: "repo-1".to_owned(),
             worker_id: Some("worker".to_owned()),
         };
-        assert!(scopes
-            .fence_for_reservation("repo-1", "owner-1", &checkout, &reservation)
-            .is_ok());
+        assert!(
+            scopes
+                .fence_for_reservation("repo-1", "owner-1", &checkout, &reservation)
+                .is_ok()
+        );
         reservation.repo_id = "other-repo".to_owned();
         assert!(matches!(
             scopes.fence_for_reservation("repo-1", "owner-1", &checkout, &reservation),
@@ -566,33 +604,58 @@ mod tests {
             WorkspaceScope::new("repo-a", "owner", parent_root).expect("parent scope"),
             WorkspaceScope::new("repo-b", "owner", child_root).expect("child scope"),
         ];
-        assert!(matches!(WorkspaceScopes::new(scopes), Err(WorkspaceError::OverlappingScopes)));
+        assert!(matches!(
+            WorkspaceScopes::new(scopes),
+            Err(WorkspaceError::OverlappingScopes)
+        ));
 
         let root = WorkspaceRoot::open(&parent).expect("root");
         let checkout = child.join("worker");
         fs::create_dir_all(&checkout).expect("nested checkout");
         let scopes = WorkspaceScopes::new(vec![
             WorkspaceScope::new("repo-a", "owner-1", root).expect("scope"),
-        ]).expect("scopes");
-        let parent_fence = scopes.fence("repo-a", "owner-1", &child, WriterIdentity {
-            owner_id: "owner-1".to_owned(),
-            repo_id: "repo-a".to_owned(),
-            ..identity("parent")
-        }).expect("parent fence");
+        ])
+        .expect("scopes");
+        let parent_fence = scopes
+            .fence(
+                "repo-a",
+                "owner-1",
+                &child,
+                WriterIdentity {
+                    owner_id: "owner-1".to_owned(),
+                    repo_id: "repo-a".to_owned(),
+                    ..identity("parent")
+                },
+            )
+            .expect("parent fence");
         assert!(matches!(
-            scopes.fence("repo-a", "owner-1", &checkout, WriterIdentity {
-                owner_id: "owner-1".to_owned(),
-                repo_id: "repo-a".to_owned(),
-                ..identity("child")
-            }),
+            scopes.fence(
+                "repo-a",
+                "owner-1",
+                &checkout,
+                WriterIdentity {
+                    owner_id: "owner-1".to_owned(),
+                    repo_id: "repo-a".to_owned(),
+                    ..identity("child")
+                }
+            ),
             Err(WorkspaceError::Busy)
         ));
         drop(parent_fence);
-        assert!(scopes.fence("repo-a", "owner-1", &checkout, WriterIdentity {
-            owner_id: "owner-1".to_owned(),
-            repo_id: "repo-a".to_owned(),
-            ..identity("child")
-        }).is_ok());
+        assert!(
+            scopes
+                .fence(
+                    "repo-a",
+                    "owner-1",
+                    &checkout,
+                    WriterIdentity {
+                        owner_id: "owner-1".to_owned(),
+                        repo_id: "repo-a".to_owned(),
+                        ..identity("child")
+                    }
+                )
+                .is_ok()
+        );
     }
 
     #[test]
@@ -602,14 +665,18 @@ mod tests {
         let replacement = parent.join("replacement");
         let displaced = parent.join("displaced");
         fs::create_dir(&replacement).expect("replacement checkout");
-        let fence = scopes.fence("repo-1", "owner-1", &checkout, identity("run")).expect("fence");
+        let fence = scopes
+            .fence("repo-1", "owner-1", &checkout, identity("run"))
+            .expect("fence");
         fs::rename(&checkout, &displaced).expect("move pinned directory");
         assert!(matches!(
             scopes.fence("repo-1", "owner-1", &displaced, identity("second-writer")),
             Err(WorkspaceError::Busy)
         ));
         fs::rename(&replacement, &checkout).expect("replace pathname");
-        let pinned = fence.writer_checkout_directory().expect("writer descriptor");
+        let pinned = fence
+            .writer_checkout_directory()
+            .expect("writer descriptor");
         let pinned_stat = rustix_fs::fstat(pinned.as_fd()).expect("pinned stat");
         let path_stat = fs::metadata(&checkout).expect("replacement stat");
         assert_ne!(pinned_stat.st_ino as u64, path_stat.ino());
@@ -626,7 +693,8 @@ mod tests {
         let root = WorkspaceRoot::open(&root_path).expect("canonical root");
         let scopes = WorkspaceScopes::new(vec![
             WorkspaceScope::new("repo-1", "configured-lane", root).expect("scope"),
-        ]).expect("scopes");
+        ])
+        .expect("scopes");
         let first_reservation = crate::pg::fleet::ReservationFence {
             reservation_id: "reservation-a".to_owned(),
             generation: 1,
@@ -649,9 +717,19 @@ mod tests {
         let second_fence = scopes
             .fence_for_reservation("repo-1", "configured-lane", &second, &second_reservation)
             .expect("disjoint reservation fence");
-        assert_eq!(first_fence.identity(), Some(&WriterIdentity::from_reservation(&first_reservation)));
-        assert_eq!(second_fence.identity(), Some(&WriterIdentity::from_reservation(&second_reservation)));
-        assert!(scopes.fence_for_reservation("repo-1", "work-owner-a", &first, &first_reservation).is_err());
+        assert_eq!(
+            first_fence.identity(),
+            Some(&WriterIdentity::from_reservation(&first_reservation))
+        );
+        assert_eq!(
+            second_fence.identity(),
+            Some(&WriterIdentity::from_reservation(&second_reservation))
+        );
+        assert!(
+            scopes
+                .fence_for_reservation("repo-1", "work-owner-a", &first, &first_reservation)
+                .is_err()
+        );
     }
 
     #[test]
@@ -671,15 +749,28 @@ mod tests {
         fs::create_dir(&second).expect("second checkout");
         let scopes = WorkspaceScopes::new(vec![
             WorkspaceScope::new("repo-1", "owner-1", root).expect("scope"),
-        ]).expect("scopes");
-        let first_writer = scopes.fence("repo-1", "owner-1", &first, identity("one")).expect("first writer");
-        let second_writer = scopes.fence("repo-1", "owner-1", &second, identity("two")).expect("disjoint writer");
+        ])
+        .expect("scopes");
+        let first_writer = scopes
+            .fence("repo-1", "owner-1", &first, identity("one"))
+            .expect("first writer");
+        let second_writer = scopes
+            .fence("repo-1", "owner-1", &second, identity("two"))
+            .expect("disjoint writer");
         assert!(scopes.fence_read_only("repo-1", "owner-1", &first).is_err());
         drop(first_writer);
         drop(second_writer);
-        let review_a = scopes.fence_read_only("repo-1", "owner-1", &first).expect("read-only review");
-        let review_b = scopes.fence_read_only("repo-1", "owner-1", &first).expect("parallel review");
+        let review_a = scopes
+            .fence_read_only("repo-1", "owner-1", &first)
+            .expect("read-only review");
+        let review_b = scopes
+            .fence_read_only("repo-1", "owner-1", &first)
+            .expect("parallel review");
         assert!(review_a.is_read_only() && review_b.is_read_only());
-        assert!(scopes.fence("repo-1", "owner-1", &first, identity("three")).is_err());
+        assert!(
+            scopes
+                .fence("repo-1", "owner-1", &first, identity("three"))
+                .is_err()
+        );
     }
 }

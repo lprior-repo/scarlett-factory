@@ -261,12 +261,20 @@ async fn a_used_run_id_never_reaches_the_model_again() -> TestResult {
                     Some(input.clone()),
                 )
                 .await?;
-                assert_eq!(status, StatusCode::CONFLICT, "{path} then {repeat}: {refused}");
+                assert_eq!(
+                    status,
+                    StatusCode::CONFLICT,
+                    "{path} then {repeat}: {refused}"
+                );
                 assert_eq!(refused, json!({"error":"Agent run already exists"}));
             }
         }
         assert_eq!(count(), spent, "{path} must not spend twice");
-        assert_eq!(messages().await?, saved, "{path} must not save the turn twice");
+        assert_eq!(
+            messages().await?,
+            saved,
+            "{path} must not save the turn twice"
+        );
         assert!(
             !scarlett_runtime::pg::scarlett_memory::thread_exists(
                 &fx.pool,
@@ -309,7 +317,9 @@ async fn a_run_id_is_used_up_by_a_failed_model_call_but_not_by_an_invalid_reques
         let (status, failed) = send(&failing, Method::POST, &path, Some(body.clone())).await?;
         assert!(status.is_server_error(), "{failed}");
         assert_eq!(
-            journal_status(&fx.pool, &format!("failed-{route}")).await?.as_deref(),
+            journal_status(&fx.pool, &format!("failed-{route}"))
+                .await?
+                .as_deref(),
             Some("failed")
         );
         let (status, refused) = send(&router, Method::POST, &path, Some(body.clone())).await?;
@@ -322,7 +332,12 @@ async fn a_run_id_is_used_up_by_a_failed_model_call_but_not_by_an_invalid_reques
         let (status, rejected) = send(&router, Method::POST, &path, Some(invalid)).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
         let (status, _, reply) = raw(&router, Method::POST, &path, Some(body)).await?;
-        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&reply));
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&reply)
+        );
         requests.lock().expect("request capture lock").clear();
     }
     refusing_server.abort();
@@ -350,10 +365,15 @@ async fn simultaneous_requests_with_one_run_id_call_the_model_once() -> TestResu
             body["runId"] = json!(run_id);
             body["memory"] = json!({"thread":format!("{run_id}-{thread}"),"resource":"local"});
             tokio::spawn(async move {
-                raw(&router, Method::POST, &format!("/api/agents/code-agent/{route}"), Some(body))
-                    .await
-                    .map(|(status, _, body)| (status, String::from_utf8_lossy(&body).into_owned()))
-                    .map_err(|error| error.to_string())
+                raw(
+                    &router,
+                    Method::POST,
+                    &format!("/api/agents/code-agent/{route}"),
+                    Some(body),
+                )
+                .await
+                .map(|(status, _, body)| (status, String::from_utf8_lossy(&body).into_owned()))
+                .map_err(|error| error.to_string())
             })
         };
         let (first, second) = (start("a"), start("b"));
@@ -379,7 +399,11 @@ async fn simultaneous_requests_with_one_run_id_call_the_model_once() -> TestResu
         let mut replies = [first.await??, second.await??];
         replies.sort_by_key(|(status, _)| status.as_u16());
         let [(won, winner), (lost, loser)] = replies;
-        assert_eq!((won, lost), (StatusCode::OK, StatusCode::CONFLICT), "{winner} {loser}");
+        assert_eq!(
+            (won, lost),
+            (StatusCode::OK, StatusCode::CONFLICT),
+            "{winner} {loser}"
+        );
         assert_eq!(
             serde_json::from_str::<Value>(&loser)?,
             json!({"error":"Agent run already exists"})
@@ -420,13 +444,23 @@ async fn a_storage_failure_before_any_model_call_leaves_the_run_id_free() -> Tes
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
         assert!(requests.lock().expect("request capture lock").is_empty());
         assert_eq!(journal_status(&fx.pool, &run_id).await?, None);
-        sqlx::query(&format!("ALTER TABLE {table} DROP CONSTRAINT fixture_outage"))
-            .execute(&fx.pool)
-            .await?;
+        sqlx::query(&format!(
+            "ALTER TABLE {table} DROP CONSTRAINT fixture_outage"
+        ))
+        .execute(&fx.pool)
+        .await?;
 
         let (status, _, reply) = raw(&router, Method::POST, &path, Some(body)).await?;
-        assert_ne!(status, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&reply));
-        assert!(!requests.lock().expect("request capture lock").is_empty(), "{route}");
+        assert_ne!(
+            status,
+            StatusCode::CONFLICT,
+            "{}",
+            String::from_utf8_lossy(&reply)
+        );
+        assert!(
+            !requests.lock().expect("request capture lock").is_empty(),
+            "{route}"
+        );
         requests.lock().expect("request capture lock").clear();
     }
     server.abort();

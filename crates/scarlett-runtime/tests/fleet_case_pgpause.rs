@@ -3,11 +3,11 @@ mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, get_reservation, intake_pause, observe_provider_running, promote, release, renew, reserve,
-    set_intake_paused, FleetReservation, PromotionOutcome, ReservationState,
-    ReserveOutcome, ReserveRequest, TerminalOutcome,
+    FleetReservation, PromotionOutcome, ReservationState, ReserveOutcome, ReserveRequest,
+    TerminalOutcome, ensure_fleet_schema_in, get_reservation, intake_pause,
+    observe_provider_running, promote, release, renew, reserve, set_intake_paused,
 };
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::error::Error;
 use std::time::Duration;
 
@@ -64,10 +64,7 @@ fn reserved(outcome: ReserveOutcome) -> Result<FleetReservation, Box<dyn Error>>
     }
 }
 
-async fn wait_for_blocked_backend(
-    pool: &PgPool,
-    blocker_pid: i32,
-) -> Result<i32, Box<dyn Error>> {
+async fn wait_for_blocked_backend(pool: &PgPool, blocker_pid: i32) -> Result<i32, Box<dyn Error>> {
     let blocked_pid = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let blocked_pid: Option<i32> = sqlx::query_scalar(
@@ -137,7 +134,8 @@ async fn queue_position_uses_live_waiters_and_full_ordering_tie_breaker() -> Tes
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_and_stop_new_intake() -> TestResult {
+async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_and_stop_new_intake()
+-> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgpause").await?;
     let restarted_pool = match independent_pool(&schema).await {
         Ok(pool) => pool,

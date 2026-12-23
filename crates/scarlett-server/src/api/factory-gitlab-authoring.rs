@@ -16,8 +16,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::super::{
     factory_intake_registry::{load_work_board, registry_snapshot},
-    factory_scarlett_api_agent_controller::build_model,
     factory_projects::{column_thinking_level, default_model},
+    factory_scarlett_api_agent_controller::build_model,
     factory_session_model_policy::Project,
     factory_work_item_wire::card_wire,
 };
@@ -253,7 +253,11 @@ pub(in crate::units) async fn append_run_state(
         return Ok(());
     }
     let card_error = |error: &dyn std::fmt::Display| RunStateError::Card(error.to_string());
-    let sources = run.sources.as_array().map(Vec::as_slice).unwrap_or_default();
+    let sources = run
+        .sources
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let item = card_wire(&run.board, &run.work, sources).map_err(|error| card_error(&error))?;
     let registry = registry_snapshot(pool, &run.org_id, &run.factory_project_id)
         .await

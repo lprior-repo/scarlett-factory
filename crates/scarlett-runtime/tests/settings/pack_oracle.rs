@@ -109,8 +109,8 @@ fn eval(fn_name: &str, args: &[Value]) -> Result<Value, SettingsError> {
 fn replays_pack_vectors() -> Result<(), String> {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/settings/fixtures/packs/vectors.yaml");
-    let cases: Vec<Value> = fixture_yaml::read(&path)
-        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    let cases: Vec<Value> =
+        fixture_yaml::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     if cases.is_empty() {
         return Err("no pack vectors".to_owned());
     }

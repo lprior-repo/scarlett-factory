@@ -150,7 +150,8 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn approved_build_without_a_repository_never_registers_a_kickoff() -> Result<(), DispatchError> {
+async fn approved_build_without_a_repository_never_registers_a_kickoff() -> Result<(), DispatchError>
+{
     let fixture = Fixture::new(json!({
         "type": "invokeSkill", "role": "work", "skillName": "factory-build"
     }))
@@ -161,7 +162,10 @@ async fn approved_build_without_a_repository_never_registers_a_kickoff() -> Resu
         return Err("build without a repository did not fail at admission".into());
     };
     assert!(refusal.terminal, "{refusal:?}");
-    assert!(refusal.last_error.contains("without repository setup"), "{refusal:?}");
+    assert!(
+        refusal.last_error.contains("without repository setup"),
+        "{refusal:?}"
+    );
     assert!(fixture.children().await?.is_empty());
     let bindings: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_run_bindings")
         .fetch_one(fixture.pool())
@@ -171,12 +175,16 @@ async fn approved_build_without_a_repository_never_registers_a_kickoff() -> Resu
 }
 
 #[tokio::test]
-async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() -> Result<(), DispatchError> {
+async fn queued_build_without_repository_setup_settles_and_allows_a_new_start()
+-> Result<(), DispatchError> {
     use scarlett_runtime::pg::factory_dispatch_leases::claim_pending_starts;
     const CHILD: &str = "SCARLETT_QUEUED_BUILD_RETRY_CHILD";
     let Some(root) = std::env::var_os(CHILD) else {
         let root = tempfile::tempdir()?;
-        let name = std::thread::current().name().ok_or("test harness thread is unnamed")?.to_owned();
+        let name = std::thread::current()
+            .name()
+            .ok_or("test harness thread is unnamed")?
+            .to_owned();
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(240),
             tokio::process::Command::new(std::env::current_exe()?)
@@ -187,7 +195,8 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
                 .env("SCARLETT_SANDBOX_TEMP", root.path())
                 .kill_on_drop(true)
                 .output(),
-        ).await??;
+        )
+        .await??;
         assert!(
             output.status.success(),
             "{}\n{}",
@@ -199,7 +208,8 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
     };
     let fixture = Fixture::new(json!({
         "type": "invokeSkill", "role": "work", "skillName": "factory-build"
-    })).await?;
+    }))
+    .await?;
     let pool = fixture.pool();
     let link: String = sqlx::query_scalar(
         "WITH installation AS (
@@ -234,29 +244,59 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
     let now = SystemClock::now_ms() + 100;
     let row = fixture.claim(now).await?;
     let outcome = fixture.dispatch(&row, now).await?;
-    assert!(matches!(outcome, Outcome::Settled(Settled::Postponed { .. })), "{outcome:?}");
-    let first = fixture.children().await?.pop().ok_or("build did not queue kickoff")?;
+    assert!(
+        matches!(outcome, Outcome::Settled(Settled::Postponed { .. })),
+        "{outcome:?}"
+    );
+    let first = fixture
+        .children()
+        .await?
+        .pop()
+        .ok_or("build did not queue kickoff")?;
     std::fs::remove_file(&path)?;
     let now = SystemClock::now_ms() + 1_000;
-    let leased = claim_pending_starts(pool, LeaseClaim {
-        owner_id: OWNER, now_ms: now, lease_expires_at_ms: now + LEASE_MS, limit: 1,
-    }).await?.pop().ok_or("kickoff not claimed")?;
+    let leased = claim_pending_starts(
+        pool,
+        LeaseClaim {
+            owner_id: OWNER,
+            now_ms: now,
+            lease_expires_at_ms: now + LEASE_MS,
+            limit: 1,
+        },
+    )
+    .await?
+    .pop()
+    .ok_or("kickoff not claimed")?;
     let record = PendingStart {
-        id: leased.id, org_id: leased.org_id, factory_project_id: leased.factory_project_id,
-        binding_id: leased.binding_id, kickoff_key: leased.kickoff_key, message: leased.message,
+        id: leased.id,
+        org_id: leased.org_id,
+        factory_project_id: leased.factory_project_id,
+        binding_id: leased.binding_id,
+        kickoff_key: leased.kickoff_key,
+        message: leased.message,
         attempts: leased.attempts.into(),
     };
     let owner = leased.lease_owner.ok_or("kickoff lease missing")?;
-    let result = fixture.effects.run_pending(record, &owner).await.map_err(|error| format!("{error:?}"))?;
+    let result = fixture
+        .effects
+        .run_pending(record, &owner)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
     assert!(matches!(result, PendingStartDisposition::Settled));
     let (status, attempts, reason, opened): (String, i32, String, bool) = sqlx::query_as(
         "SELECT status, attempts, last_error, EXISTS (SELECT 1 FROM factory_open_runs)
          FROM factory_pending_starts WHERE kickoff_key=$1",
-    ).bind(KEY).fetch_one(pool).await?;
+    )
+    .bind(KEY)
+    .fetch_one(pool)
+    .await?;
     assert_eq!((status.as_str(), attempts, opened), ("failed", 1, false));
     assert!(reason.contains("without repository setup"), "{reason}");
-    let status: String = sqlx::query_scalar("SELECT status FROM factory_run_bindings WHERE id=$1::uuid")
-        .bind(&first.2).fetch_one(pool).await?;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM factory_run_bindings WHERE id=$1::uuid")
+            .bind(&first.2)
+            .fetch_one(pool)
+            .await?;
     assert_eq!(status, "active");
 
     std::fs::write(path, mapping)?;
@@ -268,7 +308,10 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
              'build-retry', causal_chain, decision, 'pending', 0,
              clock_timestamp(), now(), now(), now()
          FROM factory_deferred_decisions WHERE id=$1::uuid",
-    ).bind(ID).execute(pool).await?;
+    )
+    .bind(ID)
+    .execute(pool)
+    .await?;
     // The first decision was only postponed; on a slow host it is due again.
     sqlx::query("UPDATE factory_deferred_decisions SET available_at = now() + interval '1 hour' WHERE id = $1::uuid")
         .bind(ID).execute(pool).await?;
@@ -276,10 +319,17 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
     let row = fixture.claim(now).await?;
     let outcome = fixture.dispatch(&row, now).await?;
     assert_ne!(row.id, ID);
-    assert!(matches!(outcome, Outcome::Settled(Settled::Postponed { .. })), "{outcome:?}");
-    let (replacement, resumed_session, prior_session, kickoff_status): (String, String, String, String) =
-        sqlx::query_as(
-            "SELECT b.id::text, b.session_id, old.session_id, p.status
+    assert!(
+        matches!(outcome, Outcome::Settled(Settled::Postponed { .. })),
+        "{outcome:?}"
+    );
+    let (replacement, resumed_session, prior_session, kickoff_status): (
+        String,
+        String,
+        String,
+        String,
+    ) = sqlx::query_as(
+        "SELECT b.id::text, b.session_id, old.session_id, p.status
              FROM factory_run_bindings b
              JOIN factory_pending_starts p ON p.binding_id=b.id::text AND p.kickoff_key<>$2
              JOIN factory_run_bindings old ON old.id=$1::uuid
@@ -287,7 +337,13 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
                  AND c.sessions->'work'->>'sessionId'=b.session_id
              WHERE b.org_id='local' AND b.factory_project_id=$3 AND b.work_item_id=$4
                  AND b.role='work' AND b.status='active' AND old.status='revoked'",
-        ).bind(first.2.as_str()).bind(KEY).bind(PROJECT).bind(ITEM).fetch_one(pool).await?;
+    )
+    .bind(first.2.as_str())
+    .bind(KEY)
+    .bind(PROJECT)
+    .bind(ITEM)
+    .fetch_one(pool)
+    .await?;
     assert_ne!(replacement, first.2);
     assert_eq!(resumed_session, prior_session);
     assert_eq!(kickoff_status, "pending");
@@ -499,7 +555,9 @@ async fn rejected_generation_still_advances_after_a_reclaim_by_the_same_worker()
     assert_ne!(expired.lease_owner, reclaimed.lease_owner);
     let stale = fixture.dispatch(&expired, reclaim_at).await.unwrap_err();
     assert!(
-        stale.to_string().contains(&format!("missed the live lease for decision {ID}")),
+        stale
+            .to_string()
+            .contains(&format!("missed the live lease for decision {ID}")),
         "unexpected stale dispatch failure: {stale}"
     );
     assert_eq!(fixture.state().await?, ("leased".into(), 0, 2));

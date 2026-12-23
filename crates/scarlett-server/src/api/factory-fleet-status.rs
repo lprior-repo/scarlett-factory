@@ -5,7 +5,10 @@ use serde_json::json;
 
 use super::{ProjectReads, factory_request_auth::resolve_request_auth, native_json};
 
-pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let _auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
         Err(_) => {
@@ -17,16 +20,21 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
         }
     };
     if storage.fleet_config.is_none() {
-        return native_json(StatusCode::OK, json!({"configured": false}), request.headers());
+        return native_json(
+            StatusCode::OK,
+            json!({"configured": false}),
+            request.headers(),
+        );
     }
     let now_ms = chrono::Utc::now().timestamp_millis();
     match scarlett_runtime::pg::fleet::summary(&storage.pool, "public", now_ms, 60_000).await {
         Ok(snapshot) => {
-            let verified_shipments = scarlett_runtime::fleet_metrics::shipments::verified_shipments_in_window(
-                storage.fleet_config.as_deref(),
-                now_ms,
-                60_000,
-            );
+            let verified_shipments =
+                scarlett_runtime::fleet_metrics::shipments::verified_shipments_in_window(
+                    storage.fleet_config.as_deref(),
+                    now_ms,
+                    60_000,
+                );
             native_json(
                 StatusCode::OK,
                 json!({

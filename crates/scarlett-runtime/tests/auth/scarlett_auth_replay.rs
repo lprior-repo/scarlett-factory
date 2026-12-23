@@ -10,10 +10,10 @@ use scarlett_runtime::auth::gate::{
     provider_capabilities,
 };
 use scarlett_runtime::auth::identity::{
-    FactoryAuthUser, SCARLETT_MESSAGE_AUTHOR_KEY, bearer_token_org_claim, factory_auth_tenant_value,
-    factory_user_org_id_value, get_bearer_token, get_factory_auth_org_id_value,
-    get_factory_auth_user_id_value, message_author, percent_encode, sanitize_return_to,
-    state_return_to, to_factory_auth_user,
+    FactoryAuthUser, SCARLETT_MESSAGE_AUTHOR_KEY, bearer_token_org_claim,
+    factory_auth_tenant_value, factory_user_org_id_value, get_bearer_token,
+    get_factory_auth_org_id_value, get_factory_auth_user_id_value, message_author, percent_encode,
+    sanitize_return_to, state_return_to, to_factory_auth_user,
 };
 use scarlett_runtime::auth::local_auth::{LOCAL_FACTORY_USER, LocalFactoryAuth};
 use scarlett_runtime::auth::platform_auth_host::{
@@ -21,10 +21,6 @@ use scarlett_runtime::auth::platform_auth_host::{
     is_platform_auth_supported_host,
 };
 use serde_json::{Value, json};
-
-
-
-
 
 fn v<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
@@ -113,38 +109,6 @@ fn last_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a st
         .map(|(_, value)| value.as_str())
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[test]
 fn retired_scarlett_credential_alias_stays_unaliased() {
     assert_eq!(get_auth_provider_id("scarlett"), "scarlett");
@@ -153,9 +117,3 @@ fn retired_scarlett_credential_alias_stays_unaliased() {
         Some("Scarlett API key")
     );
 }
-
-
-
-
-
-

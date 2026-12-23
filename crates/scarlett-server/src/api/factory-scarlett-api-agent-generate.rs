@@ -12,10 +12,10 @@ use std::pin::Pin;
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 use super::browser;
-use super::factory_scarlett_api_agents::{BuilderResolver, BuilderStore};
-use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::factory_request_auth::resolve_request_auth;
+use super::factory_scarlett_api_agents::{BuilderResolver, BuilderStore};
+use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
 use super::{ProjectReads, native_json, native_raw_json};
 
 #[path = "factory-scarlett-api-agent-generate/approval.rs"]
@@ -74,9 +74,7 @@ pub(super) fn plain_memory(value: &Value) -> bool {
             options.iter().all(|(key, value)| match key.as_str() {
                 "readOnly" => value.is_boolean(),
                 "generateTitle" => value.as_bool() == Some(false),
-                "semanticRecall" => {
-                    value.as_bool().is_some() || value.as_object().is_some()
-                },
+                "semanticRecall" => value.as_bool().is_some() || value.as_object().is_some(),
                 "lastMessages" => value.as_bool() == Some(false) || value.as_u64().is_some(),
                 _ => false,
             })
@@ -285,7 +283,10 @@ pub(super) async fn dispatch(
         }
     };
     if action == "stream/ui" {
-        if !input.as_object().is_some_and(|body| body.contains_key("messages")) {
+        if !input
+            .as_object()
+            .is_some_and(|body| body.contains_key("messages"))
+        {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Argument \"messages\" is required"}),
@@ -320,7 +321,8 @@ pub(super) async fn dispatch(
     };
     if action != "signals" && agent_id != "code-agent" {
         let has_id = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
-        if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid") {
+        if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid")
+        {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Both threadId or resourceId must be provided"}),
@@ -366,7 +368,11 @@ pub(super) async fn dispatch(
         },
     };
     #[cfg(test)]
-    let tool_policy = parts.extensions.get::<ToolPolicy>().copied().unwrap_or(tool_policy);
+    let tool_policy = parts
+        .extensions
+        .get::<ToolPolicy>()
+        .copied()
+        .unwrap_or(tool_policy);
     if memory::semantic_recall_requested(&agent["memory"])
         || input
             .get("memory")
@@ -441,7 +447,11 @@ async fn execute(
             &headers,
         );
     }
-    if input.get("messages").and_then(Value::as_array).into_iter().flatten()
+    if input
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter_map(|message| message.get("content").and_then(Value::as_array))
         .flatten()
         .any(|part| part.get("type").and_then(Value::as_str) == Some("function_call"))
@@ -611,9 +621,8 @@ async fn execute(
         && code_agent_task_tools
         && input.get("memory").is_some()
         && matches!(provider, AgentProvider::Native(_));
-    let code_agent_generate = !is_stream
-        && code_agent_task_tools
-        && provider == AgentProvider::Native(WireKind::OpenAi);
+    let code_agent_generate =
+        !is_stream && code_agent_task_tools && provider == AgentProvider::Native(WireKind::OpenAi);
     let builder_stream = is_stream
         && agent_id == "workflow-builder"
         && input.get("memory").is_none()
@@ -1192,7 +1201,9 @@ async fn tool_run_result(
     }
     let body = result?;
     if let Some(gate) = approval {
-        gate.release_checkpoint().await.map_err(|error| approval::storage_error(error, headers))?;
+        gate.release_checkpoint()
+            .await
+            .map_err(|error| approval::storage_error(error, headers))?;
     }
     Ok(body)
 }

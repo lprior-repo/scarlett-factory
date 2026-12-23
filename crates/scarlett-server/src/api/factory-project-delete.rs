@@ -181,7 +181,9 @@ async fn delete_project(
     mut tx: Transaction<'static, Postgres>,
     project_id: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2")
+    sqlx::query(
+        "DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2",
+    )
     .bind(LOCAL)
     .bind(project_id)
     .execute(&mut *tx)

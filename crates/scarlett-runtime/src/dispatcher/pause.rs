@@ -163,7 +163,10 @@ mod tests {
         std::fs::write(&blocker, b"")?;
         // A path beneath a regular file fails with a reason other than "not found".
         let pause = DispatchPause::at(blocker.join("pause"));
-        assert!(pause.refresh().await, "an unchecked pause file must fail closed");
+        assert!(
+            pause.refresh().await,
+            "an unchecked pause file must fail closed"
+        );
         Ok(())
     }
 
@@ -175,7 +178,10 @@ mod tests {
         std::fs::write(parent.join("pause"), b"")?;
         let pause = DispatchPause::at(parent.join("pause"));
         assert!(pause.refresh().await);
-        assert!(!pause.record(Hold::File), "an unchanged reason is not logged again");
+        assert!(
+            !pause.record(Hold::File),
+            "an unchanged reason is not logged again"
+        );
         // The file goes and its path becomes unreadable: still held, for a new reason.
         std::fs::remove_dir_all(&parent)?;
         std::fs::write(&parent, b"")?;

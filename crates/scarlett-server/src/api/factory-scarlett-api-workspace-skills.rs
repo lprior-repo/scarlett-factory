@@ -736,7 +736,8 @@ fn search_catalog(
                     return Err(FsError::Limit);
                 }
                 let path = WorkspacePath::parse(&id)?;
-                let size = usize::try_from(checkout.stat(&path)?.size).map_err(|_| FsError::Limit)?;
+                let size =
+                    usize::try_from(checkout.stat(&path)?.size).map_err(|_| FsError::Limit)?;
                 if size > remaining {
                     return Err(FsError::Limit);
                 }
@@ -745,11 +746,7 @@ fn search_catalog(
                 let Ok(content) = String::from_utf8(content) else {
                     continue;
                 };
-                documents.push((
-                    id,
-                    content,
-                    String::new(),
-                ));
+                documents.push((id, content, String::new()));
             }
         }
         by_path.insert(skill.path, skill.name);

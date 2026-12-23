@@ -11,8 +11,8 @@ use tokio::sync::Notify;
 use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
-use super::factory_scarlett_api_agent_controller::TurnRuntime;
 use super::factory_projects::is_uuid;
+use super::factory_scarlett_api_agent_controller::TurnRuntime;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{
@@ -106,7 +106,8 @@ pub(super) async fn handle(
         );
     };
     let text = String::from_utf8_lossy(&bytes);
-    let Ok(body) = serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
+    let Ok(body) = serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text))
+    else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_transition_request",
@@ -117,10 +118,16 @@ pub(super) async fn handle(
     let failure_headers = headers.clone();
     match tokio::spawn(async move {
         let Some(input) = parse(&body) else {
-            return error(StatusCode::BAD_REQUEST, "invalid_transition_request", &headers);
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_transition_request",
+                &headers,
+            );
         };
         move_card(storage, feed, wake, turns, project, card, input, &headers).await
-    }).await {
+    })
+    .await
+    {
         Ok(response) => response,
         Err(failure) => internal(failure, &failure_headers),
     }
@@ -263,15 +270,22 @@ async fn move_card(
         runner,
         headers: Some(headers),
     };
-    match interruptible_manual(pool, &request, mode, &turns, std::time::Duration::from_secs(120), |from| {
-        phase_kind(from).map(|_| {
-            if allowed(&compiled, from, input.stage) {
-                Allowance::Allowed
-            } else {
-                Allowance::Refused(refusal(&compiled, &board.definition, from, input.stage))
-            }
-        })
-    })
+    match interruptible_manual(
+        pool,
+        &request,
+        mode,
+        &turns,
+        std::time::Duration::from_secs(120),
+        |from| {
+            phase_kind(from).map(|_| {
+                if allowed(&compiled, from, input.stage) {
+                    Allowance::Allowed
+                } else {
+                    Allowance::Refused(refusal(&compiled, &board.definition, from, input.stage))
+                }
+            })
+        },
+    )
     .await
     {
         Ok(Outcome::Blocked(Blocked::RunActive)) => conflict(
@@ -355,7 +369,10 @@ fn refusal(compiled: &CompiledBoard, board: &Value, from: &str, to: &str) -> Str
     } else {
         format!("Next stages declared from {from}: {}.", declared.join(", "))
     };
-    let name = board.get("name").and_then(Value::as_str).unwrap_or_default();
+    let name = board
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     format!("The {name} board does not allow moving from {from} to {to}. {stages}")
 }
 

@@ -106,7 +106,9 @@ impl ObservedInvocation {
         interrupted_observer: Option<InterruptedCompletionObserver>,
         configured_provider: Option<&str>,
     ) -> Self {
-        let provider = configured_provider.and_then(bounded_attribution).map(Arc::from);
+        let provider = configured_provider
+            .and_then(bounded_attribution)
+            .map(Arc::from);
         Self {
             observer,
             interrupted_observer,
@@ -196,11 +198,7 @@ mod tests {
         let response = CompletionResponse::new(
             Vec::new(),
             usage,
-            rig_core::completion::message::Origin::new(
-                "anthropic.messages",
-                "anthropic",
-                "model",
-            ),
+            rig_core::completion::message::Origin::new("anthropic.messages", "anthropic", "model"),
             serde_json::json!({"usage":{"input_tokens":11,"output_tokens":3}}),
         );
         assert_eq!(reported_usage(&response).input_tokens, Some(11));
@@ -247,14 +245,20 @@ mod tests {
         usage.input_tokens = Some(10);
         usage.output_tokens = Some(2);
         usage.cached_input_tokens = Some(0);
-        for details in [serde_json::json!({}), serde_json::json!({"cached_tokens":null})] {
+        for details in [
+            serde_json::json!({}),
+            serde_json::json!({"cached_tokens":null}),
+        ] {
             let raw = serde_json::json!({"usage":{"prompt_tokens":10,"total_tokens":12,
                 "prompt_tokens_details":details}});
             let tokens = billable("openai.chat", usage, raw);
             assert_eq!(tokens.cached_input_read, None);
             assert_eq!(tokens.uncached_input, Some(10));
             assert!(tokens.cached_share_unknown);
-            assert_eq!(tokens.output, None, "an output derived from the total is not reported");
+            assert_eq!(
+                tokens.output, None,
+                "an output derived from the total is not reported"
+            );
         }
         // Reasoning counted outside the output: 10 + 2 is not 812.
         usage.total_tokens = Some(812);
@@ -281,7 +285,13 @@ fn reported_model(response: &CompletionResponse, redact: Option<&ErrorRedactor>)
     response
         .model()
         .and_then(accepted_model)
-        .or_else(|| response.raw.get("model").and_then(Value::as_str).and_then(accepted_model))
+        .or_else(|| {
+            response
+                .raw
+                .get("model")
+                .and_then(Value::as_str)
+                .and_then(accepted_model)
+        })
         .or_else(|| accepted_model(&response.origin.model))
 }
 
@@ -321,7 +331,10 @@ fn billable_tokens(response: &CompletionResponse) -> BillableTokens {
     };
     let cache_write = usage.cache_creation_input_tokens;
     let output = reported_output(response);
-    let counted = usage.input_tokens.zip(output).map(|(input, output)| input.checked_add(output));
+    let counted = usage
+        .input_tokens
+        .zip(output)
+        .map(|(input, output)| input.checked_add(output));
     BillableTokens {
         uncached_input: usage.input_tokens.and_then(|input| {
             input
@@ -407,7 +420,9 @@ fn reported_output(response: &CompletionResponse) -> Option<u64> {
     if response.origin.api.as_str() != "openai.chat" {
         return response.usage.output_tokens;
     }
-    let count = chat_usage(&response.raw)?.get("completion_tokens")?.as_u64()?;
+    let count = chat_usage(&response.raw)?
+        .get("completion_tokens")?
+        .as_u64()?;
     response
         .usage
         .output_tokens

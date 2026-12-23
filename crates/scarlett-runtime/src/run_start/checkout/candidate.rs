@@ -57,8 +57,10 @@ fn matches_segments(pattern: &[String], path: &[&str]) -> bool {
         return path.is_empty();
     };
     if first == "**" {
-        return (0..=path.len())
-            .any(|skipped| path.get(skipped..).is_some_and(|path| matches_segments(rest, path)));
+        return (0..=path.len()).any(|skipped| {
+            path.get(skipped..)
+                .is_some_and(|path| matches_segments(rest, path))
+        });
     }
     path.split_first()
         .is_some_and(|(name, path)| matches_name(first, name) && matches_segments(rest, path))
@@ -74,7 +76,10 @@ fn matches_name(pattern: &str, name: &str) -> bool {
     name.char_indices()
         .map(|(index, _)| index)
         .chain([name.len()])
-        .any(|index| name.get(index..).is_some_and(|name| matches_name(rest, name)))
+        .any(|index| {
+            name.get(index..)
+                .is_some_and(|name| matches_name(rest, name))
+        })
 }
 
 /// Checks an operator's list when the policy is loaded.
@@ -82,7 +87,9 @@ pub fn validate_patterns(patterns: &[String]) -> Result<(), String> {
     if patterns.is_empty() {
         return Err("editable must name at least one path; leave it out for the default".into());
     }
-    patterns.iter().try_for_each(|pattern| Pattern::parse(pattern).map(|_| ()))
+    patterns
+        .iter()
+        .try_for_each(|pattern| Pattern::parse(pattern).map(|_| ()))
 }
 
 /// Paths that no policy can open. Compared in lowercase.
@@ -179,7 +186,10 @@ impl FixedPaths {
         } else if name == "build.rs" && self.package_roots.contains(parent(&path)) {
             Some("is a build script")
         } else if self.files.contains(&path)
-            || self.directories.iter().any(|directory| is_within(&path, directory))
+            || self
+                .directories
+                .iter()
+                .any(|directory| is_within(&path, directory))
         {
             Some("is used by a build script, a build-time package or a protected link")
         } else {
@@ -278,7 +288,13 @@ impl TrustedBuild {
             .args(["--setenv", "RUSTC", "/toolchain/bin/rustc"])
             .args(["--setenv", "RUSTC_WRAPPER", ""])
             .args(["--setenv", "RUSTC_WORKSPACE_WRAPPER", ""])
-            .args(["--", "/toolchain/bin/cargo", "metadata", "--offline", "--locked"])
+            .args([
+                "--",
+                "/toolchain/bin/cargo",
+                "metadata",
+                "--offline",
+                "--locked",
+            ])
             .args(["--all-features", "--format-version", "1"])
             .env_clear()
             .stdin(Stdio::null())
@@ -323,7 +339,10 @@ impl TrustedBuild {
                 if kinds.iter().any(|kind| kind == "custom-build") {
                     fixed.files.insert(source.to_lowercase());
                 }
-                if directory.as_ref().is_none_or(|directory| !is_within(&source, directory)) {
+                if directory
+                    .as_ref()
+                    .is_none_or(|directory| !is_within(&source, directory))
+                {
                     elsewhere.push(parent(&source).to_lowercase());
                 }
             }
@@ -367,7 +386,9 @@ impl TrustedBuild {
             .iter()
             .filter(|(_, candidate)| candidate.member && candidate.name == package);
         let (Some((id, verified)), None) = (found.next(), found.next()) else {
-            return Err(format!("the trusted workspace has no single package {package:?}"));
+            return Err(format!(
+                "the trusted workspace has no single package {package:?}"
+            ));
         };
         let location = verified
             .directory
@@ -462,7 +483,8 @@ impl EditRules {
                 return Err(never_allowed(path, reason));
             }
             let lower = path.to_lowercase();
-            let build_time = ancestors(&lower).find_map(|directory| self.directories.get(directory));
+            let build_time =
+                ancestors(&lower).find_map(|directory| self.directories.get(directory));
             if build_time == Some(&true) {
                 return Err(never_allowed(
                     path,
@@ -512,9 +534,10 @@ fn changed_files(raw: &str) -> Result<Vec<&str>, String> {
     let mut changes = Vec::new();
     while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
         let columns: Vec<_> = record.split_whitespace().collect();
-        let ([old, new, _, _, status], Some(path)) =
-            (columns.as_slice(), fields.next().filter(|path| !path.is_empty()))
-        else {
+        let ([old, new, _, _, status], Some(path)) = (
+            columns.as_slice(),
+            fields.next().filter(|path| !path.is_empty()),
+        ) else {
             return Err("patch staged an unsupported Git change".to_owned());
         };
         let old = old.trim_start_matches(':');
@@ -566,7 +589,9 @@ fn real_path(root: &Path, reported: &Path) -> Result<Option<String>, String> {
         .ok()
         .and_then(|path| relative(root, &path))
         .map(Some)
-        .ok_or_else(|| "a trusted manifest names a path that leads out of the repository".to_owned())
+        .ok_or_else(|| {
+            "a trusted manifest names a path that leads out of the repository".to_owned()
+        })
 }
 
 /// Every directory above `path`, deepest first, ending with the root `""`.
@@ -613,8 +638,16 @@ mod tests {
     /// `syntax`) and, from its build script, `gen` (which needs `shared`).
     fn workspace(checkout: &Path) -> Result<TrustedBuild, String> {
         for name in [
-            "app/src/setup", "app/src/nested", "util/src", "macros/src", "syntax/src", "gen/src",
-            "shared/src", "helpers/src", "other/src", "tools/gen",
+            "app/src/setup",
+            "app/src/nested",
+            "util/src",
+            "macros/src",
+            "syntax/src",
+            "gen/src",
+            "shared/src",
+            "helpers/src",
+            "other/src",
+            "tools/gen",
         ] {
             fs::create_dir_all(checkout.join(name)).map_err(|error| error.to_string())?;
         }
@@ -656,7 +689,11 @@ mod tests {
                 {"id": "other", "deps": []},
             ]}
         });
-        let tracked = listing(&["app/Cargo.toml", "util/Cargo.toml", "app/src/nested/Cargo.toml"]);
+        let tracked = listing(&[
+            "app/Cargo.toml",
+            "util/Cargo.toml",
+            "app/src/nested/Cargo.toml",
+        ]);
         TrustedBuild::parse(checkout, FixedPaths::read(checkout, &tracked)?, &metadata)
     }
 
@@ -675,9 +712,15 @@ mod tests {
             ("README.md", "README.md", true),
             ("README.md", "readme.md", false),
         ] {
-            assert_eq!(Pattern::parse(pattern)?.matches(path), expected, "{pattern} {path}");
+            assert_eq!(
+                Pattern::parse(pattern)?.matches(path),
+                expected,
+                "{pattern} {path}"
+            );
         }
-        for pattern in ["", "/etc", "a//b", "../a", "a/./b", "a**/b", "a/?.rs", "a/[b].rs", "{a,b}"] {
+        for pattern in [
+            "", "/etc", "a//b", "../a", "a/./b", "a**/b", "a/?.rs", "a/[b].rs", "{a,b}",
+        ] {
             assert!(Pattern::parse(pattern).is_err(), "{pattern}");
         }
         assert!(validate_patterns(&[]).is_err());
@@ -710,10 +753,17 @@ mod tests {
             "README.md",
         ] {
             let error = rules.check(&edit(path)).err().ok_or(path)?;
-            assert!(error.contains(path) && error.contains("Only the operator"), "{error}");
+            assert!(
+                error.contains(path) && error.contains("Only the operator"),
+                "{error}"
+            );
         }
         // One bad path among good ones is enough.
-        assert!(rules.check(&format!("{}{}", edit("app/src/a.rs"), edit("x"))).is_err());
+        assert!(
+            rules
+                .check(&format!("{}{}", edit("app/src/a.rs"), edit("x")))
+                .is_err()
+        );
         Ok(())
     }
 
@@ -743,9 +793,17 @@ mod tests {
             "tools/gen/helper.rs",
         ] {
             let error = rules.check(&edit(path)).err().ok_or(path)?;
-            assert!(error.contains(path) && error.contains("no verifier policy"), "{error}");
+            assert!(
+                error.contains(path) && error.contains("no verifier policy"),
+                "{error}"
+            );
         }
-        for path in ["app/src/build.rs", "util/src/lib.rs", "helpers/src/lib.rs", "other/src/lib.rs"] {
+        for path in [
+            "app/src/build.rs",
+            "util/src/lib.rs",
+            "helpers/src/lib.rs",
+            "other/src/lib.rs",
+        ] {
             assert_eq!(rules.check(&edit(path)), Ok(()), "{path}");
         }
         // A build-time package may be the one that is verified.
@@ -753,7 +811,10 @@ mod tests {
         assert_eq!(own.check(&edit("macros/src/lib.rs")), Ok(()));
         assert!(own.check(&edit("syntax/src/lib.rs")).is_err());
         assert!(workspace(&root)?.rules("absent", &[]).is_err());
-        assert!(workspace(&root)?.rules("syntax", &[]).is_err(), "not a workspace member");
+        assert!(
+            workspace(&root)?.rules("syntax", &[]).is_err(),
+            "not a workspace member"
+        );
         Ok(())
     }
 
@@ -776,7 +837,11 @@ mod tests {
         ] {
             assert!(fixed.check(raw).is_err(), "{raw:?}");
         }
-        assert!(fixed.check(":100644 100755 a b M\0src/lib.rs\0").is_err_and(|error| error.contains("src/lib.rs")));
+        assert!(
+            fixed
+                .check(":100644 100755 a b M\0src/lib.rs\0")
+                .is_err_and(|error| error.contains("src/lib.rs"))
+        );
     }
 
     #[test]
@@ -785,10 +850,16 @@ mod tests {
         for directory in ["src", "ci/cargo", "tests"] {
             fs::create_dir_all(root.path().join(directory))?;
         }
-        for file in ["src/setup.rs", "src/cases.rs", "src/lib.rs", "ci/cargo/config.toml"] {
+        for file in [
+            "src/setup.rs",
+            "src/cases.rs",
+            "src/lib.rs",
+            "ci/cargo/config.toml",
+        ] {
             fs::write(root.path().join(file), "")?;
         }
-        let link = |target: &str, path: &str| std::os::unix::fs::symlink(target, root.path().join(path));
+        let link =
+            |target: &str, path: &str| std::os::unix::fs::symlink(target, root.path().join(path));
         link("src/setup.rs", "build.rs")?;
         link("ci/cargo", ".cargo")?;
         link("../src/cases.rs", "tests/cases.rs")?;
@@ -821,7 +892,11 @@ mod tests {
         let root = root.path().canonicalize()?;
         fs::create_dir_all(root.join("real/deep/gen/src"))?;
         fs::create_dir_all(root.join("app/src"))?;
-        for file in ["real/deep/gen/src/lib.rs", "app/src/one.rs", "app/src/two.rs"] {
+        for file in [
+            "real/deep/gen/src/lib.rs",
+            "app/src/one.rs",
+            "app/src/two.rs",
+        ] {
             fs::write(root.join(file), "")?;
         }
         // `gen` is reached through two links and has links of its own.
@@ -831,7 +906,12 @@ mod tests {
         link("../../../../app/src/one.rs", "real/deep/gen/src/one.rs")?;
         link("../../../../app/src/two.rs", "real/deep/gen/src/two.rs")?;
         let mut tracked = listing(&["app/Cargo.toml", "real/deep/gen/Cargo.toml"]);
-        for path in ["gen", "middle", "real/deep/gen/src/one.rs", "real/deep/gen/src/two.rs"] {
+        for path in [
+            "gen",
+            "middle",
+            "real/deep/gen/src/one.rs",
+            "real/deep/gen/src/two.rs",
+        ] {
             tracked.push_str(&format!("120000 a 0\t{path}\0"));
         }
         let package = |name: &str| {
@@ -849,7 +929,11 @@ mod tests {
         });
         let build = TrustedBuild::parse(&root, FixedPaths::read(&root, &tracked)?, &metadata)?;
         let rules = build.rules("app", &["**".into()])?;
-        for path in ["real/deep/gen/src/lib.rs", "app/src/one.rs", "app/src/two.rs"] {
+        for path in [
+            "real/deep/gen/src/lib.rs",
+            "app/src/one.rs",
+            "app/src/two.rs",
+        ] {
             assert!(rules.check(&edit(path)).is_err(), "{path}");
         }
         assert_eq!(rules.check(&edit("app/src/lib.rs")), Ok(()));

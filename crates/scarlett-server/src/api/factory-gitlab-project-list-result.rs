@@ -152,8 +152,6 @@ mod tests {
     use super::{PAGE_SIZE, Projects};
     use serde_json::{Value, json};
 
-    
-
     #[test]
     fn full_page_requires_continuation_and_first_source_projection_wins() {
         let mut projects = Projects::default();

@@ -6,8 +6,6 @@ use scarlett_runtime::mcp::{
 };
 use serde_json::Value;
 
-
-
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn fail(message: impl Into<String>) -> Box<dyn Error> {
@@ -45,16 +43,6 @@ fn strings(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
         .collect()
 }
 
-
-
-
-
-
-
-
-
-
-
 fn tenant_from(value: &Value) -> Result<Option<Tenant>, Box<dyn Error>> {
     if value.is_null() {
         return Ok(None);
@@ -75,8 +63,6 @@ fn reply_json(reply: &Reply) -> Value {
         "wwwAuthenticate": reply.www_authenticate,
     })
 }
-
-
 
 #[test]
 fn empty_org_is_required_and_whitespace_is_preserved() {

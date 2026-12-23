@@ -387,7 +387,9 @@ mod working_pr_pg_regression {
 
     async fn working_pr_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         storage.session_repository_registered = true;
         let pool = storage.pool.clone();
         let router = crate::units::test_app(storage);
@@ -647,7 +649,10 @@ mod working_pr_pg_regression {
         .fetch_one(&pool)
         .await
         .expect("post-request state");
-        assert_eq!(after, before, "unsupported methods changed working PR state");
+        assert_eq!(
+            after, before,
+            "unsupported methods changed working PR state"
+        );
         let (status, body) = send(
             &router,
             Method::PUT,

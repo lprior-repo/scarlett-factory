@@ -16,7 +16,12 @@ use rustix::io::Errno;
 const MAX_FILE_BYTES: usize = 3 * 1024 * 1024;
 pub const PLAN_LIMIT: usize = 1_048_576;
 
-pub fn write_checkout_plan(root: &Path, path: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+pub fn write_checkout_plan(
+    root: &Path,
+    path: &str,
+    content: &[u8],
+    stopped: impl Fn() -> bool,
+) -> Result<(), FsError> {
     let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
     mutations::write_plan_at(root, path, content, stopped)
 }
@@ -32,11 +37,27 @@ fn plan_write_is_confined_atomic_and_cancellable() -> Result<(), Box<dyn std::er
     let before = std::fs::File::open(root.path().join(file))?;
     write_checkout_plan(root.path(), file, b"# Revised", || false)?;
     assert!(write_checkout_plan(root.path(), file, b"# Stopped", || true).is_err());
-    assert_eq!(read_checkout_file(root.path(), &path, PLAN_LIMIT)?, b"# Revised");
+    assert_eq!(
+        read_checkout_file(root.path(), &path, PLAN_LIMIT)?,
+        b"# Revised"
+    );
     assert_eq!(io::read_to_string(before)?, "# First");
     std::os::unix::fs::symlink(outside.path(), root.path().join(".artifacts/plans/link.md"))?;
-    assert!(write_checkout_plan(root.path(), ".artifacts/plans/link.md", b"attempt", || false).is_err());
-    assert!(write_checkout_plan(root.path(), ".artifacts/plans/../escape.md", b"attempt", || false).is_err());
+    assert!(
+        write_checkout_plan(root.path(), ".artifacts/plans/link.md", b"attempt", || {
+            false
+        })
+        .is_err()
+    );
+    assert!(
+        write_checkout_plan(
+            root.path(),
+            ".artifacts/plans/../escape.md",
+            b"attempt",
+            || false
+        )
+        .is_err()
+    );
     assert!(!root.path().join(".artifacts/escape.md").exists());
     Ok(())
 }
@@ -395,12 +416,21 @@ fn checkout_root(system_root: &OwnedFd, parent: &str, relative: &str) -> Result<
     open_at(&sandbox_parent(system_root, parent)?, relative, DIRECTORY)
 }
 
-pub fn read_checkout_file(root: &Path, path: &WorkspacePath, limit: usize) -> Result<Vec<u8>, FsError> {
+pub fn read_checkout_file(
+    root: &Path,
+    path: &WorkspacePath,
+    limit: usize,
+) -> Result<Vec<u8>, FsError> {
     let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
     read_regular_at(&root, path, limit.min(MAX_FILE_BYTES), false)
 }
 
-fn read_regular_at(root: &OwnedFd, path: &WorkspacePath, limit: usize, prefix: bool) -> Result<Vec<u8>, FsError> {
+fn read_regular_at(
+    root: &OwnedFd,
+    path: &WorkspacePath,
+    limit: usize,
+    prefix: bool,
+) -> Result<Vec<u8>, FsError> {
     let pinned = open_at(root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
     let expected = fs::fstat(&pinned)?;
     if kind(&expected)? != EntryKind::File {

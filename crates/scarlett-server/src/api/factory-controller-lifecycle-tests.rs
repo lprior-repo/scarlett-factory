@@ -1,10 +1,9 @@
 use super::super::test_support::{registry, storage_at};
 use super::*;
 
-
-
 #[tokio::test]
-async fn invalid_create_body_precedes_resource_authorization() -> Result<(), Box<dyn std::error::Error>> {
+async fn invalid_create_body_precedes_resource_authorization()
+-> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
     let body = json!({
@@ -101,7 +100,14 @@ async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
     );
     assert_eq!(registry.thread_for("session").await, None);
     assert!(registry.stream_for("session").await.is_none());
-    assert!(events.subscribe(scarlett_runtime::stream::session_sse::SseView::Lean, std::time::Instant::now()).is_err());
+    assert!(
+        events
+            .subscribe(
+                scarlett_runtime::stream::session_sse::SseView::Lean,
+                std::time::Instant::now()
+            )
+            .is_err()
+    );
     assert!(!registry.set_resource("missing", "new".to_owned()).await);
 }
 
@@ -189,8 +195,6 @@ fn normalize(value: &Value) -> Value {
     }
 }
 
-
-
 fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
     pin["requests"]
         .as_array()
@@ -199,5 +203,3 @@ fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
         .find(|request| request["name"] == name)
         .expect("pinned case")
 }
-
-

@@ -29,38 +29,74 @@ pub enum Error {
     InvalidEmbeddingBatch,
     InvalidEmbeddingVector,
     Embedding(String),
-    VectorStore { operation: &'static str, cause: String },
+    VectorStore {
+        operation: &'static str,
+        cause: String,
+    },
     PublishRejected(String),
     PublishOutcomeUnknown(String),
     StagedGenerationMismatch,
     PublishedGenerationMismatch,
     PublishedModelMismatch,
     PublishedDimensionMismatch,
-    CleanupFailed { cause: Box<Self>, cleanup: String },
+    CleanupFailed {
+        cause: Box<Self>,
+        cleanup: String,
+    },
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidIdentity(field) => write!(f, "invalid workspace index {field}"),
-            Self::InvalidRevision => f.write_str("workspace revision must be a 40- or 64-digit hexadecimal object id"),
+            Self::InvalidRevision => {
+                f.write_str("workspace revision must be a 40- or 64-digit hexadecimal object id")
+            }
             Self::InvalidModel(field) => write!(f, "invalid embedding model {field}"),
             Self::TooManyFiles => f.write_str("registered checkout exceeds the file limit"),
-            Self::CheckoutTooLarge => f.write_str("registered checkout exceeds the indexing byte limit"),
-            Self::InvalidPath(path) => write!(f, "invalid registered checkout relative path: {path}"),
+            Self::CheckoutTooLarge => {
+                f.write_str("registered checkout exceeds the indexing byte limit")
+            }
+            Self::InvalidPath(path) => {
+                write!(f, "invalid registered checkout relative path: {path}")
+            }
             Self::EmptyCheckout => f.write_str("registered checkout contains no embeddable text"),
-            Self::InvalidChunkCount => f.write_str("workspace embedding chunk count exceeds its limit"),
-            Self::InvalidEmbeddingBatch => f.write_str("embedding model returned a different number of vectors than inputs"),
-            Self::InvalidEmbeddingVector => f.write_str("embedding model returned an empty, oversized, non-finite, or inconsistent vector"),
+            Self::InvalidChunkCount => {
+                f.write_str("workspace embedding chunk count exceeds its limit")
+            }
+            Self::InvalidEmbeddingBatch => {
+                f.write_str("embedding model returned a different number of vectors than inputs")
+            }
+            Self::InvalidEmbeddingVector => f.write_str(
+                "embedding model returned an empty, oversized, non-finite, or inconsistent vector",
+            ),
             Self::Embedding(cause) => write!(f, "workspace embedding failed: {cause}"),
-            Self::VectorStore { operation, cause } => write!(f, "workspace vector store {operation} failed: {cause}"),
-            Self::PublishRejected(cause) => write!(f, "workspace generation publish was rejected: {cause}"),
-            Self::PublishOutcomeUnknown(cause) => write!(f, "workspace generation publish outcome is unknown: {cause}"),
-            Self::StagedGenerationMismatch => f.write_str("vector store staged a different workspace generation"),
-            Self::PublishedGenerationMismatch => f.write_str("vector store returned a generation for a different registered checkout"),
-            Self::PublishedModelMismatch => f.write_str("published workspace generation uses a different embedding model"),
-            Self::PublishedDimensionMismatch => f.write_str("published workspace generation uses a different embedding dimension"),
-            Self::CleanupFailed { cause, cleanup } => write!(f, "{cause}; discarding the unpublished generation also failed: {cleanup}"),
+            Self::VectorStore { operation, cause } => {
+                write!(f, "workspace vector store {operation} failed: {cause}")
+            }
+            Self::PublishRejected(cause) => {
+                write!(f, "workspace generation publish was rejected: {cause}")
+            }
+            Self::PublishOutcomeUnknown(cause) => write!(
+                f,
+                "workspace generation publish outcome is unknown: {cause}"
+            ),
+            Self::StagedGenerationMismatch => {
+                f.write_str("vector store staged a different workspace generation")
+            }
+            Self::PublishedGenerationMismatch => f.write_str(
+                "vector store returned a generation for a different registered checkout",
+            ),
+            Self::PublishedModelMismatch => {
+                f.write_str("published workspace generation uses a different embedding model")
+            }
+            Self::PublishedDimensionMismatch => {
+                f.write_str("published workspace generation uses a different embedding dimension")
+            }
+            Self::CleanupFailed { cause, cleanup } => write!(
+                f,
+                "{cause}; discarding the unpublished generation also failed: {cleanup}"
+            ),
         }
     }
 }
@@ -343,14 +379,23 @@ where
         let mut stage: Option<GenerationStage<I::Stage>> = None;
         let mut generation = None;
         let result = self
-            .stage_files(index, revision, &model_id, files, &mut stage, &mut generation)
+            .stage_files(
+                index,
+                revision,
+                &model_id,
+                files,
+                &mut stage,
+                &mut generation,
+            )
             .await;
         let (generation, document_count) = match result {
             Ok(value) => value,
             Err(cause) => return Err(self.abort(stage, cause).await),
         };
         if self.embedder.model_id() != generation.model_id {
-            return Err(self.abort(stage, Error::InvalidModel("changed before publish")).await);
+            return Err(self
+                .abort(stage, Error::InvalidModel("changed before publish"))
+                .await);
         }
         let Some(pending) = stage.as_ref() else {
             return Err(self.abort(stage, Error::EmptyCheckout).await);
@@ -361,9 +406,9 @@ where
             .await
         {
             Ok(()) => Ok(generation),
-            Err(PublishError::Rejected(cause)) => Err(self
-                .abort(stage, Error::PublishRejected(cause))
-                .await),
+            Err(PublishError::Rejected(cause)) => {
+                Err(self.abort(stage, Error::PublishRejected(cause)).await)
+            }
             Err(PublishError::OutcomeUnknown(cause)) => Err(Error::PublishOutcomeUnknown(cause)),
         }
     }
@@ -386,27 +431,60 @@ where
             let mut chunk_index = 0u32;
             for (byte_index, _) in file.text.char_indices() {
                 if chunk_chars == MAX_CHUNK_CHARS {
-                    chunk_count = chunk_count.checked_add(1).filter(|count| *count <= MAX_CHECKOUT_CHUNKS).ok_or(Error::InvalidChunkCount)?;
+                    chunk_count = chunk_count
+                        .checked_add(1)
+                        .filter(|count| *count <= MAX_CHECKOUT_CHUNKS)
+                        .ok_or(Error::InvalidChunkCount)?;
                     batch.push(make_chunk(file, chunk_start, byte_index, chunk_index));
                     chunk_start = byte_index;
                     chunk_chars = 0;
                     chunk_index = chunk_index.checked_add(1).ok_or(Error::InvalidChunkCount)?;
                     if batch.len() == MAX_EMBEDDING_BATCH {
-                        self.embed_and_stage(index, revision, model_id, stage, generation, &mut batch, &mut document_count).await?;
+                        self.embed_and_stage(
+                            index,
+                            revision,
+                            model_id,
+                            stage,
+                            generation,
+                            &mut batch,
+                            &mut document_count,
+                        )
+                        .await?;
                     }
                 }
                 chunk_chars += 1;
             }
             if chunk_start < file.text.len() {
-                chunk_count = chunk_count.checked_add(1).filter(|count| *count <= MAX_CHECKOUT_CHUNKS).ok_or(Error::InvalidChunkCount)?;
+                chunk_count = chunk_count
+                    .checked_add(1)
+                    .filter(|count| *count <= MAX_CHECKOUT_CHUNKS)
+                    .ok_or(Error::InvalidChunkCount)?;
                 batch.push(make_chunk(file, chunk_start, file.text.len(), chunk_index));
                 if batch.len() == MAX_EMBEDDING_BATCH {
-                    self.embed_and_stage(index, revision, model_id, stage, generation, &mut batch, &mut document_count).await?;
+                    self.embed_and_stage(
+                        index,
+                        revision,
+                        model_id,
+                        stage,
+                        generation,
+                        &mut batch,
+                        &mut document_count,
+                    )
+                    .await?;
                 }
             }
         }
         if !batch.is_empty() {
-            self.embed_and_stage(index, revision, model_id, stage, generation, &mut batch, &mut document_count).await?;
+            self.embed_and_stage(
+                index,
+                revision,
+                model_id,
+                stage,
+                generation,
+                &mut batch,
+                &mut document_count,
+            )
+            .await?;
         }
         let generation = generation.take().ok_or(Error::EmptyCheckout)?;
         Ok((generation, document_count))
@@ -435,7 +513,10 @@ where
         if embeddings.len() != batch.len() {
             return Err(Error::InvalidEmbeddingBatch);
         }
-        let dimension = embeddings.first().map(Vec::len).ok_or(Error::InvalidEmbeddingBatch)?;
+        let dimension = embeddings
+            .first()
+            .map(Vec::len)
+            .ok_or(Error::InvalidEmbeddingBatch)?;
         if dimension == 0
             || dimension > MAX_VECTOR_DIMENSION
             || embeddings.iter().any(|vector| {
@@ -450,14 +531,14 @@ where
             }
         } else {
             let next = WorkspaceGeneration::for_index(index, revision, model_id, dimension)?;
-            let pending = self
-                .index
-                .begin_generation(&next)
-                .await
-                .map_err(|cause| Error::VectorStore {
-                    operation: "begin generation",
-                    cause,
-                })?;
+            let pending =
+                self.index
+                    .begin_generation(&next)
+                    .await
+                    .map_err(|cause| Error::VectorStore {
+                        operation: "begin generation",
+                        cause,
+                    })?;
             let mismatch = pending.generation() != &next
                 || pending
                     .expected_published()
@@ -493,7 +574,7 @@ where
             .ok_or(Error::InvalidChunkCount)?;
         let pending = stage.as_mut().ok_or(Error::EmptyCheckout)?;
         self.index
-                .stage_batch(pending, &records)
+            .stage_batch(pending, &records)
             .await
             .map_err(|cause| Error::VectorStore {
                 operation: "stage batch",
@@ -565,9 +646,10 @@ where
             return Err(Error::PublishedDimensionMismatch);
         }
         if result.hits.len() > top_k
-            || result.hits.iter().any(|hit| {
-                hit.generation_id != result.generation.id || !hit.score.is_finite()
-            })
+            || result
+                .hits
+                .iter()
+                .any(|hit| hit.generation_id != result.generation.id || !hit.score.is_finite())
         {
             return Err(Error::InvalidEmbeddingVector);
         }
@@ -585,12 +667,7 @@ struct PreparedChunk {
     text: String,
 }
 
-fn make_chunk(
-    file: &CheckoutFile,
-    start: usize,
-    end: usize,
-    chunk_index: u32,
-) -> PreparedChunk {
+fn make_chunk(file: &CheckoutFile, start: usize, end: usize, chunk_index: u32) -> PreparedChunk {
     PreparedChunk {
         relative_path: file.relative_path.clone(),
         chunk_index,
@@ -623,7 +700,9 @@ fn validate_relative_path(path: &str) -> Result<(), Error> {
         || path.starts_with('/')
         || path.contains('\\')
         || path.chars().any(char::is_control)
-        || path.split('/').any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+        || path
+            .split('/')
+            .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
     {
         return Err(Error::InvalidPath(path.to_owned()));
     }
@@ -684,9 +763,9 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::{
-        CheckoutFile, CheckoutIndex, Error, MAX_EMBEDDING_BATCH, PublishError,
+        CheckoutFile, CheckoutIndex, Error, GenerationStage, MAX_EMBEDDING_BATCH, PublishError,
         PublishedWorkspaceSearch, VectorDocument, WorkspaceEmbedder, WorkspaceGeneration,
-        WorkspaceRevision, WorkspaceVectorIndex, WorkspaceVectorService, GenerationStage,
+        WorkspaceRevision, WorkspaceVectorIndex, WorkspaceVectorService,
     };
 
     fn run<F: Future>(future: F) -> Option<F::Output> {
@@ -761,7 +840,10 @@ mod tests {
     impl WorkspaceVectorIndex for TestIndex {
         type Stage = TestStage;
 
-        async fn begin_generation(&self, generation: &WorkspaceGeneration) -> Result<GenerationStage<Self::Stage>, String> {
+        async fn begin_generation(
+            &self,
+            generation: &WorkspaceGeneration,
+        ) -> Result<GenerationStage<Self::Stage>, String> {
             let active = self.active.lock().map_err(|error| error.to_string())?;
             let expected_published = active.as_ref().map(|(current, _)| current.clone());
             let staged_generation = if self.mismatch_generation {
@@ -791,7 +873,10 @@ mod tests {
             documents: &[VectorDocument],
         ) -> Result<(), String> {
             let mut batches = self.batches.lock().map_err(|error| error.to_string())?;
-            if self.fail_stage_after.is_some_and(|limit| batches.len() >= limit) {
+            if self
+                .fail_stage_after
+                .is_some_and(|limit| batches.len() >= limit)
+            {
                 return Err("fixture stage failure".to_owned());
             }
             batches.push(documents.len());
@@ -804,30 +889,54 @@ mod tests {
             stage: &GenerationStage<Self::Stage>,
             document_count: usize,
         ) -> Result<(), PublishError> {
-            if *self.reject_publish.lock().map_err(|error| PublishError::Rejected(error.to_string()))? {
-                return Err(PublishError::Rejected("fixture publish rejection".to_owned()));
+            if *self
+                .reject_publish
+                .lock()
+                .map_err(|error| PublishError::Rejected(error.to_string()))?
+            {
+                return Err(PublishError::Rejected(
+                    "fixture publish rejection".to_owned(),
+                ));
             }
-            if stage.storage().documents.iter().any(|document| {
-                document.generation_id != stage.generation().id
-            }) {
-                return Err(PublishError::Rejected("staged document generation mismatch".to_owned()));
+            if stage
+                .storage()
+                .documents
+                .iter()
+                .any(|document| document.generation_id != stage.generation().id)
+            {
+                return Err(PublishError::Rejected(
+                    "staged document generation mismatch".to_owned(),
+                ));
             }
             if stage.storage().documents.len() != document_count {
                 return Err(PublishError::Rejected("document count mismatch".to_owned()));
             }
-            let mut active = self.active.lock().map_err(|error| PublishError::Rejected(error.to_string()))?;
+            let mut active = self
+                .active
+                .lock()
+                .map_err(|error| PublishError::Rejected(error.to_string()))?;
             if stage.storage().generation != *stage.generation() {
-                return Err(PublishError::Rejected("staged generation identity mismatch".to_owned()));
+                return Err(PublishError::Rejected(
+                    "staged generation identity mismatch".to_owned(),
+                ));
             }
             let current = active.as_ref().map(|(generation, _)| generation);
             if current != stage.expected_published() {
-                return Err(PublishError::Rejected("published generation changed during indexing".to_owned()));
+                return Err(PublishError::Rejected(
+                    "published generation changed during indexing".to_owned(),
+                ));
             }
-            *active = Some((stage.storage().generation.clone(), stage.storage().documents.clone()));
+            *active = Some((
+                stage.storage().generation.clone(),
+                stage.storage().documents.clone(),
+            ));
             Ok(())
         }
 
-        async fn discard_unpublished_generation(&self, _stage: GenerationStage<Self::Stage>) -> Result<(), String> {
+        async fn discard_unpublished_generation(
+            &self,
+            _stage: GenerationStage<Self::Stage>,
+        ) -> Result<(), String> {
             let mut discarded = self.discarded.lock().map_err(|error| error.to_string())?;
             *discarded += 1;
             Ok(())
@@ -840,7 +949,8 @@ mod tests {
             top_k: usize,
         ) -> Result<PublishedWorkspaceSearch, String> {
             let active = self.active.lock().map_err(|error| error.to_string())?;
-            let (generation, documents) = active.as_ref().ok_or_else(|| "no generation".to_owned())?;
+            let (generation, documents) =
+                active.as_ref().ok_or_else(|| "no generation".to_owned())?;
             if generation.index() != index {
                 return Err("index mismatch".to_owned());
             }
@@ -864,7 +974,9 @@ mod tests {
         }
     }
 
-    fn checkout() -> Result<(CheckoutIndex, WorkspaceRevision, Vec<CheckoutFile>), Box<dyn std::error::Error>> {
+    fn checkout()
+    -> Result<(CheckoutIndex, WorkspaceRevision, Vec<CheckoutFile>), Box<dyn std::error::Error>>
+    {
         let index = CheckoutIndex::from_registered_checkout("project-1", "repo-1")?;
         let revision = WorkspaceRevision::from_git_object_id(&"a".repeat(40))?;
         let files = vec![CheckoutFile {
@@ -875,7 +987,8 @@ mod tests {
     }
 
     #[test]
-    fn indexing_batches_and_search_uses_the_published_revision() -> Result<(), Box<dyn std::error::Error>> {
+    fn indexing_batches_and_search_uses_the_published_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (index, revision, files) = checkout()?;
         let vectors = TestIndex::default();
         let batches = Arc::clone(&vectors.batches);
@@ -890,19 +1003,31 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         assert!(batch_sizes.len() > 1);
-        assert!(batch_sizes.iter().all(|size| (1..=MAX_EMBEDDING_BATCH).contains(size)));
-        assert_eq!(batch_sizes.iter().sum::<usize>(), (files[0].text.len() + 2_047) / 2_048);
+        assert!(
+            batch_sizes
+                .iter()
+                .all(|size| (1..=MAX_EMBEDDING_BATCH).contains(size))
+        );
+        assert_eq!(
+            batch_sizes.iter().sum::<usize>(),
+            (files[0].text.len() + 2_047) / 2_048
+        );
         let results = run(service.search_registered_checkout(&index, "find useful code", 5))
             .ok_or_else(|| std::io::Error::other("search future suspended"))??;
         assert_eq!(results.generation, first);
         assert_eq!(results.hits.len(), 5);
         assert_eq!(results.hits[0].relative_path, "src/lib.rs");
-        assert!(run(service.search_registered_checkout(&index, &"x".repeat(10_000), 1)).is_some_and(|result| matches!(result, Err(Error::InvalidIdentity("search query")))));
+        assert!(
+            run(service.search_registered_checkout(&index, &"x".repeat(10_000), 1)).is_some_and(
+                |result| matches!(result, Err(Error::InvalidIdentity("search query")))
+            )
+        );
         Ok(())
     }
 
     #[test]
-    fn failed_embedding_keeps_the_previous_generation_published() -> Result<(), Box<dyn std::error::Error>> {
+    fn failed_embedding_keeps_the_previous_generation_published()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (index, revision, files) = checkout()?;
         let vectors = TestIndex::default();
         let discarded = Arc::clone(&vectors.discarded);
@@ -916,9 +1041,16 @@ mod tests {
         assert!(matches!(error, Err(Error::Embedding(_))));
         let reader = WorkspaceVectorService::new(TestEmbedder::new(None), failing.index);
         let results = run(reader.search_registered_checkout(&index, "find useful code", 1))
-            .ok_or_else(|| std::io::Error::other("previous generation search future suspended"))??;
+            .ok_or_else(|| {
+                std::io::Error::other("previous generation search future suspended")
+            })??;
         assert_eq!(results.generation, first);
-        assert_eq!(*discarded.lock().unwrap_or_else(std::sync::PoisonError::into_inner), 1);
+        assert_eq!(
+            *discarded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            1
+        );
         Ok(())
     }
 
@@ -928,8 +1060,10 @@ mod tests {
         let current = WorkspaceGeneration::for_index(&index, &revision, "fixture-embedder-v1", 2)?;
         let next_revision = WorkspaceRevision::from_git_object_id(&"d".repeat(40))?;
         let stale_revision = WorkspaceRevision::from_git_object_id(&"e".repeat(40))?;
-        let next = WorkspaceGeneration::for_index(&index, &next_revision, "fixture-embedder-v1", 2)?;
-        let stale = WorkspaceGeneration::for_index(&index, &stale_revision, "fixture-embedder-v1", 2)?;
+        let next =
+            WorkspaceGeneration::for_index(&index, &next_revision, "fixture-embedder-v1", 2)?;
+        let stale =
+            WorkspaceGeneration::for_index(&index, &stale_revision, "fixture-embedder-v1", 2)?;
         let vectors = TestIndex::default();
         let initial = run(vectors.begin_generation(&current))
             .ok_or_else(|| std::io::Error::other("initial stage future suspended"))??;
@@ -946,8 +1080,14 @@ mod tests {
         let rejected = run(vectors.compare_and_swap_published_generation(&stale_stage, 0))
             .ok_or_else(|| std::io::Error::other("stale publish future suspended"))?;
         assert!(matches!(rejected, Err(PublishError::Rejected(_))));
-        let active = vectors.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert_eq!(active.as_ref().map(|(generation, _)| generation), Some(&next));
+        let active = vectors
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(
+            active.as_ref().map(|(generation, _)| generation),
+            Some(&next)
+        );
         Ok(())
     }
 
@@ -960,13 +1100,25 @@ mod tests {
         let service = WorkspaceVectorService::new(TestEmbedder::new(None), vectors);
         let error = run(service.index_registered_checkout(&index, &revision, &files))
             .ok_or_else(|| std::io::Error::other("index future suspended"))?;
-        assert!(matches!(error, Err(Error::VectorStore { operation: "stage batch", .. })));
-        assert_eq!(*discarded.lock().unwrap_or_else(std::sync::PoisonError::into_inner), 1);
+        assert!(matches!(
+            error,
+            Err(Error::VectorStore {
+                operation: "stage batch",
+                ..
+            })
+        ));
+        assert_eq!(
+            *discarded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            1
+        );
         Ok(())
     }
 
     #[test]
-    fn rejected_publish_preserves_the_current_generation() -> Result<(), Box<dyn std::error::Error>> {
+    fn rejected_publish_preserves_the_current_generation() -> Result<(), Box<dyn std::error::Error>>
+    {
         let (index, revision, files) = checkout()?;
         let vectors = TestIndex::default();
         let reject_publish = Arc::clone(&vectors.reject_publish);
@@ -975,20 +1127,30 @@ mod tests {
         let first = run(service.index_registered_checkout(&index, &revision, &files))
             .ok_or_else(|| std::io::Error::other("initial index future suspended"))??;
         let next_revision = WorkspaceRevision::from_git_object_id(&"c".repeat(40))?;
-        *reject_publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        *reject_publish
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         let error = run(service.index_registered_checkout(&index, &next_revision, &files))
             .ok_or_else(|| std::io::Error::other("second index future suspended"))?;
         assert!(matches!(error, Err(Error::PublishRejected(_))));
-        *reject_publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        *reject_publish
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
         let results = run(service.search_registered_checkout(&index, "find useful code", 1))
             .ok_or_else(|| std::io::Error::other("search future suspended"))??;
         assert_eq!(results.generation, first);
-        assert_eq!(*discarded.lock().unwrap_or_else(std::sync::PoisonError::into_inner), 1);
+        assert_eq!(
+            *discarded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            1
+        );
         Ok(())
     }
 
     #[test]
-    fn stable_identity_and_generation_include_the_owned_revision() -> Result<(), Box<dyn std::error::Error>> {
+    fn stable_identity_and_generation_include_the_owned_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (index, revision, files) = checkout()?;
         let other_index = CheckoutIndex::from_registered_checkout("project-1", "repo-2")?;
         assert_ne!(index.index_name(), other_index.index_name());
@@ -999,8 +1161,10 @@ mod tests {
         let second = run(service.index_registered_checkout(&index, &next_revision, &files))
             .ok_or_else(|| std::io::Error::other("second index future suspended"))??;
         assert_ne!(first.id(), second.id());
-        let changed_dimensions = WorkspaceGeneration::for_index(&index, &revision, "fixture-embedder-v1", 3)?;
-        let changed_model = WorkspaceGeneration::for_index(&index, &revision, "fixture-embedder-v2", 2)?;
+        let changed_dimensions =
+            WorkspaceGeneration::for_index(&index, &revision, "fixture-embedder-v1", 3)?;
+        let changed_model =
+            WorkspaceGeneration::for_index(&index, &revision, "fixture-embedder-v2", 2)?;
         assert_ne!(first.id(), changed_dimensions.id());
         assert_ne!(first.id(), changed_model.id());
         Ok(())
@@ -1016,12 +1180,18 @@ mod tests {
         let error = run(service.index_registered_checkout(&index, &revision, &files))
             .ok_or_else(|| std::io::Error::other("index future suspended"))?;
         assert!(matches!(error, Err(Error::StagedGenerationMismatch)));
-        assert_eq!(*discarded.lock().unwrap_or_else(std::sync::PoisonError::into_inner), 1);
+        assert_eq!(
+            *discarded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            1
+        );
         Ok(())
     }
 
     #[test]
-    fn invalid_paths_and_revisions_are_rejected_before_embedding() -> Result<(), Box<dyn std::error::Error>> {
+    fn invalid_paths_and_revisions_are_rejected_before_embedding()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (index, revision, _) = checkout()?;
         assert!(WorkspaceRevision::from_git_object_id("branch-name").is_err());
         let distinct = CheckoutIndex::from_registered_checkout("project-1", "repo/1")?;

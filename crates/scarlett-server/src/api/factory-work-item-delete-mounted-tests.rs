@@ -38,7 +38,10 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
           NULL, 'Child', 2, '[]', '[]', '{}', NULL, NULL, 'local', now(), now());",
     )
     .await?;
-    assert_eq!(units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?, 2);
+    assert_eq!(
+        units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?,
+        2
+    );
     db.apply(
         "INSERT INTO work_items
           SELECT '74000000-0000-4000-8000-000000000005', org_id, factory_project_id, 'review',
@@ -227,7 +230,10 @@ async fn mounted_delete_rolls_back_when_audit_insert_fails_and_retries_once() ->
     let (status, payload) = delete(&router, CARD).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{payload}");
     assert_eq!(payload["error"], "internal_error");
-    assert_eq!(payload["message"], "Could not record work-item deletion audit");
+    assert_eq!(
+        payload["message"],
+        "Could not record work-item deletion audit"
+    );
 
     let card_state: (bool, bool, bool, Option<String>) = sqlx::query_as(
         "SELECT \

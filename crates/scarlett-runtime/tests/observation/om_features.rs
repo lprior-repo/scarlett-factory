@@ -29,8 +29,6 @@ use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-
-
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
     value
         .get(key)
@@ -59,8 +57,6 @@ fn observer_part(value: &Value) -> ObserverFilePart<'_> {
     }
 }
 
-
-
 #[test]
 fn auto_attachments_follow_model_capability() -> TestResult {
     let auto = parse_observe_attachments("auto")?;
@@ -84,14 +80,6 @@ fn invalid_attachment_config_is_rejected() {
     assert!(parse_observe_attachments("maybe").is_err());
     assert!(parse_observe_attachments("[1]").is_err());
 }
-
-
-
-
-
-
-
-
 
 fn temporal_message(value: &Value) -> Result<TemporalMessage, String> {
     Ok(TemporalMessage {
@@ -121,8 +109,6 @@ fn temporal_message(value: &Value) -> Result<TemporalMessage, String> {
     })
 }
 
-
-
 fn prompt_extractor(value: &Value) -> Result<PromptExtractor<'_>, &'static str> {
     Ok(PromptExtractor {
         slug: value.get("slug").and_then(Value::as_str).ok_or("slug")?,
@@ -137,8 +123,6 @@ fn prompt_extractor(value: &Value) -> Result<PromptExtractor<'_>, &'static str> 
             .ok_or("required")?,
     })
 }
-
-
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -231,8 +215,6 @@ fn assert_parsed(actual: &ParsedObserverOutput, expected: &Value, label: &str) -
     Ok(())
 }
 
-
-
 #[test]
 fn long_line_is_cut_to_whole_characters_within_budget() {
     let prefix = "a".repeat(MAX_OBSERVATION_LINE_UNITS - 1);
@@ -243,12 +225,6 @@ fn long_line_is_cut_to_whole_characters_within_budget() {
     );
 }
 
-
-
-
-
-
-
 fn undefined_or_value(value: &Value) -> Option<&Value> {
     match value {
         Value::String(text) if text == "<undefined>" => None,
@@ -256,18 +232,12 @@ fn undefined_or_value(value: &Value) -> Option<&Value> {
     }
 }
 
-
-
 fn observed_cursor(value: &Value) -> Result<ObservedCursor, String> {
     Ok(ObservedCursor {
         created_at: str_field(value, "createdAt")?.to_owned(),
         id: str_field(value, "id")?.to_owned(),
     })
 }
-
-
-
-
 
 fn cursor_message(value: &Value) -> Result<TemporalMessage, String> {
     Ok(TemporalMessage {
@@ -280,8 +250,6 @@ fn cursor_message(value: &Value) -> Result<TemporalMessage, String> {
         metadata: Value::Null,
     })
 }
-
-
 
 #[test]
 fn last_observed_message_cursor_nan_time_rules() {
@@ -303,7 +271,3 @@ fn last_observed_message_cursor_nan_time_rules() {
         }))
     );
 }
-
-
-
-

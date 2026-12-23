@@ -1,4 +1,4 @@
-use crate::contracts::factory_dispatch_cycle::{Cycle, Stage, STAGES};
+use crate::contracts::factory_dispatch_cycle::{Cycle, STAGES, Stage};
 use crate::contracts::factory_dispatch_policy::{
     BATCH_SIZE, BOOKKEEPING_MAX_IN_FLIGHT, ClaimPlan, DispatchLimits, SlotsInUse,
 };
@@ -91,16 +91,21 @@ fn shadow(input: Input) -> Outcome {
     let mut outcome = Outcome::default();
     for stage in STAGES {
         let index = stage_index(stage);
-        let run_free = input.limits.max_in_flight.saturating_sub(slots.run).min(BATCH_SIZE);
-        let interactive_free = input.limits.max_interactive_in_flight.saturating_sub(slots.interactive);
+        let run_free = input
+            .limits
+            .max_in_flight
+            .saturating_sub(slots.run)
+            .min(BATCH_SIZE);
+        let interactive_free = input
+            .limits
+            .max_interactive_in_flight
+            .saturating_sub(slots.interactive);
         let live = match stage {
             Stage::PendingStarts | Stage::Automated => run_free,
             Stage::Interactive => interactive_free.saturating_add(run_free).min(BATCH_SIZE),
-            Stage::Bookkeeping => {
-                BOOKKEEPING_MAX_IN_FLIGHT
-                    .saturating_sub(slots.bookkeeping)
-                    .min(BATCH_SIZE)
-            }
+            Stage::Bookkeeping => BOOKKEEPING_MAX_IN_FLIGHT
+                .saturating_sub(slots.bookkeeping)
+                .min(BATCH_SIZE),
         };
         let granted = input.queued[index].min(planned[index]).min(live);
         outcome.grants_by_stage[index] = granted;
@@ -185,7 +190,10 @@ mod tests {
         };
         let comparison = compare(input);
         assert!(comparison.matches());
-        assert_eq!(comparison.production.grants_by_stage, [0, 0, 0, BOOKKEEPING_MAX_IN_FLIGHT]);
+        assert_eq!(
+            comparison.production.grants_by_stage,
+            [0, 0, 0, BOOKKEEPING_MAX_IN_FLIGHT]
+        );
         assert_eq!(
             comparison.production.slots_after,
             SlotsInUse {

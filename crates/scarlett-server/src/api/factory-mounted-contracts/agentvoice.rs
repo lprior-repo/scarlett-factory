@@ -3,7 +3,6 @@ use super::*;
 const VOICE_FIXTURES: &str = include_str!("voice-fixtures.sql");
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
-
 #[tokio::test]
 async fn mounted_voice_reads_and_speak_listen_variants_resolve_without_a_provider() -> TestResult {
     let fx = fixture().await?;
@@ -95,11 +94,10 @@ async fn voice_settings_requests_never_initialize_schema() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.voice_settings') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.voice_settings') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
     assert!(!table_exists);
     Ok(())
 }
@@ -193,11 +191,10 @@ async fn configured_voice_listener_get_does_not_initialize_voice_settings_schema
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response, json!({"enabled":true}));
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.voice_settings') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.voice_settings') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
     assert!(!table_exists);
     Ok(())
 }

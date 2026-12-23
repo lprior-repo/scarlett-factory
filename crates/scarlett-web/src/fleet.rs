@@ -5,7 +5,10 @@ use crate::{ErrorNotice, api};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 enum FleetResponse {
     On(FleetStatus),
     Off(FleetOff),
@@ -445,7 +448,10 @@ mod tests {
                 "intake":{"paused":true,"actor":null,"reason":"operator hold","updatedAtMs":42}
             }"#,
         );
-        assert!(parsed.is_ok(), "status should match the observer endpoint contract: {parsed:?}");
+        assert!(
+            parsed.is_ok(),
+            "status should match the observer endpoint contract: {parsed:?}"
+        );
         let Ok(status) = parsed else {
             return;
         };
@@ -503,7 +509,10 @@ mod tests {
         assert!(serde_json::from_str::<FleetStatus>(r#"{"scope":"global"}"#).is_err());
         let incomplete = r#"{"configured":true,"scope":"global","observationComplete":false,"actualRunning":null,"ledgerRunning":4,"reservedSlots":1,"parked":0,"drift":null,"oldestQueueAgeMs":null,"capacity":20,"availableSlots":19,"blockers":[],"throughputPerMinute":0.0,"throughput":{"windowMs":1,"windowComplete":false,"admissionsStarted":0,"admissionsPerMinute":0.0,"workerStarts":0,"completions":0,"completionsPerMinute":0.0,"completionSuccesses":0,"failures":0,"failuresPerMinute":0.0,"cancellations":0,"leaseExpirations":0,"verifiedShipments":null,"verifiedShipmentsPerMinute":null,"replenishments":0,"replenishmentsPerMinute":0.0,"replenishmentDelaySamples":0,"replenishmentDelayComplete":false,"replenishmentDelayP50Ms":null,"replenishmentDelayAvgMs":null},"runningAuto":10,"runningSolLow":2,"reservedAuto":3,"reservedSolLow":1,"solLowTargetMax":5,"solLowRatioDrift":-2,"solLowAutoRatio":99,"policy":{"globalCap":20,"solLowAutoRatio":99,"generation":1},"intake":{"paused":false,"actor":null,"reason":null,"updatedAtMs":0}}"#;
         let parsed = serde_json::from_str::<FleetStatus>(incomplete);
-        assert!(parsed.is_ok(), "incomplete observation should remain a valid wire response");
+        assert!(
+            parsed.is_ok(),
+            "incomplete observation should remain a valid wire response"
+        );
         if let Ok(status) = parsed {
             assert!(!status.observation_complete);
             assert_eq!(status.actual_running, None);

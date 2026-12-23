@@ -2,8 +2,8 @@ use crate::contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure
 
 mod placement;
 pub use placement::{
-    HostCapacity, HostCandidate, HostLocalityHint, HostPlacement, PlacementError,
-    PlacementRequirements, MAX_HOST_CANDIDATES, select_host,
+    HostCandidate, HostCapacity, HostLocalityHint, HostPlacement, MAX_HOST_CANDIDATES,
+    PlacementError, PlacementRequirements, select_host,
 };
 
 pub const LEASE_MS: i64 = 30_000;

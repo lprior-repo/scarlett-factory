@@ -1,6 +1,6 @@
 use std::io;
 
-use super::{access::AuthorizedAccess, ArtifactStore, MAX_ARTIFACT_BYTES};
+use super::{ArtifactStore, MAX_ARTIFACT_BYTES, access::AuthorizedAccess};
 
 const TREE_MAGIC: &[u8; 16] = b"SCARLETT-TREE\0\0\0";
 pub const TREE_ENCODING_VERSION: u16 = 1;
@@ -117,11 +117,7 @@ impl ArtifactStore {
 }
 
 impl ArtifactStore {
-    pub fn put_tree(
-        &self,
-        access: &AuthorizedAccess,
-        entries: &[TreeEntry],
-    ) -> io::Result<String> {
+    pub fn put_tree(&self, access: &AuthorizedAccess, entries: &[TreeEntry]) -> io::Result<String> {
         validate_entries(entries)?;
         for entry in entries {
             if let TreeEntryKind::File { digest } = &entry.kind {
@@ -149,11 +145,12 @@ fn validate_entries(entries: &[TreeEntry]) -> io::Result<()> {
     for (entry_index, entry) in entries.iter().enumerate() {
         validate_path(&entry.path)?;
         if let Some(previous_path) = previous
-            && previous_path.cmp(entry.path.as_slice()).is_ge() {
-                return Err(invalid_input(
-                    "tree paths must be unique and ordered by raw bytes",
-                ));
-            }
+            && previous_path.cmp(entry.path.as_slice()).is_ge()
+        {
+            return Err(invalid_input(
+                "tree paths must be unique and ordered by raw bytes",
+            ));
+        }
         previous = Some(&entry.path);
         validate_parent_directories(entries, entry_index, &entry.path)?;
         let valid_mode = match &entry.kind {
@@ -162,7 +159,9 @@ fn validate_entries(entries: &[TreeEntry]) -> io::Result<()> {
             TreeEntryKind::Symlink { .. } => entry.mode == 0o777,
         };
         if !valid_mode {
-            return Err(invalid_input("tree entry mode is not canonical for its type"));
+            return Err(invalid_input(
+                "tree entry mode is not canonical for its type",
+            ));
         }
         match &entry.kind {
             TreeEntryKind::File { digest } => {
@@ -192,8 +191,13 @@ fn validate_parent_directories(
             .binary_search_by(|entry| entry.path.as_slice().cmp(parent))
             .ok()
             .and_then(|index| entries.get(index));
-        if !matches!(parent_entry.map(|entry| &entry.kind), Some(TreeEntryKind::Directory)) {
-            return Err(invalid_input("tree parent path is missing or not a directory"));
+        if !matches!(
+            parent_entry.map(|entry| &entry.kind),
+            Some(TreeEntryKind::Directory)
+        ) {
+            return Err(invalid_input(
+                "tree parent path is missing or not a directory",
+            ));
         }
     }
     Ok(())
@@ -218,7 +222,9 @@ fn validate_symlink_target(path: &[u8], target: &[u8]) -> io::Result<()> {
         || target[0] == b'/'
         || target.contains(&0)
     {
-        return Err(invalid_input("symlink target is empty, absolute, or oversized"));
+        return Err(invalid_input(
+            "symlink target is empty, absolute, or oversized",
+        ));
     }
 
     let mut depth = path.split(|byte| *byte == b'/').count().saturating_sub(1);
@@ -269,7 +275,10 @@ fn validate_symlink_resolution(
     components
         .try_reserve(parent.len().min(MAX_SYMLINK_CHAIN_STEPS))
         .map_err(|_| io::Error::other("could not reserve symlink resolution components"))?;
-    for component in parent.split(|byte| *byte == b'/').filter(|part| !part.is_empty()) {
+    for component in parent
+        .split(|byte| *byte == b'/')
+        .filter(|part| !part.is_empty())
+    {
         consume_symlink_resolution_step(&mut steps, budget)?;
         push_component(component, &mut components, &mut resolved_len)?;
     }
@@ -291,7 +300,9 @@ fn validate_symlink_resolution(
         if resolved_len > MAX_PATH_BYTES {
             continue;
         }
-        let Some(link_target) = find_symlink_target(entries, &components, resolved_len, &mut resolved)? else {
+        let Some(link_target) =
+            find_symlink_target(entries, &components, resolved_len, &mut resolved)?
+        else {
             continue;
         };
         hops += 1;
@@ -300,7 +311,9 @@ fn validate_symlink_resolution(
         }
         pop_component(&mut components, &mut resolved_len)?;
         if frames.len() >= MAX_SYMLINK_CHAIN_STEPS {
-            return Err(invalid_input("symlink resolution has too many pending paths"));
+            return Err(invalid_input(
+                "symlink resolution has too many pending paths",
+            ));
         }
         frames
             .try_reserve(1)
@@ -313,7 +326,9 @@ fn validate_symlink_resolution(
     Ok(())
 }
 
-fn next_resolution_component<'a>(frames: &mut Vec<ResolutionFrame<'a>>) -> io::Result<Option<&'a [u8]>> {
+fn next_resolution_component<'a>(
+    frames: &mut Vec<ResolutionFrame<'a>>,
+) -> io::Result<Option<&'a [u8]>> {
     let Some(frame) = frames.last() else {
         return Ok(None);
     };
@@ -321,7 +336,10 @@ fn next_resolution_component<'a>(frames: &mut Vec<ResolutionFrame<'a>>) -> io::R
         .bytes
         .get(frame.offset..)
         .ok_or_else(|| invalid_input("symlink resolution frame offset is invalid"))?;
-    let length = rest.iter().position(|byte| *byte == b'/').unwrap_or(rest.len());
+    let length = rest
+        .iter()
+        .position(|byte| *byte == b'/')
+        .unwrap_or(rest.len());
     let component = &rest[..length];
     let next_offset = frame.offset.saturating_add(length).saturating_add(1);
     if next_offset >= frame.bytes.len() {
@@ -451,7 +469,9 @@ fn append(output: &mut Vec<u8>, value: &[u8]) -> io::Result<()> {
         .map_err(|_| io::Error::other("could not reserve canonical tree buffer"))?;
     output.extend_from_slice(value);
     if output.len() != length {
-        return Err(io::Error::other("canonical tree length changed unexpectedly"));
+        return Err(io::Error::other(
+            "canonical tree length changed unexpectedly",
+        ));
     }
     Ok(())
 }
@@ -512,8 +532,8 @@ fn invalid_input(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::{
-        encode, ArtifactStore, TreeEntry, TreeEntryKind, MAX_SYMLINK_CHAIN_HOPS,
-        TREE_ENCODING_VERSION,
+        ArtifactStore, MAX_SYMLINK_CHAIN_HOPS, TREE_ENCODING_VERSION, TreeEntry, TreeEntryKind,
+        encode,
     };
     use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
     use ring::signature::KeyPair;
@@ -578,13 +598,15 @@ mod tests {
         let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
         let store = ArtifactStore::initialize_with_trusted_caller_authority(
-            directory.path(), private.public_key().as_ref(),
+            directory.path(),
+            private.public_key().as_ref(),
         )?;
         let file_bytes = b"tree child bytes";
         let child_digest = blake3::hash(file_bytes).to_hex().to_string();
         let scope = ArtifactAccessScope::new("tenant", "repository")?;
         let access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(scope.clone()), &scope,
+            &TrustedCallerScope::from_verified_database_scope(scope.clone()),
+            &scope,
         )?;
         store.put_scoped(&access, file_bytes)?;
         let entries = [entry(
@@ -617,11 +639,13 @@ mod tests {
         let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
         let store = ArtifactStore::initialize_with_trusted_caller_authority(
-            directory.path(), private.public_key().as_ref(),
+            directory.path(),
+            private.public_key().as_ref(),
         )?;
         let scope = ArtifactAccessScope::new("tenant", "repository")?;
         let access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(scope.clone()), &scope,
+            &TrustedCallerScope::from_verified_database_scope(scope.clone()),
+            &scope,
         )?;
         let entries = [entry(
             b"missing",
@@ -630,12 +654,18 @@ mod tests {
             },
         )];
         assert_eq!(
-            store.put_tree(&access, &entries).err().map(|error| error.kind()),
+            store
+                .put_tree(&access, &entries)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::PermissionDenied),
         );
         let tree_digest = blake3::hash(&encode(&entries)?).to_hex().to_string();
         assert_eq!(
-            store.get_scoped(&tree_digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&tree_digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::PermissionDenied),
         );
         Ok(())
@@ -647,24 +677,32 @@ mod tests {
         let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
         let store = ArtifactStore::initialize_with_trusted_caller_authority(
-            directory.path(), private.public_key().as_ref(),
+            directory.path(),
+            private.public_key().as_ref(),
         )?;
         let source_scope = ArtifactAccessScope::new("tenant-a", "repository")?;
         let destination_scope = ArtifactAccessScope::new("tenant-b", "repository")?;
         let source_access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(source_scope.clone()), &source_scope,
+            &TrustedCallerScope::from_verified_database_scope(source_scope.clone()),
+            &source_scope,
         )?;
         let destination_access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(destination_scope.clone()), &destination_scope,
+            &TrustedCallerScope::from_verified_database_scope(destination_scope.clone()),
+            &destination_scope,
         )?;
         let child_digest = store.put_scoped(&source_access, b"private child")?;
         let tree = [entry(
             b"child",
-            TreeEntryKind::File { digest: child_digest },
+            TreeEntryKind::File {
+                digest: child_digest,
+            },
         )];
 
         assert_eq!(
-            store.put_tree(&destination_access, &tree).err().map(|error| error.kind()),
+            store
+                .put_tree(&destination_access, &tree)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::PermissionDenied),
         );
         Ok(())
@@ -675,18 +713,64 @@ mod tests {
         let cases = [
             vec![entry(b"../escape", TreeEntryKind::Directory)],
             vec![entry(b"a//b", TreeEntryKind::Directory)],
-            vec![entry(b"a", TreeEntryKind::Directory), entry(b"a", TreeEntryKind::Directory)],
-            vec![entry(b"b", TreeEntryKind::Directory), entry(b"a", TreeEntryKind::Directory)],
-            vec![TreeEntry { path: b"a".to_vec(), mode: 0o100644, kind: TreeEntryKind::Directory }],
-            vec![TreeEntry { path: b"a".to_vec(), mode: 0o644, kind: TreeEntryKind::Directory }],
-            vec![TreeEntry { path: b"a".to_vec(), mode: 0o600, kind: TreeEntryKind::File { digest: "00".repeat(32) } }],
-            vec![entry(b"a", TreeEntryKind::File { digest: "A0".repeat(32) })],
-            vec![entry(b"root/link", TreeEntryKind::Symlink { target: b"../../outside".to_vec() })],
-            vec![entry(b"link", TreeEntryKind::Symlink { target: b"..".to_vec() })],
-            vec![entry(b"dir", TreeEntryKind::Directory), entry(b"dir/link", TreeEntryKind::Symlink { target: b"../../outside".to_vec() })],
+            vec![
+                entry(b"a", TreeEntryKind::Directory),
+                entry(b"a", TreeEntryKind::Directory),
+            ],
+            vec![
+                entry(b"b", TreeEntryKind::Directory),
+                entry(b"a", TreeEntryKind::Directory),
+            ],
+            vec![TreeEntry {
+                path: b"a".to_vec(),
+                mode: 0o100644,
+                kind: TreeEntryKind::Directory,
+            }],
+            vec![TreeEntry {
+                path: b"a".to_vec(),
+                mode: 0o644,
+                kind: TreeEntryKind::Directory,
+            }],
+            vec![TreeEntry {
+                path: b"a".to_vec(),
+                mode: 0o600,
+                kind: TreeEntryKind::File {
+                    digest: "00".repeat(32),
+                },
+            }],
+            vec![entry(
+                b"a",
+                TreeEntryKind::File {
+                    digest: "A0".repeat(32),
+                },
+            )],
+            vec![entry(
+                b"root/link",
+                TreeEntryKind::Symlink {
+                    target: b"../../outside".to_vec(),
+                },
+            )],
+            vec![entry(
+                b"link",
+                TreeEntryKind::Symlink {
+                    target: b"..".to_vec(),
+                },
+            )],
+            vec![
+                entry(b"dir", TreeEntryKind::Directory),
+                entry(
+                    b"dir/link",
+                    TreeEntryKind::Symlink {
+                        target: b"../../outside".to_vec(),
+                    },
+                ),
+            ],
         ];
         for entries in cases {
-            assert_eq!(encode(&entries).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
+            assert_eq!(
+                encode(&entries).err().map(|error| error.kind()),
+                Some(io::ErrorKind::InvalidInput)
+            );
         }
     }
 
@@ -720,7 +804,10 @@ mod tests {
                 bytes
             },
         ] {
-            assert_eq!(super::decode(&bytes).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+            assert_eq!(
+                super::decode(&bytes).err().map(|error| error.kind()),
+                Some(io::ErrorKind::InvalidData)
+            );
         }
         Ok(())
     }
@@ -731,32 +818,44 @@ mod tests {
         let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
         let store = ArtifactStore::initialize_with_trusted_caller_authority(
-            directory.path(), private.public_key().as_ref(),
+            directory.path(),
+            private.public_key().as_ref(),
         )?;
         let tree = [entry(b"file", TreeEntryKind::Directory)];
         let scope = ArtifactAccessScope::new("tenant-a", "repository-a")?;
         let other_scope = ArtifactAccessScope::new("tenant-b", "repository-a")?;
         let access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(scope.clone()), &scope,
+            &TrustedCallerScope::from_verified_database_scope(scope.clone()),
+            &scope,
         )?;
         let digest = store.put_tree(&access, &tree)?;
         assert_eq!(store.get_tree_scoped(&digest, &access)?, tree);
         let missing_digest = blake3::hash(b"not present").to_hex().to_string();
         assert_eq!(
-            store.get_tree_scoped(&missing_digest, &access).err().map(|error| error.kind()),
+            store
+                .get_tree_scoped(&missing_digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::PermissionDenied),
         );
         let malformed_digest = store.put_scoped(&access, b"not a canonical tree")?;
         assert_eq!(
-            store.get_tree_scoped(&malformed_digest, &access).err().map(|error| error.kind()),
+            store
+                .get_tree_scoped(&malformed_digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData),
         );
 
         let other_access = AuthorizedAccess::authorize(
-            &TrustedCallerScope::from_verified_database_scope(other_scope.clone()), &other_scope,
+            &TrustedCallerScope::from_verified_database_scope(other_scope.clone()),
+            &other_scope,
         )?;
         assert_eq!(
-            store.get_tree_scoped(&digest, &other_access).err().map(|error| error.kind()),
+            store
+                .get_tree_scoped(&digest, &other_access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::PermissionDenied),
         );
         Ok(())
@@ -764,14 +863,20 @@ mod tests {
 
     #[test]
     fn decoder_rejects_duplicate_and_out_of_order_serialized_paths() -> io::Result<()> {
-        let entries = [entry(b"a", TreeEntryKind::Directory), entry(b"b", TreeEntryKind::Directory)];
+        let entries = [
+            entry(b"a", TreeEntryKind::Directory),
+            entry(b"b", TreeEntryKind::Directory),
+        ];
         let encoded = encode(&entries)?;
         let first_path = 16 + 2 + 8 + 4;
         let second_path = first_path + 1 + 1 + 4 + 4;
         for second in [b'a', b'0'] {
             let mut mutated = encoded.clone();
             mutated[second_path] = second;
-            assert_eq!(super::decode(&mutated).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+            assert_eq!(
+                super::decode(&mutated).err().map(|error| error.kind()),
+                Some(io::ErrorKind::InvalidData)
+            );
         }
         Ok(())
     }
@@ -780,24 +885,48 @@ mod tests {
     fn nested_entries_require_explicit_directory_parents() {
         let missing = [entry(b"parent/child", TreeEntryKind::Directory)];
         let wrong_type = [
-            entry(b"parent", TreeEntryKind::File { digest: "00".repeat(32) }),
+            entry(
+                b"parent",
+                TreeEntryKind::File {
+                    digest: "00".repeat(32),
+                },
+            ),
             entry(b"parent/child", TreeEntryKind::Directory),
         ];
-        assert_eq!(encode(&missing).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
-        assert_eq!(encode(&wrong_type).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
+        assert_eq!(
+            encode(&missing).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(
+            encode(&wrong_type).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
     }
 
     #[test]
     fn digest_text_has_one_canonical_lowercase_form() {
-        let uppercase = [entry(b"a", TreeEntryKind::File { digest: "AB".repeat(32) })];
-        assert_eq!(encode(&uppercase).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
+        let uppercase = [entry(
+            b"a",
+            TreeEntryKind::File {
+                digest: "AB".repeat(32),
+            },
+        )];
+        assert_eq!(
+            encode(&uppercase).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
     }
 
     #[test]
     fn accepts_internal_relative_symlink_and_empty_tree() -> io::Result<()> {
         let entries = [
             entry(b"dir", TreeEntryKind::Directory),
-            entry(b"dir/link", TreeEntryKind::Symlink { target: b"../file".to_vec() }),
+            entry(
+                b"dir/link",
+                TreeEntryKind::Symlink {
+                    target: b"../file".to_vec(),
+                },
+            ),
             entry(b"file", TreeEntryKind::Directory),
         ];
         let encoded = encode(&entries)?;
@@ -810,10 +939,25 @@ mod tests {
     #[test]
     fn symlink_chains_stay_inside_root_and_cycles_are_bounded() -> io::Result<()> {
         let safe = [
-            entry(b"a", TreeEntryKind::Symlink { target: b"dir/mid".to_vec() }),
-            entry(b"dangling", TreeEntryKind::Symlink { target: b"missing/child".to_vec() }),
+            entry(
+                b"a",
+                TreeEntryKind::Symlink {
+                    target: b"dir/mid".to_vec(),
+                },
+            ),
+            entry(
+                b"dangling",
+                TreeEntryKind::Symlink {
+                    target: b"missing/child".to_vec(),
+                },
+            ),
             entry(b"dir", TreeEntryKind::Directory),
-            entry(b"dir/mid", TreeEntryKind::Symlink { target: b"target".to_vec() }),
+            entry(
+                b"dir/mid",
+                TreeEntryKind::Symlink {
+                    target: b"target".to_vec(),
+                },
+            ),
             entry(b"dir/target", TreeEntryKind::Directory),
         ];
         assert_eq!(super::decode(&encode(&safe)?)?, safe);
@@ -821,8 +965,18 @@ mod tests {
         let escaping_chain = [
             entry(b"a", TreeEntryKind::Directory),
             entry(b"a/b", TreeEntryKind::Directory),
-            entry(b"a/b/up", TreeEntryKind::Symlink { target: b"../..".to_vec() }),
-            entry(b"outer", TreeEntryKind::Symlink { target: b"a/b/up/..".to_vec() }),
+            entry(
+                b"a/b/up",
+                TreeEntryKind::Symlink {
+                    target: b"../..".to_vec(),
+                },
+            ),
+            entry(
+                b"outer",
+                TreeEntryKind::Symlink {
+                    target: b"a/b/up/..".to_vec(),
+                },
+            ),
         ];
         assert_eq!(
             encode(&escaping_chain).err().map(|error| error.kind()),
@@ -830,8 +984,18 @@ mod tests {
         );
 
         let cycle = [
-            entry(b"a", TreeEntryKind::Symlink { target: b"b".to_vec() }),
-            entry(b"b", TreeEntryKind::Symlink { target: b"a".to_vec() }),
+            entry(
+                b"a",
+                TreeEntryKind::Symlink {
+                    target: b"b".to_vec(),
+                },
+            ),
+            entry(
+                b"b",
+                TreeEntryKind::Symlink {
+                    target: b"a".to_vec(),
+                },
+            ),
         ];
         assert_eq!(
             encode(&cycle).err().map(|error| error.kind()),
@@ -863,8 +1027,18 @@ mod tests {
     #[test]
     fn decoder_rejects_symlink_cycles() -> io::Result<()> {
         let cycle = [
-            entry(b"a", TreeEntryKind::Symlink { target: b"b".to_vec() }),
-            entry(b"b", TreeEntryKind::Symlink { target: b"a".to_vec() }),
+            entry(
+                b"a",
+                TreeEntryKind::Symlink {
+                    target: b"b".to_vec(),
+                },
+            ),
+            entry(
+                b"b",
+                TreeEntryKind::Symlink {
+                    target: b"a".to_vec(),
+                },
+            ),
         ];
         assert_eq!(
             super::decode(&encode_unvalidated(&cycle)?)
@@ -880,8 +1054,18 @@ mod tests {
         let entries = [
             entry(b"a", TreeEntryKind::Directory),
             entry(b"a/b", TreeEntryKind::Directory),
-            entry(b"a/b/up", TreeEntryKind::Symlink { target: b"../..".to_vec() }),
-            entry(b"outer", TreeEntryKind::Symlink { target: b"a/b/up/..".to_vec() }),
+            entry(
+                b"a/b/up",
+                TreeEntryKind::Symlink {
+                    target: b"../..".to_vec(),
+                },
+            ),
+            entry(
+                b"outer",
+                TreeEntryKind::Symlink {
+                    target: b"a/b/up/..".to_vec(),
+                },
+            ),
         ];
         let bytes = encode_unvalidated(&entries)?;
         assert_eq!(

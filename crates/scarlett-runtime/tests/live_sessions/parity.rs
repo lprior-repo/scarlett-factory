@@ -556,8 +556,7 @@ impl SessionOrgStore for OrgStore {
 
 #[test]
 fn org_seed_matches_capture() -> TestResult {
-    let fixture = load("org_seed.yaml")
-?;
+    let fixture = load("org_seed.yaml")?;
     for case in array(&fixture, "readOrg")? {
         let user = match &case["requestContextUser"] {
             Value::String(text) if text == "absent" => None,

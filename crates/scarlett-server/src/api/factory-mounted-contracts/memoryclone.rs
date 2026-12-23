@@ -136,7 +136,11 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(rows, (2, 4), "a repeat with newThreadId makes no second copy");
+    assert_eq!(
+        rows,
+        (2, 4),
+        "a repeat with newThreadId makes no second copy"
+    );
 
     let (status, source_history) = send(
         &router,
@@ -175,7 +179,10 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
     .await?;
     assert_eq!(status, StatusCode::OK, "{clone_history}");
     assert_eq!(clone_history["total"], 2);
-    assert_ne!(clone_history["messages"][0]["id"], "mounted-memoryclone-user");
+    assert_ne!(
+        clone_history["messages"][0]["id"],
+        "mounted-memoryclone-user"
+    );
     assert_eq!(clone_history["messages"][0]["threadId"], CLONE_THREAD);
     assert_eq!(clone_history["messages"][0]["resourceId"], "local");
     assert_eq!(clone_history["messages"][0]["role"], "user");
@@ -183,7 +190,10 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
         clone_history["messages"][0]["content"]["parts"][0]["text"],
         "Question from the source"
     );
-    assert_ne!(clone_history["messages"][1]["id"], "mounted-memoryclone-assistant");
+    assert_ne!(
+        clone_history["messages"][1]["id"],
+        "mounted-memoryclone-assistant"
+    );
     assert_eq!(clone_history["messages"][1]["threadId"], CLONE_THREAD);
     assert_eq!(clone_history["messages"][1]["resourceId"], "local");
     assert_eq!(clone_history["messages"][1]["role"], "assistant");
@@ -199,7 +209,10 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
         clone_history["messages"][1]["id"],
         source_history["messages"][1]["id"]
     );
-    assert_ne!(clone_history["messages"][0]["id"], clone_history["messages"][1]["id"]);
+    assert_ne!(
+        clone_history["messages"][0]["id"],
+        clone_history["messages"][1]["id"]
+    );
     Ok(())
 }
 
@@ -299,7 +312,10 @@ async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit()
         cloned["clonedMessages"][0]["content"]["parts"][0]["text"],
         "Selected newest message"
     );
-    assert_eq!(cloned["clonedMessages"][0]["threadId"], "mounted-memoryclone-options-copy");
+    assert_eq!(
+        cloned["clonedMessages"][0]["threadId"],
+        "mounted-memoryclone-options-copy"
+    );
     assert_eq!(cloned["clonedMessages"][0]["resourceId"], "local");
 
     let (status, persisted) = send(
@@ -330,8 +346,8 @@ async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit()
 }
 
 #[tokio::test]
-async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resource_id()
--> TestResult {
+async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resource_id() -> TestResult
+{
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     seed_thread(

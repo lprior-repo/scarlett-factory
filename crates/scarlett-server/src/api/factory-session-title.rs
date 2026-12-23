@@ -132,8 +132,15 @@ async fn generated_context(
     .await
     .map_err(storage_error)?
     .ok_or_else(|| error(StatusCode::CONFLICT, "This session has no conversation to name yet."))?;
-    let Some(resource) = context.resource_id.as_deref().filter(|value| !value.is_empty()) else {
-        return Err(error(StatusCode::CONFLICT, "This session has no conversation to name yet."));
+    let Some(resource) = context
+        .resource_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    else {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "This session has no conversation to name yet.",
+        ));
     };
     let rows = sqlx::query_as::<_, TranscriptMessage>(
         r#"SELECT role, content FROM scarlett_messages
@@ -150,10 +157,19 @@ async fn generated_context(
     .map_err(storage_error)?;
     let transcript = conversation_transcript(&rows);
     if transcript.is_empty() {
-        return Err(error(StatusCode::CONFLICT, "This session has no conversation to name yet."));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "This session has no conversation to name yet.",
+        ));
     }
     tx.commit().await.map_err(storage_error)?;
-    Ok((thread, resource.to_owned(), context.title, context.metadata, transcript))
+    Ok((
+        thread,
+        resource.to_owned(),
+        context.title,
+        context.metadata,
+        transcript,
+    ))
 }
 
 fn conversation_transcript(rows: &[TranscriptMessage]) -> String {
@@ -214,7 +230,11 @@ fn append_transcript_message(transcript: &mut String, role: &str, content: &str)
     if !transcript.is_empty() {
         transcript.push('\n');
     }
-    transcript.push_str(if role == "user" { "User: " } else { "Assistant: " });
+    transcript.push_str(if role == "user" {
+        "User: "
+    } else {
+        "Assistant: "
+    });
     transcript.push_str(content);
 }
 
@@ -229,7 +249,10 @@ async fn persist_generated(
     let mut tx = storage.pool.begin().await.map_err(storage_error)?;
     let current_thread = target(&mut tx, id, storage.integrations).await?;
     if current_thread != thread {
-        return Err(error(StatusCode::CONFLICT, "The conversation changed while its title was being generated."));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "The conversation changed while its title was being generated.",
+        ));
     }
     let current_title = sqlx::query_as::<_, TitleContext>(
         r#"SELECT "resourceId" AS resource_id, title,
@@ -244,7 +267,10 @@ async fn persist_generated(
     if current_title.title.as_deref() != expected_title
         || (current_title.metadata["titlePinned"] == true) != expected_pinned
     {
-        return Err(error(StatusCode::CONFLICT, "The conversation title changed while it was being generated."));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "The conversation title changed while it was being generated.",
+        ));
     }
     let updated_thread = sqlx::query(GENERATED_TITLE_THREAD)
         .bind(thread)
@@ -278,15 +304,23 @@ async fn persist_generated(
 const TITLE_GENERATION_FAILURE: &str = "The configured title provider could not generate a title.";
 
 fn generation_failure_response() -> Reply {
-    (StatusCode::BAD_GATEWAY, json!({"error":TITLE_GENERATION_FAILURE}))
+    (
+        StatusCode::BAD_GATEWAY,
+        json!({"error":TITLE_GENERATION_FAILURE}),
+    )
 }
 
 fn generation_error(failure: TitleGenerationError) -> Reply {
     match failure {
         TitleGenerationError::Storage(error) => storage_error(error),
         TitleGenerationError::Credential(credential) => match credential {
-            super::factory_model_credential_reads::CredentialReadError::Storage(error) => storage_error(error),
-            _ => error(StatusCode::SERVICE_UNAVAILABLE, "The configured title credential is unavailable."),
+            super::factory_model_credential_reads::CredentialReadError::Storage(error) => {
+                storage_error(error)
+            }
+            _ => error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The configured title credential is unavailable.",
+            ),
         },
         TitleGenerationError::Provider => (
             StatusCode::BAD_GATEWAY,
@@ -312,26 +346,21 @@ pub(super) async fn generate(
     let Ok(Path(id)) = path else {
         return reply(error(StatusCode::NOT_FOUND, "Session not found"));
     };
-    let (thread, resource, original_title, metadata, transcript) = match generated_context(&storage, &id).await {
-        Ok(context) => context,
-        Err(result) => return reply(result),
-    };
-    let title = match generate_session_title(
-        &storage,
-        &id,
-        &thread,
-        &resource,
-        &metadata,
-        &transcript,
-    )
-    .await
-    {
-        Ok(Some(title)) => title,
-        Ok(None) => {
-            return reply(generation_failure_response());
-        }
-        Err(error) => return reply(generation_error(error)),
-    };
+    let (thread, resource, original_title, metadata, transcript) =
+        match generated_context(&storage, &id).await {
+            Ok(context) => context,
+            Err(result) => return reply(result),
+        };
+    let title =
+        match generate_session_title(&storage, &id, &thread, &resource, &metadata, &transcript)
+            .await
+        {
+            Ok(Some(title)) => title,
+            Ok(None) => {
+                return reply(generation_failure_response());
+            }
+            Err(error) => return reply(generation_error(error)),
+        };
     let Some(title) = normalize_session_title(&title) else {
         return reply(generation_failure_response());
     };

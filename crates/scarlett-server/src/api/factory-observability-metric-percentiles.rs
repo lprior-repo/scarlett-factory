@@ -14,7 +14,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
 
-static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 fn metric_time_bound(
     binds: &mut Vec<Bind>,
@@ -42,11 +43,19 @@ pub(super) async fn handle(
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            status,
+            encode(&payload),
+        )));
     };
     let request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, payload)) => return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload)))),
+        Err((status, payload)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
+                status,
+                encode(&payload),
+            )));
+        }
     };
     if !local {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -62,7 +71,9 @@ pub(super) async fn handle(
             ),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Metric percentiles is busy"})),
@@ -71,7 +82,10 @@ pub(super) async fn handle(
     let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
         .await
         .map_err(|_| AggregateError::Deadline("metric percentiles"))??;
-    Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))))
+    Ok(super::observability_analytics::AdmissionReply::Complete((
+        status,
+        encode(&payload),
+    )))
 }
 
 struct Validated {

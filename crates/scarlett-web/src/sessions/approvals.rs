@@ -97,19 +97,27 @@ impl LiveMessage {
         if let Some(parts) = message["content"]["parts"].as_array() {
             for part in parts {
                 if part["type"].as_str() == Some("text")
-                    && let Some(delta) = part["text"].as_str() {
-                        text.push_str(delta);
-                    }
+                    && let Some(delta) = part["text"].as_str()
+                {
+                    text.push_str(delta);
+                }
             }
         }
-        Some(Self { id, text, settled: false, user: false })
+        Some(Self {
+            id,
+            text,
+            settled: false,
+            user: false,
+        })
     }
 
     fn update(&mut self, id: &str, event: &Value) {
-        if self.id == id && event["type"].as_str() == Some("text-delta")
-            && let Some(delta) = event["delta"].as_str() {
-                self.text.push_str(delta);
-            }
+        if self.id == id
+            && event["type"].as_str() == Some("text-delta")
+            && let Some(delta) = event["delta"].as_str()
+        {
+            self.text.push_str(delta);
+        }
     }
 }
 
@@ -171,11 +179,16 @@ pub(super) fn ToolApprovals(
             on_end.call(());
         })?;
         events.listen("approval-instance", move |event| {
-            let Some(instance) = feed::decode::<String>(event) else { return };
+            let Some(instance) = feed::decode::<String>(event) else {
+                return;
+            };
             if let Some(call) = pending.peek().as_ref() {
                 remember_approval(&key_on_instance, Some((&instance, &call.tool_call_id)));
             } else if let Some(previous) = remembered_approval(&key_on_instance) {
-                if previous.split_once(':').is_some_and(|(seen, _)| seen != instance) {
+                if previous
+                    .split_once(':')
+                    .is_some_and(|(seen, _)| seen != instance)
+                {
                     failure.set(Some(INTERRUPTED.into()));
                 } else {
                     remember_approval(&key_on_instance, None);
@@ -197,7 +210,10 @@ pub(super) fn ToolApprovals(
             Some(Frame::MessageStart { message }) => {
                 if let Some(message) = LiveMessage::from_start(&message, &thread_id, own_turn) {
                     let mut current = live.write();
-                    if let Some(previous) = current.iter_mut().find(|previous| previous.id == message.id) {
+                    if let Some(previous) = current
+                        .iter_mut()
+                        .find(|previous| previous.id == message.id)
+                    {
                         *previous = message;
                     } else {
                         current.push(message);
@@ -205,12 +221,18 @@ pub(super) fn ToolApprovals(
                     running.set(true);
                 }
             }
-            Some(Frame::MessageUpdate { thread_id: source, id, event }) if source == thread_id => {
+            Some(Frame::MessageUpdate {
+                thread_id: source,
+                id,
+                event,
+            }) if source == thread_id => {
                 if let Some(message) = live.write().iter_mut().rfind(|message| message.id == id) {
                     message.update(&id, &event);
                 }
             }
-            Some(Frame::ToolApprovalRequired(request) | Frame::ToolSuspended(request)) if request.thread_id == thread_id => {
+            Some(Frame::ToolApprovalRequired(request) | Frame::ToolSuspended(request))
+                if request.thread_id == thread_id =>
+            {
                 if let Some(instance) = approval_instance.peek().as_deref() {
                     remember_approval(&key_on_message, Some((instance, &request.tool_call_id)));
                 }
@@ -280,51 +302,70 @@ pub(super) fn ToolApprovals(
         })
     });
 
-    let answer = use_callback(move |(id, run, approved, resume): (String, Option<String>, bool, Option<Value>)| {
-        if *submitting.peek() || !matches_id(pending, &id)
-            || (resume.is_some() && (run.is_none() || pending.peek().as_ref().and_then(|call| call.run_id.as_ref()) != run.as_ref()))
-        {
-            return;
-        }
-        submitting.set(true);
-        failure.set(None);
-        submitted.set(None);
-        let (route, input) = match resume {
-            Some(data) => {
-                ("tool-suspension", json!({"toolCallId":id,"runId":run,"resumeData":data}))
+    let answer = use_callback(
+        move |(id, run, approved, resume): (String, Option<String>, bool, Option<Value>)| {
+            if *submitting.peek()
+                || !matches_id(pending, &id)
+                || (resume.is_some()
+                    && (run.is_none()
+                        || pending
+                            .peek()
+                            .as_ref()
+                            .and_then(|call| call.run_id.as_ref())
+                            != run.as_ref()))
+            {
+                return;
             }
-            None => ("tool-approval", json!({"toolCallId":id,"approved":approved})),
-        };
-        let path = format!("{url}/{route}");
-        let approval_key = approval_key.clone();
-        let answer_thread = answer_thread.clone();
-        spawn(async move {
-            match api::thread_request::<Answer>(gloo_net::http::Request::post(&path), &answer_thread, Some(&input)).await {
-                Ok(response) if response.ok => {
-                    let newer_pending = pending
-                        .peek()
-                        .as_ref()
-                        .is_some_and(|call| call.tool_call_id != id);
-                    if !newer_pending {
+            submitting.set(true);
+            failure.set(None);
+            submitted.set(None);
+            let (route, input) = match resume {
+                Some(data) => (
+                    "tool-suspension",
+                    json!({"toolCallId":id,"runId":run,"resumeData":data}),
+                ),
+                None => (
+                    "tool-approval",
+                    json!({"toolCallId":id,"approved":approved}),
+                ),
+            };
+            let path = format!("{url}/{route}");
+            let approval_key = approval_key.clone();
+            let answer_thread = answer_thread.clone();
+            spawn(async move {
+                match api::thread_request::<Answer>(
+                    gloo_net::http::Request::post(&path),
+                    &answer_thread,
+                    Some(&input),
+                )
+                .await
+                {
+                    Ok(response) if response.ok => {
+                        let newer_pending = pending
+                            .peek()
+                            .as_ref()
+                            .is_some_and(|call| call.tool_call_id != id);
+                        if !newer_pending {
+                            remember_approval(&approval_key, None);
+                            clear_matching(pending, &id);
+                            submitted.set(Some((id, approved)));
+                        }
+                    }
+                    Ok(response) if matches_id(pending, &id) => {
                         remember_approval(&approval_key, None);
                         clear_matching(pending, &id);
-                        submitted.set(Some((id, approved)));
-                    }
-                }
-                Ok(response) if matches_id(pending, &id) => {
-                    remember_approval(&approval_key, None);
-                    clear_matching(pending, &id);
-                    failure.set(Some(match response.reason.as_deref() {
+                        failure.set(Some(match response.reason.as_deref() {
                         Some("not_pending" | "no_pending_suspension") => "This tool request is no longer pending and cannot be resumed. If the turn did not finish, send your message again.".into(),
                         _ => "The decision was not accepted. Refresh the session to check its status.".into(),
                     }));
+                    }
+                    Err(error) if matches_id(pending, &id) => failure.set(Some(error.to_string())),
+                    _ => {}
                 }
-                Err(error) if matches_id(pending, &id) => failure.set(Some(error.to_string())),
-                _ => {}
-            }
-            submitting.set(false);
-        });
-    });
+                submitting.set(false);
+            });
+        },
+    );
 
     rsx! {
         if let Some((id, approved)) = submitted() {
@@ -484,7 +525,9 @@ fn remembered_approval(key: &str) -> Option<String> {
 }
 
 fn remember_approval(key: &str, approval: Option<(&str, &str)>) {
-    let Some(storage) = approval_storage() else { return };
+    let Some(storage) = approval_storage() else {
+        return;
+    };
     let _ = match approval {
         Some((instance, id)) => storage.set_item(key, &format!("{instance}:{id}")),
         None => storage.remove_item(key),
@@ -510,13 +553,19 @@ mod tests {
 
     #[test]
     fn live_message_shows_the_users_own_text_only_during_this_threads_turn() {
-        let start = |kind: &str| json!({
-            "id": "user-1",
-            "role": "signal",
-            "content": {"metadata": {"signal": {"type": kind, "contents": "Fix the build"}}}
-        });
-        let message = LiveMessage::from_start(&start("user"), "thread-1", true).expect("own message");
-        assert_eq!((message.id.as_str(), message.text.as_str(), message.user), ("user-1", "Fix the build", true));
+        let start = |kind: &str| {
+            json!({
+                "id": "user-1",
+                "role": "signal",
+                "content": {"metadata": {"signal": {"type": kind, "contents": "Fix the build"}}}
+            })
+        };
+        let message =
+            LiveMessage::from_start(&start("user"), "thread-1", true).expect("own message");
+        assert_eq!(
+            (message.id.as_str(), message.text.as_str(), message.user),
+            ("user-1", "Fix the build", true)
+        );
         assert!(LiveMessage::from_start(&start("user"), "thread-1", false).is_none());
         assert!(LiveMessage::from_start(&start("factory-phase"), "thread-1", true).is_none());
     }
@@ -533,15 +582,22 @@ mod tests {
                 {"type": "text", "text": "second"}
             ]}
         });
-        let mut message = LiveMessage::from_start(&start, "thread-1", true).expect("assistant starts");
+        let mut message =
+            LiveMessage::from_start(&start, "thread-1", true).expect("assistant starts");
         assert_eq!(message.text, "first second");
         assert!(LiveMessage::from_start(&start, "other-thread", true).is_none());
         let mut user_message = start.clone();
         user_message["role"] = json!("user");
         assert!(LiveMessage::from_start(&user_message, "thread-1", true).is_none());
 
-        message.update("stale-message", &json!({"type":"text-delta","delta":" ignored"}));
-        message.update("assistant-1", &json!({"type":"part","part":{"type":"text","text":"ignored"}}));
+        message.update(
+            "stale-message",
+            &json!({"type":"text-delta","delta":" ignored"}),
+        );
+        message.update(
+            "assistant-1",
+            &json!({"type":"part","part":{"type":"text","text":"ignored"}}),
+        );
         message.update("assistant-1", &json!({"type":"text-delta","delta":" live"}));
         assert_eq!(message.text, "first second live");
     }

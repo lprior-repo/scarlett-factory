@@ -49,7 +49,8 @@ const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available"
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_TRACE_BYTES: usize = 8 * 1024 * 1024;
 const ROOT_UNDEFINED: &str = "Invalid input: expected object, received undefined";
-static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 const GENERIC: &str = "The value does not match the trace-query request contract";
 const PAGINATION_CONFLICT: &str = "Trace queries cannot combine keyset and page pagination";
 const GROUP_PAGINATION: &str = "Grouped trace queries do not support page pagination";
@@ -348,7 +349,9 @@ pub(super) async fn handle(
                     json!({"error": DOMAIN_UNAVAILABLE}),
                 ));
             }
-            let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
+            let Ok((_permit, deadline)) =
+                super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+            else {
                 return Ok(Reply::AdmissionBusy(
                     StatusCode::SERVICE_UNAVAILABLE,
                     json!({"error":"Trace query is busy"}),
@@ -600,7 +603,12 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     let mut offset_per_page: i64 = 10;
     if let Some(Value::Object(pag)) = root.get("pagination") {
         pagination_present = true;
-        push_strict(pag, &["page", "perPage"], &["pagination".into()], &mut issues);
+        push_strict(
+            pag,
+            &["page", "perPage"],
+            &["pagination".into()],
+            &mut issues,
+        );
         if let Some(p) = pag.get("page") {
             match coerce_page(p) {
                 Ok(v) => offset_page = v,

@@ -16,8 +16,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::{
-    Original, ProjectReads, factory_health, factory_scarlett_api_workflows::run_detail, native_json,
-    native_raw_json,
+    Original, ProjectReads, factory_health, factory_scarlett_api_workflows::run_detail,
+    native_json, native_raw_json,
 };
 
 #[path = "factory-scarlett-api-builder/actions.rs"]
@@ -32,10 +32,9 @@ pub(super) const TEMPLATE_OWNER: &str = "__scarlettTemplateOwner";
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
 fn builder_graph(workflow: &str) -> Option<Value> {
-    let step = |id: &str, can_suspend: bool| {
-        json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}})
-    };
-    let mapping = |index: usize| json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")});
+    let step = |id: &str, can_suspend: bool| json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}});
+    let mapping =
+        |index: usize| json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")});
     match workflow {
         "workflow-builder" => Some(Value::Array(vec![
             step("workflow-discovery", false),
@@ -61,8 +60,13 @@ fn builder_graph(workflow: &str) -> Option<Value> {
                 step("intelligent-merge", false),
                 step("validation-and-fix", false),
             ];
-            Some(Value::Array(stages.into_iter().enumerate()
-                .flat_map(|(index, stage)| [stage, mapping(index)]).collect()))
+            Some(Value::Array(
+                stages
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(index, stage)| [stage, mapping(index)])
+                    .collect(),
+            ))
         }
         _ => None,
     }
@@ -358,7 +362,10 @@ async fn editor_registry(
             );
         }
         if path == "/api/editor/builder/infrastructure" {
-            let mut body: Value = match serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-infrastructure.json"))) {
+            let mut body: Value = match serde_json::from_str(include_str!(concat!(
+                env!("OUT_DIR"),
+                "/factory-scarlett-api-builder-infrastructure.json"
+            ))) {
                 Ok(body) => body,
                 Err(_) => return not_found(),
             };
@@ -450,9 +457,10 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
     }
     match (method, path) {
-        ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(
-            concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")
-        ))
+        ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/factory-scarlett-api-builder-actions.json"
+        )))
         .ok()
         .map(|body| (StatusCode::OK, body)),
         ("GET", "/api/editor/builder/settings") => Some((
@@ -575,7 +583,6 @@ async fn builder_create_run(
     }
 }
 
-
 async fn builder_cancel_run(
     pool: &PgPool,
     workflow_id: &str,
@@ -667,7 +674,10 @@ pub(crate) async fn handle(
     }
     if method == "POST"
         && let [_, "api", "agent-builder", action, route] = segments.as_slice()
-        && matches!(decode_segment(action).as_str(), "workflow-builder" | "merge-template")
+        && matches!(
+            decode_segment(action).as_str(),
+            "workflow-builder" | "merge-template"
+        )
         && matches!(*route, "stream" | "observe" | "start" | "resume")
     {
         let action = decode_segment(action);
@@ -687,7 +697,8 @@ pub(crate) async fn handle(
                 request.headers(),
             );
         }
-        return match super::factory_scarlett_api_agents::validate_agent_execution_body(request).await
+        return match super::factory_scarlett_api_agents::validate_agent_execution_body(request)
+            .await
         {
             Ok((mut request, _))
                 if planning::Project::configured(request.extensions()).is_some() =>
@@ -730,12 +741,25 @@ pub(crate) async fn handle(
         let owner = if action == "merge-template" {
             match super::factory_request_auth::resolve_request_auth(&request) {
                 Ok(auth) => Some(auth.user_id),
-                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+                Err(_) => {
+                    return native_json(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"unauthorized"}),
+                        headers,
+                    );
+                }
             }
         } else {
             None
         };
-        return run_list::list(&storage.pool, action_workflow(&action), params, owner.as_deref(), headers).await;
+        return run_list::list(
+            &storage.pool,
+            action_workflow(&action),
+            params,
+            owner.as_deref(),
+            headers,
+        )
+        .await;
     }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
@@ -756,7 +780,13 @@ pub(crate) async fn handle(
         let owner = if action == "merge-template" {
             match super::factory_request_auth::resolve_request_auth(&request) {
                 Ok(auth) => Some(auth.user_id),
-                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+                Err(_) => {
+                    return native_json(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"unauthorized"}),
+                        headers,
+                    );
+                }
             }
         } else {
             None
@@ -819,7 +849,13 @@ pub(crate) async fn handle(
         let owner = if action == "merge-template" {
             match super::factory_request_auth::resolve_request_auth(&request) {
                 Ok(auth) => Some(auth.user_id),
-                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers),
+                Err(_) => {
+                    return native_json(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"unauthorized"}),
+                        &headers,
+                    );
+                }
             }
         } else {
             None
@@ -846,9 +882,14 @@ pub(crate) async fn handle(
         let headers = request.headers().clone();
         if action == "merge-template" {
             let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
-                return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers);
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    json!({"error":"unauthorized"}),
+                    &headers,
+                );
             };
-            return actions::cancel_template_run(&storage.pool, &run_id, &auth.user_id, &headers).await;
+            return actions::cancel_template_run(&storage.pool, &run_id, &auth.user_id, &headers)
+                .await;
         }
         let workflow_id = action_workflow(&action);
         return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
@@ -873,13 +914,19 @@ mod embedded_builder_registry_tests {
     use serde_json::Value;
 
     fn embedded_actions() -> Value {
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")))
-            .expect("generated builder actions YAML is valid JSON")
+        serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/factory-scarlett-api-builder-actions.json"
+        )))
+        .expect("generated builder actions YAML is valid JSON")
     }
 
     fn embedded_graphs() -> Value {
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-builder-graphs.json")))
-            .expect("generated builder graphs YAML is valid JSON")
+        serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/factory-scarlett-builder-graphs.json"
+        )))
+        .expect("generated builder graphs YAML is valid JSON")
     }
 
     #[test]
@@ -892,7 +939,9 @@ mod embedded_builder_registry_tests {
         let graphs = embedded_graphs();
         for action in ACTIONS {
             let workflow = action_workflow(action);
-            let original = graphs.get(workflow).expect("native workflow has historical graph");
+            let original = graphs
+                .get(workflow)
+                .expect("native workflow has historical graph");
             let native = builder_graph(workflow).expect("native workflow graph exists");
             let original_ids = step_ids(original);
             let native_ids = step_ids(&native);

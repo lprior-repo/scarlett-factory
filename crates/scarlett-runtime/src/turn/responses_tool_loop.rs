@@ -11,8 +11,14 @@ pub const MAX_STEPS: usize = 5;
 pub enum Error {
     Resolve(FactoryError),
     Step(FactoryError),
-    Continuation { error: FactoryError, completed: Box<Steps> },
-    Suspended { step: Box<Step>, round: usize },
+    Continuation {
+        error: FactoryError,
+        completed: Box<Steps>,
+    },
+    Suspended {
+        step: Box<Step>,
+        round: usize,
+    },
 }
 
 impl From<FactoryError> for Error {
@@ -133,7 +139,10 @@ struct ResponseRounds<'a, F, S, R> {
     _future: std::marker::PhantomData<fn() -> F>,
 }
 
-#[expect(clippy::manual_async_fn, reason = "callers need the explicit `Send` bound, which `async fn` cannot state")]
+#[expect(
+    clippy::manual_async_fn,
+    reason = "callers need the explicit `Send` bound, which `async fn` cannot state"
+)]
 pub fn run_classified<'a, F>(
     send: impl Fn(WireRequest) -> F + Send + 'a,
     wire: &'a WireRequest,
@@ -209,21 +218,19 @@ where
         .ok_or_else(|| Error::Step(FactoryError::new("missing next request")))?;
     let response = match response {
         Some(response) => response,
-        None => {
-            (state.send)(WireRequest {
-                path: state.wire.path.clone(),
-                headers: state.wire.headers.clone(),
-                body: body.clone(),
-            })
-            .await
-            .map_err(|error| match state.head.take() {
-                Some(head) => Error::Continuation {
-                    error,
-                    completed: Box::new(Steps::new(head, std::mem::take(&mut state.rest))),
-                },
-                None => Error::Step(error),
-            })?
-        }
+        None => (state.send)(WireRequest {
+            path: state.wire.path.clone(),
+            headers: state.wire.headers.clone(),
+            body: body.clone(),
+        })
+        .await
+        .map_err(|error| match state.head.take() {
+            Some(head) => Error::Continuation {
+                error,
+                completed: Box::new(Steps::new(head, std::mem::take(&mut state.rest))),
+            },
+            None => Error::Step(error),
+        })?,
     };
     let (step, next) = advance(
         body,
@@ -473,8 +480,6 @@ mod tests {
         Ok(())
     }
 
-    
-
     #[tokio::test]
     async fn loop_stops_at_the_step_limit_without_a_further_request() -> Result<(), FactoryError> {
         let provider = Scripted {
@@ -538,7 +543,9 @@ mod tests {
     async fn same_name_calls_with_distinct_ids_resolve_per_call_across_rounds() {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::from([
-                ok(json!({"id":"r2","output":[{"arguments":"{}","call_id":"b2","id":"fc2","name":"dup","type":"function_call"}]})),
+                ok(
+                    json!({"id":"r2","output":[{"arguments":"{}","call_id":"b2","id":"fc2","name":"dup","type":"function_call"}]}),
+                ),
                 ok(json!({"id":"r3","output":[]})),
             ])),
             sent: Mutex::new(Vec::new()),
@@ -548,7 +555,9 @@ mod tests {
         }
         impl Resolver for PerCall {
             async fn resolve(&self, _name: &str, _arguments: &str) -> Resolution {
-                Err(FactoryError::new("resolve must not be used for per-call routing"))
+                Err(FactoryError::new(
+                    "resolve must not be used for per-call routing",
+                ))
             }
             async fn resolve_for_call(
                 &self,
@@ -561,7 +570,9 @@ mod tests {
                 Ok(Some(Ok(json!({"seen": call_id}))))
             }
         }
-        let resolver = PerCall { seen: Mutex::new(Vec::new()) };
+        let resolver = PerCall {
+            seen: Mutex::new(Vec::new()),
+        };
         let steps = run_classified(
             |wire| provider.send(wire),
             &wire(),

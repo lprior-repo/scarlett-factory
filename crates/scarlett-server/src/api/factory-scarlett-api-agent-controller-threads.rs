@@ -107,7 +107,6 @@ pub(super) async fn handle(
     }
 }
 
-
 pub(super) fn session_not_found(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
@@ -336,8 +335,6 @@ async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<V
 mod tests {
     use super::*;
 
-    
-
     #[tokio::test]
     async fn live_registered_draft_session_lists_empty_before_thread_persistence() {
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path().unwrap())
@@ -356,7 +353,9 @@ mod tests {
                 thread: "live-draft".to_owned(),
                 tags: Map::new(),
                 stream: None,
-                hub: std::sync::Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default()),
+                hub: std::sync::Arc::new(
+                    scarlett_runtime::turn::approval_park::ApprovalHub::default(),
+                ),
             },
         );
         let request = axum::http::Request::builder()
@@ -370,7 +369,10 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"threads":[]}));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"threads":[]})
+        );
     }
 
     #[tokio::test]

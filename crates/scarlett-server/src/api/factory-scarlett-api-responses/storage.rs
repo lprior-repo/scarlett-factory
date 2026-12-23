@@ -1,8 +1,8 @@
-use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage};
 use scarlett_runtime::pg::responses_lineage::{
     self, LineageError, NewResponse, StoredResponse, check_turn_in, content_in, get_in,
     previous_in, turn_in,
 };
+use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 

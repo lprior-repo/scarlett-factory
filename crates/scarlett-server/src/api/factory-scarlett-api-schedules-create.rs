@@ -322,4 +322,3 @@ async fn insert_schedule(
         Err(_) => database_error(headers),
     }
 }
-

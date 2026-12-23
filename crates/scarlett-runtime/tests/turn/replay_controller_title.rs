@@ -13,8 +13,6 @@ use scarlett_runtime::turn::ResolvedEndpoint;
 use scarlett_runtime::turn::controller_title::ControllerTitle;
 use serde_json::Value;
 
-
-
 type TestResult = Result<(), Box<dyn Error>>;
 
 #[derive(Debug, PartialEq)]
@@ -95,12 +93,6 @@ fn serve_once(
         answer_request(stream, status, &content_type, &response_body)
     })
 }
-
-
-
-
-
-
 
 fn title_cancel_peer(
     listener: TcpListener,

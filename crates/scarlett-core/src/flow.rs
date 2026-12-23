@@ -342,10 +342,22 @@ mod same_timestamp_transitions {
         let board = Board {
             key: "work".to_owned(),
             phases: vec![
-                Phase { key: "todo".to_owned(), kind: PhaseKind::Resting },
-                Phase { key: "build".to_owned(), kind: PhaseKind::Working },
-                Phase { key: "review".to_owned(), kind: PhaseKind::Working },
-                Phase { key: "done".to_owned(), kind: PhaseKind::Terminal },
+                Phase {
+                    key: "todo".to_owned(),
+                    kind: PhaseKind::Resting,
+                },
+                Phase {
+                    key: "build".to_owned(),
+                    kind: PhaseKind::Working,
+                },
+                Phase {
+                    key: "review".to_owned(),
+                    kind: PhaseKind::Working,
+                },
+                Phase {
+                    key: "done".to_owned(),
+                    kind: PhaseKind::Terminal,
+                },
             ],
         };
         let card = Card {
@@ -353,13 +365,36 @@ mod same_timestamp_transitions {
             board: "work".to_owned(),
             kind: None,
             history: vec![
-                Stay { stage: "todo".to_owned(), entered_ms: 0, exited_ms: Some(10) },
-                Stay { stage: "build".to_owned(), entered_ms: 10, exited_ms: None },
-                Stay { stage: "review".to_owned(), entered_ms: 10, exited_ms: None },
-                Stay { stage: "done".to_owned(), entered_ms: 20, exited_ms: None },
+                Stay {
+                    stage: "todo".to_owned(),
+                    entered_ms: 0,
+                    exited_ms: Some(10),
+                },
+                Stay {
+                    stage: "build".to_owned(),
+                    entered_ms: 10,
+                    exited_ms: None,
+                },
+                Stay {
+                    stage: "review".to_owned(),
+                    entered_ms: 10,
+                    exited_ms: None,
+                },
+                Stay {
+                    stage: "done".to_owned(),
+                    entered_ms: 20,
+                    exited_ms: None,
+                },
             ],
         };
-        let report = compute_flow(&[board], &[card], Window { since_ms: 0, until_ms: 100 });
+        let report = compute_flow(
+            &[board],
+            &[card],
+            Window {
+                since_ms: 0,
+                until_ms: 100,
+            },
+        );
         let board = &report.boards[0];
         assert_eq!(board.phases[1].dwell_ms, 10);
         assert_eq!(board.phases[2].dwell_ms, 10);

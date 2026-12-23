@@ -55,9 +55,19 @@ pub(in crate::units) struct Registry {
     #[cfg(test)]
     pub(in crate::units) signal_waiting: tokio::sync::Notify,
     #[cfg(test)]
-    pub(in crate::units) signal_start_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    pub(in crate::units) signal_start_gate: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     #[cfg(test)]
-    pub(in crate::units) delete_commit_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    pub(in crate::units) delete_commit_gate: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
 }
 
 pub(super) struct Session {
@@ -123,14 +133,20 @@ impl Session {
         Ok(())
     }
 
-    pub(super) async fn events(&mut self, pool: &PgPool, session: &str, owner: &str) -> Result<Arc<Events>, CreateError> {
+    pub(super) async fn events(
+        &mut self,
+        pool: &PgPool,
+        session: &str,
+        owner: &str,
+    ) -> Result<Arc<Events>, CreateError> {
         if let Some(events) = &self.stream {
             return Ok(Arc::clone(events));
         }
         let snapshot = Snapshot::load(pool, &self.resource, &self.thread)
             .await?
             .ok_or(CreateError::Denied)?;
-        let wait = super::pending::Wait::load(pool, &self.resource, &self.thread).await?
+        let wait = super::pending::Wait::load(pool, &self.resource, &self.thread)
+            .await?
             .filter(|wait| wait.session_id == session);
         let events = stream::restored_events(snapshot, wait, owner);
         self.stream = Some(Arc::clone(&events));
@@ -194,10 +210,21 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
-    pub(in crate::units) async fn pending_run_tool(&self, session_id: &str, thread: &str, run: &str) -> Option<String> {
+    pub(in crate::units) async fn pending_run_tool(
+        &self,
+        session_id: &str,
+        thread: &str,
+        run: &str,
+    ) -> Option<String> {
         let sessions = self.shard(session_id).lock().await;
-        let session = sessions.get(session_id).filter(|session| session.thread == thread)?;
-        session.hub.with_state(|state| state.pending_tool_for(thread, run)).ok().flatten()
+        let session = sessions
+            .get(session_id)
+            .filter(|session| session.thread == thread)?;
+        session
+            .hub
+            .with_state(|state| state.pending_tool_for(thread, run))
+            .ok()
+            .flatten()
     }
 
     pub(in crate::units) async fn waiting_for_approval(&self, session_id: &str) -> bool {
@@ -290,7 +317,10 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(None);
         };
-        session.events(&storage.pool, session_id, &self.wait_owner).await.map(Some)
+        session
+            .events(&storage.pool, session_id, &self.wait_owner)
+            .await
+            .map(Some)
     }
 
     pub(super) async fn session_hub(
@@ -396,19 +426,15 @@ impl Registry {
                 resource: &session.resource,
                 thread: &session.thread,
             };
-            let policy = model_context::resolve(
-                &storage.pool,
-                LOCAL,
-                address,
-                storage.integrations,
-            )
-            .await?
-            .ok_or(CreateError::Denied)?;
+            let policy =
+                model_context::resolve(&storage.pool, LOCAL, address, storage.integrations)
+                    .await?
+                    .ok_or(CreateError::Denied)?;
             match crate::units::factory_model_preferences::session_model_chat_route(
                 storage, &policy, model,
             )
-                .await
-                .map_err(CreateError::Database)?
+            .await
+            .map_err(CreateError::Database)?
             {
                 Ok(()) => {}
                 Err(reason) => return Err(CreateError::UnsupportedChatRoute(reason)),
@@ -437,7 +463,9 @@ impl Registry {
         thread_id: &str,
         connection: &mut PgConnection,
     ) -> Result<PreparedBinding, CreateError> {
-        let sessions = Arc::clone(&self.shards[self.shard_index(session_id)]).lock_owned().await;
+        let sessions = Arc::clone(&self.shards[self.shard_index(session_id)])
+            .lock_owned()
+            .await;
         let live = sessions.get(session_id);
         let authorized = authorize(
             &storage.pool,
@@ -561,10 +589,7 @@ impl Registry {
         (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize
     }
 
-    pub(in crate::units) async fn transition_guard(
-        &self,
-        session_id: &str,
-    ) -> OwnedMutexGuard<()> {
+    pub(in crate::units) async fn transition_guard(&self, session_id: &str) -> OwnedMutexGuard<()> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         Arc::clone(&self.transitions[index]).lock_owned().await
     }
@@ -578,7 +603,10 @@ pub(super) struct SignalBinding {
 
 impl SignalBinding {
     fn from_session(session: &Session) -> Self {
-        Self { resource: session.resource.clone(), thread: session.thread.clone() }
+        Self {
+            resource: session.resource.clone(),
+            thread: session.thread.clone(),
+        }
     }
 
     pub(super) fn matches(&self, session: &Session) -> bool {
@@ -598,19 +626,31 @@ pub(super) async fn prepare_signal_binding(
     session_id: &str,
     expected: Option<&SignalBinding>,
 ) -> Result<SignalBindingState, CreateError> {
-    let foreign: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM source_control_sessions
-        WHERE session_id=$1 AND (org_id IS DISTINCT FROM $2 OR user_id IS DISTINCT FROM $2))")
-        .bind(session_id).bind(LOCAL).fetch_one(&storage.pool).await?;
+    let foreign: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM source_control_sessions
+        WHERE session_id=$1 AND (org_id IS DISTINCT FROM $2 OR user_id IS DISTINCT FROM $2))",
+    )
+    .bind(session_id)
+    .bind(LOCAL)
+    .fetch_one(&storage.pool)
+    .await?;
     if foreign {
         return Ok(SignalBindingState::Missing);
     }
     let (live, has_events) = {
         let sessions = registry.shard(session_id).lock().await;
         let session = sessions.get(session_id);
-        (session.map(SignalBinding::from_session), session.is_some_and(|s| s.stream.is_some()))
+        (
+            session.map(SignalBinding::from_session),
+            session.is_some_and(|s| s.stream.is_some()),
+        )
     };
     if expected.is_some_and(|expected| live.as_ref() != Some(expected)) {
-        return Ok(if live.is_some() { SignalBindingState::Changed } else { SignalBindingState::Missing });
+        return Ok(if live.is_some() {
+            SignalBindingState::Changed
+        } else {
+            SignalBindingState::Missing
+        });
     }
     let recovering = live.is_none();
     let Some(binding) = resolve_binding(storage, session_id, live).await? else {
@@ -623,10 +663,16 @@ pub(super) async fn prepare_signal_binding(
         None
     } else {
         let snapshot = Snapshot::load(&storage.pool, &binding.resource, &binding.thread)
-            .await?.ok_or(CreateError::Denied)?;
-        let wait = super::pending::Wait::load(&storage.pool, &binding.resource, &binding.thread).await?
+            .await?
+            .ok_or(CreateError::Denied)?;
+        let wait = super::pending::Wait::load(&storage.pool, &binding.resource, &binding.thread)
+            .await?
             .filter(|wait| wait.session_id == session_id);
-        Some(stream::restored_events(snapshot, wait, &registry.wait_owner))
+        Some(stream::restored_events(
+            snapshot,
+            wait,
+            &registry.wait_owner,
+        ))
     };
     let mut sessions = registry.shard(session_id).lock().await;
     if let Some(session) = sessions.get_mut(session_id) {
@@ -637,13 +683,16 @@ pub(super) async fn prepare_signal_binding(
             session.stream = events;
         }
     } else if let Some(events) = events.filter(|_| recovering) {
-        sessions.insert(session_id.to_owned(), Session {
-            resource: binding.resource.clone(),
-            thread: binding.thread.clone(),
-            tags: Map::new(),
-            stream: Some(events),
-            hub: Arc::new(ApprovalHub::default()),
-        });
+        sessions.insert(
+            session_id.to_owned(),
+            Session {
+                resource: binding.resource.clone(),
+                thread: binding.thread.clone(),
+                tags: Map::new(),
+                stream: Some(events),
+                hub: Arc::new(ApprovalHub::default()),
+            },
+        );
     } else {
         return Ok(SignalBindingState::Missing);
     }
@@ -657,8 +706,15 @@ async fn resolve_binding(
 ) -> Result<Option<SignalBinding>, CreateError> {
     let pool = &storage.pool;
     let integrations = storage.integrations;
-    let resource = authorize(pool, integrations, Some(session_id), None, live.as_ref().map(|b| b.resource.as_str()))
-        .await?.ok_or(CreateError::Denied)?;
+    let resource = authorize(
+        pool,
+        integrations,
+        Some(session_id),
+        None,
+        live.as_ref().map(|b| b.resource.as_str()),
+    )
+    .await?
+    .ok_or(CreateError::Denied)?;
     let thread = match live {
         Some(binding) => binding.thread,
         None => {
@@ -675,9 +731,17 @@ async fn resolve_binding(
             row.id
         }
     };
-    model_context::check_authority(pool, LOCAL, model_context::Address {
-        session: session_id, resource: &resource, thread: &thread,
-    }, integrations).await??;
+    model_context::check_authority(
+        pool,
+        LOCAL,
+        model_context::Address {
+            session: session_id,
+            resource: &resource,
+            thread: &thread,
+        },
+        integrations,
+    )
+    .await??;
     Ok(Some(SignalBinding { resource, thread }))
 }
 
@@ -687,7 +751,9 @@ pub(super) async fn resume_session<'a>(
     session_id: &str,
 ) -> Result<Option<&'a mut Session>, CreateError> {
     let live = sessions.get(session_id).map(SignalBinding::from_session);
-    let Some(SignalBinding { resource, thread }) = resolve_binding(storage, session_id, live).await? else {
+    let Some(SignalBinding { resource, thread }) =
+        resolve_binding(storage, session_id, live).await?
+    else {
         return Ok(None);
     };
     if !sessions.contains_key(session_id) {
@@ -871,7 +937,11 @@ impl PreparedBinding {
         F: FnOnce(BindOutcome) + Send + 'static,
     {
         let task = tokio::spawn(async move {
-            if let Some(previous) = self.previous_thread.as_deref().filter(|thread| *thread != self.target_thread) {
+            if let Some(previous) = self
+                .previous_thread
+                .as_deref()
+                .filter(|thread| *thread != self.target_thread)
+            {
                 sqlx::query("DELETE FROM public.controller_pending_invocations WHERE session_id=$1 AND thread_id=$2")
                     .bind(&self.session_id).bind(previous).execute(&mut *transaction).await?;
             }
@@ -897,9 +967,7 @@ impl PreparedBinding {
                     hub: Arc::new(ApprovalHub::default()),
                 },
             );
-            return BindOutcome::Bound {
-                events: None,
-            };
+            return BindOutcome::Bound { events: None };
         }
         let previous = self.previous_thread.take().unwrap_or_default();
         if previous == self.target_thread {
@@ -911,10 +979,14 @@ impl PreparedBinding {
             stream::rebind(events, snapshot);
         }
         if let Some(session) = self.sessions.get_mut(&self.session_id) {
-            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
-                thread: scarlett_runtime::turn::approval_park::Field::Is(&previous),
-                ..Default::default()
-            }) {
+            if let Err(error) =
+                session
+                    .hub
+                    .cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                        thread: scarlett_runtime::turn::approval_park::Field::Is(&previous),
+                        ..Default::default()
+                    })
+            {
                 tracing::error!(%error, "closing switched controller wait failed");
             }
             session.thread.clone_from(&self.target_thread);
@@ -945,7 +1017,6 @@ fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
     };
     native_json(status, json!({"error":message}), headers)
 }
-
 
 pub(in crate::units) async fn handle(
     registry: &Registry,
@@ -1050,13 +1121,19 @@ pub(in crate::units) async fn handle(
         );
     } else if let Some(session) = sessions.get_mut(id) {
         if session.thread != thread {
-            if let Err(error) = super::pending::close(&storage.pool, id, &session.thread, None).await {
+            if let Err(error) =
+                super::pending::close(&storage.pool, id, &session.thread, None).await
+            {
                 return error_response(error.into(), headers);
             }
-            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
-                thread: scarlett_runtime::turn::approval_park::Field::Is(&session.thread),
-                ..Default::default()
-            }) {
+            if let Err(error) =
+                session
+                    .hub
+                    .cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                        thread: scarlett_runtime::turn::approval_park::Field::Is(&session.thread),
+                        ..Default::default()
+                    })
+            {
                 tracing::error!(%error, "closing switched controller wait failed");
             }
         }
@@ -1083,14 +1160,9 @@ async fn authorize(
 ) -> Result<Option<String>, CreateError> {
     let resolved = match addressed {
         Some(id) => Some(
-            guarded_session_resource_with_live(
-                pool,
-                id,
-                integrations,
-                live,
-            )
-            .await?
-            .ok_or(CreateError::Denied)?,
+            guarded_session_resource_with_live(pool, id, integrations, live)
+                .await?
+                .ok_or(CreateError::Denied)?,
         ),
         None => None,
     };
@@ -1172,7 +1244,11 @@ async fn attach_thread(
             return Err(CreateError::Denied);
         }
         if let Some(row) = &candidate
-            && (row.metadata.get("factoryWorkItemId").and_then(Value::as_str) != Some(item)
+            && (row
+                .metadata
+                .get("factoryWorkItemId")
+                .and_then(Value::as_str)
+                != Some(item)
                 || row.metadata.get("factorySessionId").and_then(Value::as_str) != Some(create.id))
         {
             return Err(CreateError::Conflict);

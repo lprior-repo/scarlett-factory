@@ -282,13 +282,25 @@ async fn bulk_restart(
     headers: &HeaderMap,
 ) -> Response {
     if background && spawn_bulk_restart_sweep(pool, workflow_id, workflow).await {
-        return native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers);
+        return native_json(
+            StatusCode::OK,
+            json!({"message": BULK_RESTART_MESSAGE}),
+            headers,
+        );
     }
     if let Err(cause) = execution::bulk_restart_sweep(pool, workflow_id, workflow).await {
         tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "Error restarting workflow", headers);
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error restarting workflow",
+            headers,
+        );
     }
-    native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers)
+    native_json(
+        StatusCode::OK,
+        json!({"message": BULK_RESTART_MESSAGE}),
+        headers,
+    )
 }
 
 async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &Value) -> bool {
@@ -674,8 +686,7 @@ pub(super) async fn handle(
             let workflow = if let Some(registered) = workflows.get(workflow_id) {
                 registered
             } else {
-                definition = match dynamic::lookup(&storage, workflow_id, headers).await
-                {
+                definition = match dynamic::lookup(&storage, workflow_id, headers).await {
                     Ok(saved) => saved,
                     Err(response) => return response,
                 };
@@ -693,10 +704,14 @@ pub(super) async fn handle(
                         .await;
                     }
                     (&Method::POST, [_, "create-run" | "observe"])
-                    | (&Method::POST, [
-                        _,
-                        "restart-all-active-workflow-runs" | "restart-all-active-workflow-runs-async",
-                    ])
+                    | (
+                        &Method::POST,
+                        [
+                            _,
+                            "restart-all-active-workflow-runs"
+                            | "restart-all-active-workflow-runs-async",
+                        ],
+                    )
                     | (&Method::POST, [_, "runs", _, "steps", "execute"])
                     | (&Method::POST, [_, "runs", _, "cancel"])
                     | (&Method::DELETE, [_, "runs", _]) => &definition,
@@ -774,7 +789,8 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [
                     _,
-                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel" | "time-travel-stream"),
+                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"
+                    | "time-travel-stream"),
                 ] = segments.as_slice()
             {
                 let run_id = match params.run_id.as_deref() {
@@ -908,24 +924,22 @@ pub(super) async fn handle(
 }
 
 #[cfg(test)]
-#[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
-mod cancel_tests;
-#[cfg(test)]
-#[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
-mod timetravel_tests;
-#[cfg(test)]
 #[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
 mod bulk_restart_tests;
 #[cfg(test)]
+#[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
+mod cancel_tests;
+#[cfg(test)]
 #[path = "factory-scarlett-api-workflows-start-tests.rs"]
 mod start_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
+mod timetravel_tests;
 #[cfg(test)]
 mod processor_tests {
     use serde_json::json;
 
     use super::{processor_output, processor_run};
-
-    
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

@@ -43,7 +43,10 @@ async fn cards(
 }
 
 async fn lock_merge_bindings(
-    conn: &mut PgConnection, org: &str, project: &str, key: &str,
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+    key: &str,
 ) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT r.id::text FROM factory_run_bindings r JOIN factory_board_items b

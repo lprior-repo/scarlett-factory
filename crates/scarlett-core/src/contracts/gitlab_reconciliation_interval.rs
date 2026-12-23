@@ -10,7 +10,13 @@ pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
 
 pub fn gitlab_reconciliation_interval(primary: Option<&str>, legacy: Option<&str>) -> Option<u64> {
     let selected = match primary {
-        Some(value) if !value.trim_matches(crate::contracts::js_whitespace).is_empty() => Some(value),
+        Some(value)
+            if !value
+                .trim_matches(crate::contracts::js_whitespace)
+                .is_empty() =>
+        {
+            Some(value)
+        }
         _ => legacy,
     };
     optional_positive_integer(selected)

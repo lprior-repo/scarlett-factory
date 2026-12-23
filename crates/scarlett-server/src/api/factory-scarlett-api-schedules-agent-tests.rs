@@ -943,10 +943,11 @@ async fn scheduled_agent_claims_do_not_execute_as_another_schedule_owner()
     let (status, hidden_triggers) = request(&router, Method::GET, TRIGGERS, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden_triggers}");
     assert!(seen.try_recv().is_err());
-    let outcome: (String, String, String) =
-        sqlx::query_as("SELECT outcome, error, trigger_kind FROM public.scarlett_schedule_triggers")
-            .fetch_one(&storage.pool)
-            .await?;
+    let outcome: (String, String, String) = sqlx::query_as(
+        "SELECT outcome, error, trigger_kind FROM public.scarlett_schedule_triggers",
+    )
+    .fetch_one(&storage.pool)
+    .await?;
     assert_eq!(
         outcome,
         (

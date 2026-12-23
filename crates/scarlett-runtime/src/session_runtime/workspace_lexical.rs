@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use indexmap::IndexMap;
 use rustix::io::Errno;
 
-use super::workspace_fs::{Checkout, EntryKind, FileFingerprint, FsError, WorkspacePath};
 use super::workspace_fs::inspection::Query;
+use super::workspace_fs::{Checkout, EntryKind, FileFingerprint, FsError, WorkspacePath};
 
 const MAX_DOCUMENT_BYTES: usize = 3 * 1024 * 1024;
 const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
@@ -53,13 +53,9 @@ fn tokens(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Document {
-    fn new(
-        id: String,
-        content: String,
-        additional: &str,
-        path: &str,
-    ) -> Result<Self, FsError> {
-        let mut index_bytes = id.capacity() + content.capacity() + path.len() + additional.len() + 256;
+    fn new(id: String, content: String, additional: &str, path: &str) -> Result<Self, FsError> {
+        let mut index_bytes =
+            id.capacity() + content.capacity() + path.len() + additional.len() + 256;
         let mut terms = HashMap::new();
         let mut length = 0;
         for token in tokens(&content).chain(tokens(additional)) {
@@ -110,7 +106,9 @@ impl Checkout {
         min_score: f64,
     ) -> Result<Vec<Match>, FsError> {
         Self::rank_documents_with_fields(
-            documents.into_iter().map(|(id, content)| (id, content, String::new())),
+            documents
+                .into_iter()
+                .map(|(id, content)| (id, content, String::new())),
             query,
             limit,
             min_score,
@@ -135,7 +133,12 @@ impl Checkout {
             {
                 return Err(FsError::Limit);
             }
-            if content.len().saturating_add(additional.len()).saturating_add(id.len()) > remaining {
+            if content
+                .len()
+                .saturating_add(additional.len())
+                .saturating_add(id.len())
+                > remaining
+            {
                 return Err(FsError::Limit);
             }
             let doc = Document::new(id.clone(), content, &additional, &id)?;
@@ -207,9 +210,7 @@ fn workspace_paths(
         if scanned > MAX_WORKSPACE_SCAN_FILES {
             return Err(FsError::Limit);
         }
-        bytes = bytes
-            .checked_add(path.len() + 1)
-            .ok_or(FsError::Limit)?;
+        bytes = bytes.checked_add(path.len() + 1).ok_or(FsError::Limit)?;
         if bytes > MAX_INDEX_BYTES {
             return Err(FsError::Limit);
         }
@@ -278,8 +279,11 @@ fn reconcile_workspace_index(
         let workspace_path = WorkspacePath::parse(&path)?;
         let (stat, fingerprint) = match checkout.stat_with_fingerprint(&workspace_path) {
             Ok((stat, fingerprint)) if stat.kind == EntryKind::File => (stat, fingerprint),
-            Ok(_) | Err(FsError::Unsafe)
-            | Err(FsError::System(Errno::LOOP | Errno::XDEV | Errno::NOENT | Errno::NOTDIR)) => continue,
+            Ok(_)
+            | Err(FsError::Unsafe)
+            | Err(FsError::System(Errno::LOOP | Errno::XDEV | Errno::NOENT | Errno::NOTDIR)) => {
+                continue;
+            }
             Err(FsError::System(Errno::ACCESS | Errno::PERM)) => continue,
             Err(error) => return Err(error),
         };
@@ -293,13 +297,19 @@ fn reconcile_workspace_index(
         }
         remaining = remaining.checked_sub(file_size).ok_or(FsError::Limit)?;
         let cached = previous
-            .and_then(|index| index.documents.get(&path).zip(index.fingerprints.get(&path)))
+            .and_then(|index| {
+                index
+                    .documents
+                    .get(&path)
+                    .zip(index.fingerprints.get(&path))
+            })
             .filter(|(_, old_fingerprint)| **old_fingerprint == fingerprint)
             .map(|(document, _)| Arc::clone(document));
         let document = if let Some(document) = cached {
             document
         } else {
-            let bytes = checkout.read_bounded(&workspace_path, MAX_DOCUMENT_BYTES.min(file_size))?;
+            let bytes =
+                checkout.read_bounded(&workspace_path, MAX_DOCUMENT_BYTES.min(file_size))?;
             if bytes.len() != file_size {
                 return Err(FsError::Changed);
             }
@@ -440,4 +450,3 @@ fn line_range(content: &str, query: &HashSet<&str>) -> Option<(usize, usize)> {
     let first = matches.next()?;
     Some((first, matches.last().map_or(first, |last| last)))
 }
-

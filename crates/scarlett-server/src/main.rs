@@ -14,14 +14,14 @@ mod units;
 pub(crate) use units::original;
 use units::original as delegation;
 
+#[path = "api/factory-boot.rs"]
+mod boot;
 #[path = "api/factory-fresh-schema.rs"]
 mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod studio_assets;
 mod workflow_import_boot;
-#[path = "api/factory-boot.rs"]
-mod boot;
 
 use std::error::Error;
 use std::future::Future;
@@ -61,10 +61,7 @@ fn database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
-fn listener_address(
-    configured: Option<&str>,
-    port: u16,
-) -> Result<SocketAddr, std::io::Error> {
+fn listener_address(configured: Option<&str>, port: u16) -> Result<SocketAddr, std::io::Error> {
     let address = match configured {
         Some(value) => value.parse::<std::net::IpAddr>().map_err(|error| {
             std::io::Error::new(
@@ -416,7 +413,6 @@ fn is_js_whitespace(character: char) -> bool {
 
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
 
-
 fn configured_project_matches(
     expected_id: &str,
     expected_name: &str,
@@ -442,7 +438,9 @@ async fn validate_fleet_catalog(
         if !configured_project_matches(
             lane.project_id(),
             lane.project_name(),
-            actual.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+            actual
+                .as_ref()
+                .map(|(id, name)| (id.as_str(), name.as_str())),
         ) {
             return Err(std::io::Error::other(format!(
                 "Fleet startup failed: configured project {} is missing from the trusted local Factory catalog or its name does not match",
@@ -475,7 +473,6 @@ mod fleet_catalog_startup_tests {
             Some(("other-id", "Trusted project")),
         ));
     }
-
 }
 
 #[tokio::main]
@@ -488,10 +485,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("{BUILD_MODE}");
         return Ok(());
     }
-    match std::env::args_os().nth(1).as_deref().and_then(std::ffi::OsStr::to_str) {
-        Some("verify") => return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await,
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("verify") => {
+            return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await;
+        }
         Some("fleet-control") => {
-            if let Err(error) = scarlett_runtime::cli::fleet_control::run(std::env::args_os().skip(2)).await {
+            if let Err(error) =
+                scarlett_runtime::cli::fleet_control::run(std::env::args_os().skip(2)).await
+            {
                 eprintln!("fleet control failed: {error}");
                 std::process::exit(1);
             }
@@ -514,13 +519,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let address = listener_address(
         launch_environment::var("SCARLETT_LISTEN_ADDRESS")
-            .or_else(|| launch_environment::var("HOST").map(|host| {
-                if host.eq_ignore_ascii_case("localhost") {
-                    Ipv4Addr::LOCALHOST.to_string()
-                } else {
-                    host
-                }
-            }))
+            .or_else(|| {
+                launch_environment::var("HOST").map(|host| {
+                    if host.eq_ignore_ascii_case("localhost") {
+                        Ipv4Addr::LOCALHOST.to_string()
+                    } else {
+                        host
+                    }
+                })
+            })
             .as_deref(),
         port,
     )?;
@@ -586,7 +593,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let interactive = capacity("SCARLETT_INTERACTIVE_SLOTS", 2, 1)?;
     let pool = PgPoolOptions::new()
         .max_connections(capacity("SCARLETT_DB_CONNECTIONS", 4, 4)?)
-        .connect_with(scarlett_runtime::pg::native_database::connect_options(&database_url)?)
+        .connect_with(scarlett_runtime::pg::native_database::connect_options(
+            &database_url,
+        )?)
         .await?;
     let mut connection = pool.acquire().await?;
     let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
@@ -604,8 +613,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await
         .map_err(std::io::Error::other)?;
     let mcp_configuration = units::mcp_metadata::discover();
-    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?
-        .map(Arc::new);
+    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
     match scarlett_runtime::events::ensure_schema(&ddl).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
@@ -653,15 +661,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let gitlab = if launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some() {
         None
     } else {
-        let base = source_control_config.gitlab.as_ref()
+        let base = source_control_config
+            .gitlab
+            .as_ref()
             .and_then(|auth| auth.base_url.as_deref())
             .map(str::trim)
             .filter(|base| !base.is_empty())
             .map(str::to_owned)
-            .or_else(|| launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty()))
+            .or_else(|| {
+                launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty())
+            })
             .unwrap_or_else(|| "https://gitlab.com".to_owned());
-        let token = source_control_config.gitlab.as_ref().map(|auth| auth.access_token.clone()).or(oauth_gitlab_token);
-        token.map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new)).transpose()?
+        let token = source_control_config
+            .gitlab
+            .as_ref()
+            .map(|auth| auth.access_token.clone())
+            .or(oauth_gitlab_token);
+        token
+            .map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new))
+            .transpose()?
     };
     let gitlab_oauth_configured = launch_environment::var("GITLAB_OAUTH_CLIENT_ID").is_some()
         && launch_environment::var("GITLAB_OAUTH_CLIENT_SECRET").is_some();
@@ -674,13 +692,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM integration_connections WHERE integration_id='linear' AND org_id='local' AND user_id='local')")
             .fetch_one(&pool).await?;
     let integrations: &'static [&'static str] = match (linear, integrations) {
-        (true, ["github"]) => &["github","linear"],
-        (true, ["gitlab"]) => &["gitlab","linear"],
-        (true, _) => &["github","gitlab","linear"],
+        (true, ["github"]) => &["github", "linear"],
+        (true, ["gitlab"]) => &["gitlab", "linear"],
+        (true, _) => &["github", "gitlab", "linear"],
         (false, ids) => ids,
     };
     let version_control_configured = source_control_config.github.is_some() || gitlab.is_some();
-    let split_dry_run = launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
+    let split_dry_run =
+        launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
     let split_window = units::SplitWindow::default();
     if !split_dry_run {
         let copied = units::complete_legacy_split(&pool, &split_window).await?;
@@ -788,7 +807,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         sessions: Arc::new(scarlett_runtime::session_runtime::SessionRegistry::new(
             sandboxes,
         )),
-        cold_model_catalog: std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
+        cold_model_catalog: std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref()
+            == Ok("yes")
             && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none(),
         bm25_search: std::env::var("SCARLETT_PARITY_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
@@ -840,9 +860,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
         && projects.integrations.contains(&"github")
-        && !matches!(launch_environment::var("SCARLETT_OFFLINE").as_deref(), Some("1" | "true")))
-        .then(|| tokio::spawn(units::run_github_backlog(projects.clone(), Arc::clone(&feed), stop.subscribe())));
-    let notifications = projects.gitlab.is_some()
+        && !matches!(
+            launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+            Some("1" | "true")
+        ))
+    .then(|| {
+        tokio::spawn(units::run_github_backlog(
+            projects.clone(),
+            Arc::clone(&feed),
+            stop.subscribe(),
+        ))
+    });
+    let notifications = projects
+        .gitlab
+        .is_some()
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
     let stored_judge = units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env();
     let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
@@ -860,11 +891,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
         schedule_wake.clone(),
     ));
-    let dispatcher = tokio::spawn(
-        runtime
-            .clone()
-            .run(projects.clone(), feed.clone(), stop.subscribe()),
-    );
+    let dispatcher = tokio::spawn(runtime.clone().run(
+        projects.clone(),
+        feed.clone(),
+        stop.subscribe(),
+    ));
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
@@ -905,8 +936,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let mut shutdown = http_shutdown;
         drop(shutdown.wait_for(|stopped| *stopped).await);
     });
-    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10))
-    .await;
+    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10)).await;
     stop.send_replace(true);
     let (
         notification_result,

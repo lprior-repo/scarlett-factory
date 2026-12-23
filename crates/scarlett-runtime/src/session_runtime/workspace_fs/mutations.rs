@@ -15,11 +15,7 @@ impl WorkspaceWriter<'_> {
         self.0
     }
 
-    pub fn replace_directory(
-        &self,
-        raw: &str,
-        files: &[(String, Vec<u8>)],
-    ) -> Result<(), FsError> {
+    pub fn replace_directory(&self, raw: &str, files: &[(String, Vec<u8>)]) -> Result<(), FsError> {
         if files.is_empty() || files.len() > MAX_ENTRIES {
             return Err(FsError::Limit);
         }
@@ -31,7 +27,8 @@ impl WorkspaceWriter<'_> {
         let mut total = 0usize;
         for (raw, content) in files {
             let path = WorkspacePath::parse(raw)?;
-            if path.0.is_empty() || content.len() > MAX_FILE_BYTES || !paths.insert(path.0.clone()) {
+            if path.0.is_empty() || content.len() > MAX_FILE_BYTES || !paths.insert(path.0.clone())
+            {
                 return Err(FsError::Limit);
             }
             total = total
@@ -40,7 +37,10 @@ impl WorkspaceWriter<'_> {
                 .ok_or(FsError::Limit)?;
         }
         for path in &paths {
-            if paths.iter().any(|other| other != path && other.starts_with(&format!("{path}/"))) {
+            if paths
+                .iter()
+                .any(|other| other != path && other.starts_with(&format!("{path}/")))
+            {
                 return Err(FsError::Unsafe);
             }
         }
@@ -130,12 +130,36 @@ impl WorkspaceWriter<'_> {
                 Err(error) => return Err(error),
             };
             match &existing {
-                Some(_) => fs::renameat_with(&self.0.root, temporary.as_str(), &parent, leaf, RenameFlags::EXCHANGE)?,
-                None => fs::renameat_with(&self.0.root, temporary.as_str(), &parent, leaf, RenameFlags::NOREPLACE)?,
+                Some(_) => fs::renameat_with(
+                    &self.0.root,
+                    temporary.as_str(),
+                    &parent,
+                    leaf,
+                    RenameFlags::EXCHANGE,
+                )?,
+                None => fs::renameat_with(
+                    &self.0.root,
+                    temporary.as_str(),
+                    &parent,
+                    leaf,
+                    RenameFlags::NOREPLACE,
+                )?,
             }
             let rollback = || match existing.as_ref() {
-                Some(_) => fs::renameat_with(&self.0.root, temporary.as_str(), &parent, leaf, RenameFlags::EXCHANGE),
-                None => fs::renameat_with(&parent, leaf, &self.0.root, temporary.as_str(), RenameFlags::NOREPLACE),
+                Some(_) => fs::renameat_with(
+                    &self.0.root,
+                    temporary.as_str(),
+                    &parent,
+                    leaf,
+                    RenameFlags::EXCHANGE,
+                ),
+                None => fs::renameat_with(
+                    &parent,
+                    leaf,
+                    &self.0.root,
+                    temporary.as_str(),
+                    RenameFlags::NOREPLACE,
+                ),
             };
             let published = open_at(&parent, leaf, OFlags::PATH | OFlags::CLOEXEC)?;
             if same_stat(&staged_stat, &fs::fstat(&published)?).is_err() {
@@ -206,7 +230,12 @@ impl WorkspaceWriter<'_> {
         result
     }
 
-    pub fn write_plan(&self, raw: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+    pub fn write_plan(
+        &self,
+        raw: &str,
+        content: &[u8],
+        stopped: impl Fn() -> bool,
+    ) -> Result<(), FsError> {
         let result = write_plan_at(self.0.directory(".")?, raw, content, stopped);
         self.0.invalidate_keyword_index();
         result
@@ -306,9 +335,20 @@ impl WorkspaceWriter<'_> {
     }
 }
 
-pub(super) fn write_plan_at(mut dir: OwnedFd, raw: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
-    let leaf = raw.strip_prefix(".artifacts/plans/").ok_or(FsError::Unsafe)?;
-    if !leaf.ends_with(".md") || leaf.len() > 255 || leaf.contains(['/', '\\', '\0']) || leaf.starts_with(".scarlett-write-") {
+pub(super) fn write_plan_at(
+    mut dir: OwnedFd,
+    raw: &str,
+    content: &[u8],
+    stopped: impl Fn() -> bool,
+) -> Result<(), FsError> {
+    let leaf = raw
+        .strip_prefix(".artifacts/plans/")
+        .ok_or(FsError::Unsafe)?;
+    if !leaf.ends_with(".md")
+        || leaf.len() > 255
+        || leaf.contains(['/', '\\', '\0'])
+        || leaf.starts_with(".scarlett-write-")
+    {
         return Err(FsError::Unsafe);
     }
     if content.len() > super::PLAN_LIMIT {
@@ -328,11 +368,18 @@ pub(super) fn write_plan_at(mut dir: OwnedFd, raw: &str, content: &[u8], stopped
     write_at(&dir, leaf, content, stopped)
 }
 
-fn write_at(dir: &OwnedFd, leaf: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+fn write_at(
+    dir: &OwnedFd,
+    leaf: &str,
+    content: &[u8],
+    stopped: impl Fn() -> bool,
+) -> Result<(), FsError> {
     let existing = match open_at(dir, leaf, OFlags::PATH | OFlags::CLOEXEC) {
         Ok(fd) => {
             let stat = fs::fstat(fd)?;
-            if kind(&stat)? != EntryKind::File { return Err(FsError::Changed); }
+            if kind(&stat)? != EntryKind::File {
+                return Err(FsError::Changed);
+            }
             Some(stat)
         }
         Err(FsError::System(Errno::NOENT)) => None,
@@ -340,16 +387,22 @@ fn write_at(dir: &OwnedFd, leaf: &str, content: &[u8], stopped: impl Fn() -> boo
     };
     let temporary = format!(".scarlett-write-{}", uuid::Uuid::new_v4());
     let stage = temporary.as_str();
-    let mut file = File::from(fs::openat2(dir, stage,
+    let mut file = File::from(fs::openat2(
+        dir,
+        stage,
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600), super::CONTAINED)?);
+        Mode::from_raw_mode(0o600),
+        super::CONTAINED,
+    )?);
     let result = (|| {
         file.write_all(content)?;
         if let Some(stat) = &existing {
             fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o777))?;
         }
         file.sync_all()?;
-        if stopped() { return Err(FsError::Changed); }
+        if stopped() {
+            return Err(FsError::Changed);
+        }
         if let Some(stat) = existing {
             verify(dir, leaf, &stat)?;
             fs::renameat(dir, stage, dir, leaf)?;
@@ -359,7 +412,9 @@ fn write_at(dir: &OwnedFd, leaf: &str, content: &[u8], stopped: impl Fn() -> boo
         Ok(())
     })();
     if result.is_err() {
-        if let Err(cleanup) = fs::unlinkat(dir, stage, AtFlags::empty()) && cleanup != Errno::NOENT {
+        if let Err(cleanup) = fs::unlinkat(dir, stage, AtFlags::empty())
+            && cleanup != Errno::NOENT
+        {
             tracing::warn!(%cleanup, "Could not remove workspace staging file");
         }
         return result;

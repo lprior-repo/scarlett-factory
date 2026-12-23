@@ -202,11 +202,12 @@ async fn guard_raises_one_sqlstate_for_blocked_transfer_and_delete()
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         // An update that leaves resourceId untouched bypasses the guard.
-        let unchanged = sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
-            .bind(THREAD)
-            .bind(RESOURCE)
-            .execute(&pool)
-            .await?;
+        let unchanged =
+            sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
+                .bind(THREAD)
+                .bind(RESOURCE)
+                .execute(&pool)
+                .await?;
         assert_eq!(
             unchanged.rows_affected(),
             1,

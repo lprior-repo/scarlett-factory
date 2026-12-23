@@ -308,7 +308,11 @@ pub(super) async fn handle(
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, AggregateError> {
     let request = match super::observability_numeric_aggregate::validate(signal, body, raw_query) {
         Ok(request) => request,
-        Err(response) => return Ok(super::observability_analytics::AdmissionReply::Complete(response)),
+        Err(response) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                response,
+            ));
+        }
     };
     if !local {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -320,19 +324,21 @@ pub(super) async fn handle(
         Signal::Metric => &super::observability_numeric_aggregate::METRIC_ADMISSION,
         Signal::Feedback => &super::observability_numeric_aggregate::FEEDBACK_ADMISSION,
     };
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(admission, super::observability_numeric_aggregate::QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(
+        admission,
+        super::observability_numeric_aggregate::QUERY_DEADLINE,
+    )
+    .await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error": signal.busy()}),
         )));
     };
-    tokio::time::timeout_at(
-        deadline,
-        aggregate(pool, signal, &request),
-    )
-    .await
-    .map_err(|_| signal.deadline())?
-    .map(super::observability_analytics::AdmissionReply::Complete)
+    tokio::time::timeout_at(deadline, aggregate(pool, signal, &request))
+        .await
+        .map_err(|_| signal.deadline())?
+        .map(super::observability_analytics::AdmissionReply::Complete)
 }
 
 async fn aggregate(

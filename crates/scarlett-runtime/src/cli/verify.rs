@@ -9,23 +9,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
-use ring::{
-    rand::SystemRandom,
-    signature::{Ed25519KeyPair, KeyPair},
-};
 use crate::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
     access::AuthorizedAccess,
     rejection::{
-        CargoVerificationCommand, RejectionCode, RejectionHistory, TrustedTestPolicy as TrustedPolicy,
-        VerificationRejection, validate_required_tests,
+        CargoVerificationCommand, RejectionCode, RejectionHistory,
+        TrustedTestPolicy as TrustedPolicy, VerificationRejection, validate_required_tests,
     },
 };
 use crate::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
 use crate::sandbox::{
     AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, ResourceLimits,
     Toolchain, supervisor,
+};
+use clap::{Args, Parser, Subcommand};
+use ring::{
+    rand::SystemRandom,
+    signature::{Ed25519KeyPair, KeyPair},
 };
 use serde_json::json;
 
@@ -86,7 +86,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 enum Operation {
     Verify(Verification),
     Keygen(Keygen),
@@ -117,21 +120,35 @@ fn validate_manifest(
     requested: &[String],
 ) -> Result<(), RejectionCode> {
     let policy = TrustedPolicy::parse(contents, package)?;
-    if policy.required_tests.iter().any(|test| !requested.contains(test)) {
+    if policy
+        .required_tests
+        .iter()
+        .any(|test| !requested.contains(test))
+    {
         return Err(RejectionCode::RequiredTestMissing);
     }
     Ok(())
 }
 
 fn run_git(directory: &Path, args: &[&str]) -> Result<String> {
-    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the verifier runs pinned Git and Cargo binaries itself"
+    )]
     let output = Command::new("/usr/bin/setpriv")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(directory)
-        .args(["--pdeathsig", "TERM", "--", "/usr/bin/git", "-c", "core.hooksPath=/dev/null"])
+        .args([
+            "--pdeathsig",
+            "TERM",
+            "--",
+            "/usr/bin/git",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         .args(args)
         .output()?;
     if !output.status.success() {
@@ -160,7 +177,8 @@ impl Verification {
     /// Reads the edit rules from the trusted base, before the patch is applied.
     async fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
         let fixed = FixedPaths::read(&self.checkout, &self.git(&["ls-files", "-s", "-z"])?)?;
-        let build = TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch).await?;
+        let build =
+            TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch).await?;
         Ok(build.rules(&self.package, &self.editable)?)
     }
 
@@ -210,9 +228,16 @@ impl Verification {
 
     fn clone_private(&self, destination: &Path) -> Result<()> {
         let source = self.checkout.canonicalize()?;
-        let parent = destination.parent().ok_or("private checkout has no parent")?;
-        let target = destination.file_name().ok_or("private checkout has no name")?;
-        #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
+        let parent = destination
+            .parent()
+            .ok_or("private checkout has no parent")?;
+        let target = destination
+            .file_name()
+            .ok_or("private checkout has no name")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the verifier runs pinned Git and Cargo binaries itself"
+        )]
         let output = Command::new("/usr/bin/setpriv")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -244,10 +269,17 @@ fn parse_cli(mut args: impl Iterator<Item = OsString>) -> Result<Cli> {
     let first = args.next();
     let mut normalized = vec![OsString::from("dev verify")];
     match first.as_deref() {
-        Some(value) if value == "keygen" || value == "verify" || value == "serve" || value == "trust-caller" => {
+        Some(value)
+            if value == "keygen"
+                || value == "verify"
+                || value == "serve"
+                || value == "trust-caller" =>
+        {
             normalized.push(first.ok_or("missing verifier operation")?);
         }
-        Some(value) if value == "--help" || value == "-h" || value == "--version" || value == "-V" => {
+        Some(value)
+            if value == "--help" || value == "-h" || value == "--version" || value == "-V" =>
+        {
             normalized.push(value.to_os_string());
         }
         Some(value) => {
@@ -268,7 +300,10 @@ fn read_caller_public_key(path: &Path) -> Result<Vec<u8>> {
     fs::File::open(path)
         .and_then(|file| file.take(33).read_to_end(&mut public_key))
         .map_err(|error| {
-            format!("could not read trusted artifact caller public key {}: {error}", path.display())
+            format!(
+                "could not read trusted artifact caller public key {}: {error}",
+                path.display()
+            )
         })?;
     if public_key.len() != 32 {
         return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
@@ -294,8 +329,9 @@ fn generate_key(keygen: Keygen) -> Result<()> {
     }
     let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
         .map_err(|error| io::Error::other(format!("could not generate verifier key: {error}")))?;
-    let pair = Ed25519KeyPair::from_pkcs8(document.as_ref())
-        .map_err(|error| io::Error::other(format!("could not parse generated verifier key: {error}")))?;
+    let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|error| {
+        io::Error::other(format!("could not parse generated verifier key: {error}"))
+    })?;
     let mut private = OpenOptions::new();
     private.write(true).create_new(true).mode(0o600);
     let mut file = private.open(&keygen.private_key)?;
@@ -312,7 +348,10 @@ fn generate_key(keygen: Keygen) -> Result<()> {
         let mut public = OpenOptions::new();
         public.write(true).create_new(true).mode(0o644);
         let mut file = public.open(&keygen.public_key).map_err(|error| {
-            io::Error::new(error.kind(), format!("could not create public key: {error}"))
+            io::Error::new(
+                error.kind(),
+                format!("could not create public key: {error}"),
+            )
         })?;
         if let Err(error) = file
             .write_all(pair.public_key().as_ref())
@@ -361,10 +400,16 @@ fn report_detailed_rejection(
     if let Some(detail) = &detail {
         message = format!("{message}: {detail}");
     }
-    if let Err(error) = RejectionHistory::open(store).and_then(|history| history.record(rejection)) {
+    if let Err(error) = RejectionHistory::open(store).and_then(|history| history.record(rejection))
+    {
         message = format!("{message}; could not persist rejection: {error}");
     }
-    Rejected { code, message, detail }.into()
+    Rejected {
+        code,
+        message,
+        detail,
+    }
+    .into()
 }
 
 fn reject<T>(store: &Path, code: RejectionCode) -> Result<T> {
@@ -442,17 +487,26 @@ fn load_signing_key(path: &Path) -> Result<Ed25519KeyPair> {
         return Err("signing key must be a private regular file with mode 0600 or stricter".into());
     }
     let mut key_bytes = fs::read(path)?;
-    let pair = Ed25519KeyPair::from_pkcs8(&key_bytes)
-        .map_err(|error| io::Error::other(format!("could not parse verifier signing key: {error}")));
+    let pair = Ed25519KeyPair::from_pkcs8(&key_bytes).map_err(|error| {
+        io::Error::other(format!("could not parse verifier signing key: {error}"))
+    });
     key_bytes.fill(0);
     Ok(pair?)
 }
 
-fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evidence: &mut serde_json::Value) -> Result<()> {
+fn issue_receipt(
+    v: &Verification,
+    source_checkout: &Path,
+    temp_root: &Path,
+    evidence: &mut serde_json::Value,
+) -> Result<()> {
     let Some(key_path) = v.signing_key.as_ref() else {
         return Ok(());
     };
-    let receipt_dir = v.receipt_dir.as_ref().ok_or("missing receipt destination")?;
+    let receipt_dir = v
+        .receipt_dir
+        .as_ref()
+        .ok_or("missing receipt destination")?;
     let receipt_root = receipt_dir.canonicalize()?;
     let temp_root = temp_root.canonicalize()?;
     let pair = load_signing_key(key_path)?;
@@ -471,12 +525,16 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
     .iter()
     .any(|root| key_path.starts_with(root) || root.starts_with(&key_path))
     {
-        return Err("signing key must be outside checkout, artifact store, cache, and receipts".into());
+        return Err(
+            "signing key must be outside checkout, artifact store, cache, and receipts".into(),
+        );
     }
-    let reviewer_id = format!("ed25519:{}", blake3::hash(pair.public_key().as_ref()).to_hex());
-    evidence["task_id"] = serde_json::Value::String(
-        v.task_id.clone().ok_or("missing task identity")?,
+    let reviewer_id = format!(
+        "ed25519:{}",
+        blake3::hash(pair.public_key().as_ref()).to_hex()
     );
+    evidence["task_id"] =
+        serde_json::Value::String(v.task_id.clone().ok_or("missing task identity")?);
     evidence["generation"] = serde_json::Value::from(v.generation.ok_or("missing generation")?);
     let author_id = v.author_id.clone().ok_or("missing author identity")?;
     let worker_id = v.worker_id.clone().ok_or("missing worker identity")?;
@@ -489,11 +547,9 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
         return Err("verifier reviewer identity must differ from candidate author".into());
     }
     evidence["reviewer_id"] = serde_json::Value::String(reviewer_id);
-    evidence["repository"] = serde_json::Value::String(
-        v.repository.clone().ok_or("missing repository")?,
-    );
-    evidence["branch"] =
-        serde_json::Value::String(v.branch.clone().ok_or("missing branch")?);
+    evidence["repository"] =
+        serde_json::Value::String(v.repository.clone().ok_or("missing repository")?);
+    evidence["branch"] = serde_json::Value::String(v.branch.clone().ok_or("missing branch")?);
     evidence["approved"] = serde_json::Value::Bool(true);
     let expires = chrono::Utc::now()
         .timestamp()
@@ -542,18 +598,29 @@ fn read_caller_binding(reader: &mut impl Read) -> Result<Vec<u8>> {
     let mut magic = vec![0; CALLER_BINDING_MAGIC.len()];
     reader.read_exact(&mut magic)?;
     if magic != CALLER_BINDING_MAGIC {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing supervisor caller binding").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing supervisor caller binding",
+        )
+        .into());
     }
-    let mut binding = Vec::with_capacity(CALLER_BINDING_MAGIC.len() + 4 + 2 * MAX_SCOPE_COMPONENT_BYTES + 64);
+    let mut binding =
+        Vec::with_capacity(CALLER_BINDING_MAGIC.len() + 4 + 2 * MAX_SCOPE_COMPONENT_BYTES + 64);
     binding.extend_from_slice(&magic);
     let mut lengths = [0; 4];
     reader.read_exact(&mut lengths)?;
     let tenant_len = usize::from(u16::from_be_bytes([lengths[0], lengths[1]]));
     let resource_len = usize::from(u16::from_be_bytes([lengths[2], lengths[3]]));
-    if tenant_len == 0 || resource_len == 0
-        || tenant_len > MAX_SCOPE_COMPONENT_BYTES || resource_len > MAX_SCOPE_COMPONENT_BYTES
+    if tenant_len == 0
+        || resource_len == 0
+        || tenant_len > MAX_SCOPE_COMPONENT_BYTES
+        || resource_len > MAX_SCOPE_COMPONENT_BYTES
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid supervisor caller scope lengths").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid supervisor caller scope lengths",
+        )
+        .into());
     }
     binding.extend_from_slice(&lengths);
     let remaining = tenant_len + resource_len + 64;
@@ -590,9 +657,7 @@ pub async fn run(arguments: impl Iterator<Item = OsString>) -> Result<()> {
         })?;
     let binding = read_caller_binding(&mut io::stdin().lock())?;
     let access = store.authorize_signed_binding(&binding)?;
-    validate_required_tests(&v.require_tests).map_err(|code| {
-        report_rejection(&v.store, code)
-    })?;
+    validate_required_tests(&v.require_tests).map_err(|code| report_rejection(&v.store, code))?;
     if validate_signing_inputs(&v).is_err() {
         return reject(&v.store, RejectionCode::MissingBinding);
     }
@@ -694,14 +759,20 @@ async fn verify_patch(
     v.check(&v.tree)?;
     v.policy_review(&rules)
         .map_err(|(code, detail)| report_detailed_rejection(&v.store, code, detail))?;
-    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the verifier runs pinned Git and Cargo binaries itself"
+    )]
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
     if !version.status.success() {
         return Err("could not identify compiler".into());
     }
     let toolchain = String::from_utf8(version.stdout)?;
     let toolchain = toolchain.trim();
-    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the verifier runs pinned Git and Cargo binaries itself"
+    )]
     let cargo_version = Command::new(&v.cargo).arg("-V").output()?;
     if !cargo_version.status.success() {
         return Err("could not identify Cargo version".into());
@@ -771,7 +842,10 @@ async fn verify_patch(
         &outcome.stdout,
         &v.require_tests,
     )?;
-    if candidate.expected_passed.is_some_and(|expected| expected != passed) {
+    if candidate
+        .expected_passed
+        .is_some_and(|expected| expected != passed)
+    {
         return reject(&v.store, RejectionCode::Mismatch);
     }
     v.check(&v.tree)?;
@@ -808,14 +882,11 @@ async fn verify_patch(
 #[cfg(test)]
 mod tests {
     use super::{
-        Keygen, Result, TrustedPolicy, Verification, generate_key,
-        issue_receipt, report_rejection, validate_manifest, validate_required_tests,
-        validate_signing_inputs,
+        Keygen, Result, TrustedPolicy, Verification, generate_key, issue_receipt, report_rejection,
+        validate_manifest, validate_required_tests, validate_signing_inputs,
     };
+    use crate::artifacts::rejection::{RejectionCode, RejectionHistory, check_required_tests};
     use ring::signature::{ED25519, KeyPair, UnparsedPublicKey};
-    use crate::artifacts::rejection::{
-        RejectionCode, RejectionHistory, check_required_tests,
-    };
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     fn green_stdout() -> String {
@@ -951,7 +1022,12 @@ mod tests {
             (FilteredTest, green.as_str(), "adds_pair", "tests_filtered"),
             (UnfilteredTest, &filtered, "adds_pair", "tests_filtered"),
             (UnfilteredTest, &empty, "adds_pair", "tests_empty"),
-            (UnfilteredTest, &ignored, "adds_pair", "required_test_ignored"),
+            (
+                UnfilteredTest,
+                &ignored,
+                "adds_pair",
+                "required_test_ignored",
+            ),
             (UnfilteredTest, &green, "not_run", "required_test_missing"),
             (Check, &green, "adds_pair", "compile_only"),
         ] {
@@ -963,14 +1039,30 @@ mod tests {
                 .expect_err("unsatisfied evidence must block signing");
             assert!(error.to_string().starts_with(&format!("{code}:")));
             let records = RejectionHistory::open(&v.store)?.records()?;
-            assert_eq!(records.iter().map(|record| record.code()).collect::<Vec<_>>(), [code]);
-            assert_eq!(fs::read_dir(v.receipt_dir.ok_or("receipt directory")?)?.count(), 0);
+            assert_eq!(
+                records
+                    .iter()
+                    .map(|record| record.code())
+                    .collect::<Vec<_>>(),
+                [code]
+            );
+            assert_eq!(
+                fs::read_dir(v.receipt_dir.ok_or("receipt directory")?)?.count(),
+                0
+            );
         }
         let directory = tempfile::tempdir()?;
         let mut v = signing_fixture(directory.path())?;
         v.require_tests = vec!["adds_pair".into()];
         let evidence = serde_json::json!({"tree":v.tree});
-        let accepted = certify_test_run(&v, &v.checkout, &v.checkout, UnfilteredTest, &green, evidence)?;
+        let accepted = certify_test_run(
+            &v,
+            &v.checkout,
+            &v.checkout,
+            UnfilteredTest,
+            &green,
+            evidence,
+        )?;
         assert_eq!(accepted["passed"], 1);
         let receipts = v.receipt_dir.ok_or("receipt directory")?;
         assert!(receipts.join("tree.json").is_file());
@@ -1029,8 +1121,18 @@ mod tests {
             "policy":"scarlett-cargo-v1", "passed":1, "failed":0, "ignored":0
         });
         issue_receipt(&v, &source_checkout, &temp_root, &mut evidence)?;
-        let bytes = fs::read(v.receipt_dir.as_ref().expect("receipt directory").join("tree.json"))?;
-        let signature = fs::read(v.receipt_dir.as_ref().expect("receipt directory").join("tree.sig"))?;
+        let bytes = fs::read(
+            v.receipt_dir
+                .as_ref()
+                .expect("receipt directory")
+                .join("tree.json"),
+        )?;
+        let signature = fs::read(
+            v.receipt_dir
+                .as_ref()
+                .expect("receipt directory")
+                .join("tree.sig"),
+        )?;
         let key = fs::read(directory.path().join("verifier.pub"))?;
         UnparsedPublicKey::new(&ED25519, key)
             .verify(&bytes, &signature)
@@ -1046,7 +1148,8 @@ mod tests {
     }
 
     #[test]
-    fn keygen_failure_preserves_existing_public_key_and_removes_partial_private_key() -> Result<()> {
+    fn keygen_failure_preserves_existing_public_key_and_removes_partial_private_key() -> Result<()>
+    {
         let directory = tempfile::tempdir()?;
         let private_key = directory.path().join("verifier.pk8");
         let public_key = directory.path().join("verifier.pub");
@@ -1095,7 +1198,13 @@ mod tests {
         )?;
         let mut evidence = serde_json::json!({"tree":"tree"});
         assert!(issue_receipt(&v, &source_checkout, &temp_root, &mut evidence).is_err());
-        assert!(!v.receipt_dir.as_ref().expect("receipt directory").join("tree.json").exists());
+        assert!(
+            !v.receipt_dir
+                .as_ref()
+                .expect("receipt directory")
+                .join("tree.json")
+                .exists()
+        );
         Ok(())
     }
 
@@ -1108,16 +1217,26 @@ mod tests {
         fs::create_dir(&temp_root)?;
         let mut v = signing_fixture(directory.path())?;
         let mut key_bytes = fs::read(v.signing_key.as_ref().expect("signing key"))?;
-        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(&key_bytes)
-            .map_err(|error| std::io::Error::other(format!("could not parse verifier signing key: {error}")));
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(&key_bytes).map_err(|error| {
+            std::io::Error::other(format!("could not parse verifier signing key: {error}"))
+        });
         key_bytes.fill(0);
         let pair = pair?;
-        let reviewer_id = format!("ed25519:{}", blake3::hash(pair.public_key().as_ref()).to_hex());
+        let reviewer_id = format!(
+            "ed25519:{}",
+            blake3::hash(pair.public_key().as_ref()).to_hex()
+        );
         v.worker_id = Some(reviewer_id.clone());
         v.author_id = Some(reviewer_id);
         let mut evidence = serde_json::json!({"tree":"tree"});
         assert!(issue_receipt(&v, &source_checkout, &temp_root, &mut evidence).is_err());
-        assert!(!v.receipt_dir.as_ref().expect("receipt directory").join("tree.json").exists());
+        assert!(
+            !v.receipt_dir
+                .as_ref()
+                .expect("receipt directory")
+                .join("tree.json")
+                .exists()
+        );
         Ok(())
     }
 
@@ -1132,7 +1251,13 @@ mod tests {
         v.author_id = Some("different-author".into());
         let mut evidence = serde_json::json!({"tree":"tree"});
         assert!(issue_receipt(&v, &source_checkout, &temp_root, &mut evidence).is_err());
-        assert!(!v.receipt_dir.as_ref().expect("receipt directory").join("tree.json").exists());
+        assert!(
+            !v.receipt_dir
+                .as_ref()
+                .expect("receipt directory")
+                .join("tree.json")
+                .exists()
+        );
         Ok(())
     }
 

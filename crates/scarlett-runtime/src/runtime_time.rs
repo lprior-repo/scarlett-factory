@@ -22,6 +22,9 @@ mod tests {
         assert_eq!(millis_since_epoch(Duration::from_nanos(999_999)), 0);
         assert_eq!(millis_since_epoch(Duration::from_nanos(1_000_000)), 1);
         assert_eq!(millis_since_epoch(Duration::from_nanos(1_999_999)), 1);
-        assert_eq!(millis_since_epoch(Duration::from_millis(u64::MAX)), i64::MAX);
+        assert_eq!(
+            millis_since_epoch(Duration::from_millis(u64::MAX)),
+            i64::MAX
+        );
     }
 }

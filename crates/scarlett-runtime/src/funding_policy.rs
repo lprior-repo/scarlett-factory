@@ -66,7 +66,9 @@ pub struct ModelPricing {
 pub enum ChargeError {
     #[error("the provider's {0} token count was not reported but has a price")]
     MissingCounter(&'static str),
-    #[error("the provider's total token count is not its input plus output, so some tokens are uncounted")]
+    #[error(
+        "the provider's total token count is not its input plus output, so some tokens are uncounted"
+    )]
     InconsistentTotal,
     #[error("the computed charge exceeds the supported range")]
     Overflow,
@@ -326,9 +328,7 @@ impl FundingPolicy {
                 &raw_entry.project_id,
                 &raw_entry.work_item_id,
             ] {
-                if value.trim().is_empty()
-                    || value.len() > MAX_SCOPE_BYTES
-                    || value.contains('\0')
+                if value.trim().is_empty() || value.len() > MAX_SCOPE_BYTES || value.contains('\0')
                 {
                     return Err(FundingPolicyError::InvalidIdentity);
                 }
@@ -343,9 +343,7 @@ impl FundingPolicy {
                 .into_iter()
                 .flatten()
             {
-                if value.trim().is_empty()
-                    || value.len() > MAX_SCOPE_BYTES
-                    || value.contains('\0')
+                if value.trim().is_empty() || value.len() > MAX_SCOPE_BYTES || value.contains('\0')
                 {
                     return Err(FundingPolicyError::InvalidIdentity);
                 }
@@ -363,7 +361,11 @@ impl FundingPolicy {
             {
                 return Err(FundingPolicyError::InvalidRetryPolicy);
             }
-            if raw_entry.pricing.as_ref().is_some_and(|pricing| !pricing.is_valid()) {
+            if raw_entry
+                .pricing
+                .as_ref()
+                .is_some_and(|pricing| !pricing.is_valid())
+            {
                 return Err(FundingPolicyError::InvalidPricing);
             }
             if entries.iter().any(|entry: &FundingEntry| {
@@ -388,8 +390,7 @@ impl FundingPolicy {
                         || entry.retry_policy.reservation_microusd
                             != raw_entry.retry_policy.reservation_microusd
                         || entry.retry_policy.retry_delay_ms
-                            != raw_entry.retry_policy.retry_delay_ms
-                    )
+                            != raw_entry.retry_policy.retry_delay_ms)
             }) {
                 return Err(FundingPolicyError::ConflictingWorkItemPolicy);
             }
@@ -511,14 +512,22 @@ impl ModelPricing {
         }
         let mut total = 0_u128;
         for (name, count, price) in [
-            ("uncached input", tokens.uncached_input, self.input_microusd_per_million),
+            (
+                "uncached input",
+                tokens.uncached_input,
+                self.input_microusd_per_million,
+            ),
             ("output", tokens.output, self.output_microusd_per_million),
             (
                 "cached input",
                 tokens.cached_input_read,
                 self.cached_input_read_microusd_per_million,
             ),
-            ("cache write", tokens.cache_write, self.cache_write_microusd_per_million),
+            (
+                "cache write",
+                tokens.cache_write,
+                self.cache_write_microusd_per_million,
+            ),
         ] {
             if price == 0 {
                 continue;
@@ -594,17 +603,32 @@ mod tests {
             ..tokens(10, 5, 0, 0)
         };
         let missing = Err(ChargeError::MissingCounter("cached input"));
-        assert_eq!(pricing(1_000_000, 0, 0, 0).charge_microusd(&unsplit), missing);
-        assert_eq!(pricing(1_000_000, 0, 100_000, 0).charge_microusd(&unsplit), missing);
-        assert_eq!(pricing(1_000_000, 1_000_000, 1_000_000, 0).charge_microusd(&unsplit), Ok(15));
+        assert_eq!(
+            pricing(1_000_000, 0, 0, 0).charge_microusd(&unsplit),
+            missing
+        );
+        assert_eq!(
+            pricing(1_000_000, 0, 100_000, 0).charge_microusd(&unsplit),
+            missing
+        );
+        assert_eq!(
+            pricing(1_000_000, 1_000_000, 1_000_000, 0).charge_microusd(&unsplit),
+            Ok(15)
+        );
         assert_eq!(pricing(0, 0, 0, 0).charge_microusd(&unsplit), Ok(0));
     }
 
     #[test]
     fn an_inconsistent_total_is_unknown_unless_everything_is_free() {
-        let odd = BillableTokens { inconsistent_total: true, ..tokens(10, 5, 0, 0) };
+        let odd = BillableTokens {
+            inconsistent_total: true,
+            ..tokens(10, 5, 0, 0)
+        };
         for prices in [pricing(1, 0, 0, 0), pricing(0, 1, 0, 0)] {
-            assert_eq!(prices.charge_microusd(&odd), Err(ChargeError::InconsistentTotal));
+            assert_eq!(
+                prices.charge_microusd(&odd),
+                Err(ChargeError::InconsistentTotal)
+            );
         }
         assert_eq!(pricing(0, 0, 0, 0).charge_microusd(&odd), Ok(0));
     }
@@ -612,28 +636,44 @@ mod tests {
     #[test]
     fn pricing_is_optional_strict_and_bounded() {
         let unpriced = FundingPolicy::from_json(VALID.as_bytes()).expect("policy without pricing");
-        let auth = unpriced.authorize("factory-kickoff:item-1", "billing-main").expect("entry");
+        let auth = unpriced
+            .authorize("factory-kickoff:item-1", "billing-main")
+            .expect("entry");
         assert_eq!(auth.pricing(), None);
 
         let policy = priced(PRICING).expect("priced policy");
-        let auth = policy.authorize("factory-kickoff:item-1", "billing-main").expect("entry");
-        assert_eq!(auth.pricing(), Some(&pricing(3_000_000, 15_000_000, 300_000, 3_750_000)));
+        let auth = policy
+            .authorize("factory-kickoff:item-1", "billing-main")
+            .expect("entry");
+        assert_eq!(
+            auth.pricing(),
+            Some(&pricing(3_000_000, 15_000_000, 300_000, 3_750_000))
+        );
 
-        assert!(priced(&PRICING.replace("3000000,", "0,")).is_ok(), "explicit zero is a price");
+        assert!(
+            priced(&PRICING.replace("3000000,", "0,")).is_ok(),
+            "explicit zero is a price"
+        );
         for malformed in [
             PRICING.replace("3000000,", "3.5,"),
             PRICING.replace("3000000,", "-1,"),
             PRICING.replace("\"inputMicrousdPerMillion\":3000000,", ""),
             PRICING.replace("}", ",\"reasoningMicrousdPerMillion\":1}"),
         ] {
-            assert!(matches!(priced(&malformed), Err(FundingPolicyError::Json(_))), "{malformed}");
+            assert!(
+                matches!(priced(&malformed), Err(FundingPolicyError::Json(_))),
+                "{malformed}"
+            );
         }
         assert!(priced(&PRICING.replace("3000000,", "10000000000,")).is_ok());
         for invalid in [
             PRICING.replace("3000000,", "10000000001,"),
             PRICING.replace("}", ",\"reportedModels\":[\"\"]}"),
         ] {
-            assert!(matches!(priced(&invalid), Err(FundingPolicyError::InvalidPricing)), "{invalid}");
+            assert!(
+                matches!(priced(&invalid), Err(FundingPolicyError::InvalidPricing)),
+                "{invalid}"
+            );
         }
     }
 
@@ -641,11 +681,23 @@ mod tests {
     fn charge_sums_every_class_and_rounds_the_total_up_once() {
         let prices = pricing(3_000_000, 15_000_000, 300_000, 3_750_000);
         // 1000*3 + 200*15 + 5000*0.3 + 400*3.75 = 9000 micro-USD exactly.
-        assert_eq!(prices.charge_microusd(&tokens(1000, 200, 5000, 400)), Ok(9000));
+        assert_eq!(
+            prices.charge_microusd(&tokens(1000, 200, 5000, 400)),
+            Ok(9000)
+        );
         // 0.3 + 0.3 = 0.6, one micro-USD rather than two.
-        assert_eq!(pricing(300_000, 300_000, 0, 0).charge_microusd(&tokens(1, 1, 0, 0)), Ok(1));
-        assert_eq!(pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_000, 0, 0, 0)), Ok(1));
-        assert_eq!(pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_001, 0, 0, 0)), Ok(2));
+        assert_eq!(
+            pricing(300_000, 300_000, 0, 0).charge_microusd(&tokens(1, 1, 0, 0)),
+            Ok(1)
+        );
+        assert_eq!(
+            pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_000, 0, 0, 0)),
+            Ok(1)
+        );
+        assert_eq!(
+            pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_001, 0, 0, 0)),
+            Ok(2)
+        );
         assert_eq!(prices.charge_microusd(&tokens(0, 0, 0, 0)), Ok(0));
     }
 
@@ -671,12 +723,39 @@ mod tests {
         let prices = pricing(1, 1, 1, 1);
         let complete = tokens(1, 1, 1, 1);
         for (missing, name) in [
-            (BillableTokens { uncached_input: None, ..complete }, "uncached input"),
-            (BillableTokens { output: None, ..complete }, "output"),
-            (BillableTokens { cached_input_read: None, ..complete }, "cached input"),
-            (BillableTokens { cache_write: None, ..complete }, "cache write"),
+            (
+                BillableTokens {
+                    uncached_input: None,
+                    ..complete
+                },
+                "uncached input",
+            ),
+            (
+                BillableTokens {
+                    output: None,
+                    ..complete
+                },
+                "output",
+            ),
+            (
+                BillableTokens {
+                    cached_input_read: None,
+                    ..complete
+                },
+                "cached input",
+            ),
+            (
+                BillableTokens {
+                    cache_write: None,
+                    ..complete
+                },
+                "cache write",
+            ),
         ] {
-            assert_eq!(prices.charge_microusd(&missing), Err(ChargeError::MissingCounter(name)));
+            assert_eq!(
+                prices.charge_microusd(&missing),
+                Err(ChargeError::MissingCounter(name))
+            );
         }
         let free = pricing(0, 0, 0, 0);
         assert_eq!(free.charge_microusd(&BillableTokens::default()), Ok(0));
@@ -752,12 +831,16 @@ mod tests {
 
     #[test]
     fn retry_reservation_cannot_be_less_than_per_call_maximum() {
-        let at_call_maximum =
-            VALID.replace("\"reservationMicrousd\":2000000", "\"reservationMicrousd\":1000000");
+        let at_call_maximum = VALID.replace(
+            "\"reservationMicrousd\":2000000",
+            "\"reservationMicrousd\":1000000",
+        );
         assert!(FundingPolicy::from_json(at_call_maximum.as_bytes()).is_ok());
 
-        let insufficient_retry_grant =
-            VALID.replace("\"reservationMicrousd\":2000000", "\"reservationMicrousd\":999999");
+        let insufficient_retry_grant = VALID.replace(
+            "\"reservationMicrousd\":2000000",
+            "\"reservationMicrousd\":999999",
+        );
         assert!(matches!(
             FundingPolicy::from_json(insufficient_retry_grant.as_bytes()),
             Err(FundingPolicyError::InvalidRetryPolicy)

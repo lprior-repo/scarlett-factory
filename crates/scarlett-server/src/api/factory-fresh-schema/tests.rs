@@ -874,7 +874,10 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     .await?;
 
     for (table, expected) in [
-        ("scarlett_favorites", vec!["userId", "entityType", "entityId"]),
+        (
+            "scarlett_favorites",
+            vec!["userId", "entityType", "entityId"],
+        ),
         (
             "scarlett_tool_provider_connections",
             vec!["authorId", "providerId", "connectionId"],
@@ -910,10 +913,11 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     )
     .execute(&pool)
     .await?;
-    let shared: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM scarlett_favorites WHERE \"userId\" = 'u1'")
-            .fetch_one(&pool)
-            .await?;
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM scarlett_favorites WHERE \"userId\" = 'u1'",
+    )
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(shared, 2, "rows sharing one key component must both land");
 
     let duplicate = sqlx::query(
@@ -978,4 +982,3 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
         .await?;
     Ok(())
 }
-

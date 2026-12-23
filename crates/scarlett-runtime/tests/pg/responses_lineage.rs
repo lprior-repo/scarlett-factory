@@ -1,12 +1,12 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
 use scarlett_runtime::pg::memory_threads::delete_thread_locked;
 use scarlett_runtime::pg::responses_lineage::{
     LineageError, NewResponse, StoredResponse, append_in, check_turn_in, content_in, delete_in,
     ensure_schema_in, get_in, lock_in, previous_in, turn_in,
 };
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
 use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resource_id};
 use sqlx::PgPool;
 

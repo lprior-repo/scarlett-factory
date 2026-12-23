@@ -162,7 +162,9 @@ fn transfer_body_issues(body: &Value) -> Option<Vec<Value>> {
         .collect::<Vec<_>>();
     match body.get("resourceId") {
         Some(Value::String(resource_id)) if !resource_id.is_empty() => {}
-        Some(Value::String(_)) => issues.push(json!({"field":"resourceId","message":"Expected a non-empty string"})),
+        Some(Value::String(_)) => {
+            issues.push(json!({"field":"resourceId","message":"Expected a non-empty string"}))
+        }
         _ => issues.push(json!({"field":"resourceId","message":"Expected a string"})),
     }
     (!issues.is_empty()).then_some(issues)
@@ -178,7 +180,10 @@ pub(super) async fn transfer_thread(
         return invalid_request_body(headers, issues);
     }
     let Some(resource_id) = json_string(body, "resourceId") else {
-        return invalid_request_body(headers, vec![json!({"field":"resourceId","message":"Expected a string"})]);
+        return invalid_request_body(
+            headers,
+            vec![json!({"field":"resourceId","message":"Expected a string"})],
+        );
     };
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
@@ -233,7 +238,9 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
     };
     let mut issues = object
         .keys()
-        .filter(|key| !["newThreadId", "resourceId", "title", "metadata", "options"].contains(&key.as_str()))
+        .filter(|key| {
+            !["newThreadId", "resourceId", "title", "metadata", "options"].contains(&key.as_str())
+        })
         .map(|key| json!({"field":key,"message":"Unrecognized key"}))
         .collect::<Vec<_>>();
     for field in ["newThreadId", "resourceId", "title"] {
@@ -249,16 +256,25 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
     }
     if let Some(options) = body.get("options") {
         if let Some(options_object) = options.as_object() {
-            for key in options_object.keys().filter(|key| !["messageLimit", "contextWindowOnly", "messageFilter"].contains(&key.as_str())) {
+            for key in options_object.keys().filter(|key| {
+                !["messageLimit", "contextWindowOnly", "messageFilter"].contains(&key.as_str())
+            }) {
                 issues.push(json!({"field":format!("options.{key}"),"message":"Unrecognized key"}));
             }
-            if options.get("messageLimit").is_some_and(|value| value.as_f64().is_none_or(|limit| {
-                limit > 0.0 && (limit.fract() != 0.0 || limit >= i64::MAX as f64)
-            })) {
+            if options.get("messageLimit").is_some_and(|value| {
+                value.as_f64().is_none_or(|limit| {
+                    limit > 0.0 && (limit.fract() != 0.0 || limit >= i64::MAX as f64)
+                })
+            }) {
                 issues.push(json!({"field":"options.messageLimit","message":"Expected a numeric limit with a whole number when positive"}));
             }
-            if options.get("contextWindowOnly").is_some_and(|value| !value.is_boolean()) {
-                issues.push(json!({"field":"options.contextWindowOnly","message":"Expected a boolean"}));
+            if options
+                .get("contextWindowOnly")
+                .is_some_and(|value| !value.is_boolean())
+            {
+                issues.push(
+                    json!({"field":"options.contextWindowOnly","message":"Expected a boolean"}),
+                );
             } else if options["contextWindowOnly"].as_bool() == Some(true)
                 && (options.get("messageFilter").is_some() || options.get("messageLimit").is_some())
             {
@@ -266,19 +282,32 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
             }
             if let Some(filter) = options.get("messageFilter") {
                 if let Some(filter_object) = filter.as_object() {
-                    for key in filter_object.keys().filter(|key| !["startDate", "endDate", "messageIds"].contains(&key.as_str())) {
+                    for key in filter_object.keys().filter(|key| {
+                        !["startDate", "endDate", "messageIds"].contains(&key.as_str())
+                    }) {
                         issues.push(json!({"field":format!("options.messageFilter.{key}"),"message":"Unrecognized key"}));
                     }
                     for field in ["startDate", "endDate"] {
-                        if filter.get(field).is_some_and(|value| value.as_str().and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok()).is_none()) {
+                        if filter.get(field).is_some_and(|value| {
+                            value
+                                .as_str()
+                                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                                .is_none()
+                        }) {
                             issues.push(json!({"field":format!("options.messageFilter.{field}"),"message":"Expected a date-time"}));
                         }
                     }
-                    if filter.get("messageIds").is_some_and(|value| !value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string))) {
+                    if filter.get("messageIds").is_some_and(|value| {
+                        !value
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().all(Value::is_string))
+                    }) {
                         issues.push(json!({"field":"options.messageFilter.messageIds","message":"Expected an array of strings"}));
                     }
                 } else {
-                    issues.push(json!({"field":"options.messageFilter","message":"Expected an object"}));
+                    issues.push(
+                        json!({"field":"options.messageFilter","message":"Expected an object"}),
+                    );
                 }
             }
         } else {
@@ -306,9 +335,18 @@ pub(super) async fn clone_thread(
             .map(str::to_owned)
             .collect::<Vec<_>>()
     });
-    let start_date = filter["startDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
-    let end_date = filter["endDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
-    let message_limit = options["messageLimit"].as_f64().filter(|limit| *limit > 0.0).map(|limit| limit as i64);
+    let start_date = filter["startDate"]
+        .as_str()
+        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
+        .map(|date| date.with_timezone(&chrono::Utc));
+    let end_date = filter["endDate"]
+        .as_str()
+        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
+        .map(|date| date.with_timezone(&chrono::Utc));
+    let message_limit = options["messageLimit"]
+        .as_f64()
+        .filter(|limit| *limit > 0.0)
+        .map(|limit| limit as i64);
     // newThreadId is this route's request key: a repeat with it cannot make a second copy. Without
     // it every call is a new clone, since cloning one thread twice on purpose looks the same.
     let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
@@ -414,15 +452,21 @@ pub(super) async fn clone_thread(
     .await;
     match result {
         Ok(Some(mut cloned)) => {
-            if let Some(messages) = cloned.get_mut("clonedMessages").and_then(Value::as_array_mut) {
+            if let Some(messages) = cloned
+                .get_mut("clonedMessages")
+                .and_then(Value::as_array_mut)
+            {
                 for message in messages {
                     if let Some(content) = message.get_mut("content")
                         && let Some(raw) = content.as_str()
                     {
-                        *content = serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()));
+                        *content = serde_json::from_str(raw)
+                            .unwrap_or_else(|_| Value::String(raw.to_owned()));
                     }
-                    if matches!(message.get("type").and_then(Value::as_str), None | Some("v2"))
-                        && let Some(object) = message.as_object_mut()
+                    if matches!(
+                        message.get("type").and_then(Value::as_str),
+                        None | Some("v2")
+                    ) && let Some(object) = message.as_object_mut()
                     {
                         object.remove("type");
                     }

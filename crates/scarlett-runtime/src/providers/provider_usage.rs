@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture};
 use crate::turn::FactoryError;
+use crate::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture};
 
 use super::{CompletedUsage, PartialUsage};
 

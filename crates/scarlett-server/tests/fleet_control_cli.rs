@@ -51,7 +51,8 @@ fn output_text(output: &Output) -> String {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn control_cli_requires_explicit_operator_intent_and_persists_pause_resume_in_its_schema() -> TestResult {
+async fn control_cli_requires_explicit_operator_intent_and_persists_pause_resume_in_its_schema()
+-> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetoperator").await?;
     let url = factory_schema::disposable_test_url()?;
     let result: TestResult = async {

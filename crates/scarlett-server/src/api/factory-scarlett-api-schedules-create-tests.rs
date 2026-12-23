@@ -288,7 +288,10 @@ async fn registered_output_processor_schedule_runs_through_native_worker_executo
     let first_slot = created["nextFireAt"]
         .as_i64()
         .ok_or("missing first fire slot")?;
-    assert!(first_slot > created_at, "first cron slot must be after creation");
+    assert!(
+        first_slot > created_at,
+        "first cron slot must be after creation"
+    );
     assert_eq!(created["status"], "active");
     assert!(super::super::schedule_worker::tick(&pool, first_slot).await?);
 
@@ -320,9 +323,11 @@ async fn registered_output_processor_schedule_runs_through_native_worker_executo
         2,
         "output processor must execute both output steps: {steps:?}"
     );
-    assert!(steps.values().all(|step| {
-        step["status"] == "success" && step["output"]["messageList"].is_object()
-    }));
+    assert!(
+        steps.values().all(|step| {
+            step["status"] == "success" && step["output"]["messageList"].is_object()
+        })
+    );
 
     let (status, listed) = request(
         &router,
@@ -351,7 +356,10 @@ async fn registered_output_processor_schedule_runs_through_native_worker_executo
     assert_eq!(status, StatusCode::OK, "{triggers}");
     let rows = triggers["triggers"].as_array().ok_or("missing triggers")?;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["scheduleId"], "schedule_output-processor-worker-fixture");
+    assert_eq!(
+        rows[0]["scheduleId"],
+        "schedule_output-processor-worker-fixture"
+    );
     assert_eq!(rows[0]["runId"], run_id);
     assert_eq!(rows[0]["scheduledFireAt"], first_slot);
     assert_eq!(rows[0]["outcome"], "succeeded");

@@ -263,7 +263,11 @@ fn emit_cpu_limit_and_uptime(cpu_limit_cores: f64, uptime_ms: f64, sink: &mut Si
         cpu_limit_cores,
         &empty_labels,
     );
-    sink.emit("scarlett_factory_process_uptime_ms", uptime_ms, &empty_labels);
+    sink.emit(
+        "scarlett_factory_process_uptime_ms",
+        uptime_ms,
+        &empty_labels,
+    );
 }
 
 fn delay_ms(nanoseconds: f64) -> f64 {

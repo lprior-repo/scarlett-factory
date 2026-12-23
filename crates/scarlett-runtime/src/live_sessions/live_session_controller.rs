@@ -457,7 +457,10 @@ mod tests {
         );
         let guard = controller.lock();
         assert_eq!(
-            guard.sessions.session("s1").map(|session| session.resource.as_str()),
+            guard
+                .sessions
+                .session("s1")
+                .map(|session| session.resource.as_str()),
             Some("r0")
         );
     }

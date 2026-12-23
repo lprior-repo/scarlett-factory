@@ -7,16 +7,48 @@ use crate::{api, dates};
 
 const PAGE_LIMIT: &str = "50";
 const NAMESPACES: &[(&str, &[&str])] = &[
-    ("work_item", &["created", "updated", "deleted", "stage_moved", "transition_rejected", "labels_reconciled"]),
-    ("run", &["started", "ended", "approved", "dismissed", "retry", "queued", "rejected"]),
+    (
+        "work_item",
+        &[
+            "created",
+            "updated",
+            "deleted",
+            "stage_moved",
+            "transition_rejected",
+            "labels_reconciled",
+        ],
+    ),
+    (
+        "run",
+        &[
+            "started",
+            "ended",
+            "approved",
+            "dismissed",
+            "retry",
+            "queued",
+            "rejected",
+        ],
+    ),
     ("git", &["commit", "push", "pr_opened"]),
     ("agent", &["commit", "push", "pr_opened", "signaled"]),
-    ("intake", &["config_updated", "binding_updated", "label_route_updated", "routed_again"]),
+    (
+        "intake",
+        &[
+            "config_updated",
+            "binding_updated",
+            "label_route_updated",
+            "routed_again",
+        ],
+    ),
     ("intake_order", &["updated", "evaluator_updated"]),
     ("session", &["owner_transferred"]),
     ("board", &["created", "updated", "deleted", "reset"]),
     ("skill", &["created", "updated", "reverted", "deleted"]),
-    ("intake_route", &["created", "updated", "deleted", "reordered", "rerouted"]),
+    (
+        "intake_route",
+        &["created", "updated", "deleted", "reordered", "rerouted"],
+    ),
     ("sandbox_env", &["set", "updated", "deleted"]),
 ];
 
@@ -53,9 +85,18 @@ struct AuditPageResponse {
     next_cursor: Option<String>,
 }
 
-fn audit_url(project_id: &str, namespace: Option<&str>, action: Option<&str>, before: Option<&str>) -> String {
+fn audit_url(
+    project_id: &str,
+    namespace: Option<&str>,
+    action: Option<&str>,
+    before: Option<&str>,
+) -> String {
     let mut url = format!("{}/audit?limit={PAGE_LIMIT}", api::project_path(project_id));
-    for (key, value) in [("namespaces", namespace), ("actions", action), ("before", before)] {
+    for (key, value) in [
+        ("namespaces", namespace),
+        ("actions", action),
+        ("before", before),
+    ] {
         if let Some(value) = value {
             url.push('&');
             url.push_str(key);
@@ -67,15 +108,31 @@ fn audit_url(project_id: &str, namespace: Option<&str>, action: Option<&str>, be
 }
 
 fn query_key(project_id: &str, namespace: Option<&str>, action: Option<&str>) -> String {
-    format!("{project_id}\u{1f}{}\u{1f}{}", namespace.unwrap_or(""), action.unwrap_or(""))
+    format!(
+        "{project_id}\u{1f}{}\u{1f}{}",
+        namespace.unwrap_or(""),
+        action.unwrap_or("")
+    )
 }
 
-fn merge_page(existing: &mut Vec<AuditEvent>, seen: &mut HashSet<String>, incoming: Vec<AuditEvent>) {
-    existing.extend(incoming.into_iter().filter(|event| seen.insert(event.id.clone())));
+fn merge_page(
+    existing: &mut Vec<AuditEvent>,
+    seen: &mut HashSet<String>,
+    incoming: Vec<AuditEvent>,
+) {
+    existing.extend(
+        incoming
+            .into_iter()
+            .filter(|event| seen.insert(event.id.clone())),
+    );
 }
 
 fn compatible_action(namespace: Option<&str>, action: Option<String>) -> Option<String> {
-    action.filter(|action| namespace_actions(namespace).iter().any(|candidate| candidate == action))
+    action.filter(|action| {
+        namespace_actions(namespace)
+            .iter()
+            .any(|candidate| candidate == action)
+    })
 }
 
 fn namespace_actions(namespace: Option<&str>) -> Vec<String> {
@@ -83,7 +140,9 @@ fn namespace_actions(namespace: Option<&str>) -> Vec<String> {
         .iter()
         .filter(|(name, _)| namespace.is_none_or(|selected| *name == selected))
         .flat_map(|(namespace, actions)| {
-            actions.iter().map(move |action| format!("factory.{namespace}.{action}"))
+            actions
+                .iter()
+                .map(move |action| format!("factory.{namespace}.{action}"))
         })
         .collect()
 }
@@ -93,11 +152,15 @@ fn display_action(action: &str) -> String {
         .strip_prefix("factory.")
         .and_then(|rest| rest.split_once('.'))
     {
-        let known = NAMESPACES.iter().any(|(name, actions)| {
-            *name == namespace && actions.contains(&leaf)
-        });
+        let known = NAMESPACES
+            .iter()
+            .any(|(name, actions)| *name == namespace && actions.contains(&leaf));
         if known {
-            return format!("{}: {}", namespace.replace('_', " "), leaf.replace('_', " "));
+            return format!(
+                "{}: {}",
+                namespace.replace('_', " "),
+                leaf.replace('_', " ")
+            );
         }
     }
     action.to_owned()
@@ -126,18 +189,25 @@ fn display_target(targets: Option<&[AuditTarget]>) -> String {
         .into_iter()
         .flatten()
         .map(|target| {
-            target.name.as_deref().or(target.title.as_deref()).map(str::to_owned).unwrap_or_else(|| {
-                match (target.kind.as_deref(), target.id.as_deref()) {
+            target
+                .name
+                .as_deref()
+                .or(target.title.as_deref())
+                .map(str::to_owned)
+                .unwrap_or_else(|| match (target.kind.as_deref(), target.id.as_deref()) {
                     (Some(kind), Some(id)) => format!("{kind} {id}"),
                     (Some(kind), None) => kind.to_owned(),
                     (None, Some(id)) => id.to_owned(),
                     (None, None) => "Target".to_owned(),
-                }
-            })
+                })
         })
         .collect::<Vec<_>>()
         .join(", ");
-    if display.is_empty() { "No target".to_owned() } else { display }
+    if display.is_empty() {
+        "No target".to_owned()
+    } else {
+        display
+    }
 }
 
 fn namespace_label(namespace: &str) -> String {
@@ -153,7 +223,11 @@ struct AuditQuery {
 
 impl AuditQuery {
     fn key(&self) -> String {
-        query_key(&self.project_id, self.namespace.as_deref(), self.action.as_deref())
+        query_key(
+            &self.project_id,
+            self.namespace.as_deref(),
+            self.action.as_deref(),
+        )
     }
 }
 
@@ -189,7 +263,11 @@ fn fetch_page(query: AuditQuery, before: Option<String>, token: u64, mut state: 
         state.loading.set(false);
         match result {
             Ok(page) => {
-                merge_page(&mut state.events.write(), &mut state.seen.write(), page.events);
+                merge_page(
+                    &mut state.events.write(),
+                    &mut state.seen.write(),
+                    page.events,
+                );
                 state.actors.write().extend(page.actors);
                 state.cursor.set(page.next_cursor);
             }
@@ -226,7 +304,11 @@ pub(crate) fn AuditPage(project_id: String) -> Element {
     let effect_project = project_id.clone();
     let selected_namespace = namespace();
     let selected_action = action();
-    use_effect(use_reactive!(|(effect_project, selected_namespace, selected_action)| {
+    use_effect(use_reactive!(|(
+        effect_project,
+        selected_namespace,
+        selected_action,
+    )| {
         let query = AuditQuery {
             project_id: effect_project,
             namespace: selected_namespace,
@@ -380,35 +462,68 @@ mod tests {
     fn merging_a_page_keeps_order_and_drops_boundary_duplicates() {
         let mut accumulated = vec![event("one"), event("two")];
         let mut seen = HashSet::from(["one".to_owned(), "two".to_owned()]);
-        merge_page(&mut accumulated, &mut seen, vec![event("two"), event("three"), event("three")]);
-        assert_eq!(accumulated.iter().map(|event| event.id.as_str()).collect::<Vec<_>>(), ["one", "two", "three"]);
+        merge_page(
+            &mut accumulated,
+            &mut seen,
+            vec![event("two"), event("three"), event("three")],
+        );
+        assert_eq!(
+            accumulated
+                .iter()
+                .map(|event| event.id.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
     }
 
     #[test]
     fn namespace_action_filter_values_match_the_server_vocabulary() {
-        assert_eq!(namespace_actions(Some("board")), ["factory.board.created", "factory.board.updated", "factory.board.deleted", "factory.board.reset"]);
+        assert_eq!(
+            namespace_actions(Some("board")),
+            [
+                "factory.board.created",
+                "factory.board.updated",
+                "factory.board.deleted",
+                "factory.board.reset"
+            ]
+        );
         assert!(namespace_actions(Some("unknown")).is_empty());
     }
 
     #[test]
     fn changing_namespace_keeps_only_compatible_action_filters() {
-        assert_eq!(compatible_action(Some("board"), Some("factory.board.created".to_owned())), Some("factory.board.created".to_owned()));
-        assert_eq!(compatible_action(Some("board"), Some("factory.skill.created".to_owned())), None);
-        assert_eq!(compatible_action(None, Some("factory.skill.created".to_owned())), Some("factory.skill.created".to_owned()));
+        assert_eq!(
+            compatible_action(Some("board"), Some("factory.board.created".to_owned())),
+            Some("factory.board.created".to_owned())
+        );
+        assert_eq!(
+            compatible_action(Some("board"), Some("factory.skill.created".to_owned())),
+            None
+        );
+        assert_eq!(
+            compatible_action(None, Some("factory.skill.created".to_owned())),
+            Some("factory.skill.created".to_owned())
+        );
     }
 
     #[test]
     fn unknown_actions_remain_unmodified_for_display() {
         assert_eq!(display_action("factory.board.created"), "board: created");
-        assert_eq!(display_action("factory.unrecognized.action"), "factory.unrecognized.action");
+        assert_eq!(
+            display_action("factory.unrecognized.action"),
+            "factory.unrecognized.action"
+        );
     }
 
     #[test]
     fn actor_profiles_render_names_and_automation_actors_get_readable_labels() {
         let event = event("event");
-        let actors = std::collections::HashMap::from([("actor".to_owned(), Actor {
-            name: "Project Member".to_owned(),
-        })]);
+        let actors = std::collections::HashMap::from([(
+            "actor".to_owned(),
+            Actor {
+                name: "Project Member".to_owned(),
+            },
+        )]);
         assert_eq!(display_actor(&event, &actors), "Project Member");
         let mut factory_event = event;
         factory_event.actor_id = "factory".to_owned();

@@ -138,14 +138,22 @@ async fn execute(
         headers,
     )
     .await?;
-    let record = Record::new(&input, agent_id, &agent.model, &agent.version, created_at, &result, parent)
-        .ok_or_else(|| {
-            error(
-                StatusCode::BAD_GATEWAY,
-                headers,
-                "Invalid or unsupported text response from model provider",
-            )
-        })?;
+    let record = Record::new(
+        &input,
+        agent_id,
+        &agent.model,
+        &agent.version,
+        created_at,
+        &result,
+        parent,
+    )
+    .ok_or_else(|| {
+        error(
+            StatusCode::BAD_GATEWAY,
+            headers,
+            "Invalid or unsupported text response from model provider",
+        )
+    })?;
     if input.store {
         storage::save(
             pool,

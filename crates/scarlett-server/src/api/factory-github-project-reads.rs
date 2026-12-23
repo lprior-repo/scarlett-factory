@@ -505,10 +505,6 @@ mod tests {
         Ok(())
     }
 
-    
-
-    
-
     #[test]
     fn route_mapping_uses_project_repository_uuid_and_rejects_bad_numbers() {
         assert_eq!(

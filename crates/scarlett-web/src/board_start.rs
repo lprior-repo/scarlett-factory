@@ -55,8 +55,14 @@ pub(crate) fn StartWork(
     refresh: u64,
 ) -> Element {
     let choices = role_skills(&phases);
-    let initial_role = choices.first().map(|choice| choice.role.clone()).unwrap_or_default();
-    let initial_skill = choices.first().map(|choice| choice.skill.clone()).unwrap_or_default();
+    let initial_role = choices
+        .first()
+        .map(|choice| choice.role.clone())
+        .unwrap_or_default();
+    let initial_skill = choices
+        .first()
+        .map(|choice| choice.skill.clone())
+        .unwrap_or_default();
     let mut role = use_signal(|| initial_role);
     let mut skill = use_signal(|| initial_skill);
     let mut state = use_signal(|| StartState::Ready);
@@ -74,35 +80,52 @@ pub(crate) fn StartWork(
         }
     }));
     let status = decisions.read();
-    let role_defaults: Vec<(String, String)> = choices.iter().fold(Vec::new(), |mut roles, choice| {
-        if !roles.iter().any(|(existing, _)| existing == &choice.role) {
-            roles.push((choice.role.clone(), choice.skill.clone()));
-        }
-        roles
-    });
-    let role_labels: Vec<(String, String)> = choices.iter().fold(Vec::new(), |mut roles, choice| {
-        if !roles.iter().any(|(existing, _)| existing == &choice.role) {
-            roles.push((choice.role.clone(), choice.label.clone()));
-        }
-        roles
-    });
-    let role_skills: Vec<(String, Vec<String>)> = choices.iter().fold(Vec::new(), |mut groups, choice| {
-        if let Some((_, skills)) = groups.iter_mut().find(|(existing, _)| existing == &choice.role) {
-            skills.push(choice.skill.clone());
-        } else {
-            groups.push((choice.role.clone(), vec![choice.skill.clone()]));
-        }
-        groups
-    });
+    let role_defaults: Vec<(String, String)> =
+        choices.iter().fold(Vec::new(), |mut roles, choice| {
+            if !roles.iter().any(|(existing, _)| existing == &choice.role) {
+                roles.push((choice.role.clone(), choice.skill.clone()));
+            }
+            roles
+        });
+    let role_labels: Vec<(String, String)> =
+        choices.iter().fold(Vec::new(), |mut roles, choice| {
+            if !roles.iter().any(|(existing, _)| existing == &choice.role) {
+                roles.push((choice.role.clone(), choice.label.clone()));
+            }
+            roles
+        });
+    let role_skills: Vec<(String, Vec<String>)> =
+        choices.iter().fold(Vec::new(), |mut groups, choice| {
+            if let Some((_, skills)) = groups
+                .iter_mut()
+                .find(|(existing, _)| existing == &choice.role)
+            {
+                skills.push(choice.skill.clone());
+            } else {
+                groups.push((choice.role.clone(), vec![choice.skill.clone()]));
+            }
+            groups
+        });
     let active_role = if role_labels.iter().any(|(choice, _)| choice == &role()) {
         role()
     } else {
-        role_labels.first().map(|(choice, _)| choice.clone()).unwrap_or_default()
+        role_labels
+            .first()
+            .map(|(choice, _)| choice.clone())
+            .unwrap_or_default()
     };
-    let active_skill = role_skills.iter()
-        .find(|(choice_role, skills)| choice_role == &active_role && skills.iter().any(|choice| choice == &skill()))
+    let active_skill = role_skills
+        .iter()
+        .find(|(choice_role, skills)| {
+            choice_role == &active_role && skills.iter().any(|choice| choice == &skill())
+        })
         .map(|(_, _)| skill())
-        .or_else(|| role_defaults.iter().find(|(choice, _)| choice == &active_role).map(|(_, default)| default.clone()))
+        .or_else(|| {
+            role_defaults
+                .iter()
+                .find(|(choice, _)| choice == &active_role)
+                .map(|(_, default)| default.clone())
+        })
         .unwrap_or_default();
     let selected = role_skills.iter().any(|(choice_role, skills)| {
         choice_role == &active_role && skills.iter().any(|choice| choice == &active_skill)
@@ -316,7 +339,15 @@ mod tests {
         };
 
         assert_eq!(
-            Submission::request_id(Some(&pending), 12, "work", "factory-implement", "--safe", &mut create).unwrap(),
+            Submission::request_id(
+                Some(&pending),
+                12,
+                "work",
+                "factory-implement",
+                "--safe",
+                &mut create
+            )
+            .unwrap(),
             "stable-request-id",
         );
         assert_eq!(generated.get(), 0);
@@ -327,7 +358,15 @@ mod tests {
             (12, "work", "factory-implement", "--unsafe"),
         ] {
             assert_eq!(
-                Submission::request_id(Some(&pending), revision, role, skill, arguments, &mut create).unwrap(),
+                Submission::request_id(
+                    Some(&pending),
+                    revision,
+                    role,
+                    skill,
+                    arguments,
+                    &mut create
+                )
+                .unwrap(),
                 format!("generated-{}", generated.get()),
             );
         }
@@ -376,7 +415,10 @@ mod tests {
 
         let choices = role_skills(&phases);
         assert_eq!(
-            choices.iter().map(|choice| (choice.role.as_str(), choice.skill.as_str())).collect::<Vec<_>>(),
+            choices
+                .iter()
+                .map(|choice| (choice.role.as_str(), choice.skill.as_str()))
+                .collect::<Vec<_>>(),
             [
                 ("work", "factory-execute"),
                 ("review", "factory-review"),
@@ -387,15 +429,29 @@ mod tests {
 }
 fn role_skills(phases: &[api::Phase]) -> Vec<RoleSkill> {
     let mut choices: Vec<RoleSkill> = Vec::new();
-    for phase in phases.iter().filter(|phase| phase.kind == api::PhaseKind::Working) {
-        let Some(runner) = phase.runner.as_ref() else { continue };
+    for phase in phases
+        .iter()
+        .filter(|phase| phase.kind == api::PhaseKind::Working)
+    {
+        let Some(runner) = phase.runner.as_ref() else {
+            continue;
+        };
         let role = runner.context.as_deref().unwrap_or("work");
         if !matches!(role, "work" | "review") {
             continue;
         }
-        let Some(skill) = runner.skill.as_deref().filter(|skill| !skill.trim().is_empty()) else { continue };
+        let Some(skill) = runner
+            .skill
+            .as_deref()
+            .filter(|skill| !skill.trim().is_empty())
+        else {
+            continue;
+        };
         let label = format!("{} ({role})", phase.name);
-        if choices.iter().any(|choice| choice.role == role && choice.skill == skill) {
+        if choices
+            .iter()
+            .any(|choice| choice.role == role && choice.skill == skill)
+        {
             continue;
         }
         choices.push(RoleSkill {
@@ -406,4 +462,3 @@ fn role_skills(phases: &[api::Phase]) -> Vec<RoleSkill> {
     }
     choices
 }
-

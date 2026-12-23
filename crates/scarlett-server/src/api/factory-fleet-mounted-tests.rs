@@ -11,15 +11,20 @@ const PATH: &str = "/api/factory/fleet/status";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-async fn mounted(configured: bool, persisted_policy: bool) -> TestResult<(axum::Router, ReplayDb, Option<tempfile::TempDir>)> {
+async fn mounted(
+    configured: bool,
+    persisted_policy: bool,
+) -> TestResult<(axum::Router, ReplayDb, Option<tempfile::TempDir>)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let mut config_root = None;
     if configured {
         let policy = FleetPolicy::new(400, 99, ResourceBudget::UNLIMITED)?;
         if persisted_policy {
-            scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", policy).await?;
+            scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", policy)
+                .await?;
         }
         let root = tempfile::tempdir()?;
         let checkout = root.path().join("checkout");
@@ -62,7 +67,9 @@ async fn mounted(configured: bool, persisted_policy: bool) -> TestResult<(axum::
             }]
         });
         std::fs::write(&config_path, serde_json::to_vec(&config)?)?;
-        storage.fleet_config = Some(std::sync::Arc::new(scarlett_runtime::fleet_config::FleetConfig::load(&config_path)?));
+        storage.fleet_config = Some(std::sync::Arc::new(
+            scarlett_runtime::fleet_config::FleetConfig::load(&config_path)?,
+        ));
         config_root = Some(root);
     }
     let (_, shutdown) = tokio::sync::watch::channel(false);
@@ -77,7 +84,11 @@ async fn mounted(configured: bool, persisted_policy: bool) -> TestResult<(axum::
     Ok((app, db, config_root))
 }
 
-async fn send(app: &axum::Router, host: &str, origin: Option<&str>) -> TestResult<(StatusCode, Value)> {
+async fn send(
+    app: &axum::Router,
+    host: &str,
+    origin: Option<&str>,
+) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
         .uri(PATH)
         .header(header::HOST, host)
@@ -113,7 +124,8 @@ async fn mounted_fleet_status_keeps_configured_query_failures_as_server_errors()
 }
 
 #[tokio::test]
-async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated_host() -> TestResult {
+async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated_host() -> TestResult
+{
     let (app, db, _config_root) = mounted(true, true).await?;
     let (status, body) = send(&app, "localhost:4111", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -156,7 +168,10 @@ async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated
     assert!(body["throughput"]["replenishmentDelaySamples"].is_number());
     assert!(body["throughput"]["replenishmentDelayComplete"].is_boolean());
     assert_eq!(body["throughput"]["verifiedShipments"], Value::Null);
-    assert_eq!(body["throughput"]["verifiedShipmentsPerMinute"], Value::Null);
+    assert_eq!(
+        body["throughput"]["verifiedShipmentsPerMinute"],
+        Value::Null
+    );
     assert!(body["intake"]["paused"].is_boolean());
     let (status, body) = send(&app, "example.com", None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");

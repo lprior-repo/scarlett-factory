@@ -64,14 +64,12 @@ async fn resolve_work_item_id(project_id: &str, card_id: &str) -> Result<String,
         .await
         .map_err(|error| StartError::Api(api::ApiError::from(error)))?;
     let response: WorkItemsResponse = api::decode(response).await.map_err(StartError::Api)?;
-    response
-        .work_item_id_for_card(card_id)
-        .ok_or_else(|| {
-            StartError::Api(api::ApiError::Http {
-                status: 404,
-                message: Some("Work item not found".to_owned()),
-            })
+    response.work_item_id_for_card(card_id).ok_or_else(|| {
+        StartError::Api(api::ApiError::Http {
+            status: 404,
+            message: Some("Work item not found".to_owned()),
         })
+    })
 }
 
 #[cfg(test)]
@@ -130,26 +128,28 @@ fn DraftSession(
 ) -> Element {
     let request_project = project_id.clone();
     let request_card = work_item_id.clone();
-    let mut created = use_resource(use_reactive!(
-        |(request_project, draft_session_id, request_card)| async move {
-            let resource = settings::draft_resource_id()
-                .await
-                .map_err(StartError::Account)?;
-            let request_item = match request_card {
-                Some(card_id) => Some(resolve_work_item_id(&request_project, &card_id).await?),
-                None => None,
-            };
-            api::create_session(
-                &draft_session_id,
-                &draft_session_id,
-                resource.as_deref(),
-                Some(&request_project),
-                request_item.as_deref(),
-            )
+    let mut created = use_resource(use_reactive!(|(
+        request_project,
+        draft_session_id,
+        request_card,
+    )| async move {
+        let resource = settings::draft_resource_id()
             .await
-            .map_err(StartError::Api)
-        }
-    ));
+            .map_err(StartError::Account)?;
+        let request_item = match request_card {
+            Some(card_id) => Some(resolve_work_item_id(&request_project, &card_id).await?),
+            None => None,
+        };
+        api::create_session(
+            &draft_session_id,
+            &draft_session_id,
+            resource.as_deref(),
+            Some(&request_project),
+            request_item.as_deref(),
+        )
+        .await
+        .map_err(StartError::Api)
+    }));
 
     if created.state()() == UseResourceState::Pending {
         return rsx! { p { role: "status", "Starting session…" } };

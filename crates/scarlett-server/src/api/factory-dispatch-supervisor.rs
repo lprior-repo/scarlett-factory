@@ -33,8 +33,7 @@ where
     F: FnOnce(watch::Receiver<bool>) -> Fut + Send + 'static,
     Fut: Future<Output = u64> + Send + 'static,
 {
-    let (dispatcher_shutdown, dispatcher_shutdown_rx) =
-        watch::channel(*parent_shutdown.borrow());
+    let (dispatcher_shutdown, dispatcher_shutdown_rx) = watch::channel(*parent_shutdown.borrow());
     let _shutdown_on_drop = ShutdownDispatcherOnDrop(dispatcher_shutdown.clone());
     let mut worker = tokio::spawn(worker(dispatcher_shutdown_rx));
     loop {
@@ -52,8 +51,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use scarlett_core::contracts::factory_dispatch_cycle::Slot;
@@ -81,25 +80,36 @@ mod tests {
         let cleaned = Arc::new(AtomicBool::new(false));
         let worker_cleaned = Arc::clone(&cleaned);
         let (_parent_shutdown, parent_shutdown) = watch::channel(false);
-        let parent = tokio::spawn(supervise_dispatcher(parent_shutdown, move |mut shutdown| async move {
-            struct ReleaseSlot(SlotsLedger);
-            impl Drop for ReleaseSlot {
-                fn drop(&mut self) {
-                    self.0.release(Slot::Run);
+        let parent = tokio::spawn(supervise_dispatcher(
+            parent_shutdown,
+            move |mut shutdown| async move {
+                struct ReleaseSlot(SlotsLedger);
+                impl Drop for ReleaseSlot {
+                    fn drop(&mut self) {
+                        self.0.release(Slot::Run);
+                    }
                 }
-            }
-            let _slot = ReleaseSlot(worker_ledger);
-            worker_started.notify_one();
-            let _ = shutdown.changed().await;
-            worker_cleaned.store(true, Ordering::SeqCst);
-            worker_finished.notify_one();
-            1
-        }));
+                let _slot = ReleaseSlot(worker_ledger);
+                worker_started.notify_one();
+                let _ = shutdown.changed().await;
+                worker_cleaned.store(true, Ordering::SeqCst);
+                worker_finished.notify_one();
+                1
+            },
+        ));
 
-        assert!(timeout(Duration::from_secs(1), started.notified()).await.is_ok());
+        assert!(
+            timeout(Duration::from_secs(1), started.notified())
+                .await
+                .is_ok()
+        );
         parent.abort();
         assert!(parent.await.is_err());
-        assert!(timeout(Duration::from_secs(1), finished.notified()).await.is_ok());
+        assert!(
+            timeout(Duration::from_secs(1), finished.notified())
+                .await
+                .is_ok()
+        );
         assert!(cleaned.load(Ordering::SeqCst));
         assert_eq!(ledger.snapshot(), SlotsInUse::default());
     }
@@ -109,11 +119,14 @@ mod tests {
         let (shutdown, receiver) = watch::channel(false);
         let started = Arc::new(Notify::new());
         let worker_started = Arc::clone(&started);
-        let parent = tokio::spawn(supervise_dispatcher(receiver, move |mut worker_shutdown| async move {
-            worker_started.notify_one();
-            let _ = worker_shutdown.changed().await;
-            17
-        }));
+        let parent = tokio::spawn(supervise_dispatcher(
+            receiver,
+            move |mut worker_shutdown| async move {
+                worker_started.notify_one();
+                let _ = worker_shutdown.changed().await;
+                17
+            },
+        ));
         let started_in_time = timeout(Duration::from_secs(1), started.notified())
             .await
             .is_ok();

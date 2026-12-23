@@ -110,7 +110,10 @@ impl Act {
     }
 }
 
-async fn find_decision(project_id: &str, decision_id: &str) -> Result<Option<Decision>, api::ApiError> {
+async fn find_decision(
+    project_id: &str,
+    decision_id: &str,
+) -> Result<Option<Decision>, api::ApiError> {
     let page = api::get::<Page>(&target_url(project_id, decision_id)).await?;
     Ok(decision_by_id(page.decisions, decision_id))
 }
@@ -124,7 +127,9 @@ fn target_url(project_id: &str, decision_id: &str) -> String {
 }
 
 fn decision_by_id(decisions: Vec<Decision>, decision_id: &str) -> Option<Decision> {
-    decisions.into_iter().find(|decision| decision.id == decision_id)
+    decisions
+        .into_iter()
+        .find(|decision| decision.id == decision_id)
 }
 
 fn list_url(project_id: &str, group: Group, before: Option<&str>) -> String {
@@ -226,7 +231,11 @@ impl Feed {
 }
 
 #[component]
-pub(super) fn RuleDecisionsPage(project_id: String, group: Option<String>, fragment: String) -> Element {
+pub(super) fn RuleDecisionsPage(
+    project_id: String,
+    group: Option<String>,
+    fragment: String,
+) -> Element {
     let group = Group::parse(group.as_deref());
     rsx! { RuleDecisions { project_id, group, fragment } }
 }
@@ -234,12 +243,15 @@ pub(super) fn RuleDecisionsPage(project_id: String, group: Option<String>, fragm
 #[component]
 fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element {
     let pages = use_signal(Vec::<Decision>::new);
-    let target_id = fragment.strip_prefix("decision-")
+    let target_id = fragment
+        .strip_prefix("decision-")
         .map(|value| value.strip_suffix("-run").unwrap_or(value).to_owned());
     let target_props = (project_id.clone(), target_id.clone());
     let target = use_resource(use_reactive!(|(target_props)| async move {
         let (project_id, target_id) = target_props;
-        let Some(decision_id) = target_id else { return Ok(None) };
+        let Some(decision_id) = target_id else {
+            return Ok(None);
+        };
         find_decision(&project_id, &decision_id).await
     }));
     let mut refreshed_target = use_signal(|| None::<(String, Decision)>);
@@ -277,12 +289,9 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
             let issued = *generation.peek();
             spawn(async move {
                 acting.set(Some((decision_id.clone(), act.verb())));
-                let result = api::post_bare::<ActionResponse>(&action_url(
-                    &project_id,
-                    &decision_id,
-                    act,
-                ))
-                .await;
+                let result =
+                    api::post_bare::<ActionResponse>(&action_url(&project_id, &decision_id, act))
+                        .await;
                 if *generation.peek() == issued {
                     match result {
                         Ok(response) => {
@@ -472,7 +481,10 @@ mod tests {
 
     #[test]
     fn target_lookup_selects_the_exact_decision_even_when_another_decision_is_on_the_page() {
-        assert!(target_url("p", "37000000-0000-4000-8000-000000000005").contains("decisionId=37000000-0000-4000-8000-000000000005"));
+        assert!(
+            target_url("p", "37000000-0000-4000-8000-000000000005")
+                .contains("decisionId=37000000-0000-4000-8000-000000000005")
+        );
         let make = |id: &str, status: &str| Decision {
             id: id.to_owned(),
             work_item_id: None,

@@ -145,12 +145,6 @@ mod tests {
     use serde_json::Value;
     use tower::ServiceExt as _;
 
-    
-
-    
-
-    
-
     #[tokio::test]
     async fn unreachable_uuid_resource_ids_are_not_exposed() {
         let fx = fixture().await.expect("fixture");
@@ -194,7 +188,10 @@ mod tests {
         .fetch_one(&fx.pool)
         .await
         .expect("read historical thread");
-        assert!(historical_thread, "project deletion must preserve historical threads");
+        assert!(
+            historical_thread,
+            "project deletion must preserve historical threads"
+        );
 
         let (status, body) = send(
             &router,
@@ -233,10 +230,11 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 1_048_576)
             .await
             .expect("read response");
-        (status, serde_json::from_slice(&bytes).expect("json response"))
+        (
+            status,
+            serde_json::from_slice(&bytes).expect("json response"),
+        )
     }
-
-    
 
     async fn replay(controller_id: &str, session_id: &str, origin: Option<&str>) -> (u64, Value) {
         let uri = format!(

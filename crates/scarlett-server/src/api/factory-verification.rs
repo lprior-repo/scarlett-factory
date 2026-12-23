@@ -100,23 +100,22 @@ impl Runner {
         // One deadline covers spawn, the bounded stdout read and the exit wait;
         // dropping the future kills the child through kill_on_drop.
         let collected = tokio::time::timeout(self.review_timeout, async {
-            let mut child = command
-                .spawn()
-                .map_err(|_| ReviewFailure::Unavailable)?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or(ReviewFailure::Unavailable)?;
+            let mut child = command.spawn().map_err(|_| ReviewFailure::Unavailable)?;
+            let stdout = child.stdout.take().ok_or(ReviewFailure::Unavailable)?;
             let mut buffer = Vec::new();
             stdout
                 .take(MAX_CERTIFICATE_BYTES as u64 + 1)
                 .read_to_end(&mut buffer)
                 .await
-                .map_err(|_| ReviewFailure::Malformed("Could not read the verification CLI output"))?;
+                .map_err(|_| {
+                    ReviewFailure::Malformed("Could not read the verification CLI output")
+                })?;
             let exit = child
                 .wait()
                 .await
-                .map_err(|_| ReviewFailure::Malformed("Could not read the verification CLI status"))?
+                .map_err(|_| {
+                    ReviewFailure::Malformed("Could not read the verification CLI status")
+                })?
                 .code();
             Ok::<_, ReviewFailure>((buffer, exit))
         })
@@ -276,7 +275,11 @@ impl Board {
 
     async fn review(&self) -> (StatusCode, Value, Option<ReviewFailure>) {
         let Some(runner) = &self.runner else {
-            return (StatusCode::SERVICE_UNAVAILABLE, self.snapshot(), Some(ReviewFailure::Unavailable));
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                self.snapshot(),
+                Some(ReviewFailure::Unavailable),
+            );
         };
         {
             let mut state = self.lock();
@@ -313,8 +316,14 @@ impl Board {
         if let Some(failure) = failure {
             let rejection = failure.rejection();
             let write = rejection.record_review_incomplete(pool);
-            if !matches!(tokio::time::timeout(Duration::from_secs(2), write).await, Ok(Ok(()))) {
-                tracing::error!(code = rejection.code(), "Could not persist incomplete verification review");
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(2), write).await,
+                Ok(Ok(()))
+            ) {
+                tracing::error!(
+                    code = rejection.code(),
+                    "Could not persist incomplete verification review"
+                );
             }
         }
         (status, snapshot)
@@ -421,10 +430,6 @@ mod tests {
     fn bytes_of(value: &Value) -> Vec<u8> {
         serde_json::to_vec(value).unwrap()
     }
-    
-
-    
-
 
     #[test]
     fn approved_verdict_requires_full_consistency() {
@@ -574,7 +579,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("verification-cli");
         let written = std::process::Command::new("/bin/sh")
-            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$2\" && chmod 700 \"$2\"", "sh", body])
+            .args([
+                "-c",
+                "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$2\" && chmod 700 \"$2\"",
+                "sh",
+                body,
+            ])
             .arg(&script)
             .status()
             .unwrap();
@@ -617,7 +627,10 @@ mod tests {
         assert_eq!(runner.run().await.unwrap()["approved"], false);
         // Garbage stdout cannot become a certificate.
         let (_dir, runner) = script_runner("echo '{oops'", Duration::from_secs(5));
-        assert_eq!(runner.run().await.unwrap_err().message(), "Invalid review output");
+        assert_eq!(
+            runner.run().await.unwrap_err().message(),
+            "Invalid review output"
+        );
         // A missing binary is a CLI failure, not a verdict.
         let dir = tempfile::tempdir().unwrap();
         let runner = Runner {
@@ -650,7 +663,10 @@ mod tests {
         // not a certificate.
         let (_dir, runner) = script_runner("sleep 30", Duration::from_millis(300));
         let started = std::time::Instant::now();
-        assert_eq!(runner.run().await.unwrap_err().message(), "Review timed out");
+        assert_eq!(
+            runner.run().await.unwrap_err().message(),
+            "Review timed out"
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -696,16 +712,22 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL"]
-    async fn board_records_typed_incomplete_without_certificate() -> Result<(), Box<dyn std::error::Error>> {
+    async fn board_records_typed_incomplete_without_certificate()
+    -> Result<(), Box<dyn std::error::Error>> {
         use sqlx::postgres::PgConnectOptions;
         let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
-        assert_eq!(std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(), "yes");
+        assert_eq!(
+            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(),
+            "yes"
+        );
         assert_eq!(options.get_host(), "127.0.0.1");
         assert_ne!(options.get_port(), 5432);
         let pool = sqlx::PgPool::connect_with(options).await?;
-        sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
-            .execute(&pool)
-            .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/verification-rejections.sql"
+        ))
+        .execute(&pool)
+        .await?;
         let (workspace, timeout) = script_runner("exec sleep 30", Duration::from_millis(100));
         let unavailable = Runner {
             binary: workspace.path().join("missing"),
@@ -714,14 +736,18 @@ mod tests {
         };
         let (_malformed, malformed) = script_runner("printf '{invalid'", Duration::from_secs(2));
         let after: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&pool).await?;
+            .fetch_one(&pool)
+            .await?;
         for (runner, expected_status) in [
             (None, StatusCode::SERVICE_UNAVAILABLE),
             (Some(unavailable), StatusCode::BAD_GATEWAY),
             (Some(timeout), StatusCode::BAD_GATEWAY),
             (Some(malformed), StatusCode::BAD_GATEWAY),
         ] {
-            let board = Board { runner, review: Mutex::default() };
+            let board = Board {
+                runner,
+                review: Mutex::default(),
+            };
             let (status, response) = board.review_and_record(&pool).await;
             assert_eq!(status, expected_status);
             assert_eq!(response["certificate"], Value::Null);
@@ -735,7 +761,10 @@ mod tests {
         .fetch_all(&pool)
         .await?;
         assert_eq!(
-            records.iter().map(|(category, code)| (category.as_str(), code.as_str())).collect::<Vec<_>>(),
+            records
+                .iter()
+                .map(|(category, code)| (category.as_str(), code.as_str()))
+                .collect::<Vec<_>>(),
             [
                 ("verification", "review_incomplete_unavailable"),
                 ("verification", "review_incomplete_unavailable"),

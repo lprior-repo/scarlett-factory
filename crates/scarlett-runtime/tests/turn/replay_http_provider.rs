@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
-
 const API_KEY: &str = "test-key";
 const SSE_EVENT_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -132,10 +130,6 @@ fn sse_payload(chunks: &[Value]) -> String {
     out
 }
 
-
-
-
-
 #[test]
 fn joins_multi_line_data_into_one_event() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -157,10 +151,6 @@ fn joins_multi_line_data_into_one_event() -> TestResult {
     assert_eq!(received, vec![json!({"id": "a", "x": 1})]);
     Ok(())
 }
-
-
-
-
 
 fn captured_reply(request: &Value) -> Result<Reply, Box<dyn Error>> {
     let status = request["status"]
@@ -187,10 +177,6 @@ fn captured_reply(request: &Value) -> Result<Reply, Box<dyn Error>> {
         payload: body,
     })
 }
-
-
-
-
 
 fn serve_stalled(
     listener: TcpListener,

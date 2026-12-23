@@ -111,7 +111,10 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
                 .find(|workspace| workspace["id"] == "mounted-ws-delete-target")
         })
         .ok_or("workspace with stale active version missing from collection")?;
-    assert_eq!(stale_listed_workspace["activeVersionId"], stale_active_version);
+    assert_eq!(
+        stale_listed_workspace["activeVersionId"],
+        stale_active_version
+    );
     assert_eq!(stale_listed_workspace["resolvedVersionId"], initial_version);
     assert_eq!(stale_listed_workspace["filesystem"], created["filesystem"]);
     sqlx::query("UPDATE scarlett_workspaces SET \"activeVersionId\"=NULL WHERE id=$1")
@@ -166,14 +169,13 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
             && [first_id.as_str(), second_id.as_str()].contains(&Some("retained-workspace")),
         "{first_page} {second_page}"
     );
-    for workspace in [
-        &first_page["workspaces"][0],
-        &second_page["workspaces"][0],
-    ] {
+    for workspace in [&first_page["workspaces"][0], &second_page["workspaces"][0]] {
         let expected_version = if workspace["id"] == "mounted-ws-delete-target" {
             initial_version.as_str()
         } else {
-            retained["resolvedVersionId"].as_str().ok_or("retained version missing")?
+            retained["resolvedVersionId"]
+                .as_str()
+                .ok_or("retained version missing")?
         };
         assert_eq!(workspace["resolvedVersionId"], expected_version);
     }
@@ -282,7 +284,10 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     .bind("retained-workspace")
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(retained_after_delete["resolvedVersionId"], retained_version_after_delete);
+    assert_eq!(
+        retained_after_delete["resolvedVersionId"],
+        retained_version_after_delete
+    );
     assert_eq!(retained_version_after_delete, retained_version);
 
     let (status, final_list) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
@@ -488,7 +493,10 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
     assert_eq!(unchanged["authorId"], "local");
     assert_eq!(unchanged["description"], Value::Null);
     assert_eq!(unchanged["resolvedVersionId"], created["resolvedVersionId"]);
-    assert_eq!(unchanged["filesystem"], json!({"provider":"local","config":{}}));
+    assert_eq!(
+        unchanged["filesystem"],
+        json!({"provider":"local","config":{}})
+    );
     let mut unchanged_keys = unchanged
         .as_object()
         .ok_or("workspace response is not an object")?
@@ -557,7 +565,10 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(detail["operationTimeout"], timeout);
         assert_eq!(detail["resolvedVersionId"], previous_version);
-        assert_eq!(listed_workspace["resolvedVersionId"], detail["resolvedVersionId"]);
+        assert_eq!(
+            listed_workspace["resolvedVersionId"],
+            detail["resolvedVersionId"]
+        );
         let versions: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1",
         )
@@ -594,14 +605,14 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     .bind(timestamp)
     .execute(&fx.pool)
     .await?;
-    let original_version: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE id=$1",
-    )
-    .bind(version_id)
-    .fetch_one(&fx.pool)
-    .await?;
+    let original_version: Value =
+        sqlx::query_scalar("SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE id=$1")
+            .bind(version_id)
+            .fetch_one(&fx.pool)
+            .await?;
 
-    let (status, rejected_list) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
+    let (status, rejected_list) =
+        send(&router, Method::GET, "/api/stored/workspaces", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected_list}");
     let (status, rejected_detail) = send(
         &router,
@@ -610,7 +621,11 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected_detail}");
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{rejected_detail}"
+    );
 
     let (status, repaired) = send(
         &router,
@@ -659,7 +674,10 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
         .as_array()
         .and_then(|workspaces| workspaces.iter().find(|workspace| workspace["id"] == id))
         .ok_or("repaired workspace missing from collection")?;
-    assert_eq!(listed_workspace["resolvedVersionId"], repaired["resolvedVersionId"]);
+    assert_eq!(
+        listed_workspace["resolvedVersionId"],
+        repaired["resolvedVersionId"]
+    );
     assert_eq!(listed_workspace["createdAt"], timestamp);
     assert_eq!(listed_workspace["updatedAt"], repaired["updatedAt"]);
 
@@ -684,7 +702,10 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     assert_eq!(persisted_versions[0], original_version);
     assert_eq!(repaired["resolvedVersionId"], persisted_versions[1]["id"]);
     assert_eq!(persisted_versions[1]["versionNumber"], 2);
-    assert_eq!(persisted_versions[1]["filesystem"], json!({"provider":"local","config":{}}));
+    assert_eq!(
+        persisted_versions[1]["filesystem"],
+        json!({"provider":"local","config":{}})
+    );
     assert_ne!(persisted_versions[1]["id"], version_id);
     Ok(())
 }

@@ -84,7 +84,10 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
     .ok_or("the observed state is not readable")?;
     assert_eq!(memory["currentTask"], "Fix the build");
     assert_eq!(memory["lastObservedMessageCursor"]["id"], "typed");
-    assert_eq!(metadata["scarlett"]["stateSignals"]["work-item"]["version"], 3);
+    assert_eq!(
+        metadata["scarlett"]["stateSignals"]["work-item"]["version"],
+        3
+    );
     assert_eq!(metadata["createdBy"], "scarlett-code");
     assert_eq!(metadata["currentModelId"], "openai/gpt-4o-mini");
 
@@ -93,7 +96,9 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
             .fetch_one(&old.pool)
             .await?;
     // What the tool returned is the user's, and its arguments keep their order.
-    assert!(content.contains(r#""args":{"path":"package.json","limit":5},"result":{"mastra":{"build":true}}"#));
+    assert!(content.contains(
+        r#""args":{"path":"package.json","limit":5},"result":{"mastra":{"build":true}}"#
+    ));
     let content: Value = serde_json::from_str(&content)?;
     let outcome = scarlett_runtime::memory::om::message::tool_outcome(&content["parts"][0])
         .map_err(|error| error.to_string())?;
@@ -102,7 +107,10 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
         scarlett_runtime::memory::om::message::ToolOutcome::Result { value, .. }
             if value["value"] == "shortened"
     ));
-    assert_eq!(content["metadata"], json!({"scarlett":{"responseBoundary":true}}));
+    assert_eq!(
+        content["metadata"],
+        json!({"scarlett":{"responseBoundary":true}})
+    );
     Ok(())
 }
 
@@ -134,8 +142,10 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
         &old.router,
         Method::POST,
         "/api/observability/traces/aggregate",
-        Some(json!({"timeRange":{"from":"2026-02-10T00:00:00Z","to":"2026-02-10T00:03:00Z"},
-            "measures":["tokens.input.sum","tokens.output.sum"]})),
+        Some(
+            json!({"timeRange":{"from":"2026-02-10T00:00:00Z","to":"2026-02-10T00:03:00Z"},
+            "measures":["tokens.input.sum","tokens.output.sum"]}),
+        ),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{usage}");
@@ -154,17 +164,21 @@ async fn stored_workflows_and_schedules_still_run() -> TestResult {
         &old.router,
         Method::POST,
         "/api/workflows/owner-report/runs/waiting/steps/execute",
-        Some(json!({"stepId":"owner","executionPath":[0],"stepResults":{"input":{}},"state":{},
-            "requestContext":{},"input":{},"format":"vnext","perStep":true})),
+        Some(
+            json!({"stepId":"owner","executionPath":[0],"stepResults":{"input":{}},"state":{},
+            "requestContext":{},"input":{},"format":"vnext","perStep":true}),
+        ),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{step}");
     assert_eq!(step["output"], json!({"owner":"local"}), "{step}");
-    let graph: String =
-        sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
-            .fetch_one(&old.pool)
-            .await?;
-    assert!(graph.contains("scarlett__resourceId") && !graph.contains("mastra"), "{graph}");
+    let graph: String = sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
+        .fetch_one(&old.pool)
+        .await?;
+    assert!(
+        graph.contains("scarlett__resourceId") && !graph.contains("mastra"),
+        "{graph}"
+    );
 
     let (status, replay) = send(
         &old.router,
@@ -174,7 +188,10 @@ async fn stored_workflows_and_schedules_still_run() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{replay}");
-    assert_eq!(replay, json!({"message":"Workflow run time travel started"}));
+    assert_eq!(
+        replay,
+        json!({"message":"Workflow run time travel started"})
+    );
 
     // With nothing pending the dispatcher deletes its schedule, once it recognises it.
     let dispatcher = tokio::spawn(crate::units::run_notifications(

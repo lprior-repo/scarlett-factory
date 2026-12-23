@@ -21,14 +21,23 @@ struct Fixture {
 impl Fixture {
     async fn new() -> TestResult<Self> {
         let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
-        assert_eq!(std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(), "yes");
-        assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
+        assert_eq!(
+            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(),
+            "yes"
+        );
+        assert!(matches!(
+            options.get_host(),
+            "127.0.0.1" | "localhost" | "::1"
+        ));
         assert_ne!(options.get_port(), 5432);
         let pool = PgPool::connect_with(options).await?;
         static DDL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _guard = DDL_LOCK.lock().await;
-        sqlx::raw_sql(include_str!("../../../../../migrations/verification-rejections.sql"))
-            .execute(&pool).await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/verification-rejections.sql"
+        ))
+        .execute(&pool)
+        .await?;
         drop(_guard);
         let root = tempfile::tempdir()?;
         let seed = root.path().join("seed");
@@ -49,7 +58,13 @@ impl Fixture {
         git.local(&["commit", "-qm", "initial"])?;
         let base = git.local(&["rev-parse", "HEAD"])?;
         git.local(&["branch", BRANCH])?;
-        git.local(&["clone", "--bare", "--no-local", ".", remote.to_str().ok_or("remote path")?])?;
+        git.local(&[
+            "clone",
+            "--bare",
+            "--no-local",
+            ".",
+            remote.to_str().ok_or("remote path")?,
+        ])?;
         let mapping = Mapping {
             org_id: "org".into(),
             factory_project_id: "project".into(),
@@ -73,7 +88,14 @@ impl Fixture {
         checkout.receipt_root = Some(receipts);
         let key = key(7)?;
         fs::write(root.path().join("trusted.pub"), key.public_key().as_ref())?;
-        Ok(Self { checkout, remote, root, key, pool, base })
+        Ok(Self {
+            checkout,
+            remote,
+            root,
+            key,
+            pool,
+            base,
+        })
     }
 
     fn receipt_for(&mut self, change: Change) -> TestResult<Value> {
@@ -88,7 +110,11 @@ impl Fixture {
         git.local(&["add", "--all"])?;
         let tree = git.local(&["write-tree"])?;
         let patch = git.local(&["diff", "--cached", "--binary", "--no-renames", "HEAD"])?;
-        let artifact = self.checkout.artifact_store.as_ref().ok_or("store")?
+        let artifact = self
+            .checkout
+            .artifact_store
+            .as_ref()
+            .ok_or("store")?
             .put_scoped(&self.checkout.artifact_access, patch.as_bytes())?;
         self.checkout.applied_tree = Some(tree.clone());
         self.checkout.applied_artifact = Some(artifact.clone());
@@ -103,29 +129,51 @@ impl Fixture {
         }))
     }
 
-    async fn authorize(&self, receipt: &Value, signer: &Ed25519KeyPair) -> TestResult<Result<(), String>> {
-        let root = self.checkout.receipt_root.as_ref().ok_or("receipt directory")?;
+    async fn authorize(
+        &self,
+        receipt: &Value,
+        signer: &Ed25519KeyPair,
+    ) -> TestResult<Result<(), String>> {
+        let root = self
+            .checkout
+            .receipt_root
+            .as_ref()
+            .ok_or("receipt directory")?;
         let tree = self.checkout.applied_tree().ok_or("candidate tree")?;
         let bytes = serde_json::to_vec(receipt)?;
         let signature = signer.sign(&bytes);
         UnparsedPublicKey::new(&ED25519, signer.public_key().as_ref())
-            .verify(&bytes, signature.as_ref()).map_err(|_| "invalid fixture signature")?;
+            .verify(&bytes, signature.as_ref())
+            .map_err(|_| "invalid fixture signature")?;
         fs::write(root.join(format!("{tree}.json")), bytes)?;
         fs::write(root.join(format!("{tree}.sig")), signature.as_ref())?;
-        Ok(self.checkout.require_receipt_with(
-            tree, BRANCH, "fixture", 1,
-            || Some(self.root.path().join("trusted.pub")),
-            || Some(TOOLCHAIN.into()),
-        ).await)
+        Ok(self
+            .checkout
+            .require_receipt_with(
+                tree,
+                BRANCH,
+                "fixture",
+                1,
+                || Some(self.root.path().join("trusted.pub")),
+                || Some(TOOLCHAIN.into()),
+            )
+            .await)
     }
 
     async fn refused(&self, receipt: &Value, key: &Ed25519KeyPair, expected: &str) -> TestResult {
-        let error = self.authorize(receipt, key).await?.expect_err("release gate must reject");
+        let error = self
+            .authorize(receipt, key)
+            .await?
+            .expect_err("release gate must reject");
         self.recorded(&error, expected).await
     }
 
     async fn recorded(&self, error: &str, expected: &str) -> TestResult {
-        assert_eq!(error.split_once(": ").map(|(code, _)| code), Some(expected), "{error}");
+        assert_eq!(
+            error.split_once(": ").map(|(code, _)| code),
+            Some(expected),
+            "{error}"
+        );
         assert!(!error.contains("could not persist"), "{error}");
         let lease = self.checkout.publication_lease().ok_or("lease")?;
         let records: i64 = sqlx::query_scalar(
@@ -139,7 +187,10 @@ impl Fixture {
         .fetch_one(&self.pool).await?;
         assert_eq!(records, 1);
         let git = Git::new(self.root.path(), &self.remote)?;
-        assert_eq!(git.local(&["rev-parse", &format!("refs/heads/{BRANCH}")])?, self.base);
+        assert_eq!(
+            git.local(&["rev-parse", &format!("refs/heads/{BRANCH}")])?,
+            self.base
+        );
         Ok(())
     }
 }
@@ -148,7 +199,12 @@ fn key(seed: u8) -> TestResult<Ed25519KeyPair> {
     Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).map_err(|_| "invalid fixture key".into())
 }
 
-enum Change { Ordinary, Add, Rename, Delete }
+enum Change {
+    Ordinary,
+    Add,
+    Rename,
+    Delete,
+}
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
@@ -156,7 +212,9 @@ async fn release_refuses_wrong_receipts_before_git_and_records_reason() -> TestR
     let mut fixture = Fixture::new().await?;
     let valid = fixture.receipt_for(Change::Ordinary)?;
     fixture.authorize(&valid, &fixture.key).await??;
-    fixture.refused(&valid, &key(8)?, "invalid_signature").await?;
+    fixture
+        .refused(&valid, &key(8)?, "invalid_signature")
+        .await?;
     for (field, value, expected) in [
         ("tree", json!("f".repeat(40)), "tree"),
         ("policy", json!("wrong"), "policy"),
@@ -177,14 +235,25 @@ async fn release_without_receipt_files_records_reason() -> TestResult {
         let mut fixture = Fixture::new().await?;
         let valid = fixture.receipt_for(Change::Ordinary)?;
         fixture.authorize(&valid, &fixture.key).await??;
-        let receipts = fixture.checkout.receipt_root.as_ref().ok_or("receipt directory")?;
+        let receipts = fixture
+            .checkout
+            .receipt_root
+            .as_ref()
+            .ok_or("receipt directory")?;
         let tree = fixture.checkout.applied_tree().ok_or("candidate tree")?;
         fs::remove_file(receipts.join(format!("{tree}.{missing}")))?;
-        let error = fixture.checkout.require_receipt_with(
-            tree, BRANCH, "fixture", 1,
-            || Some(fixture.root.path().join("trusted.pub")),
-            || Some(TOOLCHAIN.into()),
-        ).await.expect_err("release gate must reject");
+        let error = fixture
+            .checkout
+            .require_receipt_with(
+                tree,
+                BRANCH,
+                "fixture",
+                1,
+                || Some(fixture.root.path().join("trusted.pub")),
+                || Some(TOOLCHAIN.into()),
+            )
+            .await
+            .expect_err("release gate must reject");
         assert!(error.contains("Missing independent"), "{error}");
         fixture.recorded(&error, expected).await?;
     }
@@ -197,11 +266,15 @@ async fn protected_policy_edit_requires_independent_review_before_seal() -> Test
     for change in [Change::Add, Change::Rename, Change::Delete] {
         let mut fixture = Fixture::new().await?;
         let protected = fixture.receipt_for(change)?;
-        fixture.refused(&protected, &fixture.key, "separate_policy_review").await?;
+        fixture
+            .refused(&protected, &fixture.key, "separate_policy_review")
+            .await?;
     }
     let mut fixture = Fixture::new().await?;
     let valid = fixture.receipt_for(Change::Ordinary)?;
     fixture.checkout.mapping.revision = "e".repeat(40);
-    fixture.refused(&valid, &fixture.key, "policy_comparison_failed").await?;
+    fixture
+        .refused(&valid, &fixture.key, "policy_comparison_failed")
+        .await?;
     Ok(())
 }

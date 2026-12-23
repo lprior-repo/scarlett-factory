@@ -1,9 +1,9 @@
 use std::{error::Error, sync::Arc};
 
 use scarlett_runtime::pg::work_item_funding::{
-    AttemptIdentity, CallStatus, FundingError, ReservationStatus, adopt_current_retry, mark_unknown,
-    reserve_call, reserve_initial_attempt, reserve_next_call, reserve_retry, release_retry,
-    set_work_item_limit, settle_call, settle_call_in_for_attempt,
+    AttemptIdentity, CallStatus, FundingError, ReservationStatus, adopt_current_retry,
+    mark_unknown, release_retry, reserve_call, reserve_initial_attempt, reserve_next_call,
+    reserve_retry, set_work_item_limit, settle_call, settle_call_in_for_attempt,
 };
 use sqlx::PgPool;
 use tokio::sync::Barrier;
@@ -63,7 +63,11 @@ fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIde
     }
 }
 
-pub(super) async fn setup(pool: &PgPool, n: u64, limit: i64) -> Result<AttemptIdentity, Box<dyn Error>> {
+pub(super) async fn setup(
+    pool: &PgPool,
+    n: u64,
+    limit: i64,
+) -> Result<AttemptIdentity, Box<dyn Error>> {
     let pending_id = uuid(n);
     let binding_id = uuid(n + 1000);
     create_binding(pool, &pending_id, &binding_id).await?;
@@ -94,11 +98,15 @@ async fn work_item_call_reservations_settle_once_and_hold_unknown_usage() -> Tes
         let ident = setup(&pool, 1, 100).await?;
         reserve_initial_attempt(&pool, &ident, 100).await?;
 
-        let ticket = reserve_next_call(&pool, &ident, 60, "provider", "model", "bill-scope").await?;
+        let ticket =
+            reserve_next_call(&pool, &ident, 60, "provider", "model", "bill-scope").await?;
         assert_eq!(ticket.call_number, 1);
         assert_eq!(ticket.status, CallStatus::Held);
         let duplicate = reserve_call(&pool, &ident, 1, 60, "provider", "model", "bill-scope").await;
-        assert!(matches!(duplicate, Err(FundingError::CallAlreadyReserved { .. })));
+        assert!(matches!(
+            duplicate,
+            Err(FundingError::CallAlreadyReserved { .. })
+        ));
         let first = settle_call(&pool, &ticket.ticket_id, 40).await?;
         assert_eq!(first.actual_microusd, 40);
         assert_eq!(first.refunded_microusd, 20);
@@ -109,13 +117,20 @@ async fn work_item_call_reservations_settle_once_and_hold_unknown_usage() -> Tes
             Err(FundingError::SettlementConflict)
         ));
 
-        let unknown = reserve_next_call(&pool, &ident, 20, "provider", "model", "bill-scope").await?;
+        let unknown =
+            reserve_next_call(&pool, &ident, 20, "provider", "model", "bill-scope").await?;
         assert_eq!(unknown.call_number, 2);
         let unknown = mark_unknown(&pool, &unknown.ticket_id).await?;
-        let second_concurrent = reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
-        let third_concurrent = reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
-        let (second_concurrent, third_concurrent) = tokio::join!(second_concurrent, third_concurrent);
-        let mut allocated = [second_concurrent?.call_number, third_concurrent?.call_number];
+        let second_concurrent =
+            reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
+        let third_concurrent =
+            reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
+        let (second_concurrent, third_concurrent) =
+            tokio::join!(second_concurrent, third_concurrent);
+        let mut allocated = [
+            second_concurrent?.call_number,
+            third_concurrent?.call_number,
+        ];
         allocated.sort_unstable();
         assert_eq!(allocated, [3, 4]);
         assert_eq!(unknown.status, CallStatus::Unknown);

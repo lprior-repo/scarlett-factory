@@ -2,10 +2,10 @@ use chrono::Utc;
 use serde_json::Map;
 
 use super::super::super::{
+    factory_request_auth::{RequestAuth, resolve_request_auth},
     factory_scarlett_api_agents::agent_is_registered,
     factory_scarlett_api_scores::scorer_is_registered,
     factory_scarlett_api_workflows::workflow_is_registered,
-    factory_request_auth::{RequestAuth, resolve_request_auth},
 };
 use super::super::targeted_scoring::ScoringRuntime;
 use super::output_processor;

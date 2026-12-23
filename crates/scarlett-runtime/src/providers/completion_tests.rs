@@ -117,7 +117,10 @@ impl Replay {
         let model = model.to_owned();
         Self::new("anthropic", move |captured_model| {
             config
-                .connect(ModelCaptureClient::new(FixtureTransport(sse), captured_model))
+                .connect(ModelCaptureClient::new(
+                    FixtureTransport(sse),
+                    captured_model,
+                ))
                 .completion(model)
                 .stream(CompletionRequest::new("hello").max_tokens(64))
         })
@@ -251,7 +254,10 @@ fn anthropic_replay_keeps_terminal_input_zero_when_no_input_was_in_message_start
     replay.text_only();
     let (sample, legacy) = replay.finish();
     assert_eq!(sample.usage.input_tokens, Some(12));
-    assert_eq!(sample.billable.uncached_input, None, "a gateway's filler zero is not a count");
+    assert_eq!(
+        sample.billable.uncached_input, None,
+        "a gateway's filler zero is not a count"
+    );
     assert_eq!(sample.usage.output_tokens, Some(3));
     assert_eq!(sample.usage.cost, None);
     assert_eq!(

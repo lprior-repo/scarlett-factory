@@ -352,7 +352,11 @@ async fn model_selections_survive_a_restart_until_they_are_reset() -> TestResult
         )
         .await
     };
-    for (agent, model) in [(AGENT, "gpt-4.1"), ("code-agent", "gpt-4o"), ("code-agent", "gpt-4o")] {
+    for (agent, model) in [
+        (AGENT, "gpt-4.1"),
+        ("code-agent", "gpt-4o"),
+        ("code-agent", "gpt-4o"),
+    ] {
         let (status, updated) = select(router.clone(), agent, model).await?;
         assert_eq!(status, StatusCode::OK, "{updated}");
     }
@@ -366,7 +370,13 @@ async fn model_selections_survive_a_restart_until_they_are_reset() -> TestResult
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list[AGENT]["modelId"], "gpt-4.1");
     assert_eq!(list["code-agent"]["modelId"], "gpt-4o");
-    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    let (_, detail) = send(
+        &restarted,
+        Method::GET,
+        &format!("/api/agents/{AGENT}"),
+        None,
+    )
+    .await?;
     assert_eq!(detail["modelId"], "gpt-4.1");
 
     let (status, edited) = send(
@@ -377,10 +387,22 @@ async fn model_selections_survive_a_restart_until_they_are_reset() -> TestResult
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{edited}");
-    let (_, expected) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    let (_, expected) = send(
+        &restarted,
+        Method::GET,
+        &format!("/api/agents/{AGENT}"),
+        None,
+    )
+    .await?;
     assert_eq!(expected["modelList"][0]["id"], "backup");
     let restarted = router_for(&fx).await?;
-    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    let (_, detail) = send(
+        &restarted,
+        Method::GET,
+        &format!("/api/agents/{AGENT}"),
+        None,
+    )
+    .await?;
     assert_eq!(detail, expected);
 
     for agent in [AGENT, "code-agent"] {
@@ -394,7 +416,13 @@ async fn model_selections_survive_a_restart_until_they_are_reset() -> TestResult
         assert_eq!(status, StatusCode::OK, "{reset}");
     }
     let restarted = router_for(&fx).await?;
-    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    let (_, detail) = send(
+        &restarted,
+        Method::GET,
+        &format!("/api/agents/{AGENT}"),
+        None,
+    )
+    .await?;
     assert_eq!(detail["modelId"], "gpt-4o-mini");
     assert_eq!(detail["modelList"][0]["id"], "primary");
     let (_, code_agent) = send(&restarted, Method::GET, "/api/agents/code-agent", None).await?;
@@ -434,14 +462,21 @@ async fn unreadable_model_selections_never_run_the_original_model() -> TestResul
     )
     .await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
-    assert!(captured.lock().map_err(|_| "provider capture lock poisoned")?.is_empty());
+    assert!(
+        captured
+            .lock()
+            .map_err(|_| "provider capture lock poisoned")?
+            .is_empty()
+    );
 
     sqlx::query("ALTER TABLE hidden_model_selections RENAME TO scarlett_agent_model_selections")
         .execute(&fx.pool)
         .await?;
     let (status, generated) = send(&router, Method::POST, &generate, Some(body)).await?;
     assert_eq!(status, StatusCode::OK, "{generated}");
-    let requests = captured.lock().map_err(|_| "provider capture lock poisoned")?;
+    let requests = captured
+        .lock()
+        .map_err(|_| "provider capture lock poisoned")?;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["model"], "gpt-4o-mini");
     server.abort();

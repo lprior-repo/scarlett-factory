@@ -162,13 +162,14 @@ fn working_memory_body_issues(body: &Value) -> Vec<Value> {
         );
         return vec![issue("root", &message)];
     }
-    let working_memory_issue = (!body.get("workingMemory").is_some_and(Value::is_string)).then(|| {
-        let message = format!(
-            "Invalid input: expected string, received {}",
-            received_or_undefined(body.get("workingMemory"))
-        );
-        issue("workingMemory", &message)
-    });
+    let working_memory_issue =
+        (!body.get("workingMemory").is_some_and(Value::is_string)).then(|| {
+            let message = format!(
+                "Invalid input: expected string, received {}",
+                received_or_undefined(body.get("workingMemory"))
+            );
+            issue("workingMemory", &message)
+        });
     working_memory_issue
         .into_iter()
         .chain(optional_string_issue(body, "resourceId"))
@@ -199,7 +200,10 @@ pub(super) async fn update_working_memory(
     let Some(working_memory) = json_string(body, "workingMemory") else {
         return invalid_request_body(
             headers,
-            vec![issue("workingMemory", "Invalid input: expected string, received undefined")],
+            vec![issue(
+                "workingMemory",
+                "Invalid input: expected string, received undefined",
+            )],
         );
     };
     let mut transaction = match pool.begin().await {
@@ -302,7 +306,6 @@ pub(super) async fn update_working_memory(
         .execute(&mut *transaction)
         .await
     } else {
-
         async {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(format!("scarlett-working-memory:{resource_id}"))

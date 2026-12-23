@@ -308,13 +308,13 @@ fn idle_options() -> Value {
 }
 
 fn contains_provider_text(request: &Value, text: &str) -> bool {
-    request["input"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|item| {
+    request["input"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
             item.pointer("/content/0/text")
                 .and_then(Value::as_str)
                 .is_some_and(|content| content.contains(text))
-        }))
+        })
+    })
 }
 
 #[tokio::test]
@@ -340,7 +340,9 @@ async fn mounted_queue_message_wakes_an_idle_memory_thread() -> TestResult {
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["accepted"], true, "{response}");
     assert!(
-        response["runId"].as_str().is_some_and(|run_id| !run_id.is_empty()),
+        response["runId"]
+            .as_str()
+            .is_some_and(|run_id| !run_id.is_empty()),
         "{response}"
     );
 
@@ -374,7 +376,10 @@ async fn mounted_queue_message_holds_active_run_until_follow_up_is_released() ->
         }),
     );
     let held_request = provider.next_request().await?;
-    assert!(contains_provider_text(&held_request, first_message), "{held_request}");
+    assert!(
+        contains_provider_text(&held_request, first_message),
+        "{held_request}"
+    );
     assert_eq!(provider.requests().len(), 1);
 
     let (discard_status, discarded_receipt) = send(
@@ -422,9 +427,18 @@ async fn mounted_queue_message_holds_active_run_until_follow_up_is_released() ->
     assert_eq!(first_status, StatusCode::OK, "{first_response}");
 
     assert_eq!(provider.requests().len(), 2);
-    assert_eq!(follow_up_request["model"], MODEL_NAME, "{follow_up_request}");
-    assert!(contains_provider_text(&follow_up_request, queued_message), "{follow_up_request}");
-    assert!(!contains_provider_text(&follow_up_request, discarded_message), "{follow_up_request}");
+    assert_eq!(
+        follow_up_request["model"], MODEL_NAME,
+        "{follow_up_request}"
+    );
+    assert!(
+        contains_provider_text(&follow_up_request, queued_message),
+        "{follow_up_request}"
+    );
+    assert!(
+        !contains_provider_text(&follow_up_request, discarded_message),
+        "{follow_up_request}"
+    );
     Ok(())
 }
 
@@ -483,7 +497,12 @@ async fn mounted_queue_signal_preserves_typed_fields_and_model_visible_content()
 #[tokio::test]
 async fn mounted_queue_rejects_foreign_thread_resource_and_invalid_target() -> TestResult {
     let fixture = fixture().await?;
-    seed_thread(&fixture.pool, "queue-mounted-foreign-thread", "other-resource").await?;
+    seed_thread(
+        &fixture.pool,
+        "queue-mounted-foreign-thread",
+        "other-resource",
+    )
+    .await?;
     let provider = Loopback::start(false).await?;
     let router = provider.router(fixture.router.clone());
 

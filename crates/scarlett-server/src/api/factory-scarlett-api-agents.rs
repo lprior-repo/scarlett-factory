@@ -20,8 +20,8 @@ mod workflow_management;
 #[path = "factory-agent-workspace-reads.rs"]
 mod workspace_reads;
 use super::browser;
-use super::factory_scarlett_task_tools;
 use super::factory_request_gate;
+use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
@@ -29,8 +29,7 @@ use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 mod builtins;
 #[path = "factory-agent-serialized-read.rs"]
 mod serialized_read;
-static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
-    std::sync::LazyLock::new(builtins::registry);
+static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> = std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
     "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
     "wget", "docker", "make", "gcc", "g++", "go", "rustc", "cargo",
@@ -781,13 +780,11 @@ pub(super) async fn list_agents(
         "agents"
     };
     let mut agents = rendered_agents(key);
-    let stored =
-        match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool)
-            .await
-        {
-            Ok(agents) => agents,
-            Err(_) => return snapshot_unavailable(&request),
-        };
+    let stored = match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool).await
+    {
+        Ok(agents) => agents,
+        Err(_) => return snapshot_unavailable(&request),
+    };
     if let Some(agents) = agents.as_object_mut() {
         for mut agent in stored {
             let Some(id) = agent.get("id").and_then(Value::as_str).map(str::to_owned) else {
@@ -816,7 +813,12 @@ pub(super) async fn list_agents(
                 continue;
             };
             match serialized_read::project(
-                &storage, &id, agent, request.extensions(), request.uri(), auth.as_ref(),
+                &storage,
+                &id,
+                agent,
+                request.extensions(),
+                request.uri(),
+                auth.as_ref(),
             )
             .await
             {
@@ -1175,11 +1177,7 @@ pub(super) fn builder_name(tool_id: &str) -> Option<&'static str> {
     }
 }
 
-async fn builder_call(
-    name: &str,
-    data: &Value,
-    pool: &sqlx::PgPool,
-) -> (StatusCode, Value) {
+async fn builder_call(name: &str, data: &Value, pool: &sqlx::PgPool) -> (StatusCode, Value) {
     match name {
         "save-workflow" => save_workflow::execute(data, pool).await,
         "list-available-workflows" => {
@@ -1295,7 +1293,9 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                     .unwrap_or("Invalid tool arguments")
                     .to_owned())));
             }
-            if self.task_read_only && !matches!(tool, super::factory_scarlett_task_tools::TaskTool::Check) {
+            if self.task_read_only
+                && !matches!(tool, super::factory_scarlett_task_tools::TaskTool::Check)
+            {
                 return Ok(Some(Err("Task memory is read-only".to_owned())));
             }
             let result = if let Some(thread) = self.task_thread {
@@ -1309,7 +1309,10 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 })?
             };
             return Ok(Some(if result["isError"] == true {
-                Err(result["content"].as_str().unwrap_or("Task tool failed").to_owned())
+                Err(result["content"]
+                    .as_str()
+                    .unwrap_or("Task tool failed")
+                    .to_owned())
             } else {
                 Ok(result)
             }));
@@ -1390,11 +1393,10 @@ async fn agent_detail(
         .get("versionId")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
-    let mut agent = super::factory_scarlett_api_stored_agents::editor_agent(
-        &storage.pool, id, status, version,
-    )
-    .await?
-    .filter(|agent| agent["resolvedVersionId"].is_string());
+    let mut agent =
+        super::factory_scarlett_api_stored_agents::editor_agent(&storage.pool, id, status, version)
+            .await?
+            .filter(|agent| agent["resolvedVersionId"].is_string());
     if let Some(agent) = agent.as_mut() {
         super::factory_scarlett_api_stored_agents::mark_editor_capabilities(agent);
     }
@@ -1434,8 +1436,15 @@ pub(super) async fn get_agent(
             if agent["source"] == "stored" {
                 let auth = resolve_request_auth(&request).ok();
                 return match serialized_read::project(
-                    &storage, &agent_id, agent, request.extensions(), request.uri(), auth.as_ref(),
-                ).await {
+                    &storage,
+                    &agent_id,
+                    agent,
+                    request.extensions(),
+                    request.uri(),
+                    auth.as_ref(),
+                )
+                .await
+                {
                     Ok(agent) => native_json(StatusCode::OK, agent, request.headers()),
                     Err(error) => {
                         tracing::warn!(%error, "stored agent detail resolution failed");
@@ -1549,22 +1558,23 @@ pub(super) async fn execute_agent_tool(
         );
     };
     if let Some(context) = object.get("requestContext")
-        && !context.is_object() {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "error": "Invalid request body",
-                    "issues": [{
-                        "field": "requestContext",
-                        "message": format!(
-                            "Invalid input: expected record, received {}",
-                            json_type_name(Some(context))
-                        ),
-                    }]
-                }),
-                request.headers(),
-            );
-        }
+        && !context.is_object()
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{
+                    "field": "requestContext",
+                    "message": format!(
+                        "Invalid input: expected record, received {}",
+                        json_type_name(Some(context))
+                    ),
+                }]
+            }),
+            request.headers(),
+        );
+    }
     let registry = registry();
     let Some(agent) = registry
         .get("agentDetails")
@@ -1577,7 +1587,10 @@ pub(super) async fn execute_agent_tool(
     {
         let thread = object
             .get("requestContext")
-            .and_then(|ctx| ctx.get("threadId").or_else(|| ctx.get("scarlett__threadId")))
+            .and_then(|ctx| {
+                ctx.get("threadId")
+                    .or_else(|| ctx.get("scarlett__threadId"))
+            })
             .and_then(Value::as_str);
         let tools = runtime.tools(&auth, thread);
         let (status, result) = match tools.call(&tool_id, &data).await {
@@ -1605,13 +1618,7 @@ pub(super) async fn execute_agent_tool(
         tool_id.as_str(),
         "list-workflows" | "get-workflow" | "delete-workflow"
     ) {
-        return workflow_management::execute(
-            &storage,
-            &tool_id,
-            &data,
-            request.headers(),
-        )
-        .await;
+        return workflow_management::execute(&storage, &tool_id, &data, request.headers()).await;
     }
     dispatch_tool(
         &tool_id,

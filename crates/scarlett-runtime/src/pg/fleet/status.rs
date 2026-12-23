@@ -1,12 +1,12 @@
 use scarlett_core::fleet::{
     BlockReason, FleetPlan, FleetPolicy, FleetSnapshot, IntakeState, ModelTier, OwnerId,
-    RepoId, RepairAction, ReservationRecord, ResourceCharge, Role, Timestamp, WorkId, WorkItem,
+    RepairAction, RepoId, ReservationRecord, ResourceCharge, Role, Timestamp, WorkId, WorkItem,
     WorkState, WorkerRecord,
 };
 use sqlx::{PgPool, Row};
 
 use super::{
-    model::{parse_model_tier, FleetError, FleetStatusSnapshot, IntakePauseState},
+    model::{FleetError, FleetStatusSnapshot, IntakePauseState, parse_model_tier},
     schema::{self, lock_fleet_state},
 };
 
@@ -72,7 +72,9 @@ pub async fn summary(
         && census_run_complete == Some(true)
         && observed_at_ms >= db_now_ms.saturating_sub(CENSUS_FRESHNESS_MS)
         && observed_at_ms <= db_now_ms
-        && db_now_ms.checked_sub(observed_at_ms).is_some_and(|age| age <= CENSUS_FRESHNESS_MS);
+        && db_now_ms
+            .checked_sub(observed_at_ms)
+            .is_some_and(|age| age <= CENSUS_FRESHNESS_MS);
     let (actual_running, census_resources) = if observation_complete {
         let counts = sqlx::query(&format!(
             "SELECT COUNT(*)::bigint AS total, COUNT(*) FILTER (WHERE complete=TRUE)::bigint AS complete FROM {observations_table} WHERE observation_id=$1 AND observed_at_ms=$2"
@@ -99,7 +101,9 @@ pub async fn summary(
         }
         let mut resources = ResourceCharge::ZERO;
         for row in &census_rows {
-            resources = resources.checked_add(row_resources(row)?).ok_or(FleetError::AccountingOverflow)?;
+            resources = resources
+                .checked_add(row_resources(row)?)
+                .ok_or(FleetError::AccountingOverflow)?;
         }
         (total, Some(resources))
     } else {
@@ -112,7 +116,9 @@ pub async fn summary(
     .bind(STATUS_RESERVATION_LIMIT)
     .fetch_all(&mut *tx)
     .await?;
-    if reservations.len() >= usize::try_from(STATUS_RESERVATION_LIMIT).map_err(|_| FleetError::AccountingOverflow)? {
+    if reservations.len()
+        >= usize::try_from(STATUS_RESERVATION_LIMIT).map_err(|_| FleetError::AccountingOverflow)?
+    {
         return Err(FleetError::InvalidState);
     }
     let queue_totals = sqlx::query(&format!(
@@ -171,7 +177,8 @@ pub async fn summary(
     };
     let blockers = blocker_counts(&plan.decisions)?;
     tx.commit().await?;
-    let throughput = crate::fleet_metrics::throughput_in_schema(pool, schema_name, now_ms, window_ms).await?;
+    let throughput =
+        crate::fleet_metrics::throughput_in_schema(pool, schema_name, now_ms, window_ms).await?;
     Ok(FleetStatusSnapshot {
         actual_running,
         observation_complete,
@@ -210,20 +217,22 @@ struct ReservationCounts {
     reserved_sol_low: u16,
 }
 
-fn reservation_resources(
-    rows: &[sqlx::postgres::PgRow],
-) -> Result<ResourceCharge, FleetError> {
+fn reservation_resources(rows: &[sqlx::postgres::PgRow]) -> Result<ResourceCharge, FleetError> {
     let mut total = ResourceCharge::ZERO;
     for row in rows {
         let resources = row_resources(row)?;
         let slots = u16::try_from(row.try_get::<i16, _>("reserved_slots")?)
             .map_err(|_| FleetError::InvalidState)?;
         let charged = if row.try_get::<String, _>("status")? == "reserved" {
-            resources.checked_mul(slots).ok_or(FleetError::AccountingOverflow)?
+            resources
+                .checked_mul(slots)
+                .ok_or(FleetError::AccountingOverflow)?
         } else {
             resources
         };
-        total = total.checked_add(charged).ok_or(FleetError::AccountingOverflow)?;
+        total = total
+            .checked_add(charged)
+            .ok_or(FleetError::AccountingOverflow)?;
     }
     Ok(total)
 }
@@ -247,17 +256,43 @@ fn reservation_counts(rows: &[sqlx::postgres::PgRow]) -> Result<ReservationCount
                 if slots != 1 {
                     return Err(FleetError::InvalidState);
                 }
-                counts.running = counts.running.checked_add(1).ok_or(FleetError::AccountingOverflow)?;
+                counts.running = counts
+                    .running
+                    .checked_add(1)
+                    .ok_or(FleetError::AccountingOverflow)?;
                 match tier {
-                    ModelTier::Auto => counts.running_auto = counts.running_auto.checked_add(1).ok_or(FleetError::AccountingOverflow)?,
-                    ModelTier::SolLow => counts.running_sol_low = counts.running_sol_low.checked_add(1).ok_or(FleetError::AccountingOverflow)?,
+                    ModelTier::Auto => {
+                        counts.running_auto = counts
+                            .running_auto
+                            .checked_add(1)
+                            .ok_or(FleetError::AccountingOverflow)?
+                    }
+                    ModelTier::SolLow => {
+                        counts.running_sol_low = counts
+                            .running_sol_low
+                            .checked_add(1)
+                            .ok_or(FleetError::AccountingOverflow)?
+                    }
                 }
             }
             "reserved" => {
-                counts.reserved_slots = counts.reserved_slots.checked_add(slots).ok_or(FleetError::AccountingOverflow)?;
+                counts.reserved_slots = counts
+                    .reserved_slots
+                    .checked_add(slots)
+                    .ok_or(FleetError::AccountingOverflow)?;
                 match tier {
-                    ModelTier::Auto => counts.reserved_auto = counts.reserved_auto.checked_add(slots).ok_or(FleetError::AccountingOverflow)?,
-                    ModelTier::SolLow => counts.reserved_sol_low = counts.reserved_sol_low.checked_add(slots).ok_or(FleetError::AccountingOverflow)?,
+                    ModelTier::Auto => {
+                        counts.reserved_auto = counts
+                            .reserved_auto
+                            .checked_add(slots)
+                            .ok_or(FleetError::AccountingOverflow)?
+                    }
+                    ModelTier::SolLow => {
+                        counts.reserved_sol_low = counts
+                            .reserved_sol_low
+                            .checked_add(slots)
+                            .ok_or(FleetError::AccountingOverflow)?
+                    }
                 }
             }
             _ => return Err(FleetError::InvalidState),
@@ -305,7 +340,9 @@ fn build_core_snapshot(
     snapshot.intake = if paused {
         IntakeState::Frozen {
             reason: "fleet intake is paused".to_owned(),
-            repairs: vec![RepairAction { description: "resume fleet intake".to_owned() }],
+            repairs: vec![RepairAction {
+                description: "resume fleet intake".to_owned(),
+            }],
         }
     } else {
         IntakeState::Open
@@ -355,9 +392,18 @@ fn read_intake(row: &sqlx::postgres::PgRow) -> Result<IntakePauseState, FleetErr
         updated_at_ms: row.try_get("pause_updated_at_ms")?,
     };
     if state.updated_at_ms < 0
-        || (state.paused && state.actor.as_deref().is_none_or(|actor| actor.trim().is_empty()))
-        || state.actor.as_deref().is_some_and(|actor| actor.len() > 255 || actor.chars().any(char::is_control))
-        || state.reason.as_deref().is_some_and(|reason| reason.trim().is_empty() || reason.len() > 1024 || reason.chars().any(char::is_control))
+        || (state.paused
+            && state
+                .actor
+                .as_deref()
+                .is_none_or(|actor| actor.trim().is_empty()))
+        || state
+            .actor
+            .as_deref()
+            .is_some_and(|actor| actor.len() > 255 || actor.chars().any(char::is_control))
+        || state.reason.as_deref().is_some_and(|reason| {
+            reason.trim().is_empty() || reason.len() > 1024 || reason.chars().any(char::is_control)
+        })
     {
         return Err(FleetError::InvalidState);
     }
@@ -373,10 +419,19 @@ fn blocker_counts(
             if matches!(reason, BlockReason::NotReady) {
                 continue;
             }
-            if let Some(blocker) = blockers.iter_mut().find(|blocker| blocker.reason == *reason) {
-                blocker.count = blocker.count.checked_add(1).ok_or(FleetError::AccountingOverflow)?;
+            if let Some(blocker) = blockers
+                .iter_mut()
+                .find(|blocker| blocker.reason == *reason)
+            {
+                blocker.count = blocker
+                    .count
+                    .checked_add(1)
+                    .ok_or(FleetError::AccountingOverflow)?;
             } else {
-                blockers.push(super::BlockerCount { reason: reason.clone(), count: 1 });
+                blockers.push(super::BlockerCount {
+                    reason: reason.clone(),
+                    count: 1,
+                });
             }
         }
     }
@@ -396,7 +451,6 @@ fn blocker_order(reason: &BlockReason) -> u8 {
         BlockReason::UnsupportedModel => 7,
     }
 }
-
 
 fn parse_budget(value: &str) -> Result<u64, FleetError> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {

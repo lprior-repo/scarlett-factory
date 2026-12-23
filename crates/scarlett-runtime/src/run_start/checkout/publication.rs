@@ -102,11 +102,9 @@ impl TryFrom<RawReceipt> for Receipt {
     }
 }
 
-
 fn required<T>(value: Option<T>) -> Result<T, ReceiptRejection> {
     value.ok_or(ReceiptRejection::MissingBinding)
 }
-
 
 fn required_text(value: Option<String>) -> Result<String, ReceiptRejection> {
     value
@@ -180,9 +178,7 @@ impl ReceiptRejection {
             Self::AuthorMismatch => {
                 "Verification receipt author does not match the candidate worker"
             }
-            Self::AuthorReviewerConflict => {
-                "Verification receipt author and reviewer must differ"
-            }
+            Self::AuthorReviewerConflict => "Verification receipt author and reviewer must differ",
             Self::Stale => "Verification receipt is fenced by a newer generation",
             Self::Expiry => "Verification receipt is outside the accepted expiry window",
             Self::IdentityMismatch | Self::Mismatch => {
@@ -401,7 +397,6 @@ impl std::fmt::Display for PublishError {
 
 impl std::error::Error for PublishError {}
 
-
 struct ProcessGroupGuard(Option<i32>);
 
 impl ProcessGroupGuard {
@@ -592,7 +587,8 @@ pub(super) fn verify_protected_authorization(
         && authorization.approver_id == release_owner_id
         && authorization.repository == repository
         && authorization.target == target.strip_prefix("refs/heads/").unwrap_or(target)
-        && protected_target(&format!("refs/heads/{}", authorization.target)) == Some(authorization.target.as_str())
+        && protected_target(&format!("refs/heads/{}", authorization.target))
+            == Some(authorization.target.as_str())
         && authorization.candidate_branch == candidate_branch
         && is_candidate_target(&format!("refs/heads/{}", authorization.candidate_branch))
         && authorization.message == message
@@ -606,7 +602,10 @@ pub(super) fn verify_protected_authorization(
         && !authorization.author_id.trim().is_empty()
         && !authorization.approver_id.trim().is_empty()
         && authorization.approver_id.trim() == authorization.approver_id
-        && authorization.approver_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
+        && authorization
+            .approver_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
         && authorization.author_id != authorization.approver_id
         && !authorization.message.trim().is_empty()
         && authorization.expires > now
@@ -630,16 +629,7 @@ where
     Fut: Future<Output = bool>,
 {
     let mut active = active;
-    if probe_effect_target(
-        probe,
-        remote,
-        target,
-        expected_head,
-        commit,
-        &mut active,
-    )
-    .await?
-    {
+    if probe_effect_target(probe, remote, target, expected_head, commit, &mut active).await? {
         return Ok(());
     }
     if already_published {
@@ -686,7 +676,9 @@ where
     })?;
     let mut observed = None;
     for line in refs.lines() {
-        let (oid, reference) = line.split_once('\t').ok_or(PublishError::RemoteProbeFailed)?;
+        let (oid, reference) = line
+            .split_once('\t')
+            .ok_or(PublishError::RemoteProbeFailed)?;
         if reference == target {
             super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
             if observed.replace(oid).is_some() {
@@ -724,7 +716,9 @@ pub(super) fn check_protected_parent(
     if target_oid == Some(expected_parent) {
         Ok(())
     } else if let Some(observed_parent) = target_oid {
-        Err(PublishError::MovedParentAtSeal { observed_parent: observed_parent.to_owned() })
+        Err(PublishError::MovedParentAtSeal {
+            observed_parent: observed_parent.to_owned(),
+        })
     } else {
         Err(PublishError::RemoteProbeFailed)
     }
@@ -735,9 +729,9 @@ pub(super) fn is_candidate_target(target: &str) -> bool {
         .strip_prefix("refs/heads/scarlett/")
         .is_some_and(|name| {
             !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
+                })
                 && !name.starts_with('/')
                 && !name.ends_with('/')
                 && !name.contains("..")
@@ -902,7 +896,9 @@ where
     if let Some(candidate_commit) = candidate_commit {
         let mut observed = None;
         for line in refs.lines() {
-            let (oid, name) = line.split_once('\t').ok_or(PublishError::RemoteProbeFailed)?;
+            let (oid, name) = line
+                .split_once('\t')
+                .ok_or(PublishError::RemoteProbeFailed)?;
             if name == target {
                 super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
                 if observed.replace(oid).is_some() {
@@ -979,28 +975,58 @@ mod tests {
     fn seal_probe_distinguishes_parent_movement_target_occupation_and_probe_failure() {
         let pinned = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let base = format!("ref: refs/heads/main\tHEAD\n{pinned}\tHEAD\n{pinned}\trefs/heads/main\n");
+        let base =
+            format!("ref: refs/heads/main\tHEAD\n{pinned}\tHEAD\n{pinned}\trefs/heads/main\n");
         assert_eq!(
-            check_remote_parent(&base, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            check_remote_parent(
+                &base,
+                "refs/heads/change",
+                pinned,
+                MovedParentBoundary::Seal
+            ),
             Ok(pinned.to_owned())
         );
         let direct_head = format!("{pinned}\tHEAD\n{pinned}\trefs/heads/main\n");
         assert_eq!(
-            check_remote_parent(&direct_head, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            check_remote_parent(
+                &direct_head,
+                "refs/heads/change",
+                pinned,
+                MovedParentBoundary::Seal
+            ),
             Err(PublishError::RemoteProbeFailed)
         );
         let moved_parent = base.replace(pinned, moved);
         assert_eq!(
-            check_remote_parent(&moved_parent, "refs/heads/change", pinned, MovedParentBoundary::Seal),
-            Err(PublishError::MovedParentAtSeal { observed_parent: moved.to_owned() })
+            check_remote_parent(
+                &moved_parent,
+                "refs/heads/change",
+                pinned,
+                MovedParentBoundary::Seal
+            ),
+            Err(PublishError::MovedParentAtSeal {
+                observed_parent: moved.to_owned()
+            })
         );
         assert_eq!(
-            check_remote_parent(&moved_parent, "refs/heads/change", pinned, MovedParentBoundary::Deliver),
-            Err(PublishError::MovedParentAtDelivery { observed_parent: moved.to_owned() })
+            check_remote_parent(
+                &moved_parent,
+                "refs/heads/change",
+                pinned,
+                MovedParentBoundary::Deliver
+            ),
+            Err(PublishError::MovedParentAtDelivery {
+                observed_parent: moved.to_owned()
+            })
         );
         let occupied = format!("{base}{pinned}\trefs/heads/change\n");
         assert_eq!(
-            check_remote_parent(&occupied, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            check_remote_parent(
+                &occupied,
+                "refs/heads/change",
+                pinned,
+                MovedParentBoundary::Seal
+            ),
             Err(PublishError::TargetOccupied)
         );
         assert_eq!(
@@ -1015,10 +1041,22 @@ mod tests {
 
     #[test]
     fn candidate_push_requires_the_repository_candidate_namespace() {
-        for branch in ["main", "master", "develop", "trunk", "release/1.0", "release/stable/1"] {
+        for branch in [
+            "main",
+            "master",
+            "develop",
+            "trunk",
+            "release/1.0",
+            "release/stable/1",
+        ] {
             assert!(protected_target(branch).is_some(), "{branch}");
         }
-        for branch in ["feature/main", "release/", "release/../main", "release//stable"] {
+        for branch in [
+            "feature/main",
+            "release/",
+            "release/../main",
+            "release//stable",
+        ] {
             assert!(protected_target(branch).is_none(), "{branch}");
         }
 
@@ -1598,8 +1636,7 @@ mod tests {
             let mut blank_identity: serde_json::Value =
                 serde_json::from_slice(&bytes).expect("valid JSON");
             blank_identity[key] = json!("  \t ");
-            let blank_identity =
-                serde_json::to_vec(&blank_identity).expect("test JSON serializes");
+            let blank_identity = serde_json::to_vec(&blank_identity).expect("test JSON serializes");
             assert_eq!(
                 verify_signed_typed(&blank_identity, expected)
                     .expect_err("author and reviewer cannot be blank")
@@ -1717,7 +1754,11 @@ mod tests {
                 .code(),
             "mismatch"
         );
-        for names in [json!(["adds_pair", "adds_pair"]), json!([""]), json!(["   "])] {
+        for names in [
+            json!(["adds_pair", "adds_pair"]),
+            json!([""]),
+            json!(["   "]),
+        ] {
             assert_eq!(
                 verify_signed_typed(&with(names), expected)
                     .expect_err("invalid required test names must reject")
@@ -1753,21 +1794,30 @@ mod tests {
             err_for(&mutate("policy", json!("scarlett-cargo-v0")), expected),
             "Verification receipt policy is not scarlett-cargo-v1"
         );
-        assert_eq!(code_for(&mutate("policy", json!("scarlett-cargo-v0")), expected), "policy");
+        assert_eq!(
+            code_for(&mutate("policy", json!("scarlett-cargo-v0")), expected),
+            "policy"
+        );
 
         // Wrong tree: signed for a different worktree than the one published.
         assert_eq!(
             err_for(&mutate("tree", json!("c".repeat(40))), expected),
             "Verification receipt tree does not match the published tree"
         );
-        assert_eq!(code_for(&mutate("tree", json!("c".repeat(40))), expected), "tree");
+        assert_eq!(
+            code_for(&mutate("tree", json!("c".repeat(40))), expected),
+            "tree"
+        );
 
         // Authority: wrong worker, or the independent approval bit unset.
         assert_eq!(
             err_for(&mutate("worker_id", json!("worker-b")), expected),
             "Verification receipt worker approval does not authorize this publication"
         );
-        assert_eq!(code_for(&mutate("worker_id", json!("worker-b")), expected), "authority");
+        assert_eq!(
+            code_for(&mutate("worker_id", json!("worker-b")), expected),
+            "authority"
+        );
         assert_eq!(
             err_for(&mutate("author_id", json!("worker-b")), expected),
             "Verification receipt author does not match the candidate worker"
@@ -1778,7 +1828,10 @@ mod tests {
             receipt_rejection(&wrong_author, expected, true).code(),
             "author_mismatch"
         );
-        assert_eq!(code_for(&mutate("author_id", json!("worker-b")), expected), "author_mismatch");
+        assert_eq!(
+            code_for(&mutate("author_id", json!("worker-b")), expected),
+            "author_mismatch"
+        );
         assert_eq!(
             err_for(&mutate("reviewer_id", json!("worker-a")), expected),
             "Verification receipt author and reviewer must differ"
@@ -1795,7 +1848,10 @@ mod tests {
             err_for(&mutate("approved", json!(false)), expected),
             "Verification receipt worker approval does not authorize this publication"
         );
-        assert_eq!(code_for(&mutate("approved", json!(false)), expected), "authority");
+        assert_eq!(
+            code_for(&mutate("approved", json!(false)), expected),
+            "authority"
+        );
 
         // Signed stale: expired evidence, or evidence fenced by an older
         // generation lease than the current one.
@@ -1837,7 +1893,11 @@ mod tests {
                 "Verification receipt does not match this publication",
                 "{key}"
             );
-            assert_eq!(code_for(&mutate(key, json!(replacement)), expected), "mismatch", "{key}");
+            assert_eq!(
+                code_for(&mutate(key, json!(replacement)), expected),
+                "mismatch",
+                "{key}"
+            );
         }
     }
 
@@ -1849,9 +1909,16 @@ mod tests {
         command.kill_on_drop(true);
         let parent = "a".repeat(40);
         let result = publish_push(
-            &mut command, &mut probe, "origin", "refs/heads/x", &parent,
-                false, None, &mut never,
-        ).await;
+            &mut command,
+            &mut probe,
+            "origin",
+            "refs/heads/x",
+            &parent,
+            false,
+            None,
+            &mut never,
+        )
+        .await;
         assert_eq!(result, Err(PublishError::InactiveBinding));
 
         let first = Cell::new(true);
@@ -1859,9 +1926,16 @@ mod tests {
         command.arg("5").kill_on_drop(true);
         let mut probe = AsyncCommand::new("/nonexistent");
         let result = publish_push(
-            &mut command, &mut probe, "origin", "refs/heads/x", &parent,
-                false, None, &mut || std::future::ready(first.replace(false)),
-        ).await;
+            &mut command,
+            &mut probe,
+            "origin",
+            "refs/heads/x",
+            &parent,
+            false,
+            None,
+            &mut || std::future::ready(first.replace(false)),
+        )
+        .await;
         assert_eq!(result, Err(PublishError::Interrupted));
     }
 
@@ -1870,16 +1944,14 @@ mod tests {
         let mut active = || std::future::ready(true);
         let mut oversized_command = Command::new("/usr/bin/head");
         oversized_command.args(["-c", "65537", "/dev/zero"]);
-        let oversized = run_bounded(oversized_command, &[], &mut active)
-        .await;
+        let oversized = run_bounded(oversized_command, &[], &mut active).await;
         assert!(matches!(oversized, Err(PublishError::OutputLimitExceeded)));
 
         let first = Cell::new(true);
         let mut active = || std::future::ready(first.replace(false));
         let mut interrupted_command = Command::new("/usr/bin/sleep");
         interrupted_command.arg("5");
-        let interrupted = run_bounded(interrupted_command, &[], &mut active)
-        .await;
+        let interrupted = run_bounded(interrupted_command, &[], &mut active).await;
         assert!(matches!(interrupted, Err(PublishError::Interrupted)));
     }
 
@@ -1918,7 +1990,18 @@ mod tests {
                 .env("GIT_NO_REPLACE_OBJECTS", "1")
                 .env("GIT_ATTR_NOSYSTEM", "1")
                 .env("GIT_ALLOW_PROTOCOL", "file")
-                .args(["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30"]);
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "submodule.recurse=false",
+                    "-c",
+                    "http.followRedirects=false",
+                    "-c",
+                    "http.lowSpeedLimit=1024",
+                    "-c",
+                    "http.lowSpeedTime=30",
+                ]);
             command
         };
         fs::write(seed.join("value.txt"), "patched\n")?;
@@ -1942,9 +2025,7 @@ mod tests {
         assert!(git_output(&seed, &["ls-remote", remote, target])?.is_empty());
         // A fast-forward would succeed without the exact empty lease.
         git_output(&bare, &["update-ref", target, &revision])?;
-        let moved = push()
-            .await
-            .expect_err("a competing creation must win");
+        let moved = push().await.expect_err("a competing creation must win");
         assert_eq!(moved, PublishError::TargetOccupied);
         assert_eq!(git_output(&bare, &["rev-parse", target])?, revision);
         git_output(&bare, &["update-ref", "-d", target])?;
@@ -2088,7 +2169,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2114,7 +2197,8 @@ mod tests {
             &candidate,
             true,
             || std::future::ready(true),
-        ).await;
+        )
+        .await;
         assert_eq!(result, Ok(()));
         assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
         Ok(())
@@ -2133,7 +2217,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2157,7 +2243,8 @@ mod tests {
             &candidate,
             true,
             || std::future::ready(true),
-        ).await;
+        )
+        .await;
         assert_eq!(result, Err(PublishError::EffectIdentityConflict));
         assert_eq!(git_output(&bare, &["rev-parse", target])?, expected_head);
         Ok(())
@@ -2176,7 +2263,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2222,7 +2311,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2268,7 +2359,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2328,7 +2421,9 @@ mod tests {
         git_output(
             lab.path(),
             &[
-                "clone", "--bare", "--no-local",
+                "clone",
+                "--bare",
+                "--no-local",
                 seed.to_str().ok_or("seed path is not UTF-8")?,
                 bare.to_str().ok_or("bare path is not UTF-8")?,
             ],
@@ -2356,14 +2451,17 @@ mod tests {
             command
         };
         let mut active = || async { true };
-        assert!(!probe_effect_target(
-            probe(),
-            &remote,
-            target,
-            &expected_head,
-            &candidate,
-            &mut active,
-        ).await?);
+        assert!(
+            !probe_effect_target(
+                probe(),
+                &remote,
+                target,
+                &expected_head,
+                &candidate,
+                &mut active,
+            )
+            .await?
+        );
         let mut push = Command::new(&push_wrapper);
         push.current_dir(&seed);
         push.env_clear();
@@ -2382,18 +2480,25 @@ mod tests {
             Some(&expected_head),
             Some(&candidate),
             || async { true },
-        ).await;
+        )
+        .await;
         assert_eq!(result, Ok(()));
-        assert!(wrapper_marker.is_file(), "wrapper must push before returning its deliberate failure");
+        assert!(
+            wrapper_marker.is_file(),
+            "wrapper must push before returning its deliberate failure"
+        );
         assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
-        assert!(probe_effect_target(
-            probe(),
-            &remote,
-            target,
-            &expected_head,
-            &candidate,
-            &mut active,
-        ).await?);
+        assert!(
+            probe_effect_target(
+                probe(),
+                &remote,
+                target,
+                &expected_head,
+                &candidate,
+                &mut active,
+            )
+            .await?
+        );
         Ok(())
     }
 
@@ -2413,8 +2518,16 @@ mod tests {
         git_output(&seed, &["branch", "-M", "main"])?;
         let base = git_output(&seed, &["rev-parse", "HEAD"])?;
         let bare = lab.path().join("trusted-fixture.git");
-        git_output(lab.path(), &["clone", "--bare", "--no-local",
-            seed.to_str().ok_or("seed path")?, bare.to_str().ok_or("bare path")?])?;
+        git_output(
+            lab.path(),
+            &[
+                "clone",
+                "--bare",
+                "--no-local",
+                seed.to_str().ok_or("seed path")?,
+                bare.to_str().ok_or("bare path")?,
+            ],
+        )?;
         let (_daemon, remote) = loopback_remote(lab.path(), "trusted-fixture.git")?;
         let target = "refs/heads/main";
 
@@ -2634,7 +2747,18 @@ mod tests {
                 .env("GIT_NO_REPLACE_OBJECTS", "1")
                 .env("GIT_ATTR_NOSYSTEM", "1")
                 .env("GIT_ALLOW_PROTOCOL", "git")
-                .args(["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30"]);
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "submodule.recurse=false",
+                    "-c",
+                    "http.followRedirects=false",
+                    "-c",
+                    "http.lowSpeedLimit=1024",
+                    "-c",
+                    "http.lowSpeedTime=30",
+                ]);
             command
         }
 
@@ -2727,10 +2851,12 @@ mod tests {
     }
 
     fn git_output(cwd: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-        let output = Command::new("git").current_dir(cwd)
+        let output = Command::new("git")
+            .current_dir(cwd)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args(args).output()?;
+            .args(args)
+            .output()?;
         if !output.status.success() {
             return Err(format!(
                 "git {} failed: {}",

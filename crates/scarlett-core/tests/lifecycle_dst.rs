@@ -1,4 +1,6 @@
-use scarlett_core::admission::{admission, Actor, Admission, AdmissionGate, GateDecision, ItemGate};
+use scarlett_core::admission::{
+    Actor, Admission, AdmissionGate, GateDecision, ItemGate, admission,
+};
 use scarlett_core::lease::{LeaseError, LeasePool};
 
 const SEED: u64 = 0x5C4AC1F;
@@ -41,21 +43,34 @@ struct Oracle {
 
 impl Oracle {
     fn new() -> Self {
-        Self { state: State::Free, fence: 0, last_seen: [0; 3] }
+        Self {
+            state: State::Free,
+            fence: 0,
+            last_seen: [0; 3],
+        }
     }
 
     fn apply(&mut self, op: Op) -> Result<(Option<u64>, bool), &'static str> {
         match op {
             Op::Acquire { node } => {
-                if node >= 3 { return Err("invalid node"); }
-                if self.state != State::Free { return Err("acquire rejected"); }
+                if node >= 3 {
+                    return Err("invalid node");
+                }
+                if self.state != State::Free {
+                    return Err("acquire rejected");
+                }
                 self.fence += 1;
                 self.last_seen[node] = self.fence;
-                self.state = State::Held { node, fence: self.fence };
+                self.state = State::Held {
+                    node,
+                    fence: self.fence,
+                };
                 Ok((Some(self.fence), true))
             }
             Op::Release { node } => {
-                if node >= 3 { return Err("invalid node"); }
+                if node >= 3 {
+                    return Err("invalid node");
+                }
                 if matches!(self.state, State::Held { node: owner, .. } if owner == node) {
                     self.state = State::Free;
                     Ok((None, true))
@@ -76,7 +91,9 @@ impl Oracle {
             && self.last_seen == *pool.last_seen_all()
             && match (self.state, pool.owner()) {
                 (State::Free, None) => true,
-                (State::Held { node, fence }, Some(owner)) => owner == node && fence == pool.fence(),
+                (State::Held { node, fence }, Some(owner)) => {
+                    owner == node && fence == pool.fence()
+                }
                 _ => false,
             }
             && pool.check_invariant()
@@ -100,11 +117,22 @@ fn deliver(
 ) -> Result<(Option<u64>, bool), &'static str> {
     let expected = oracle.apply(op);
     let actual = match op {
-        Op::Acquire { node } => pool.acquire(node).map(|fence| (Some(fence), true)).map_err(lease_error),
-        Op::Release { node } => pool.release(node).map(|()| (None, true)).map_err(lease_error),
+        Op::Acquire { node } => pool
+            .acquire(node)
+            .map(|fence| (Some(fence), true))
+            .map_err(lease_error),
+        Op::Release { node } => pool
+            .release(node)
+            .map(|()| (None, true))
+            .map_err(lease_error),
         Op::Revoke => Ok((None, pool.force_revoke())),
     };
-    assert_eq!(actual, expected, "seed={SEED:#x}, tick={tick}, op={op:?}\ntrace:\n{}", trace.0.join("\n"));
+    assert_eq!(
+        actual,
+        expected,
+        "seed={SEED:#x}, tick={tick}, op={op:?}\ntrace:\n{}",
+        trace.0.join("\n")
+    );
     actual
 }
 
@@ -118,7 +146,11 @@ fn lease_error(error: LeaseError) -> &'static str {
 }
 
 fn check(pool: &LeasePool<3>, oracle: &Oracle, trace: &Trace, tick: usize) {
-    assert!(oracle.matches_pool(pool), "state divergence at tick={tick}, seed={SEED:#x}\ntrace:\n{}", trace.0.join("\n"));
+    assert!(
+        oracle.matches_pool(pool),
+        "state divergence at tick={tick}, seed={SEED:#x}\ntrace:\n{}",
+        trace.0.join("\n")
+    );
 }
 
 #[test]
@@ -169,12 +201,24 @@ fn seeded_reordered_duplicate_lease_events_match_independent_oracle() {
         check(&pool, &oracle, &trace, tick);
     }
 
-    assert!(successful_acquires > 0, "seed={SEED:#x}: no successful acquisitions");
-    assert!(successful_releases > 0, "seed={SEED:#x}: no successful releases");
+    assert!(
+        successful_acquires > 0,
+        "seed={SEED:#x}: no successful acquisitions"
+    );
+    assert!(
+        successful_releases > 0,
+        "seed={SEED:#x}: no successful releases"
+    );
     assert!(rejected > 0, "seed={SEED:#x}: no rejected operations");
-    assert!(effective_revokes > 0, "seed={SEED:#x}: no effective revokes");
+    assert!(
+        effective_revokes > 0,
+        "seed={SEED:#x}: no effective revokes"
+    );
     assert!(no_op_revokes > 0, "seed={SEED:#x}: no no-op revokes");
-    assert!(duplicate_deliveries > 0, "seed={SEED:#x}: no duplicate deliveries");
+    assert!(
+        duplicate_deliveries > 0,
+        "seed={SEED:#x}: no duplicate deliveries"
+    );
 }
 
 #[test]
@@ -214,15 +258,20 @@ fn oracle_admission(gate: &AdmissionGate<'_>) -> Admission {
         }
         GateDecision::SendMessage | GateDecision::Other => false,
     };
-    if !consent { return Admission::Execute; }
-    let Some(item) = gate.item else { return Admission::NeedsApproval; };
-    let designated_review = item.factory_authored && match gate.decision {
-        GateDecision::Transition { stage, .. } => {
-            item.pull_request_review_stage == Some(stage) && item.reviews_pull_request
-        }
-        GateDecision::InvokeSkill { role } => role == "review",
-        GateDecision::SendMessage | GateDecision::Other => false,
+    if !consent {
+        return Admission::Execute;
+    }
+    let Some(item) = gate.item else {
+        return Admission::NeedsApproval;
     };
+    let designated_review = item.factory_authored
+        && match gate.decision {
+            GateDecision::Transition { stage, .. } => {
+                item.pull_request_review_stage == Some(stage) && item.reviews_pull_request
+            }
+            GateDecision::InvokeSkill { role } => role == "review",
+            GateDecision::SendMessage | GateDecision::Other => false,
+        };
     if item.autonomy_armed || designated_review || item.starts_in_auto_phase {
         Admission::Execute
     } else {
@@ -236,37 +285,61 @@ fn seeded_admission_decisions_match_independent_oracle() {
     let decisions = [
         GateDecision::InvokeSkill { role: "review" },
         GateDecision::InvokeSkill { role: "build" },
-        GateDecision::Transition { board: "main", stage: "review" },
+        GateDecision::Transition {
+            board: "main",
+            stage: "review",
+        },
         GateDecision::SendMessage,
         GateDecision::Other,
     ];
-    let actors = [Actor::Human, Actor::Agent, Actor::System, Actor::Other("customer")];
+    let actors = [
+        Actor::Human,
+        Actor::Agent,
+        Actor::System,
+        Actor::Other("customer"),
+    ];
     let mut trace = Vec::new();
     for round in 0..96 {
         let item = ItemGate {
             factory_authored: rng.below(2) == 0,
             autonomy_armed: rng.below(2) == 0,
-            pull_request_review_stage: if rng.below(3) == 0 { Some("review") } else { Some("other") },
+            pull_request_review_stage: if rng.below(3) == 0 {
+                Some("review")
+            } else {
+                Some("other")
+            },
             reviews_pull_request: rng.below(2) == 0,
             starts_in_auto_phase: rng.below(2) == 0,
         };
         let gate = AdmissionGate {
             decision: decisions[rng.below(decisions.len())],
             actor: actors[rng.below(actors.len())],
-            target_phase_kind: if rng.below(2) == 0 { Some("working") } else { Some("planning") },
+            target_phase_kind: if rng.below(2) == 0 {
+                Some("working")
+            } else {
+                Some("planning")
+            },
             item: if rng.below(8) == 0 { None } else { Some(item) },
         };
         let actual = admission(&gate);
         let expected = oracle_admission(&gate);
         trace.push(format!("{round}: {gate:?} -> {actual:?}"));
-        assert_eq!(actual, expected, "seed={SEED:#x}, round={round}\ntrace:\n{}", trace.join("\n"));
+        assert_eq!(
+            actual,
+            expected,
+            "seed={SEED:#x}, round={round}\ntrace:\n{}",
+            trace.join("\n")
+        );
     }
 }
 
 #[test]
 fn admission_other_stage_does_not_match_review_transition() {
     let gate = AdmissionGate {
-        decision: GateDecision::Transition { board: "main", stage: "review" },
+        decision: GateDecision::Transition {
+            board: "main",
+            stage: "review",
+        },
         actor: Actor::Other("customer"),
         target_phase_kind: Some("working"),
         item: Some(ItemGate {

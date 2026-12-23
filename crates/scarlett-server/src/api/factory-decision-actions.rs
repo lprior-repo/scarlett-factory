@@ -12,12 +12,12 @@ use sqlx::{PgConnection, PgPool};
 
 use super::factory_attention_receipts::project_exists;
 use super::factory_audit_write;
-use super::factory_request_auth::resolve_request_auth;
 use super::factory_decision_list::{
     DECISION_COLUMNS, Decision, ReadError, work_board_ready, work_roles,
 };
 use super::factory_decision_retry;
 use super::factory_projects::is_uuid;
+use super::factory_request_auth::resolve_request_auth;
 use super::factory_scarlett_api_agent_controller::TurnRuntime;
 use super::{ProjectReads, native_json, native_raw_json};
 
@@ -103,7 +103,12 @@ pub(super) async fn handle(
         );
     };
     let (status, body) = match settle(
-        &storage.pool, &path, action, &auth.org_id, &auth.user_id, turns.has_funding_policy(),
+        &storage.pool,
+        &path,
+        action,
+        &auth.org_id,
+        &auth.user_id,
+        turns.has_funding_policy(),
     )
     .await
     {
@@ -247,7 +252,9 @@ async fn settle(
                 &*DISMISS
             };
             let proposal_actor = matches!(action, Action::Approve).then_some(actor);
-            let Some(decision) = settle_proposal(&mut tx, path, statement, org, proposal_actor).await? else {
+            let Some(decision) =
+                settle_proposal(&mut tx, path, statement, org, proposal_actor).await?
+            else {
                 return Ok(Err(Refusal::NotApplicable));
             };
             if matches!(action, Action::Approve) {
@@ -263,8 +270,14 @@ async fn settle(
         }
         Action::Retry => {
             match factory_decision_retry::retry(
-                &mut tx, org, actor, &path.id, &path.decision_id, funding_policy_configured,
-            ).await?
+                &mut tx,
+                org,
+                actor,
+                &path.id,
+                &path.decision_id,
+                funding_policy_configured,
+            )
+            .await?
             {
                 Ok(decision) => decision,
                 Err(refusal) => return Ok(Err(refusal)),
@@ -295,9 +308,7 @@ async fn settle_proposal(
     if let Some(actor) = actor {
         query = query.bind(actor);
     }
-    let decision = query
-        .fetch_optional(&mut *connection)
-        .await?;
+    let decision = query.fetch_optional(&mut *connection).await?;
     if decision.is_some() {
         sqlx::query(
             "DELETE FROM factory_attention_receipts WHERE org_id = $1 AND factory_project_id = $2 \

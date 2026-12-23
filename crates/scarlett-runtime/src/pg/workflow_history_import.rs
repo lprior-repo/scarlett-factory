@@ -313,10 +313,10 @@ async fn source_v1_keys(
          ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $2"
     );
     sqlx::query_as(&query)
-    .bind(LIVE_SNAPSHOT_WORKFLOWS)
-    .bind(i64::from(limit))
-    .fetch_all(&mut **tx)
-    .await
+        .bind(LIVE_SNAPSHOT_WORKFLOWS)
+        .bind(i64::from(limit))
+        .fetch_all(&mut **tx)
+        .await
 }
 
 async fn source_key_row_count(
@@ -472,13 +472,15 @@ async fn import_one_in_transaction(
     .await?;
     if retire_source
         && let Some(native_run) = &native
-            && native_run.legacy_wins && !is_terminal_status(&native_run.status) {
-                return Err(WorkflowHistoryImportError::NonTerminalStatus {
-                    workflow_name: workflow_name.to_owned(),
-                    run_id: run_id.to_owned(),
-                    status: native_run.status.clone(),
-                });
-            }
+        && native_run.legacy_wins
+        && !is_terminal_status(&native_run.status)
+    {
+        return Err(WorkflowHistoryImportError::NonTerminalStatus {
+            workflow_name: workflow_name.to_owned(),
+            run_id: run_id.to_owned(),
+            status: native_run.status.clone(),
+        });
+    }
     if let Some(native) = &native {
         if !native.legacy_wins {
             retain_legacy_snapshot(

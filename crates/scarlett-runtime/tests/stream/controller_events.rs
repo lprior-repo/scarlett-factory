@@ -244,8 +244,14 @@ fn malformed_and_unknown_events_decode_without_breaking_the_stream() -> TestResu
 fn malformed_sse_data_is_reported_and_later_frames_are_still_decoded() -> TestResult {
     let mut decoder = SseDecoder::new();
     let events = decoder.push(b"data: nope\n\ndata: {\"type\":\"agent_start\"}\n\n");
-    assert!(matches!(events.first(), Some(Err(SseDecodeError::InvalidJson(reason))) if !reason.is_empty()));
-    ensure_eq("later valid event", &events[1], &Ok(json!({"type": "agent_start"})))
+    assert!(
+        matches!(events.first(), Some(Err(SseDecodeError::InvalidJson(reason))) if !reason.is_empty())
+    );
+    ensure_eq(
+        "later valid event",
+        &events[1],
+        &Ok(json!({"type": "agent_start"})),
+    )
 }
 
 #[test]

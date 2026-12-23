@@ -507,9 +507,10 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
         .execute(&pool)
         .await?;
 
-    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
-        .fetch_one(&pool)
-        .await?;
+    let roots_before =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
+            .fetch_one(&pool)
+            .await?;
     let error = trace_changes::install(&pool)
         .await
         .expect_err("actual [2] ledger must refuse, not downgrade to Legacy [1]");
@@ -540,9 +541,10 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
         vec![1]
     );
-    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
-        .fetch_one(&pool)
-        .await?;
+    let roots_before =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
+            .fetch_one(&pool)
+            .await?;
 
     let install_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)

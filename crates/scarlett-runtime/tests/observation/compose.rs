@@ -9,7 +9,6 @@ use scarlett_runtime::observation::observe::thread_metadata::ExtractorSlot;
 use scarlett_runtime::observation::observe::thread_tag::ObservationScope;
 use serde_json::Value;
 
-
 const NOW_MS: i64 = 42;
 const COMPOSE_CASES: usize = 85;
 const RANGE_CASES: usize = 7;
@@ -209,10 +208,6 @@ fn check_compose(case: &Value, anchor_id: &str) -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
-
-
-
-
 
 #[test]
 fn message_range_of_no_messages_is_an_error() {

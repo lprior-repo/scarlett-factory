@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use axum::Json;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
-use axum::Json;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -69,8 +69,14 @@ async fn local_requester() -> TestResult<LocalRequester> {
     let request_count = Arc::new(AtomicUsize::new(0));
     let router = Router::new()
         .route("/api/v4/user", get(requester_user))
-        .route("/api/v4/projects/{project}/members/all", get(requester_members))
-        .route("/api/v4/projects/{project}/issues/{iid}", get(requester_issue))
+        .route(
+            "/api/v4/projects/{project}/members/all",
+            get(requester_members),
+        )
+        .route(
+            "/api/v4/projects/{project}/issues/{iid}",
+            get(requester_issue),
+        )
         .with_state(Arc::clone(&request_count));
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -136,7 +142,8 @@ async fn mounted() -> TestResult<Mounted> {
 }
 
 async fn link_gitlab_repository(pool: &PgPool, project: &str, host: &str) -> TestResult {
-    let source_id = scarlett_core::contracts::gitlab_reference::encode_canonical_source_id(host, "99");
+    let source_id =
+        scarlett_core::contracts::gitlab_reference::encode_canonical_source_id(host, "99");
     let config = json!({"gitlab":{"enabled":true,"sourceIds":[source_id]}});
     sqlx::query(
         "INSERT INTO source_control_installations \
@@ -334,7 +341,9 @@ async fn intake_snapshot(pool: &PgPool, project: &str) -> TestResult<Value> {
     .bind(project)
     .fetch_one(pool)
     .await?;
-    Ok(json!({"ingress":ingress,"identities":identities,"evaluations":evaluations,"decisions":decisions,"deferred":deferred,"items":items,"cards":cards,"sources":sources}))
+    Ok(
+        json!({"ingress":ingress,"identities":identities,"evaluations":evaluations,"decisions":decisions,"deferred":deferred,"items":items,"cards":cards,"sources":sources}),
+    )
 }
 
 #[tokio::test]

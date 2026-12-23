@@ -280,13 +280,20 @@ async fn a_backup_rolls_back_the_servers_own_database_in_place() -> TestResult {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        if output.status.success() { Ok(text) } else { Err(text.into()) }
+        if output.status.success() {
+            Ok(text)
+        } else {
+            Err(text.into())
+        }
     };
     let backups = home.path().join("backups");
     run("backup-native.sh", &[backups.as_os_str()])?;
     let dump = std::fs::read_dir(&backups)?
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .find(|path| path.extension().is_some_and(|extension| extension == "dump"))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "dump")
+        })
         .ok_or("no dump was written")?;
 
     let mut owner = PgConnection::connect(&url("operator")).await?;

@@ -12,21 +12,43 @@ fn initialize_search_checkout(path: &std::path::Path) -> TestResult {
 }
 
 #[tokio::test]
-async fn registered_workspace_search_tracks_current_nested_files_and_ignores_unsafe_paths() -> TestResult {
+async fn registered_workspace_search_tracks_current_nested_files_and_ignores_unsafe_paths()
+-> TestResult {
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
     initialize_search_checkout(&fixture.checkout)?;
     fixture.publish().await?;
     fs::create_dir_all(fixture.checkout.join("src/nested"))?;
-    fs::write(fixture.checkout.join("src/nested/target.rs"), "needle current revision\n")?;
-    fs::write(fixture.checkout.join("src/.env.local"), "needle private env\n")?;
+    fs::write(
+        fixture.checkout.join("src/nested/target.rs"),
+        "needle current revision\n",
+    )?;
+    fs::write(
+        fixture.checkout.join("src/.env.local"),
+        "needle private env\n",
+    )?;
     fs::create_dir_all(fixture.checkout.join(".AWS"))?;
-    fs::write(fixture.checkout.join(".AWS/credentials"), "needle cloud key\n")?;
+    fs::write(
+        fixture.checkout.join(".AWS/credentials"),
+        "needle cloud key\n",
+    )?;
     fs::write(fixture.checkout.join("id_rsa"), "needle private key\n")?;
-    fs::write(fixture.checkout.join("server.pem"), "needle certificate private key\n")?;
-    fs::write(fixture.checkout.join(".gitignore"), "ignored.txt\nignored-dir/\n")?;
-    fs::write(fixture.checkout.join("ignored.txt"), "needle ignored content\n")?;
+    fs::write(
+        fixture.checkout.join("server.pem"),
+        "needle certificate private key\n",
+    )?;
+    fs::write(
+        fixture.checkout.join(".gitignore"),
+        "ignored.txt\nignored-dir/\n",
+    )?;
+    fs::write(
+        fixture.checkout.join("ignored.txt"),
+        "needle ignored content\n",
+    )?;
     fs::create_dir_all(fixture.checkout.join("ignored-dir"))?;
-    fs::write(fixture.checkout.join("ignored-dir/ignored.rs"), "needle ignored directory content\n")?;
+    fs::write(
+        fixture.checkout.join("ignored-dir/ignored.rs"),
+        "needle ignored directory content\n",
+    )?;
     fs::write(fixture.checkout.join("payload.rs"), b"needle\0binary")?;
     let external = fixture._temp.path().join("external-search-secret");
     fs::write(&external, "needle external symlink target")?;
@@ -34,7 +56,9 @@ async fn registered_workspace_search_tracks_current_nested_files_and_ignores_uns
     let endpoint = format!("{PREFIX}/{}/search?query=needle", fixture.binding.key());
     let (status, first) = fixture.request(Method::GET, &endpoint, None).await?;
     assert_eq!(status, StatusCode::OK, "{first}");
-    let results = first["results"].as_array().ok_or("results is not an array")?;
+    let results = first["results"]
+        .as_array()
+        .ok_or("results is not an array")?;
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0]["id"], "src/nested/target.rs");
     assert_eq!(results[0]["content"], "needle current revision\n");
@@ -46,20 +70,41 @@ async fn registered_workspace_search_tracks_current_nested_files_and_ignores_uns
     assert!(!first.to_string().contains("binary"));
     assert!(!first.to_string().contains("external symlink target"));
 
-    fs::write(fixture.checkout.join("src/nested/target.rs"), "updated uniquephrase now\n")?;
+    fs::write(
+        fixture.checkout.join("src/nested/target.rs"),
+        "updated uniquephrase now\n",
+    )?;
     let (status, old) = fixture
-        .request(Method::GET, &format!("{PREFIX}/{}/search?query=needle", fixture.binding.key()), None)
+        .request(
+            Method::GET,
+            &format!("{PREFIX}/{}/search?query=needle", fixture.binding.key()),
+            None,
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{old}");
     assert_eq!(old["results"], json!([]));
     let (status, updated) = fixture
-        .request(Method::GET, &format!("{PREFIX}/{}/search?query=uniquephrase", fixture.binding.key()), None)
+        .request(
+            Method::GET,
+            &format!(
+                "{PREFIX}/{}/search?query=uniquephrase",
+                fixture.binding.key()
+            ),
+            None,
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["results"][0]["id"], "src/nested/target.rs");
     fs::remove_file(fixture.checkout.join("src/nested/target.rs"))?;
     let (status, deleted) = fixture
-        .request(Method::GET, &format!("{PREFIX}/{}/search?query=uniquephrase", fixture.binding.key()), None)
+        .request(
+            Method::GET,
+            &format!(
+                "{PREFIX}/{}/search?query=uniquephrase",
+                fixture.binding.key()
+            ),
+            None,
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["results"], json!([]));
@@ -71,8 +116,14 @@ async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> T
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
     initialize_search_checkout(&fixture.checkout)?;
     fixture.publish().await?;
-    fs::write(fixture.checkout.join("source.rs"), "needle searchable content")?;
-    fs::write(fixture.checkout.join("large.rs"), vec![b'x'; 4 * 1024 * 1024 + 1])?;
+    fs::write(
+        fixture.checkout.join("source.rs"),
+        "needle searchable content",
+    )?;
+    fs::write(
+        fixture.checkout.join("large.rs"),
+        vec![b'x'; 4 * 1024 * 1024 + 1],
+    )?;
     let base = format!("{PREFIX}/{}/search", fixture.binding.key());
     let (status, limited) = fixture
         .request(Method::GET, &format!("{base}?query=absent"), None)
@@ -87,7 +138,11 @@ async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> T
     assert_eq!(zero_top_k["results"], json!([]));
     for mode in ["vector", "hybrid"] {
         let (status, unsupported) = fixture
-            .request(Method::GET, &format!("{base}?query=needle&mode={mode}"), None)
+            .request(
+                Method::GET,
+                &format!("{base}?query=needle&mode={mode}"),
+                None,
+            )
             .await?;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{unsupported}");
     }

@@ -181,15 +181,16 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
         "1",
     )
     .context("approved run has no active session binding")?;
-    let pending_id = lab.sql(&format!(
-        "SELECT s.id::text FROM factory_pending_starts s JOIN factory_run_bindings b \
+    let pending_id = lab
+        .sql(&format!(
+            "SELECT s.id::text FROM factory_pending_starts s JOIN factory_run_bindings b \
          ON b.id::text=s.binding_id WHERE s.org_id='local' \
          AND s.factory_project_id='{project}' AND s.kickoff_key='{kickoff}' \
          AND s.status='pending' AND b.org_id=s.org_id \
          AND b.factory_project_id=s.factory_project_id \
          AND b.work_item_id='{item}' AND b.status='active'"
-    ))
-    .context("pending start identity read")?;
+        ))
+        .context("pending start identity read")?;
     ensure_uuid(&pending_id, "pending start")?;
     let logical_turn_id = format!("factory-kickoff:{pending_id}");
     let session = lab.sql(&format!(
@@ -226,7 +227,7 @@ pub(super) fn release(lab: &Lab, intake: &Intake) -> Result<Value> {
     lab.sql("DROP TRIGGER parity_hold_witness_start ON factory_pending_starts; DROP FUNCTION parity_hold_witness_start();")
         .context("hold trigger drop")?;
     let sql = format!(
-         "SELECT COALESCE((SELECT json_build_object('task_id', id, 'generation', claim_generation, \
+        "SELECT COALESCE((SELECT json_build_object('task_id', id, 'generation', claim_generation, \
           'worker_id', lease_owner) FROM factory_pending_starts \
           WHERE id='{}'::uuid AND org_id='local' AND factory_project_id='{}' \
           AND kickoff_key='{}' AND status='leased' AND claim_generation > 0 \
@@ -242,7 +243,10 @@ pub(super) fn release(lab: &Lab, intake: &Intake) -> Result<Value> {
         if !value.is_null() {
             let task_id = value["task_id"].as_str().context("lease task id missing")?;
             ensure_uuid(task_id, "lease task")?;
-            ensure!(task_id == intake.pending_id, "leased task differs from pending start");
+            ensure!(
+                task_id == intake.pending_id,
+                "leased task differs from pending start"
+            );
             ensure_digits(&value["generation"].to_string(), "lease generation")?;
             let worker = value["worker_id"]
                 .as_str()

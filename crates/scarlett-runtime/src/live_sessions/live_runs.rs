@@ -122,7 +122,11 @@ impl LiveRunRegistry {
     pub async fn wait_for_quiescent(&self, thread_id: &str) {
         loop {
             let released = self.released.notified();
-            if !self.runs().values().any(|run| run.thread_id == thread_id && run.blocking && !run.suspended) {
+            if !self
+                .runs()
+                .values()
+                .any(|run| run.thread_id == thread_id && run.blocking && !run.suspended)
+            {
                 return;
             }
             released.await;
@@ -138,9 +142,10 @@ impl LiveRunRegistry {
     fn finish_run_if(&self, run_id: &str, token: u64) {
         let mut runs = self.runs();
         if runs.get(run_id).is_some_and(|run| run.token == token)
-            && runs.remove(run_id).is_some_and(|run| run.blocking) {
-                self.released.notify_waiters();
-            }
+            && runs.remove(run_id).is_some_and(|run| run.blocking)
+        {
+            self.released.notify_waiters();
+        }
     }
 
     pub fn finish_thread(&self, thread_id: &str) {

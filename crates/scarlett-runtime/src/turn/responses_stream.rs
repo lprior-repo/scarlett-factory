@@ -2,7 +2,7 @@ use rig_core::http_client::framing::SseFramer;
 use serde_json::Value;
 
 use crate::turn::step_observer::StepObserver;
-use crate::turn::{anthropic_stream, turn_wire::WireKind, FactoryError};
+use crate::turn::{FactoryError, anthropic_stream, turn_wire::WireKind};
 use rig_core::wire::WireEvent;
 
 pub struct StreamReducer {
@@ -81,7 +81,9 @@ impl StreamReducer {
                 WireEvent::Known(event) => event.fields,
                 WireEvent::Unknown { .. } => return Ok(()),
                 WireEvent::Corrupt(error) => {
-                    return Err(FactoryError::new(format!("invalid Anthropic stream: {error}")));
+                    return Err(FactoryError::new(format!(
+                        "invalid Anthropic stream: {error}"
+                    )));
                 }
             };
             observer.event(&event);
@@ -248,8 +250,8 @@ data: {\"type\":\"message_stop\"}\n\n";
     }
 
     #[test]
-    fn responses_terminal_usage_metadata_survives_repeated_deltas_and_chunking(
-    ) -> Result<(), FactoryError> {
+    fn responses_terminal_usage_metadata_survives_repeated_deltas_and_chunking()
+    -> Result<(), FactoryError> {
         let whole = reduce(&[RESPONSES_METADATA_SSE.as_bytes()])?;
         let bytewise: Vec<&[u8]> = RESPONSES_METADATA_SSE.as_bytes().chunks(1).collect();
         let split = reduce(&bytewise)?;

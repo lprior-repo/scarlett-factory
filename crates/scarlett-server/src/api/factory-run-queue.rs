@@ -521,28 +521,33 @@ mod tests {
         assert_eq!(body["running"], 0);
         assert_eq!(body["claimed"], json!([]));
         assert_eq!(body["queuedCount"], 3);
-        assert_eq!(
-            body["queuedByLane"],
-            json!({"automated":3,"interactive":0})
-        );
+        assert_eq!(body["queuedByLane"], json!({"automated":3,"interactive":0}));
         let queued = body["queued"].as_array().ok_or("queued missing")?;
         assert_eq!(queued.len(), 3);
-        assert_eq!(queued[0]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d1");
+        assert_eq!(
+            queued[0]["decisionId"],
+            "c0ffee01-0000-4000-8000-0000000000d1"
+        );
         assert_eq!(
             queued[0]["workItem"],
             json!({"id":"72000000-0000-4000-8000-0000000000a1","key":"#42",
             "title":"Normalized planning card","board":"work","phase":"planning"})
         );
-        assert_eq!(queued[1]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d2");
+        assert_eq!(
+            queued[1]["decisionId"],
+            "c0ffee01-0000-4000-8000-0000000000d2"
+        );
         assert_eq!(
             queued[1]["workItem"],
             json!({"id":"73000000-0000-4000-8000-0000000000b1","key":"#42",
             "title":"Legacy review conflict card","board":"work","phase":"pr-review"})
         );
-        assert_eq!(queued[2]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d3");
+        assert_eq!(
+            queued[2]["decisionId"],
+            "c0ffee01-0000-4000-8000-0000000000d3"
+        );
         assert_eq!(queued[2]["workItem"], Value::Null);
-        let (status, _) =
-            queue_response(router(), "c0ffee00-0000-4000-8000-000000000002").await?;
+        let (status, _) = queue_response(router(), "c0ffee00-0000-4000-8000-000000000002").await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         drop(storage);
         db.stop().await?;

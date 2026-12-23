@@ -105,7 +105,11 @@ fn native_text_turn_emits_completed_assistant_message_and_exact_provider_request
     let turn = runtime.run_turn(THREAD, "r1", "Say hi exactly")?;
     assert_eq!(turn.events.first().unwrap()["type"], "agent_start");
     assert_eq!(turn.events.last().unwrap()["type"], "agent_end");
-    let assistant = turn.messages.iter().find(|message| message["role"] == "assistant").ok_or("assistant message")?;
+    let assistant = turn
+        .messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .ok_or("assistant message")?;
     assert_eq!(assistant["content"]["content"], "Hi there.");
     assert_eq!(runtime.provider.seen.borrow().len(), 1);
     let request = &runtime.provider.seen.borrow()[0];

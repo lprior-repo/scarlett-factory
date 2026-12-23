@@ -3,7 +3,7 @@ use super::{
     not_found,
 };
 use crate::units::{
-    factory_scarlett_api_stored_agents as agents, factory_request_auth::LOCAL_USER_ID,
+    factory_request_auth::LOCAL_USER_ID, factory_scarlett_api_stored_agents as agents,
 };
 
 pub(in crate::units) async fn get_agent_skill(

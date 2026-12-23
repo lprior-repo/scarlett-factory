@@ -465,7 +465,9 @@ mod tests {
     async fn retired_scarlett_provider_is_rejected_before_request() {
         assert_eq!(
             super::complete_text("scarlett", "model", &[]).await,
-            Err(crate::turn::FactoryError::new("provider scarlett is retired"))
+            Err(crate::turn::FactoryError::new(
+                "provider scarlett is retired"
+            ))
         );
     }
 

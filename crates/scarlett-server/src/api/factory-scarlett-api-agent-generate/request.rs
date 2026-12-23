@@ -464,7 +464,10 @@ fn replace_chat_images(body: &mut Value, images: &[(String, Value)]) {
         return;
     };
     let mut image_index = 0;
-    for message in messages.iter_mut().filter(|message| message["role"] == "user") {
+    for message in messages
+        .iter_mut()
+        .filter(|message| message["role"] == "user")
+    {
         let Some(content) = message.get_mut("content") else {
             continue;
         };
@@ -495,7 +498,9 @@ fn replace_chat_images(body: &mut Value, images: &[(String, Value)]) {
             Value::Array(parts) => {
                 for part in parts {
                     if part["text"].as_str().is_some_and(|text| {
-                        images.get(image_index).is_some_and(|(marker, _)| marker == text)
+                        images
+                            .get(image_index)
+                            .is_some_and(|(marker, _)| marker == text)
                     }) {
                         *part = images[image_index].1.clone();
                         image_index += 1;
@@ -527,8 +532,7 @@ fn chat_image_marker(
             turn.parts
                 .iter()
                 .all(|part| !part.text().is_some_and(|text| text.contains(&candidate)))
-        })
-        {
+        }) {
             break candidate;
         }
     };

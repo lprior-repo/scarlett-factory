@@ -10,8 +10,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
-
 struct Received {
     head: String,
     body: Vec<u8>,
@@ -82,8 +80,6 @@ fn header_map(headers: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error
     }
     Ok(map)
 }
-
-
 
 #[test]
 fn error_status_comes_back_as_the_reply() -> TestResult {

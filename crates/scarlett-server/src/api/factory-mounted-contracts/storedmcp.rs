@@ -151,7 +151,10 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{after_update}");
     assert_eq!(after_update["description"], "Updated mounted configuration");
-    assert_eq!(after_update["servers"]["local"]["url"], "http://127.0.0.1:9998");
+    assert_eq!(
+        after_update["servers"]["local"]["url"],
+        "http://127.0.0.1:9998"
+    );
     assert_eq!(after_update["name"], updated_version["name"]);
     assert_eq!(after_update["description"], updated_version["description"]);
     assert_eq!(after_update["servers"], updated_version["servers"]);
@@ -225,12 +228,11 @@ async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> Te
     .await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["success"], true);
-    let parent_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
-    )
-    .bind("mcp-delete-owned")
-    .fetch_one(&fx.pool)
-    .await?;
+    let parent_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)")
+            .bind("mcp-delete-owned")
+            .fetch_one(&fx.pool)
+            .await?;
     let owned_versions: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1",
     )
@@ -327,12 +329,11 @@ async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> Te
     .bind("mcp-delete-fail")
     .fetch_one(&fx.pool)
     .await?;
-    let parent_after_failure: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
-    )
-    .bind("mcp-delete-fail")
-    .fetch_one(&fx.pool)
-    .await?;
+    let parent_after_failure: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)")
+            .bind("mcp-delete-fail")
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(retained_after_failure, 1);
     assert!(parent_after_failure);
     sqlx::query("DROP TRIGGER reject_mcp_parent_delete ON scarlett_mcp_clients")
@@ -476,12 +477,11 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
         version_body["error"],
         "Stored MCP client with id mcp-version-delete-parent-race not found"
     );
-    let parent_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
-    )
-    .bind("mcp-version-delete-parent-race")
-    .fetch_one(&fx.pool)
-    .await?;
+    let parent_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)")
+            .bind("mcp-version-delete-parent-race")
+            .fetch_one(&fx.pool)
+            .await?;
     let remaining_versions: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1",
     )
@@ -592,12 +592,11 @@ async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> Test
         "Stored MCP client with id mcp-concurrent-delete not found"
     );
 
-    let parent_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
-    )
-    .bind("mcp-concurrent-delete")
-    .fetch_one(&fx.pool)
-    .await?;
+    let parent_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)")
+            .bind("mcp-concurrent-delete")
+            .fetch_one(&fx.pool)
+            .await?;
     let versions_remain: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1",
     )
@@ -616,7 +615,8 @@ async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> Test
 }
 
 #[tokio::test]
-async fn concurrent_mcp_version_activate_and_delete_never_leave_a_dangling_active_id() -> TestResult {
+async fn concurrent_mcp_version_activate_and_delete_never_leave_a_dangling_active_id() -> TestResult
+{
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let base = "/api/stored/mcp-clients/mcp-concurrent-active";

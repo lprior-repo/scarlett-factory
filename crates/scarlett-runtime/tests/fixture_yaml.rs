@@ -47,9 +47,7 @@ fn json_value(node: &Yaml<'_>) -> Result<serde_json::Value, String> {
     }
 }
 
-pub(crate) fn read<T: DeserializeOwned>(
-    path: impl AsRef<Path>,
-) -> Result<T, Box<dyn Error>> {
+pub(crate) fn read<T: DeserializeOwned>(path: impl AsRef<Path>) -> Result<T, Box<dyn Error>> {
     let text = fs::read_to_string(path)?;
     let documents = Yaml::load_from_str(&text)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;

@@ -6,14 +6,14 @@ use axum::{
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{ProjectReads, local_mutation_request, native_json};
 use super::factory_scarlett_api_stored_extra::normalize_date_time;
+use super::{ProjectReads, local_mutation_request, native_json};
 #[path = "factory-scarlett-api-stored-resources-versions.rs"]
 mod version_routes;
 
+use super::factory_request_auth::resolve_request_auth;
 use super::factory_scarlett_api_responses::compose::{SCOPE_KEY, scope};
 use super::factory_scarlett_api_stored_agents::{invalid_body, read_body};
-use super::factory_request_auth::resolve_request_auth;
 const PROMPT_FIELDS: [&str; 5] = [
     "name",
     "description",
@@ -151,9 +151,11 @@ fn response_config(kind: Kind, value: &Value) -> Value {
 fn valid_change_message(body: &Value) -> bool {
     body.as_object().is_some_and(|object| {
         object.keys().all(|key| key == "changeMessage")
-            && object
-                .get("changeMessage")
-                .is_none_or(|message| message.as_str().is_some_and(|message| message.chars().count() <= 500))
+            && object.get("changeMessage").is_none_or(|message| {
+                message
+                    .as_str()
+                    .is_some_and(|message| message.chars().count() <= 500)
+            })
     })
 }
 
@@ -176,8 +178,15 @@ fn valid_config_body(kind: Kind, body: &Value, create: bool) -> bool {
                 .iter()
                 .all(|field| body.get(*field).is_some_and(Value::is_string)))
         && object.iter().all(|(field, value)| match field.as_str() {
-            "id" | "authorId" | "name" | "description" | "content" | "type" | "instructions" => value.is_string(),
-            "metadata" | "rules" | "requestContextSchema" | "scoreRange" | "presetConfig" | "defaultSampling" => value.is_object(),
+            "id" | "authorId" | "name" | "description" | "content" | "type" | "instructions" => {
+                value.is_string()
+            }
+            "metadata"
+            | "rules"
+            | "requestContextSchema"
+            | "scoreRange"
+            | "presetConfig"
+            | "defaultSampling" => value.is_object(),
             "model" => value.is_object(),
             _ => true,
         })
@@ -188,7 +197,9 @@ fn valid_prompt_fields(body: &Value) -> bool {
     body.as_object().is_some_and(|object| {
         object.iter().all(|(field, value)| match field.as_str() {
             "rules" => value.as_object().is_some_and(|rules| {
-                rules.keys().all(|key| matches!(key.as_str(), "operator" | "conditions"))
+                rules
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "operator" | "conditions"))
                     && rules.get("operator").is_some_and(valid_rule_operator)
                     && rules.get("conditions").is_some_and(|conditions| {
                         conditions.as_array().is_some_and(|conditions| {
@@ -205,7 +216,9 @@ fn valid_prompt_fields(body: &Value) -> bool {
 }
 
 fn valid_rule_operator(value: &Value) -> bool {
-    value.as_str().is_some_and(|operator| matches!(operator, "AND" | "OR"))
+    value
+        .as_str()
+        .is_some_and(|operator| matches!(operator, "AND" | "OR"))
 }
 
 fn valid_rule_condition(value: &Value, depth: u8) -> bool {
@@ -213,22 +226,45 @@ fn valid_rule_condition(value: &Value, depth: u8) -> bool {
         return false;
     };
     if condition.contains_key("field") {
-        return condition.keys().all(|key| matches!(key.as_str(), "field" | "operator" | "value"))
+        return condition
+            .keys()
+            .all(|key| matches!(key.as_str(), "field" | "operator" | "value"))
             && condition.len() >= 2
             && condition.get("field").is_some_and(Value::is_string)
-            && condition.get("operator").and_then(Value::as_str).is_some_and(|operator| {
-                matches!(operator, "equals" | "not_equals" | "contains" | "not_contains" | "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal" | "in" | "not_in" | "exists" | "not_exists")
-            });
+            && condition
+                .get("operator")
+                .and_then(Value::as_str)
+                .is_some_and(|operator| {
+                    matches!(
+                        operator,
+                        "equals"
+                            | "not_equals"
+                            | "contains"
+                            | "not_contains"
+                            | "greater_than"
+                            | "less_than"
+                            | "greater_than_or_equal"
+                            | "less_than_or_equal"
+                            | "in"
+                            | "not_in"
+                            | "exists"
+                            | "not_exists"
+                    )
+                });
     }
     if depth >= 2
-        || condition.keys().any(|key| !matches!(key.as_str(), "operator" | "conditions"))
+        || condition
+            .keys()
+            .any(|key| !matches!(key.as_str(), "operator" | "conditions"))
         || !condition.get("operator").is_some_and(valid_rule_operator)
     {
         return false;
     }
     condition.get("conditions").is_some_and(|conditions| {
         conditions.as_array().is_some_and(|conditions| {
-            conditions.iter().all(|condition| valid_rule_condition(condition, depth + 1))
+            conditions
+                .iter()
+                .all(|condition| valid_rule_condition(condition, depth + 1))
         })
     })
 }
@@ -238,25 +274,48 @@ fn valid_scorer_fields(body: &Value) -> bool {
         return false;
     };
     object.iter().all(|(field, value)| match field.as_str() {
-        "type" => value.as_str().is_some_and(|value| matches!(
-            value,
-            "llm-judge" | "answer-relevancy" | "answer-similarity" | "bias"
-                | "context-precision" | "context-relevance" | "faithfulness"
-                | "hallucination" | "noise-sensitivity" | "prompt-alignment"
-                | "tool-call-accuracy" | "toxicity"
-        )),
-        "model" => value.is_null() || value.as_object().is_some_and(|model| {
-            model.get("provider").is_some_and(Value::is_string)
-                && model.get("name").is_some_and(Value::is_string)
+        "type" => value.as_str().is_some_and(|value| {
+            matches!(
+                value,
+                "llm-judge"
+                    | "answer-relevancy"
+                    | "answer-similarity"
+                    | "bias"
+                    | "context-precision"
+                    | "context-relevance"
+                    | "faithfulness"
+                    | "hallucination"
+                    | "noise-sensitivity"
+                    | "prompt-alignment"
+                    | "tool-call-accuracy"
+                    | "toxicity"
+            )
         }),
+        "model" => {
+            value.is_null()
+                || value.as_object().is_some_and(|model| {
+                    model.get("provider").is_some_and(Value::is_string)
+                        && model.get("name").is_some_and(Value::is_string)
+                })
+        }
         "scoreRange" => value.as_object().is_some_and(|range| {
-            range.keys().all(|key| matches!(key.as_str(), "min" | "max"))
+            range
+                .keys()
+                .all(|key| matches!(key.as_str(), "min" | "max"))
                 && range.values().all(Value::is_number)
         }),
-        "defaultSampling" => value.as_object().is_some_and(|sampling| match sampling.get("type").and_then(Value::as_str) {
-            Some("none") => sampling.len() == 1,
-            Some("ratio") => sampling.len() == 2 && sampling.get("rate").and_then(Value::as_f64).is_some_and(|rate| (0.0..=1.0).contains(&rate)),
-            _ => false,
+        "defaultSampling" => value.as_object().is_some_and(|sampling| {
+            match sampling.get("type").and_then(Value::as_str) {
+                Some("none") => sampling.len() == 1,
+                Some("ratio") => {
+                    sampling.len() == 2
+                        && sampling
+                            .get("rate")
+                            .and_then(Value::as_f64)
+                            .is_some_and(|rate| (0.0..=1.0).contains(&rate))
+                }
+                _ => false,
+            }
         }),
         _ => true,
     })
@@ -367,7 +426,10 @@ fn resolved_select(kind: Kind, draft: bool) -> String {
     let parent = kind.parent_column();
     let table = kind.table();
     let (selection, active) = if draft {
-        ("CASE WHEN latest.id IS NULL THEN NULL ELSE to_jsonb(latest)||jsonb_build_object('createdAtZ',latest.\"createdAtZ\") END", String::new())
+        (
+            "CASE WHEN latest.id IS NULL THEN NULL ELSE to_jsonb(latest)||jsonb_build_object('createdAtZ',latest.\"createdAtZ\") END",
+            String::new(),
+        )
     } else {
         (
             "CASE WHEN active.id IS NULL THEN to_jsonb(latest)||jsonb_build_object('createdAtZ',latest.\"createdAtZ\") ELSE to_jsonb(active)||jsonb_build_object('createdAtZ',active.\"createdAtZ\") END",
@@ -485,7 +547,12 @@ async fn create_version_in(
         ),
     ];
     values.extend(config_exprs);
-    values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned(), "now()".to_owned()]);
+    values.extend([
+        "$3::jsonb".to_owned(),
+        "$4".to_owned(),
+        "now()".to_owned(),
+        "now()".to_owned(),
+    ]);
     let sql = format!(
         "INSERT INTO {} ({}) SELECT {} RETURNING to_jsonb({}.*)||jsonb_build_object('createdAtZ',\"createdAtZ\")",
         kind.versions(),
@@ -587,7 +654,11 @@ fn query_json(query: Option<&str>, name: &str) -> Result<Option<Value>, ()> {
 }
 
 fn version_order(query: Option<&str>) -> Result<(&'static str, &'static str), ()> {
-    parse_order(query, &["versionNumber", "createdAt"], ("versionNumber", "DESC"))
+    parse_order(
+        query,
+        &["versionNumber", "createdAt"],
+        ("versionNumber", "DESC"),
+    )
 }
 
 fn resource_order(query: Option<&str>) -> Result<(&'static str, &'static str), ()> {
@@ -633,14 +704,28 @@ fn parse_order(
     }
     let value = json_value;
     let object = value.as_ref().and_then(Value::as_object);
-    if object.is_some_and(|object| object.keys().any(|key| !matches!(key.as_str(), "field" | "direction"))) {
+    if object.is_some_and(|object| {
+        object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "field" | "direction"))
+    }) {
         return Err(());
     }
-    let field_value = bracket_field.as_deref().or_else(|| object.and_then(|object| object.get("field")).and_then(Value::as_str));
-    let direction_value = bracket_direction.as_deref().or_else(|| object.and_then(|object| object.get("direction")).and_then(Value::as_str));
+    let field_value = bracket_field.as_deref().or_else(|| {
+        object
+            .and_then(|object| object.get("field"))
+            .and_then(Value::as_str)
+    });
+    let direction_value = bracket_direction.as_deref().or_else(|| {
+        object
+            .and_then(|object| object.get("direction"))
+            .and_then(Value::as_str)
+    });
     if object.is_some_and(|object| {
         object.get("field").is_some_and(|value| !value.is_string())
-            || object.get("direction").is_some_and(|value| !value.is_string())
+            || object
+                .get("direction")
+                .is_some_and(|value| !value.is_string())
     }) {
         return Err(());
     }
@@ -649,7 +734,11 @@ fn parse_order(
     if !fields.contains(&field) {
         return Err(());
     }
-    let field = fields.iter().copied().find(|valid| *valid == field).ok_or(())?;
+    let field = fields
+        .iter()
+        .copied()
+        .find(|valid| *valid == field)
+        .ok_or(())?;
     let direction = match direction {
         "ASC" => "ASC",
         "DESC" => "DESC",
@@ -677,20 +766,25 @@ async fn collection(
     prompt_scope: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let status_values = url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
-        .filter_map(|(key, value)| (key == "status").then(|| value.into_owned()))
-        .collect::<Vec<_>>();
+    let status_values =
+        url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
+            .filter_map(|(key, value)| (key == "status").then(|| value.into_owned()))
+            .collect::<Vec<_>>();
     if status_values.len() > 1 {
         return invalid_page_params(headers);
     }
-    let status = status_values.into_iter().next().or_else(|| kind.list_default_status().map(str::to_owned));
+    let status = status_values
+        .into_iter()
+        .next()
+        .or_else(|| kind.list_default_status().map(str::to_owned));
     if let Some(response) = invalid_status(status.as_deref(), headers) {
         return response;
     }
-    let (page, per_page) = match super::factory_scarlett_api_stored_extra::parse_page_params(query.as_deref(), 100) {
-        Ok((page, per_page)) if per_page <= 1000 => (page, per_page),
-        _ => return invalid_page_params(headers),
-    };
+    let (page, per_page) =
+        match super::factory_scarlett_api_stored_extra::parse_page_params(query.as_deref(), 100) {
+            Ok((page, per_page)) if per_page <= 1000 => (page, per_page),
+            _ => return invalid_page_params(headers),
+        };
     let author_id = query_param(query.as_deref(), "authorId");
     let metadata = match query_json(query.as_deref(), "metadata") {
         Ok(metadata) => metadata,
@@ -839,7 +933,13 @@ async fn create(
         .map(|scope| scoped_metadata(body.get("metadata"), scope));
     let mut tx = match pool.begin().await {
         Ok(tx) => tx,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let insert = sqlx::query(sql)
         .bind(&id)
@@ -878,7 +978,11 @@ async fn create(
         );
     }
     if tx.commit().await.is_err() {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     match get_resolved(pool, kind, &id, "draft", prompt_scope.as_deref()).await {
         Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
@@ -940,17 +1044,21 @@ async fn update(
         ),
     };
     let parent_exists = match kind {
-        Kind::Prompt => sqlx::query(&parent_sql)
-            .bind(id)
-            .bind(prompt_scope.as_deref())
-            .bind(SCOPE_KEY)
-            .fetch_optional(&mut *tx)
-            .await,
-        Kind::Scorer => sqlx::query(&parent_sql)
-            .bind(id)
-            .bind(scorer_org.as_deref())
-            .fetch_optional(&mut *tx)
-            .await,
+        Kind::Prompt => {
+            sqlx::query(&parent_sql)
+                .bind(id)
+                .bind(prompt_scope.as_deref())
+                .bind(SCOPE_KEY)
+                .fetch_optional(&mut *tx)
+                .await
+        }
+        Kind::Scorer => {
+            sqlx::query(&parent_sql)
+                .bind(id)
+                .bind(scorer_org.as_deref())
+                .fetch_optional(&mut *tx)
+                .await
+        }
     };
     match parent_exists {
         Ok(Some(_)) => (),
@@ -1170,8 +1278,7 @@ async fn delete_resource(
     } else {
         parent_delete
     };
-    match parent_delete.execute(&mut *tx).await
-    {
+    match parent_delete.execute(&mut *tx).await {
         Ok(result) if result.rows_affected() == 0 && prompt_scope.is_some() => {
             return prompt_not_found(headers);
         }
@@ -1271,11 +1378,13 @@ pub(super) async fn handle(
     if segments.len() == 1 {
         return match method {
             Method::GET => {
-                let status = query_param(query.as_deref(), "status").unwrap_or_else(|| "published".to_owned());
+                let status = query_param(query.as_deref(), "status")
+                    .unwrap_or_else(|| "published".to_owned());
                 if let Some(response) = invalid_status(Some(&status), &headers) {
                     return response;
                 }
-                match get_resolved(&storage.pool, kind, id, &status, prompt_scope.as_deref()).await {
+                match get_resolved(&storage.pool, kind, id, &status, prompt_scope.as_deref()).await
+                {
                     Ok(Some(value)) => native_json(StatusCode::OK, value, &headers),
                     Ok(None) => error(
                         StatusCode::NOT_FOUND,
@@ -1315,7 +1424,7 @@ pub(super) async fn handle(
                     &headers,
                 )
                 .await
-            },
+            }
             Method::DELETE => {
                 let prompt_scope =
                     matches!(kind, Kind::Prompt).then(|| scope(request.extensions()));
@@ -1351,10 +1460,12 @@ pub(super) async fn handle(
     // Route query schemas are validated before the upstream handler loads the
     // parent resource. Keep that ordering for compare requests so missing
     // `from`/`to` remains a 400 even when the resource ID is unknown.
-    if method == Method::GET && segments.get(2) == Some(&"compare")
-        && let Some(body) = compare_query_validation(request.uri().query()) {
-            return native_json(StatusCode::BAD_REQUEST, body, &headers);
-        }
+    if method == Method::GET
+        && segments.get(2) == Some(&"compare")
+        && let Some(body) = compare_query_validation(request.uri().query())
+    {
+        return native_json(StatusCode::BAD_REQUEST, body, &headers);
+    }
     let scorer_org = if matches!(kind, Kind::Scorer) {
         match resolve_request_auth(&request) {
             Ok(auth) => Some(auth.org_id),
@@ -1374,20 +1485,23 @@ pub(super) async fn handle(
         ),
     };
     let parent_exists = match kind {
-        Kind::Prompt => sqlx::query_scalar::<_, bool>(&parent_sql)
-            .bind(id)
-            .bind(prompt_scope.as_deref().unwrap_or("local"))
-            .bind(SCOPE_KEY)
-            .fetch_optional(&storage.pool)
-            .await,
-        Kind::Scorer => sqlx::query_scalar::<_, bool>(&parent_sql)
-            .bind(id)
-            .bind(scorer_org.as_deref())
-            .fetch_optional(&storage.pool)
-            .await,
+        Kind::Prompt => {
+            sqlx::query_scalar::<_, bool>(&parent_sql)
+                .bind(id)
+                .bind(prompt_scope.as_deref().unwrap_or("local"))
+                .bind(SCOPE_KEY)
+                .fetch_optional(&storage.pool)
+                .await
+        }
+        Kind::Scorer => {
+            sqlx::query_scalar::<_, bool>(&parent_sql)
+                .bind(id)
+                .bind(scorer_org.as_deref())
+                .fetch_optional(&storage.pool)
+                .await
+        }
     };
-    match parent_exists
-    {
+    match parent_exists {
         Ok(Some(true)) => (),
         Ok(Some(false)) => {
             return if prompt_scope.is_some() {
@@ -1435,16 +1549,19 @@ pub(super) async fn handle(
 }
 
 pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
-    let issues = [("from", query_param(query, "from")), ("to", query_param(query, "to"))]
-        .into_iter()
-        .filter(|(_, value)| value.is_none())
-        .map(|(field, _)| {
-            json!({
-                "field": field,
-                "message": "Invalid input: expected string, received undefined"
-            })
+    let issues = [
+        ("from", query_param(query, "from")),
+        ("to", query_param(query, "to")),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_none())
+    .map(|(field, _)| {
+        json!({
+            "field": field,
+            "message": "Invalid input: expected string, received undefined"
         })
-        .collect::<Vec<_>>();
+    })
+    .collect::<Vec<_>>();
     (!issues.is_empty()).then(|| json!({"error":"Invalid query parameters","issues":issues}))
 }
 
@@ -1458,19 +1575,59 @@ mod order_query_tests {
 
     #[test]
     fn accepts_bracketed_order_and_preserves_json_order() {
-        assert_eq!(resource_order(Some("orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC")), Ok(("updatedAt", "ASC")));
-        assert_eq!(resource_order(Some("orderBy%5Bdirection%5D=ASC")), Ok(("createdAt", "ASC")));
-        assert_eq!(version_order(Some("orderBy=%7B%22field%22%3A%22createdAt%22%2C%22direction%22%3A%22ASC%22%7D")), Ok(("createdAt", "ASC")));
+        assert_eq!(
+            resource_order(Some(
+                "orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC"
+            )),
+            Ok(("updatedAt", "ASC"))
+        );
+        assert_eq!(
+            resource_order(Some("orderBy%5Bdirection%5D=ASC")),
+            Ok(("createdAt", "ASC"))
+        );
+        assert_eq!(
+            version_order(Some(
+                "orderBy=%7B%22field%22%3A%22createdAt%22%2C%22direction%22%3A%22ASC%22%7D"
+            )),
+            Ok(("createdAt", "ASC"))
+        );
         assert_eq!(resource_order(None), Ok(("createdAt", "DESC")));
     }
 
     #[test]
     fn rejects_duplicate_malformed_and_conflicting_order_fields() {
-        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy%5Bfield%5D=updatedAt")).is_err());
-        assert!(resource_order(Some("orderBy%5Bdirection%5D=ASC&orderBy%5Bdirection%5D=DESC")).is_err());
-        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=sideways")).is_err());
-        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy=%7B%22field%22%3A%22updatedAt%22%7D")).is_err());
-        assert!(parse_order(Some("orderBy=%7B%22field%22%3A1%7D"), &["createdAt", "updatedAt"], ("createdAt", "DESC")).is_err());
+        assert!(
+            resource_order(Some(
+                "orderBy%5Bfield%5D=createdAt&orderBy%5Bfield%5D=updatedAt"
+            ))
+            .is_err()
+        );
+        assert!(
+            resource_order(Some(
+                "orderBy%5Bdirection%5D=ASC&orderBy%5Bdirection%5D=DESC"
+            ))
+            .is_err()
+        );
+        assert!(
+            resource_order(Some(
+                "orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=sideways"
+            ))
+            .is_err()
+        );
+        assert!(
+            resource_order(Some(
+                "orderBy%5Bfield%5D=createdAt&orderBy=%7B%22field%22%3A%22updatedAt%22%7D"
+            ))
+            .is_err()
+        );
+        assert!(
+            parse_order(
+                Some("orderBy=%7B%22field%22%3A1%7D"),
+                &["createdAt", "updatedAt"],
+                ("createdAt", "DESC")
+            )
+            .is_err()
+        );
         assert!(resource_order(Some("orderBy%5Bunknown%5D=x")).is_err());
     }
 }

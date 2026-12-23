@@ -10,8 +10,9 @@ use scarlett_runtime::{
         fail_pending_start, update_pending_claim,
     },
     pg::work_item_funding::{
-        AttemptIdentity, FundingError, hold_dead_lease_tickets, mark_unknown, overruns, reconcile_ticket,
-        fund_attempt_in, release_ended_attempts, reserve_initial_attempt, reserve_next_call, settle_call, unsettled_tickets,
+        AttemptIdentity, FundingError, fund_attempt_in, hold_dead_lease_tickets, mark_unknown,
+        overruns, reconcile_ticket, release_ended_attempts, reserve_initial_attempt,
+        reserve_next_call, settle_call, unsettled_tickets,
     },
     providers::{RigChatProvider, funded_controller::FundedControllerProvider},
     turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag},
@@ -86,14 +87,20 @@ async fn scripted_endpoint(replies: Vec<String>) -> Result<String, Box<dyn Error
     let url = format!("http://{}/v1", listener.local_addr()?);
     tokio::spawn(async move {
         for reply in replies {
-            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
             let mut request = Vec::new();
             let mut buffer = [0_u8; 4096];
             loop {
-                let Ok(read) = socket.read(&mut buffer).await else { return };
+                let Ok(read) = socket.read(&mut buffer).await else {
+                    return;
+                };
                 request.extend_from_slice(&buffer[..read]);
                 let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
-                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
                 let length = head
                     .lines()
                     .find_map(|line| line.strip_prefix("content-length:"))
@@ -190,11 +197,17 @@ async fn priced_calls_settle_and_release_the_rest_for_the_next_call() -> TestRes
         let large = json!({"prompt_tokens":70,"completion_tokens":0,"total_tokens":70,
             "prompt_tokens_details":{"cached_tokens":0}});
         // Two 80 micro-USD reservations never fit in the 100 grant together.
-        let provider = funded(&pool, &identity, 80, Some(unit_pricing()), vec![
-            completion("model", Some(ten_microusd())),
-            completion("model", Some(ten_microusd())),
-            completion("model", Some(large)),
-        ])
+        let provider = funded(
+            &pool,
+            &identity,
+            80,
+            Some(unit_pricing()),
+            vec![
+                completion("model", Some(ten_microusd())),
+                completion("model", Some(ten_microusd())),
+                completion("model", Some(large)),
+            ],
+        )
         .await?;
         for expected in [(90, 10, 90), (80, 20, 80), (10, 90, 10)] {
             assert_eq!(call(&provider).await, None);
@@ -219,19 +232,63 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
     let no_cache_count = json!({"prompt_tokens":6,"completion_tokens":5,"total_tokens":11});
     let hidden_reasoning = json!({"prompt_tokens":10,"completion_tokens":2,"total_tokens":92,
         "prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":80}});
-    let truncated = completion("model", None).split("data: [DONE]").next().unwrap_or("").replace("\"stop\"", "null");
+    let truncated = completion("model", None)
+        .split("data: [DONE]")
+        .next()
+        .unwrap_or("")
+        .replace("\"stop\"", "null");
     for (name, pricing, reply, reason) in [
-        ("no pricing", None, completion("model", Some(ten_microusd())), "no pricing"),
-        ("no usage", Some(unit_pricing()), completion("model", None), "not reported"),
-        ("no cache count", Some(unit_pricing()), completion("model", Some(no_cache_count.clone())), "cached input"),
-        ("free but unreported cache", Some(json!({
-            "inputMicrousdPerMillion": 1_000_000, "outputMicrousdPerMillion": 1_000_000,
-            "cachedInputReadMicrousdPerMillion": 0, "cacheWriteMicrousdPerMillion": 0
-        })), completion("model", Some(no_cache_count.clone())), "cached input"),
-        ("reasoning outside output", Some(unit_pricing()), completion("model", Some(hidden_reasoning)), "input plus output"),
-        ("other model", Some(unit_pricing()), completion("model-2026", Some(ten_microusd())), "model-2026"),
-        ("over reservation", Some(unit_pricing()), completion("model", Some(over)), "101 micro-USD exceeds the 100 reserved"),
-        ("interrupted", Some(unit_pricing()), truncated, "interrupted"),
+        (
+            "no pricing",
+            None,
+            completion("model", Some(ten_microusd())),
+            "no pricing",
+        ),
+        (
+            "no usage",
+            Some(unit_pricing()),
+            completion("model", None),
+            "not reported",
+        ),
+        (
+            "no cache count",
+            Some(unit_pricing()),
+            completion("model", Some(no_cache_count.clone())),
+            "cached input",
+        ),
+        (
+            "free but unreported cache",
+            Some(json!({
+                "inputMicrousdPerMillion": 1_000_000, "outputMicrousdPerMillion": 1_000_000,
+                "cachedInputReadMicrousdPerMillion": 0, "cacheWriteMicrousdPerMillion": 0
+            })),
+            completion("model", Some(no_cache_count.clone())),
+            "cached input",
+        ),
+        (
+            "reasoning outside output",
+            Some(unit_pricing()),
+            completion("model", Some(hidden_reasoning)),
+            "input plus output",
+        ),
+        (
+            "other model",
+            Some(unit_pricing()),
+            completion("model-2026", Some(ten_microusd())),
+            "model-2026",
+        ),
+        (
+            "over reservation",
+            Some(unit_pricing()),
+            completion("model", Some(over)),
+            "101 micro-USD exceeds the 100 reserved",
+        ),
+        (
+            "interrupted",
+            Some(unit_pricing()),
+            truncated,
+            "interrupted",
+        ),
     ] {
         factory_schema::with_factory_pool("held", |pool, _| async move {
             schema_setup(&pool).await?;
@@ -239,7 +296,11 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
             reserve_initial_attempt(&pool, &identity, GRANT).await?;
             let provider = funded(&pool, &identity, GRANT, pricing, vec![reply]).await?;
             let failure = call(&provider).await;
-            assert_eq!(failure.is_some(), name == "interrupted", "{name}: {failure:?}");
+            assert_eq!(
+                failure.is_some(),
+                name == "interrupted",
+                "{name}: {failure:?}"
+            );
             let stored = tickets(&pool).await?;
             let [(status, actual, Some(stored_reason))] = stored.as_slice() else {
                 panic!("{name}: expected one ticket with a reason, got {stored:?}");
@@ -248,7 +309,10 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
             assert!(stored_reason.contains(reason), "{name}: {stored_reason}");
             assert_eq!(ledger(&pool).await?, (100, 0, 0), "{name}");
             let refused = call(&provider).await;
-            assert!(refused.is_some_and(|error| error.contains("exceeds this attempt")), "{name}");
+            assert!(
+                refused.is_some_and(|error| error.contains("exceeds this attempt")),
+                "{name}"
+            );
             Ok(())
         })
         .await?;
@@ -263,14 +327,26 @@ async fn a_failed_reply_settles_only_when_its_usage_is_complete() -> TestResult 
         schema_setup(&pool).await?;
         let identity = setup(&pool, 1, GRANT).await?;
         reserve_initial_attempt(&pool, &identity, GRANT).await?;
-        let refused = completion("model", Some(ten_microusd())).replace("\"stop\"", "\"content_filter\"");
-        let provider = funded(&pool, &identity, 80, Some(unit_pricing()), vec![
-            refused,
-            completion("model", Some(ten_microusd())),
-        ])
+        let refused =
+            completion("model", Some(ten_microusd())).replace("\"stop\"", "\"content_filter\"");
+        let provider = funded(
+            &pool,
+            &identity,
+            80,
+            Some(unit_pricing()),
+            vec![refused, completion("model", Some(ten_microusd()))],
+        )
         .await?;
-        assert!(call(&provider).await.is_some_and(|error| error.contains("refused")));
-        assert_eq!(ledger(&pool).await?, (90, 10, 90), "a refused reply is still billed");
+        assert!(
+            call(&provider)
+                .await
+                .is_some_and(|error| error.contains("refused"))
+        );
+        assert_eq!(
+            ledger(&pool).await?,
+            (90, 10, 90),
+            "a refused reply is still billed"
+        );
 
         // A caller that walks away before the usage arrives leaves it unknown.
         let body = json!({"model":"model","messages":[{"role":"user","content":"hello"}]});
@@ -281,13 +357,20 @@ async fn a_failed_reply_settles_only_when_its_usage_is_complete() -> TestResult 
         assert!(stream.next().await.is_some_and(|item| item.is_ok()));
         drop(stream);
         for _ in 0..100 {
-            if tickets(&pool).await?.iter().all(|(status, ..)| status != "held") {
+            if tickets(&pool)
+                .await?
+                .iter()
+                .all(|(status, ..)| status != "held")
+            {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         let stored = tickets(&pool).await?;
-        assert_eq!(stored.last().map(|(status, ..)| status.as_str()), Some("unknown"));
+        assert_eq!(
+            stored.last().map(|(status, ..)| status.as_str()),
+            Some("unknown")
+        );
         assert_eq!(ledger(&pool).await?, (90, 10, 10));
         Ok(())
     })
@@ -316,36 +399,70 @@ async fn operator_listed_reported_model_settles_at_the_entry_price() -> TestResu
 #[ignore = "requires a disposable local PostgreSQL database"]
 async fn dead_lease_tickets_become_unknown_and_live_ones_are_untouched() -> TestResult {
     for (name, death) in [
-        ("lease expired", "lease_expires_at = now() - interval '1 second'"),
-        ("reclaimed", "lease_owner = 'next-owner', claim_generation = 8"),
-        ("start ended", "status = 'failed', lease_owner = NULL, lease_expires_at = NULL"),
+        (
+            "lease expired",
+            "lease_expires_at = now() - interval '1 second'",
+        ),
+        (
+            "reclaimed",
+            "lease_owner = 'next-owner', claim_generation = 8",
+        ),
+        (
+            "start ended",
+            "status = 'failed', lease_owner = NULL, lease_expires_at = NULL",
+        ),
     ] {
         factory_schema::with_factory_pool("crash", |pool, _| async move {
             schema_setup(&pool).await?;
             let identity = setup(&pool, 1, GRANT).await?;
             reserve_initial_attempt(&pool, &identity, GRANT).await?;
-            let reserve = |amount| reserve_next_call(&pool, &identity, amount, "gateway", "model", "s");
+            let reserve =
+                |amount| reserve_next_call(&pool, &identity, amount, "gateway", "model", "s");
             let settled = reserve(10).await?;
             settle_call(&pool, &settled.ticket_id, 4).await?;
             let first = reserve(40).await?;
             reserve(30).await?;
 
-            assert_eq!(hold_dead_lease_tickets(&pool, 10).await?, 0, "{name}: lease is live");
+            assert_eq!(
+                hold_dead_lease_tickets(&pool, 10).await?,
+                0,
+                "{name}: lease is live"
+            );
             let live = unsettled_tickets(&pool, 10).await?;
-            assert!(live.iter().all(|ticket| ticket.status == "held" && ticket.lease_live));
+            assert!(
+                live.iter()
+                    .all(|ticket| ticket.status == "held" && ticket.lease_live)
+            );
 
             sqlx::query(&format!("UPDATE factory_pending_starts SET {death}"))
                 .execute(&pool)
                 .await?;
-            assert_eq!(hold_dead_lease_tickets(&pool, 1).await?, 1, "{name}: batch is bounded");
+            assert_eq!(
+                hold_dead_lease_tickets(&pool, 1).await?,
+                1,
+                "{name}: batch is bounded"
+            );
             assert_eq!(hold_dead_lease_tickets(&pool, 10).await?, 1, "{name}");
-            assert_eq!(hold_dead_lease_tickets(&pool, 10).await?, 0, "{name}: repeat is a no-op");
+            assert_eq!(
+                hold_dead_lease_tickets(&pool, 10).await?,
+                0,
+                "{name}: repeat is a no-op"
+            );
             let dead = unsettled_tickets(&pool, 10).await?;
             assert_eq!(dead.len(), 2, "{name}");
-            assert!(dead.iter().all(|ticket| ticket.status == "unknown"
-                && !ticket.lease_live
-                && ticket.unknown_reason.as_deref().is_some_and(|why| why.contains("lease ended"))));
-            assert_eq!(ledger(&pool).await?, (96, 4, 26), "{name}: nothing was settled or released");
+            assert!(dead.iter().all(|ticket| {
+                ticket.status == "unknown"
+                    && !ticket.lease_live
+                    && ticket
+                        .unknown_reason
+                        .as_deref()
+                        .is_some_and(|why| why.contains("lease ended"))
+            }));
+            assert_eq!(
+                ledger(&pool).await?,
+                (96, 4, 26),
+                "{name}: nothing was settled or released"
+            );
 
             // The call's own late result still settles its ticket, once.
             settle_call(&pool, &first.ticket_id, 5).await?;
@@ -444,10 +561,13 @@ async fn operator_cannot_settle_a_call_that_may_still_be_running() -> TestResult
             reconcile_ticket(&pool, &ticket.ticket_id, 1, None, "uid:0", "invoice").await,
             Err(FundingError::CallInProgress)
         ));
-        sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'")
-            .execute(&pool)
-            .await?;
-        let settled = reconcile_ticket(&pool, &ticket.ticket_id, 1, None, "uid:0", "invoice").await?;
+        sqlx::query(
+            "UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'",
+        )
+        .execute(&pool)
+        .await?;
+        let settled =
+            reconcile_ticket(&pool, &ticket.ticket_id, 1, None, "uid:0", "invoice").await?;
         assert_eq!(settled.settlement.refunded_microusd, 39);
         Ok(())
     })
@@ -592,7 +712,14 @@ async fn an_overrun_charges_the_reservation_and_records_the_true_cost() -> TestR
         let [overrun] = &overruns(&pool, 10).await?[..] else {
             panic!("expected one overrun");
         };
-        assert_eq!((overrun.ticket_id.as_str(), overrun.charged_microusd, overrun.true_microusd), (id, 40, 90));
+        assert_eq!(
+            (
+                overrun.ticket_id.as_str(),
+                overrun.charged_microusd,
+                overrun.true_microusd
+            ),
+            (id, 40, 90)
+        );
         Ok(())
     })
     .await
@@ -605,7 +732,8 @@ async fn ending_an_attempt_returns_only_its_unused_grant_and_only_once() -> Test
         factory_schema::with_factory_pool("ended", |pool, _| async move {
             schema_setup(&pool).await?;
             let identity = setup_leased(&pool).await?;
-            let reserve = |amount| reserve_next_call(&pool, &identity, amount, "gateway", "model", "s");
+            let reserve =
+                |amount| reserve_next_call(&pool, &identity, amount, "gateway", "model", "s");
             let settled = reserve(10).await?;
             settle_call(&pool, &settled.ticket_id, 4).await?;
             let held = reserve(20).await?;
@@ -616,35 +744,58 @@ async fn ending_an_attempt_returns_only_its_unused_grant_and_only_once() -> Test
             // Ends the attempt twice, as a worker that lost the reply would.
             for expected in [true, false] {
                 let ended = match ending {
-                    "complete" => complete_pending_start(&pool, lease(&identity), 0).await?.is_some(),
-                    "fail" => fail_pending_start(&pool, lease(&identity), failure(true)).await?.is_some(),
+                    "complete" => complete_pending_start(&pool, lease(&identity), 0)
+                        .await?
+                        .is_some(),
+                    "fail" => fail_pending_start(&pool, lease(&identity), failure(true))
+                        .await?
+                        .is_some(),
                     claim => {
                         let update = if claim == "claim complete" {
                             PendingClaimUpdate::Complete
                         } else {
                             PendingClaimUpdate::Fail {
-                                terminal: true, retry_at_ms: 0, run_attempt: 1,
-                                failure_code: "code", last_error: "error",
+                                terminal: true,
+                                retry_at_ms: 0,
+                                run_attempt: 1,
+                                failure_code: "code",
+                                last_error: "error",
                             }
                         };
-                        let binding: String = sqlx::query_scalar("SELECT binding_id FROM factory_pending_starts")
-                            .fetch_one(&pool)
-                            .await?;
+                        let binding: String =
+                            sqlx::query_scalar("SELECT binding_id FROM factory_pending_starts")
+                                .fetch_one(&pool)
+                                .await?;
                         if expected {
                             // A crash before the commit ends nothing and returns nothing.
                             let mut lost = pool.begin().await?;
-                            assert!(update_pending_claim(&mut lost, lease(&identity), &binding, 1, update).await?);
+                            assert!(
+                                update_pending_claim(
+                                    &mut lost,
+                                    lease(&identity),
+                                    &binding,
+                                    1,
+                                    update
+                                )
+                                .await?
+                            );
                             lost.rollback().await?;
                             assert_eq!(ledger(&pool).await?, (96, 4, 46), "{ending}");
                         }
                         let mut tx = pool.begin().await?;
-                        let ended = update_pending_claim(&mut tx, lease(&identity), &binding, 1, update).await?;
+                        let ended =
+                            update_pending_claim(&mut tx, lease(&identity), &binding, 1, update)
+                                .await?;
                         tx.commit().await?;
                         ended
                     }
                 };
                 assert_eq!(ended, expected, "{ending}");
-                assert_eq!(ledger(&pool).await?, (50, 4, 0), "{ending}: 20 held and 30 unknown remain");
+                assert_eq!(
+                    ledger(&pool).await?,
+                    (50, 4, 0),
+                    "{ending}: 20 held and 30 unknown remain"
+                );
             }
 
             // The held call's late result, then the operator, settle what is left.
@@ -652,7 +803,9 @@ async fn ending_an_attempt_returns_only_its_unused_grant_and_only_once() -> Test
             settle_call(&pool, &held.ticket_id, 5).await?;
             assert_eq!(ledger(&pool).await?, (30, 9, 0), "{ending}");
             for already_settled in [false, true] {
-                let result = reconcile_ticket(&pool, &unknown.ticket_id, 12, None, "uid:0", "invoice").await?;
+                let result =
+                    reconcile_ticket(&pool, &unknown.ticket_id, 12, None, "uid:0", "invoice")
+                        .await?;
                 assert_eq!(result.already_settled, already_settled);
                 assert_eq!(result.settlement.refunded_microusd, 18);
                 assert_eq!(ledger(&pool).await?, (0, 21, 0), "{ending}");
@@ -674,7 +827,11 @@ async fn a_retried_attempt_keeps_its_grant() -> TestResult {
     factory_schema::with_factory_pool("retry", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_leased(&pool).await?;
-        assert!(fail_pending_start(&pool, lease(&identity), failure(false)).await?.is_some());
+        assert!(
+            fail_pending_start(&pool, lease(&identity), failure(false))
+                .await?
+                .is_some()
+        );
         assert_eq!(release_ended_attempts(&pool, 10).await?, 0);
         assert_eq!(ledger(&pool).await?, (100, 0, 100));
         Ok(())
@@ -708,7 +865,10 @@ async fn claim_again(
     ordinal: i64,
 ) -> Result<AttemptIdentity, sqlx::Error> {
     let claimed = AttemptIdentity {
-        lease_owner: format!("worker:{ordinal}:{}:00000000-0000-4000-8000-00000000abcd", stored.claim_generation + 1),
+        lease_owner: format!(
+            "worker:{ordinal}:{}:00000000-0000-4000-8000-00000000abcd",
+            stored.claim_generation + 1
+        ),
         claim_generation: stored.claim_generation + 1,
         ..stored.clone()
     };
@@ -762,16 +922,26 @@ async fn a_retry_gets_its_own_grant_and_ends_the_attempt_before_it() -> TestResu
         let retry = claim_again(&pool, &again, 2).await?;
         assert!(matches!(
             fund(&pool, &retry, 2, 3, 100).await,
-            Err(FundingError::InsufficientFunds { available_microusd: 70, .. })
+            Err(FundingError::InsufficientFunds {
+                available_microusd: 70,
+                ..
+            })
         ));
         assert!(matches!(
             fund(&pool, &retry, 2, 1, 70).await,
             Err(FundingError::GenerationCapReached { cap: 1 })
         ));
-        assert_eq!(work_item(&pool).await?, (100, 0), "a refusal changes nothing");
+        assert_eq!(
+            work_item(&pool).await?,
+            (100, 0),
+            "a refusal changes nothing"
+        );
 
         let second = fund(&pool, &retry, 2, 3, 70).await?;
-        assert_eq!((second.work_item_generation, second.attempt_ordinal), (2, 2));
+        assert_eq!(
+            (second.work_item_generation, second.attempt_ordinal),
+            (2, 2)
+        );
         assert_eq!(work_item(&pool).await?, (100, 0));
         // Only one attempt can spend: neither the old lease nor the old attempt under the new one.
         for stale in [&first, &again, &retry] {
@@ -780,7 +950,10 @@ async fn a_retry_gets_its_own_grant_and_ends_the_attempt_before_it() -> TestResu
                 Err(FundingError::LeaseConflict)
             ));
         }
-        assert!(matches!(fund(&pool, &retry, 2, 3, 70).await, Err(FundingError::LeaseConflict)));
+        assert!(matches!(
+            fund(&pool, &retry, 2, 3, 70).await,
+            Err(FundingError::LeaseConflict)
+        ));
 
         // The second attempt died before any provider call, so the third is no new generation.
         let third = claim_again(&pool, &second, 3).await?;

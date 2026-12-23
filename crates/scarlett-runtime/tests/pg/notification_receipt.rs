@@ -3,8 +3,10 @@ mod support;
 
 use std::{error::Error, sync::Arc};
 
-use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage, append_turn_in, ensure_thread};
 use scarlett_runtime::pg::notifications::{Receipt, receive};
+use scarlett_runtime::pg::scarlett_memory::{
+    MemoryError, NewMessage, append_turn_in, ensure_thread,
+};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use tokio::sync::Barrier;

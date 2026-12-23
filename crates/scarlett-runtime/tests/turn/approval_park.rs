@@ -21,7 +21,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
 const SCENARIO_COUNT: usize = 24;
 const THREAD: &str = "<thread>";
 const TOOL: &str = "echo";
@@ -40,8 +39,6 @@ fn response_from(args: &Value) -> Response<'_> {
         decline_reason: None,
     }
 }
-
-
 
 fn run_op(registry: &mut ApprovalRegistry, op: &str, args: &Value) -> Result<Value, String> {
     match op {
@@ -163,8 +160,6 @@ fn suspensions(scenario: &Value) -> Vec<(String, String)> {
         })
         .unwrap_or_default()
 }
-
-
 
 fn declined() -> ApprovalDecision {
     ApprovalDecision::Denied {
@@ -291,13 +286,7 @@ async fn duplicate_approval_after_resumed_execution_is_not_pending() -> TestResu
     }
 
     let hub = Arc::new(ApprovalHub::default());
-    let decision_rx = spawn_decide_payload(
-        &hub,
-        "call-1",
-        "run-1",
-        "echo",
-        call.input.clone(),
-    );
+    let decision_rx = spawn_decide_payload(&hub, "call-1", "run-1", "echo", call.input.clone());
     let outcome = async {
         expect_parked(&hub, 1)?;
         let accepted = hub.respond_to_approval(Response {
@@ -419,7 +408,12 @@ fn spawn_decide_on(
     let hub = Arc::clone(hub);
     std::thread::spawn(move || {
         let mut gate = ParkingApprovalGate::new(hub, thread, run);
-        let _ = tx.send(decide_async(&mut gate, call, "ask_user", &json!({ "question": "ok?" })));
+        let _ = tx.send(decide_async(
+            &mut gate,
+            call,
+            "ask_user",
+            &json!({ "question": "ok?" }),
+        ));
     });
     rx
 }
@@ -564,7 +558,12 @@ fn delivered_resume_is_removed_from_pending_suspensions() -> TestResult {
     let rx = spawn_await(&hub, "call-1", "run-1");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
-        hub.respond_to_suspension(json!({ "ok": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
+        hub.respond_to_suspension(
+            json!({ "ok": 1 }),
+            Some("call-1"),
+            Some(THREAD),
+            Some("run-1"),
+        )?;
         recv(&rx)?;
         if hub
             .respond_to_suspension(json!({}), Some("call-1"), Some(THREAD), Some("run-1"))?
@@ -832,7 +831,9 @@ fn suspension_operations_require_matching_thread() -> TestResult {
     if !registry.has_pending_suspension(Some("call-1"), Some("thread-a"), Some("run-1")) {
         return Err("wrong-thread operations consumed the suspension".into());
     }
-    if registry.suspension_tool_name(Some("call-1"), None, Some("run-1")).is_some()
+    if registry
+        .suspension_tool_name(Some("call-1"), None, Some("run-1"))
+        .is_some()
         || registry
             .suspension_tool_name(Some("call-1"), Some("thread-b"), Some("run-1"))
             .is_some()
@@ -1226,11 +1227,21 @@ fn gate_does_not_take_decision_delivered_to_other_thread() -> TestResult {
 fn awaiting_turn_ignores_resume_for_other_run() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
-    hub.respond_to_suspension(json!({ "for": "run-1" }), Some("call-1"), Some(THREAD), Some("run-1"))?;
+    hub.respond_to_suspension(
+        json!({ "for": "run-1" }),
+        Some("call-1"),
+        Some(THREAD),
+        Some("run-1"),
+    )?;
     let rx = spawn_await(&hub, "call-1", "run-2");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-2")?;
-        hub.respond_to_suspension(json!({ "for": "run-2" }), Some("call-1"), Some(THREAD), Some("run-2"))?;
+        hub.respond_to_suspension(
+            json!({ "for": "run-2" }),
+            Some("call-1"),
+            Some(THREAD),
+            Some("run-2"),
+        )?;
         let resume = recv(&rx)?;
         if resume.run != "run-2" || resume.data != json!({ "for": "run-2" }) {
             return Err(format!("run-2 received {resume:?}").into());
@@ -1245,13 +1256,23 @@ fn delivered_resume_is_consumed_by_one_await() -> TestResult {
     let first = spawn_await(&hub, "call-1", "run-1");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
-        hub.respond_to_suspension(json!({ "n": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
+        hub.respond_to_suspension(
+            json!({ "n": 1 }),
+            Some("call-1"),
+            Some(THREAD),
+            Some("run-1"),
+        )?;
         recv(&first)?;
         let second = spawn_await(&hub, "call-1", "run-1");
         if second.recv_timeout(Duration::from_millis(200)).is_ok() {
             return Err("a consumed resume answered a second await".into());
         }
-        hub.respond_to_suspension(json!({ "n": 2 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
+        hub.respond_to_suspension(
+            json!({ "n": 2 }),
+            Some("call-1"),
+            Some(THREAD),
+            Some("run-1"),
+        )?;
         let resume = recv(&second)?;
         if resume.data != json!({ "n": 2 }) {
             return Err(format!("second await received {resume:?}").into());
@@ -1389,7 +1410,12 @@ fn suspension_resume_after_close_is_rejected() -> TestResult {
     hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
     hub.close()?;
     if hub
-        .respond_to_suspension(json!({ "x": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?
+        .respond_to_suspension(
+            json!({ "x": 1 }),
+            Some("call-1"),
+            Some(THREAD),
+            Some("run-1"),
+        )?
         .is_some()
     {
         return Err("a closed hub delivered a resume".into());
@@ -1431,7 +1457,13 @@ async fn dropping_an_awaiting_gate_discards_its_pending_approval() -> TestResult
 async fn cancellation_takes_precedence_over_a_queued_approval() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     hub.with_state(|state| {
-        state.arm("call-1", "ask_user", THREAD, "run-1", &json!({ "question": "ok?" }));
+        state.arm(
+            "call-1",
+            "ask_user",
+            THREAD,
+            "run-1",
+            &json!({ "question": "ok?" }),
+        );
         state.respond(Response {
             decision: Some("approve"),
             call: Some("call-1"),
@@ -1446,10 +1478,12 @@ async fn cancellation_takes_precedence_over_a_queued_approval() -> TestResult {
         Err(error) if error.to_string() == "controller turn cancelled" => {}
         other => return Err(format!("expected cancellation, got {other:?}").into()),
     }
-    let decision_remains = hub.with_state(|state| {
-        state.decision_for("call-1", THREAD, "run-1").is_some()
-    })?;
-    assert!(!decision_remains, "cancellation must discard an already queued decision");
+    let decision_remains =
+        hub.with_state(|state| state.decision_for("call-1", THREAD, "run-1").is_some())?;
+    assert!(
+        !decision_remains,
+        "cancellation must discard an already queued decision"
+    );
     Ok(())
 }
 
@@ -1457,12 +1491,8 @@ async fn cancellation_takes_precedence_over_a_queued_approval() -> TestResult {
 async fn cancellation_discards_a_parked_approval() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut gate = ParkingApprovalGate::with_cancel(
-        Arc::clone(&hub),
-        THREAD,
-        "run-1",
-        Arc::clone(&cancel),
-    );
+    let mut gate =
+        ParkingApprovalGate::with_cancel(Arc::clone(&hub), THREAD, "run-1", Arc::clone(&cancel));
     let args = json!({ "question": "ok?" });
     let deciding = gate.decide("call-1", "ask_user", &args);
     tokio::pin!(deciding);

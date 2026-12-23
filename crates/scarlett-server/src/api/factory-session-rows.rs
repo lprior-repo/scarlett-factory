@@ -13,8 +13,8 @@ use sqlx::{PgConnection, PgPool};
 
 use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
-use super::factory_scarlett_api_agent_controller::Registry;
 use super::factory_projects::is_uuid;
+use super::factory_scarlett_api_agent_controller::Registry;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
 const LOCAL: &str = "local";
@@ -263,8 +263,12 @@ pub(super) async fn get(
     if !live_threads.is_empty() {
         let remaining = MAX_SESSIONS - sessions.len() as i64;
         let active: Vec<Session> = sqlx::query_as(ACTIVE_REPOSITORY_FREE_SESSIONS)
-            .bind(LOCAL).bind(project_id).bind(&live_threads).bind(remaining)
-            .fetch_all(&mut *tx).await?;
+            .bind(LOCAL)
+            .bind(project_id)
+            .bind(&live_threads)
+            .bind(remaining)
+            .fetch_all(&mut *tx)
+            .await?;
         sessions.extend(active);
     }
     let running_threads: HashSet<String> = live_threads.into_iter().collect();
@@ -284,7 +288,10 @@ pub(super) async fn get(
             }
         }
     }
-    let session_ids: Vec<&str> = sessions.iter().map(|session| session.session_id.as_str()).collect();
+    let session_ids: Vec<&str> = sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect();
     let saved: Vec<String> = sqlx::query_scalar(
         "SELECT session_id FROM public.controller_pending_invocations
          WHERE session_id=ANY($1) AND (phase='waiting' OR (phase='answered' AND owner_id<>$2)) AND (NOT dispatched OR owner_id=$2)",

@@ -193,7 +193,9 @@ fn state_signal(signal: &Value) -> Option<StateSignal> {
         .flatten()
         .filter(|(_, value)| !value.is_null())
         .map(|(key, value)| {
-            let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
             (key.clone(), text)
         })
         .collect();

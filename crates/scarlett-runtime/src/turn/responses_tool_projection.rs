@@ -484,8 +484,6 @@ mod tests {
         Ok(())
     }
 
-    
-
     #[test]
     fn successful_registered_tool_outputs_match_captured_agent_and_workflow_shapes()
     -> Result<(), FactoryError> {

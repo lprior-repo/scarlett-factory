@@ -252,7 +252,9 @@ pub(super) async fn session_model_chat_route(
     let evidence = if scarlett_core::catalog::registry_entry(provider).is_some() {
         super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel
     } else if super::factory_custom_providers::reserved_id(provider) {
-        return Ok(Err(super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON));
+        return Ok(Err(
+            super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        ));
     } else {
         use scarlett_core::contracts::model_selection::CredentialScope;
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
@@ -261,14 +263,18 @@ pub(super) async fn session_model_chat_route(
         )
         .await?
         {
-            return Ok(Err(super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON));
+            return Ok(Err(
+                super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON,
+            ));
         }
         super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable: true }
     };
-    Ok(match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
-        Ok(_) => Ok(()),
-        Err(reason) => Err(reason),
-    })
+    Ok(
+        match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
+            Ok(_) => Ok(()),
+            Err(reason) => Err(reason),
+        },
+    )
 }
 
 fn session_model_host(request: &Request) -> bool {

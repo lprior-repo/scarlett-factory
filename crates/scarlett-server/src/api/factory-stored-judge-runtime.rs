@@ -13,8 +13,8 @@ use tokio::{
 };
 use uuid::{Builder, Uuid};
 
-use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
 use super::factory_request_auth::RequestAuth;
+use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
 
 #[path = "factory-stored-judge-experiment.rs"]
 mod experiment;

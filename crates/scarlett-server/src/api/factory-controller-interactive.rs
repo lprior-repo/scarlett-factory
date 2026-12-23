@@ -2,16 +2,23 @@ use scarlett_runtime::turn::{controller_chat::CancelFlag, controller_turn::Inter
 use serde_json::{Value, json};
 
 #[cfg(target_os = "linux")]
-use scarlett_runtime::session_runtime::workspace_fs::{PLAN_LIMIT, WorkspacePath, read_checkout_file, write_checkout_plan};
+use scarlett_runtime::session_runtime::workspace_fs::{
+    PLAN_LIMIT, WorkspacePath, read_checkout_file, write_checkout_plan,
+};
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub(super) enum PlanWorkspace {
     Root(std::path::PathBuf),
     Draft(std::sync::Arc<tempfile::TempDir>),
     Registered {
         storage: super::ProjectReads,
-        entry: std::sync::Arc<scarlett_runtime::session_runtime::workspace_registration::WorkspaceRegistration>,
+        entry: std::sync::Arc<
+            scarlett_runtime::session_runtime::workspace_registration::WorkspaceRegistration,
+        >,
         user: String,
     },
 }
@@ -26,7 +33,10 @@ impl PlanWorkspace {
             Self::Root(root) => json!({"root":root}),
             Self::Draft(_) => Value::Null,
             Self::Registered { entry, user, .. } => {
-                super::super::super::factory_session_workspace::registered_scope(entry.binding(), user)
+                super::super::super::factory_session_workspace::registered_scope(
+                    entry.binding(),
+                    user,
+                )
             }
         }
     }
@@ -48,24 +58,59 @@ impl PlanWorkspace {
 
     async fn capture(&self, path: &str) -> Option<String> {
         let relative = WorkspacePath::parse(path).ok()?;
-        let bytes = if let Self::Registered { storage, entry, user } = self {
-            let checkout = std::sync::Arc::clone(entry).try_read(&storage.pool, storage.integrations, "local", user).ok()??;
-            checkout.run(move |checkout| checkout.read_bounded(&relative, PLAN_LIMIT)).await.ok()??.ok()?
+        let bytes = if let Self::Registered {
+            storage,
+            entry,
+            user,
+        } = self
+        {
+            let checkout = std::sync::Arc::clone(entry)
+                .try_read(&storage.pool, storage.integrations, "local", user)
+                .ok()??;
+            checkout
+                .run(move |checkout| checkout.read_bounded(&relative, PLAN_LIMIT))
+                .await
+                .ok()??
+                .ok()?
         } else {
             let root = self.root()?;
-            tokio::task::spawn_blocking(move || read_checkout_file(&root, &relative, PLAN_LIMIT)).await.ok()?.ok()?
+            tokio::task::spawn_blocking(move || read_checkout_file(&root, &relative, PLAN_LIMIT))
+                .await
+                .ok()?
+                .ok()?
         };
-        String::from_utf8(bytes).ok().filter(|text| !text.trim().is_empty())
+        String::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.trim().is_empty())
     }
 
     async fn write(&self, path: String, content: String, cancel: CancelFlag) -> Option<()> {
         let stopped = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
-        if let Self::Registered { storage, entry, user } = self {
-            std::sync::Arc::clone(entry).run_mutation(&storage.pool, storage.integrations, "local", user,
-                move |writer| writer.write_plan(&path, content.as_bytes(), stopped)).await.ok()??.ok()
+        if let Self::Registered {
+            storage,
+            entry,
+            user,
+        } = self
+        {
+            std::sync::Arc::clone(entry)
+                .run_mutation(
+                    &storage.pool,
+                    storage.integrations,
+                    "local",
+                    user,
+                    move |writer| writer.write_plan(&path, content.as_bytes(), stopped),
+                )
+                .await
+                .ok()??
+                .ok()
         } else {
             let root = self.root()?;
-            tokio::task::spawn_blocking(move || write_checkout_plan(&root, &path, content.as_bytes(), stopped)).await.ok()?.ok()
+            tokio::task::spawn_blocking(move || {
+                write_checkout_plan(&root, &path, content.as_bytes(), stopped)
+            })
+            .await
+            .ok()?
+            .ok()
         }
     }
 }
@@ -76,11 +121,20 @@ pub(super) struct InteractiveTools {
 }
 
 impl InteractiveTools {
-    pub(super) fn new(workspace: Option<PlanWorkspace>, role: Option<&std::collections::BTreeSet<String>>) -> Self {
+    pub(super) fn new(
+        workspace: Option<PlanWorkspace>,
+        role: Option<&std::collections::BTreeSet<String>>,
+    ) -> Self {
         let allowed = |name: &str| role.is_none_or(|role| role.contains(name));
-        let mut offered: Vec<_> = ["ask_user", "submit_plan"].into_iter().filter(|name| allowed(name)).collect();
+        let mut offered: Vec<_> = ["ask_user", "submit_plan"]
+            .into_iter()
+            .filter(|name| allowed(name))
+            .collect();
         #[cfg(target_os = "linux")]
-        if offered.contains(&"submit_plan") && allowed("factory_write_plan") && workspace.as_ref().is_some_and(PlanWorkspace::writable) {
+        if offered.contains(&"submit_plan")
+            && allowed("factory_write_plan")
+            && workspace.as_ref().is_some_and(PlanWorkspace::writable)
+        {
             offered.push("factory_write_plan");
         }
         Self { offered, workspace }
@@ -106,10 +160,18 @@ impl InteractiveTools {
             return None;
         }
         if !self.offered.contains(&name) {
-            return Some(reject("This interactive tool is unavailable in the current session."));
+            return Some(reject(
+                "This interactive tool is unavailable in the current session.",
+            ));
         }
         Some(match name {
-            "ask_user" if args["question"].as_str().is_some_and(|value| !value.trim().is_empty()) => InteractiveTool::Suspend(args.clone()),
+            "ask_user"
+                if args["question"]
+                    .as_str()
+                    .is_some_and(|value| !value.trim().is_empty()) =>
+            {
+                InteractiveTool::Suspend(args.clone())
+            }
             "submit_plan" => self.plan(args).await,
             "factory_write_plan" => return None,
             _ => reject("The tool arguments are invalid."),
@@ -118,13 +180,28 @@ impl InteractiveTools {
 
     pub(super) async fn write(&self, args: &Value, cancel: &CancelFlag) -> Value {
         #[cfg(target_os = "linux")]
-        if let (Some(workspace), Some(name), Some(content)) = (&self.workspace, args["name"].as_str(), args["content"].as_str())
-            && !name.trim().is_empty() && !matches!(name, "." | "..") && !name.ends_with(".md")
-            && name.len() <= 252 && !name.contains(['/', '\\', '\0'])
-            && !content.trim().is_empty() && content.len() <= PLAN_LIMIT
+        if let (Some(workspace), Some(name), Some(content)) = (
+            &self.workspace,
+            args["name"].as_str(),
+            args["content"].as_str(),
+        ) && !name.trim().is_empty()
+            && !matches!(name, "." | "..")
+            && !name.ends_with(".md")
+            && name.len() <= 252
+            && !name.contains(['/', '\\', '\0'])
+            && !content.trim().is_empty()
+            && content.len() <= PLAN_LIMIT
         {
             let path = format!(".artifacts/plans/{name}.md");
-            if workspace.write(path.clone(), content.to_owned(), std::sync::Arc::clone(cancel)).await.is_some() {
+            if workspace
+                .write(
+                    path.clone(),
+                    content.to_owned(),
+                    std::sync::Arc::clone(cancel),
+                )
+                .await
+                .is_some()
+            {
                 return json!({"path":path,"isError":false});
             }
         }
@@ -137,13 +214,16 @@ impl InteractiveTools {
         if let Some(workspace) = &self.workspace
             && let Some(path) = args["path"].as_str()
             && let Some(name) = path.strip_prefix(".artifacts/plans/")
-            && name.ends_with(".md") && !name.contains(['/', '\\', '\0'])
+            && name.ends_with(".md")
+            && !name.contains(['/', '\\', '\0'])
             && let Some(plan) = workspace.capture(path).await
         {
             return InteractiveTool::Suspend(json!({"path":path,"plan":plan}));
         }
         let _ = args;
-        reject("Submit a nonempty UTF-8 Markdown file directly under .artifacts/plans/ in the session workspace.")
+        reject(
+            "Submit a nonempty UTF-8 Markdown file directly under .artifacts/plans/ in the session workspace.",
+        )
     }
 }
 
@@ -152,7 +232,9 @@ fn reject(message: &str) -> InteractiveTool {
 }
 
 pub(super) fn result(name: &str, payload: Value, answer: Value) -> Value {
-    if name != "submit_plan" { return json!({"answer":answer}); }
+    if name != "submit_plan" {
+        return json!({"answer":answer});
+    }
     let approved = answer["action"] == "approved";
     let content = if approved {
         "Plan approved. Proceed with the reviewed plan."

@@ -99,10 +99,7 @@ async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Val
     } else {
         SpanProjection::FullTrace
     };
-    let spans: Vec<Value> = rows
-        .into_iter()
-        .map(|r| span(r, projection))
-        .collect();
+    let spans: Vec<Value> = rows.into_iter().map(|r| span(r, projection)).collect();
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
 async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
@@ -360,10 +357,7 @@ async fn list(
         } else {
             SpanProjection::FullTrace
         };
-        let spans: Vec<_> = rows
-            .into_iter()
-            .map(|v| span(v, projection))
-            .collect();
+        let spans: Vec<_> = rows.into_iter().map(|v| span(v, projection)).collect();
         let pagination = json!({"page":page,"perPage":per_page,"total":total,"hasMore":offset.saturating_add(per_page)<total});
         Ok(match delta_cursor {
             Some(cursor) => json!({key:spans,"deltaCursor":cursor,"pagination":pagination}),
@@ -419,7 +413,10 @@ fn span(mut v: Value, projection: SpanProjection) -> Value {
         "error"
     };
     if let Some(o) = v.as_object_mut() {
-        if matches!(projection, SpanProjection::FullSpan | SpanProjection::FullTrace) {
+        if matches!(
+            projection,
+            SpanProjection::FullSpan | SpanProjection::FullTrace
+        ) {
             normalize_tags(o.entry("tags").or_insert_with(|| json!([])));
         }
         if matches!(projection, SpanProjection::LightList) {

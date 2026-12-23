@@ -71,10 +71,15 @@ async fn a_release_database_error_is_not_successful_settlement() -> Result<(), B
         async |_| pool.close().await,
     )
     .await;
-    assert!(pool.is_closed(), "callback must have completed before release");
+    assert!(
+        pool.is_closed(),
+        "callback must have completed before release"
+    );
     let error = outcome.expect_err("database error must not be reported as settlement");
     assert!(matches!(
-        error.source().and_then(|source| source.downcast_ref::<sqlx::Error>()),
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<sqlx::Error>()),
         Some(sqlx::Error::PoolClosed)
     ));
     Ok(())

@@ -162,8 +162,13 @@ async fn saved(router: &Router) -> TestResult {
     assert_eq!(status, StatusCode::OK, "{workflow}");
     assert_eq!(workflow["name"], "approved-delay", "{workflow}");
     assert_eq!(workflow["stepGraph"][0]["id"], "pause", "{workflow}");
-    let (status, impostor) =
-        send(router, Method::GET, "/api/workflows/model-generated-delay", None).await?;
+    let (status, impostor) = send(
+        router,
+        Method::GET,
+        "/api/workflows/model-generated-delay",
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{impostor}");
     Ok(())
 }
@@ -173,7 +178,10 @@ async fn clarification_then_approval_survives_remount_and_replays_observed_event
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
     let (_, info) = send(&router, Method::GET, BASE, None).await?;
-    assert_eq!(info["steps"]["task-execution"], json!({"id":"task-execution"}));
+    assert_eq!(
+        info["steps"]["task-execution"],
+        json!({"id":"task-execution"})
+    );
     let events = stream(&router, "stream", "ask", start("clarify-first")).await?;
     assert_eq!(events[0]["type"], "workflow-start");
     assert_eq!(
@@ -244,7 +252,8 @@ async fn clarification_then_approval_survives_remount_and_replays_observed_event
     saved(&ctx.router(&fx).await?).await
 }
 #[tokio::test]
-async fn editing_conflicts_with_concurrent_definition_changes_without_overwriting_them() -> TestResult {
+async fn editing_conflicts_with_concurrent_definition_changes_without_overwriting_them()
+-> TestResult {
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
@@ -266,11 +275,14 @@ async fn editing_conflicts_with_concurrent_definition_changes_without_overwritin
 
     let input = json!({"inputData":{"action":"edit","workflowName":"existing-flow","description":"Change it"},"requestContext":{"controller":{"session":{"modelId":"openai/gpt-4o-mini"}}}});
     let events = stream(&router, "stream", "concurrent-edit", input).await?;
-    assert!(events.iter().any(|event| {
-        event["type"] == "workflow-step-result"
-            && event["payload"]["stepName"] == "planning-and-approval"
-            && event["payload"]["status"] == "suspended"
-    }), "{events:?}");
+    assert!(
+        events.iter().any(|event| {
+            event["type"] == "workflow-step-result"
+                && event["payload"]["stepName"] == "planning-and-approval"
+                && event["payload"]["status"] == "suspended"
+        }),
+        "{events:?}"
+    );
 
     let competing = json!({
         "id":"existing-flow",
@@ -297,7 +309,10 @@ async fn editing_conflicts_with_concurrent_definition_changes_without_overwritin
     .await?;
     let observed = stream(&router, "observe", "concurrent-edit", json!({})).await?;
     let finish = observed.last().ok_or("missing completion")?;
-    assert_eq!(finish["payload"]["workflowStatus"], "failed", "{observed:?}");
+    assert_eq!(
+        finish["payload"]["workflowStatus"], "failed",
+        "{observed:?}"
+    );
     assert_eq!(
         finish["payload"]["metadata"]["error"],
         json!({
@@ -408,23 +423,46 @@ async fn empty_task_clarification_survives_remount_and_uses_supplied_answer() ->
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
-    let events = stream(&router, "stream", "clarification-only", start("clarify-first")).await?;
+    let events = stream(
+        &router,
+        "stream",
+        "clarification-only",
+        start("clarify-first"),
+    )
+    .await?;
     assert_eq!(events[0]["type"], "workflow-start");
-    assert_eq!(events[2]["payload"]["output"]["questions"][0]["id"], "duration", "{events:?}");
-    assert_eq!(events[2]["payload"]["output"]["currentPlan"]["tasks"], json!([]), "{events:?}");
+    assert_eq!(
+        events[2]["payload"]["output"]["questions"][0]["id"], "duration",
+        "{events:?}"
+    );
+    assert_eq!(
+        events[2]["payload"]["output"]["currentPlan"]["tasks"],
+        json!([]),
+        "{events:?}"
+    );
 
     let router = ctx.router(&fx).await?;
-    assert_eq!(stream(&router, "observe", "clarification-only", json!({})).await?, events);
+    assert_eq!(
+        stream(&router, "observe", "clarification-only", json!({})).await?,
+        events
+    );
     let approval = finished(
         &router,
         "resume",
         "clarification-only",
         json!({"resumeData":{"answers":{"duration":"two seconds"}}}),
-    ).await?;
+    )
+    .await?;
     assert_eq!(approval["status"], "suspended", "{approval}");
-    assert_eq!(approval["steps"]["planning-and-approval"]["suspendPayload"]["taskList"][0]["id"], "wait");
+    assert_eq!(
+        approval["steps"]["planning-and-approval"]["suspendPayload"]["taskList"][0]["id"],
+        "wait"
+    );
     let request_count = ctx.requests.lock().unwrap().len();
-    assert_eq!(request_count, 3, "clarification restart should replan without building before approval");
+    assert_eq!(
+        request_count, 3,
+        "clarification restart should replan without building before approval"
+    );
     Ok(())
 }
 
@@ -441,8 +479,15 @@ async fn invalid_empty_task_plans_fail_with_empty_plan_error() -> TestResult {
         let finish = events.last().ok_or("missing workflow finish")?;
         assert_eq!(finish["type"], "workflow-finish", "{events:?}");
         assert_eq!(finish["payload"]["workflowStatus"], "failed", "{events:?}");
-        assert_eq!(finish["payload"]["metadata"]["error"]["message"], "workflow-builder plan is empty", "{events:?}");
-        assert_eq!(ctx.requests.lock().unwrap().len(), 2, "empty plan must be rejected before build generation");
+        assert_eq!(
+            finish["payload"]["metadata"]["error"]["message"], "workflow-builder plan is empty",
+            "{events:?}"
+        );
+        assert_eq!(
+            ctx.requests.lock().unwrap().len(),
+            2,
+            "empty plan must be rejected before build generation"
+        );
     }
     Ok(())
 }

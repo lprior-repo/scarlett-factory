@@ -65,17 +65,20 @@ impl Policy<'_> {
             .and_then(parse_stored_model_selection);
         let pack = if stored.is_none() && self.default_model_id().is_some() {
             self.packs.packs.as_array().and_then(|packs| {
-                resolve_model_selection(packs, self.packs.default_id.as_str(), None, self.default_model_id())
+                resolve_model_selection(
+                    packs,
+                    self.packs.default_id.as_str(),
+                    None,
+                    self.default_model_id(),
+                )
             })
         } else {
             self.selected_pack(metadata)
         };
-        let selection = pack
-            .and_then(|pack| pack.get("id"))
-            .map_or_else(
-                || json!({"kind": "model"}),
-                |id| json!({"kind": "pack", "packId": id}),
-            );
+        let selection = pack.and_then(|pack| pack.get("id")).map_or_else(
+            || json!({"kind": "model"}),
+            |id| json!({"kind": "pack", "packId": id}),
+        );
         json!({
             "modelPacks": self.packs.packs,
             "defaultModelPackId": self.packs.default_id,

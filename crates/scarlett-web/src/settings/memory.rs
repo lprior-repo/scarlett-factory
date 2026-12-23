@@ -196,12 +196,11 @@ fn attachment_key(value: &Value) -> String {
 
 fn model_choices(current: &str, models: &[CatalogModel]) -> Vec<Choice> {
     let mut choices = vec![Choice::new("auto", "Auto (factory default)")];
-    choices.extend(models.iter().map(|model| {
-        Choice::new(
-            &model.id,
-            model.model_name.as_deref().unwrap_or(&model.id),
-        )
-    }));
+    choices.extend(
+        models
+            .iter()
+            .map(|model| Choice::new(&model.id, model.model_name.as_deref().unwrap_or(&model.id))),
+    );
     if current != "auto" && !models.iter().any(|model| model.id == current) {
         choices.push(Choice::new(current, current));
     }
@@ -235,7 +234,9 @@ async fn load_card(url: &str, factory_id: Option<&str>) -> Result<CardState, Api
 }
 
 async fn put_config(path: &str, body: &impl Serialize) -> Result<OmConfig, String> {
-    let saved: SaveResponse = api::put(path, body).await.map_err(|error| error.to_string())?;
+    let saved: SaveResponse = api::put(path, body)
+        .await
+        .map_err(|error| error.to_string())?;
     if saved.ok {
         Ok(saved.config)
     } else {
@@ -317,10 +318,12 @@ fn MemoryScopeCard(
     let reload = use_signal(|| 0_u32);
     let failure = use_signal(|| None::<String>);
     let factory_for_load = factory_id.clone();
-    let state = use_resource(use_reactive!(|(url, factory_for_load, reload)| async move {
-        let _epoch = reload();
-        load_card(&url, factory_for_load.as_deref()).await
-    }));
+    let state = use_resource(use_reactive!(
+        |(url, factory_for_load, reload)| async move {
+            let _epoch = reload();
+            load_card(&url, factory_for_load.as_deref()).await
+        }
+    ));
     let section = match &*state.read() {
         Some(Ok(card)) => rsx! {
             ScopeCardBody {
@@ -362,8 +365,8 @@ fn ScopeCardBody(
     let mut reflection = use_signal(|| config.reflection_threshold.to_string());
     let observer_model = use_signal(|| config.observer.model.clone());
     let reflector_model = use_signal(|| config.reflector.model.clone());
-    let credentials_missing =
-        config.observer.provider_status != "available" || config.reflector.provider_status != "available";
+    let credentials_missing = config.observer.provider_status != "available"
+        || config.reflector.provider_status != "available";
     let observation_check = observation_threshold(&observation.peek());
     let reflection_check = reflection_threshold(&reflection.peek());
     let can_save = observation_check.is_ok() && reflection_check.is_ok();

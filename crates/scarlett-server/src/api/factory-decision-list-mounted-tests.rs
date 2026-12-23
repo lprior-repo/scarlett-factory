@@ -115,8 +115,14 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
         .await?,
     )?;
     assert_eq!(before_exact["decisions"].as_array().map(Vec::len), Some(1));
-    assert_eq!(before_exact["decisions"][0]["id"], json!("37000000-0000-4000-8000-000000000003"));
-    assert_ne!(before_exact["decisions"][0]["createdAt"], json!("2026-01-02T00:00:00Z"));
+    assert_eq!(
+        before_exact["decisions"][0]["id"],
+        json!("37000000-0000-4000-8000-000000000003")
+    );
+    assert_ne!(
+        before_exact["decisions"][0]["createdAt"],
+        json!("2026-01-02T00:00:00Z")
+    );
     let exact: Value = serde_json::from_slice(
         &to_bytes(
             app.clone().oneshot(
@@ -134,8 +140,14 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
         .await?,
     )?;
     assert_eq!(exact["decisions"].as_array().map(Vec::len), Some(1));
-    assert_eq!(exact["decisions"][0]["id"], json!("37000000-0000-4000-8000-000000000003"));
-    assert_eq!(exact["decisions"][0]["createdAt"], json!("2026-01-01T00:00:01.000Z"));
+    assert_eq!(
+        exact["decisions"][0]["id"],
+        json!("37000000-0000-4000-8000-000000000003")
+    );
+    assert_eq!(
+        exact["decisions"][0]["createdAt"],
+        json!("2026-01-01T00:00:01.000Z")
+    );
     let absent: Value = serde_json::from_slice(
         &to_bytes(
             app.clone().oneshot(

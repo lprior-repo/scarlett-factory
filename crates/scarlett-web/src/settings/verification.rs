@@ -40,7 +40,10 @@ impl Outcome {
 
 impl Certificate {
     fn ai_review_count(&self) -> usize {
-        self.verdicts.iter().filter(|verdict| verdict.llm_audited).count()
+        self.verdicts
+            .iter()
+            .filter(|verdict| verdict.llm_audited)
+            .count()
     }
 
     fn outcome(&self) -> Outcome {
@@ -261,6 +264,4 @@ mod tests {
             assert!(!certificate.is_approved());
         }
     }
-
-    
 }

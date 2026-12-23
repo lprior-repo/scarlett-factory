@@ -527,9 +527,10 @@ async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> 
         import_workflow_history_v1_page(&pool, page_size).await?,
         WorkflowHistoryImportPage::Complete
     );
-    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot")
-        .fetch_one(&pool)
-        .await?;
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot")
+            .fetch_one(&pool)
+            .await?;
     assert_eq!(remaining, 0);
     for (list, workflow) in routes {
         for (run, _, journal_wins) in overlaps {
@@ -655,5 +656,3 @@ async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_legacy_matc
     );
     Ok(())
 }
-
-

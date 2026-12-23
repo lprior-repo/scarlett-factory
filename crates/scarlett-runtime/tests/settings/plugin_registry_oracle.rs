@@ -11,7 +11,11 @@ fn rows<const N: usize>(name: &str) -> Result<Vec<Value>, String> {
         .join(name);
     let rows: Vec<Value> = fixture_yaml::read(&path).map_err(|error| error.to_string())?;
     if rows.len() != N {
-        return Err(format!("{}: expected {N} rows, found {}", path.display(), rows.len()));
+        return Err(format!(
+            "{}: expected {N} rows, found {}",
+            path.display(),
+            rows.len()
+        ));
     }
     Ok(rows)
 }

@@ -67,33 +67,46 @@ pub(super) async fn handle(
     let Some(Value::Object(root)) = body else {
         let received = body.as_ref().map_or("undefined", json_type_name);
         let (status, value) = root_issue(received);
-        return Ok(super::observability_analytics::AdmissionReply::Complete(respond(status, value)));
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(status, value),
+        ));
     };
     let validated = match validate_body(&root) {
         Ok(validated) => validated,
-        Err((status, value)) => return Ok(super::observability_analytics::AdmissionReply::Complete(respond(status, value))),
-    };
-    if !local {
-        return Ok(super::observability_analytics::AdmissionReply::Complete(respond(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        )));
-    }
-    if validated.group_by.len() > MAX_DIMENSIONS {
-        return Ok(super::observability_analytics::AdmissionReply::Complete(respond(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": LIMIT_MESSAGE}),
-        )));
-    }
-    let (admission, deadline) = match super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await {
-        Ok(admission) => admission,
-        Err(_) => {
-            return Ok(super::observability_analytics::AdmissionReply::Busy(respond(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": "Metric breakdown is busy"}),
-            )));
+        Err((status, value)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                respond(status, value),
+            ));
         }
     };
+    if !local {
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": DOMAIN_UNAVAILABLE}),
+            ),
+        ));
+    }
+    if validated.group_by.len() > MAX_DIMENSIONS {
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": LIMIT_MESSAGE}),
+            ),
+        ));
+    }
+    let (admission, deadline) =
+        match super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await {
+            Ok(admission) => admission,
+            Err(_) => {
+                return Ok(super::observability_analytics::AdmissionReply::Busy(
+                    respond(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({"error": "Metric breakdown is busy"}),
+                    ),
+                ));
+            }
+        };
     let request = Request {
         aggregation: validated.aggregation,
         distinct_column: validated.distinct_column,
@@ -111,7 +124,9 @@ pub(super) async fn handle(
     .await
     .map_err(|_| AggregateError::Deadline("metric breakdown"))??;
     drop(admission);
-    Ok(super::observability_analytics::AdmissionReply::Complete(outcome))
+    Ok(super::observability_analytics::AdmissionReply::Complete(
+        outcome,
+    ))
 }
 
 fn respond(status: StatusCode, value: Value) -> (StatusCode, Vec<u8>) {

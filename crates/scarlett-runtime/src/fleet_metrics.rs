@@ -353,8 +353,7 @@ pub async fn prune_before_in_tx(
         .bind(i64::from(limit))
         .fetch_one(tx)
         .await?;
-    nonnegative_count(count)
-        .map_err(|_| FleetMetricsError::CountOutOfRange)
+    nonnegative_count(count).map_err(|_| FleetMetricsError::CountOutOfRange)
 }
 
 fn validate_event(event: &FleetMetricEvent) -> Result<(), FleetMetricsError> {
@@ -363,7 +362,10 @@ fn validate_event(event: &FleetMetricEvent) -> Result<(), FleetMetricsError> {
         || !valid_identifier(&event.owner_id)
         || event.generation < 0
         || event.occurred_at_ms < 0
-        || event.worker_id.as_deref().is_some_and(|value| !valid_identifier(value))
+        || event
+            .worker_id
+            .as_deref()
+            .is_some_and(|value| !valid_identifier(value))
         || !valid_outcome(event.kind, event.outcome)
     {
         return Err(FleetMetricsError::InvalidEvent);
@@ -374,18 +376,29 @@ fn validate_event(event: &FleetMetricEvent) -> Result<(), FleetMetricsError> {
 fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_EVENT_TEXT_BYTES
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
 fn valid_outcome(kind: FleetMetricKind, outcome: Option<FleetMetricOutcome>) -> bool {
     matches!(
         (kind, outcome),
-        (FleetMetricKind::WorkerSettled, Some(FleetMetricOutcome::Succeeded | FleetMetricOutcome::Failed))
-        | (FleetMetricKind::WorkerCancelled, Some(FleetMetricOutcome::Cancelled))
-        | (FleetMetricKind::LeaseExpired, Some(FleetMetricOutcome::Expired))
-        | (FleetMetricKind::AdmissionStarted | FleetMetricKind::WorkerStarted | FleetMetricKind::ShipmentVerified, None)
+        (
+            FleetMetricKind::WorkerSettled,
+            Some(FleetMetricOutcome::Succeeded | FleetMetricOutcome::Failed)
+        ) | (
+            FleetMetricKind::WorkerCancelled,
+            Some(FleetMetricOutcome::Cancelled)
+        ) | (
+            FleetMetricKind::LeaseExpired,
+            Some(FleetMetricOutcome::Expired)
+        ) | (
+            FleetMetricKind::AdmissionStarted
+                | FleetMetricKind::WorkerStarted
+                | FleetMetricKind::ShipmentVerified,
+            None
+        )
     )
 }
 
@@ -411,7 +424,9 @@ fn validated_window(now_ms: i64, window_ms: u64) -> Result<i64, FleetMetricsErro
         return Err(FleetMetricsError::InvalidWindow);
     }
     let window = i64::try_from(window_ms).map_err(|_| FleetMetricsError::InvalidWindow)?;
-    now_ms.checked_sub(window).ok_or(FleetMetricsError::InvalidWindow)
+    now_ms
+        .checked_sub(window)
+        .ok_or(FleetMetricsError::InvalidWindow)
 }
 
 fn nonnegative_count(value: i64) -> Result<u64, FleetMetricsError> {
@@ -435,17 +450,32 @@ mod tests {
 
     #[test]
     fn window_rejects_zero_and_underflow() {
-        assert!(matches!(validated_window(10, 0), Err(FleetMetricsError::InvalidWindow)));
-        assert!(matches!(validated_window(i64::MIN, 1), Err(FleetMetricsError::InvalidWindow)));
+        assert!(matches!(
+            validated_window(10, 0),
+            Err(FleetMetricsError::InvalidWindow)
+        ));
+        assert!(matches!(
+            validated_window(i64::MIN, 1),
+            Err(FleetMetricsError::InvalidWindow)
+        ));
         assert!(matches!(validated_window(10_000, 2_000), Ok(8_000)));
     }
 
     #[test]
     fn schema_validation_prevents_identifier_injection() {
         assert!(validate_schema("fleet_test").is_ok());
-        assert!(matches!(validate_schema("bad.schema"), Err(FleetMetricsError::InvalidSchema)));
-        assert!(matches!(validate_schema("x\"; DROP TABLE y"), Err(FleetMetricsError::InvalidSchema)));
-        assert!(matches!(validate_schema(""), Err(FleetMetricsError::InvalidSchema)));
+        assert!(matches!(
+            validate_schema("bad.schema"),
+            Err(FleetMetricsError::InvalidSchema)
+        ));
+        assert!(matches!(
+            validate_schema("x\"; DROP TABLE y"),
+            Err(FleetMetricsError::InvalidSchema)
+        ));
+        assert!(matches!(
+            validate_schema(""),
+            Err(FleetMetricsError::InvalidSchema)
+        ));
     }
 
     #[test]
@@ -462,16 +492,31 @@ mod tests {
             outcome: None,
         };
         assert!(validate_event(&event).is_ok());
-        let invalid = FleetMetricEvent { owner_id: "contains prompt text".to_owned(), ..event.clone() };
-        assert!(matches!(validate_event(&invalid), Err(FleetMetricsError::InvalidEvent)));
-        let oversized = FleetMetricEvent { event_id: "x".repeat(MAX_EVENT_TEXT_BYTES + 1), ..event.clone() };
-        assert!(matches!(validate_event(&oversized), Err(FleetMetricsError::InvalidEvent)));
+        let invalid = FleetMetricEvent {
+            owner_id: "contains prompt text".to_owned(),
+            ..event.clone()
+        };
+        assert!(matches!(
+            validate_event(&invalid),
+            Err(FleetMetricsError::InvalidEvent)
+        ));
+        let oversized = FleetMetricEvent {
+            event_id: "x".repeat(MAX_EVENT_TEXT_BYTES + 1),
+            ..event.clone()
+        };
+        assert!(matches!(
+            validate_event(&oversized),
+            Err(FleetMetricsError::InvalidEvent)
+        ));
         let invalid_outcome = FleetMetricEvent {
             kind: FleetMetricKind::WorkerStarted,
             outcome: Some(FleetMetricOutcome::Succeeded),
             ..event
         };
-        assert!(matches!(validate_event(&invalid_outcome), Err(FleetMetricsError::InvalidEvent)));
+        assert!(matches!(
+            validate_event(&invalid_outcome),
+            Err(FleetMetricsError::InvalidEvent)
+        ));
     }
 
     #[test]

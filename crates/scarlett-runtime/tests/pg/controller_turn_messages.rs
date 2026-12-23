@@ -23,7 +23,6 @@ use sqlx::{
 
 const DDL: &str = crate::support::MEMORY_THREADS_SCHEMA;
 
-
 const THREAD_ID: &str = "live-http-thread";
 const RESOURCE_ID: &str = "local";
 const SIGNAL_ID: &str = "10b31b9d-fc82-49c6-ab9a-215ba56bc22c";
@@ -79,8 +78,6 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     raw_sql(DDL).execute(&pool).await?;
     Ok(pool)
 }
-
-
 
 fn stored_row<'a>(capture: &'a Value, id: &str) -> Result<&'a Value, Box<dyn Error>> {
     capture["storedRows"]
@@ -283,14 +280,6 @@ fn assert_assistant_consumed(message: &MemoryMessage) -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-
-
-
-
-
-
-
-
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn scoped_turn_requires_the_thread_under_the_exact_resource() -> Result<(), Box<dyn Error>> {
@@ -353,8 +342,6 @@ async fn scoped_turn_requires_the_thread_under_the_exact_resource() -> Result<()
     );
     Ok(())
 }
-
-
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
@@ -487,5 +474,3 @@ async fn scoped_turn_concurrent_overlapping_batches_commit_without_deadlock()
     );
     Ok(())
 }
-
-

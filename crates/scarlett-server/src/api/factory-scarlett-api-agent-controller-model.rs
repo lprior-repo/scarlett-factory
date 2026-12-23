@@ -161,8 +161,6 @@ mod tests {
         http::{Method, Request, header},
     };
 
-    
-
     #[tokio::test]
     async fn mounted_model_selection_replays_owner_scoped_custom_model_without_fallback()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -302,13 +300,16 @@ mod tests {
         ).await?;
         assert_eq!(response.status(), StatusCode::OK);
 
-        let response = app.clone().oneshot(
-            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                .header(header::HOST, "localhost")
-                .header(header::ORIGIN, "http://localhost")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
-        ).await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
+            )
+            .await?;
         assert_eq!(response.status(), StatusCode::OK);
         let bare: Value = sqlx::query_scalar(
             "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
@@ -322,17 +323,19 @@ mod tests {
         .execute(&storage.pool)
         .await?;
 
-        let response = app.clone().oneshot(
-            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                .header(header::HOST, "localhost")
-                .header(header::ORIGIN, "http://localhost")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
-        ).await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
+            )
+            .await?;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let rejected: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), BODY_LIMIT).await?,
-        )?;
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
         assert_eq!(rejected["error"], "unsupported_chat_route");
         assert_eq!(
             rejected["message"],
@@ -344,7 +347,10 @@ mod tests {
         .fetch_one(&storage.pool)
         .await?;
         assert_eq!(unchanged["currentModelId"], "openai/owner-default");
-        assert_eq!(unchanged["factoryModelSelection"], json!({"kind":"pack","packId":"owner-pack"}));
+        assert_eq!(
+            unchanged["factoryModelSelection"],
+            json!({"kind":"pack","packId":"owner-pack"})
+        );
 
         let response = app
             .clone()
@@ -391,29 +397,39 @@ mod tests {
         )
         .execute(&storage.pool)
         .await?;
-        let response = app.clone().oneshot(
-            Request::post("/api/agent-controller/code/sessions")
-                .header(header::HOST, "localhost")
-                .header(header::ORIGIN, "http://localhost")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({
-                    "sessionId":"selector-owner-session",
-                    "resourceId":PROJECT,
-                    "threadId":"selector-owner-thread"
-                }).to_string()))?,
-        ).await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "sessionId":"selector-owner-session",
+                            "resourceId":PROJECT,
+                            "threadId":"selector-owner-thread"
+                        })
+                        .to_string(),
+                    ))?,
+            )
+            .await?;
         assert_eq!(response.status(), StatusCode::OK);
-        let response = app.clone().oneshot(
-            Request::post("/api/agent-controller/code/sessions/selector-owner-session/messages")
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(
+                    "/api/agent-controller/code/sessions/selector-owner-session/messages",
+                )
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(r#"{"message":"Say pong."}"#))?,
-        ).await?;
+            )
+            .await?;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        let rejected: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), BODY_LIMIT).await?,
-        )?;
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
         assert_eq!(rejected["error"], "unsupported_chat_route");
         assert_eq!(
             rejected["message"],
@@ -471,9 +487,6 @@ mod tests {
         provider_server.abort_all();
         Ok(())
     }
-    
-
-    
 
     async fn replay_with(
         registry: &Registry,
@@ -507,6 +520,4 @@ mod tests {
         let value = serde_json::from_slice(&bytes).expect("json body");
         (status, value)
     }
-
-    
 }

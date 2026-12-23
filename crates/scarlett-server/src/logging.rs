@@ -202,8 +202,14 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         for (value, expected) in [
-            (OsStr::new("scarlett=verbose"), "SCARLETT_LOG is not a valid log filter"),
-            (OsStr::from_bytes(b"info\xff"), "SCARLETT_LOG is not valid UTF-8"),
+            (
+                OsStr::new("scarlett=verbose"),
+                "SCARLETT_LOG is not a valid log filter",
+            ),
+            (
+                OsStr::from_bytes(b"info\xff"),
+                "SCARLETT_LOG is not valid UTF-8",
+            ),
         ] {
             let (used, problem) = filter(Some(value));
             assert_eq!(used, DEFAULT_FILTER);
@@ -231,7 +237,10 @@ mod tests {
         ] {
             let output = logged(configured, dependency_events);
             assert!(!output.contains("secret"), "{configured:?}: {output}");
-            assert!(output.contains("slow-statement"), "{configured:?}: {output}");
+            assert!(
+                output.contains("slow-statement"),
+                "{configured:?}: {output}"
+            );
         }
         assert!(logged(None, dependency_events).contains("own-event"));
     }

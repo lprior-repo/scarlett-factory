@@ -8,8 +8,6 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
-
 fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, Box<dyn Error>> {
     value
         .as_str()
@@ -39,10 +37,6 @@ fn report(mismatches: &[String], what: &str) -> TestResult {
     )
     .into())
 }
-
-
-
-
 
 #[test]
 fn every_chrono_tz_zone_has_a_footer() -> TestResult {

@@ -2,7 +2,8 @@ const INPUT_METRIC: &str = "scarlett_model_total_input_tokens";
 const OUTPUT_METRIC: &str = "scarlett_model_total_output_tokens";
 const REASONING_METRIC: &str = "scarlett_model_output_reasoning_tokens";
 const CACHED_METRIC: &str = "scarlett_model_input_cache_read_tokens";
-const COST_METRICS: &str = "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens'";
+const COST_METRICS: &str =
+    "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens'";
 const USAGE_METRICS: &str = "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens', 'scarlett_model_output_reasoning_tokens', 'scarlett_model_input_cache_read_tokens'";
 
 pub(super) fn append(sql: &mut String) {

@@ -8,8 +8,8 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::super::{
-    factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_request_auth::resolve_request_auth,
+    factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_stored_judge_runtime::StoredJudgeConfig,
     hono_decode_component, native_json,
     observability_signal_delete::{self, Kind},

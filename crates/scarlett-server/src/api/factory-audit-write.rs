@@ -65,7 +65,14 @@ pub(super) async fn record_transition(
 ) -> Result<(), Error> {
     let id = idempotent_id(&event, key)?;
     if actor_type == "human" {
-        return record_human(conn, event, Some(id), None, headers.unwrap_or(&HeaderMap::new())).await;
+        return record_human(
+            conn,
+            event,
+            Some(id),
+            None,
+            headers.unwrap_or(&HeaderMap::new()),
+        )
+        .await;
     }
     sqlx::query(
         "INSERT INTO audit_events

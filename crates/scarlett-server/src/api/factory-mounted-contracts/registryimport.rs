@@ -28,7 +28,8 @@ async fn skills_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
 }
 
 async fn github_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
-    if uri.path().starts_with("/repos/demo/unavailable/") || uri.path() == "/repos/demo/unavailable" {
+    if uri.path().starts_with("/repos/demo/unavailable/") || uri.path() == "/repos/demo/unavailable"
+    {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
     }
     if uri.path() == "/repos/demo/binary" {
@@ -38,21 +39,26 @@ async fn github_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
         return (StatusCode::OK, Json(json!({"sha":SHA})));
     }
     if uri.path() == "/repos/demo/binary/git/trees/0123456789012345678901234567890123456789" {
-        return (StatusCode::OK, Json(json!({"truncated":false,"tree":[
-            {"path":"SKILL.md","mode":"100644","type":"blob","size":45},
-            {"path":"icon.bin","mode":"100644","type":"blob","size":2}
-        ]})));
+        return (
+            StatusCode::OK,
+            Json(json!({"truncated":false,"tree":[
+                {"path":"SKILL.md","mode":"100644","type":"blob","size":45},
+                {"path":"icon.bin","mode":"100644","type":"blob","size":2}
+            ]})),
+        );
     }
     let body = match uri.to_string().as_str() {
         "/repos/demo/reviews" => json!({"default_branch":"main"}),
         "/repos/demo/reviews/commits/main" => json!({"sha":SHA}),
-        "/repos/demo/reviews/git/trees/0123456789012345678901234567890123456789?recursive=1" => json!({
-            "truncated":false,"tree":[
-                {"path":"skills/audit/SKILL.md","mode":"100644","type":"blob","size":94},
-                {"path":"skills/audit/references/readme.txt","mode":"100644","type":"blob","size":7},
-                {"path":"skills/pdf/SKILL.md","mode":"100644","type":"blob","size":45}
-            ]
-        }),
+        "/repos/demo/reviews/git/trees/0123456789012345678901234567890123456789?recursive=1" => {
+            json!({
+                "truncated":false,"tree":[
+                    {"path":"skills/audit/SKILL.md","mode":"100644","type":"blob","size":94},
+                    {"path":"skills/audit/references/readme.txt","mode":"100644","type":"blob","size":7},
+                    {"path":"skills/pdf/SKILL.md","mode":"100644","type":"blob","size":45}
+                ]
+            })
+        }
         _ => return (StatusCode::NOT_FOUND, Json(Value::Null)),
     };
     (StatusCode::OK, Json(body))
@@ -61,15 +67,23 @@ async fn github_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
 async fn github_raw(uri: axum::http::Uri) -> axum::response::Response {
     use axum::response::IntoResponse;
     if uri.path() == format!("/demo/binary/{SHA}/SKILL.md") {
-        return "---\nname: binary\ndescription: Binary payload\n---\nDo not store binary.".into_response();
+        return "---\nname: binary\ndescription: Binary payload\n---\nDo not store binary."
+            .into_response();
     }
     if uri.path() == format!("/demo/binary/{SHA}/icon.bin") {
         return vec![0xff, 0x00].into_response();
     }
     match uri.path() {
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/SKILL.md" => "---\nname: Code Review\ndescription: Review output\n---\nCheck generated output.".into_response(),
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/references/readme.txt" => "read me".into_response(),
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/pdf/SKILL.md" => "---\nname: pdf\ndescription: PDF tools\n---\nExtract text.".into_response(),
+        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/SKILL.md" => {
+            "---\nname: Code Review\ndescription: Review output\n---\nCheck generated output."
+                .into_response()
+        }
+        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/references/readme.txt" => {
+            "read me".into_response()
+        }
+        "/demo/reviews/0123456789012345678901234567890123456789/skills/pdf/SKILL.md" => {
+            "---\nname: pdf\ndescription: PDF tools\n---\nExtract text.".into_response()
+        }
         _ => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
@@ -108,7 +122,10 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
     let router = router_for(&fx)
         .await?
         .layer(axum::Extension(SkillsRegistry(api.clone())))
-        .layer(axum::Extension(SkillsRegistryGitHub { api: api.clone(), raw }));
+        .layer(axum::Extension(SkillsRegistryGitHub {
+            api: api.clone(),
+            raw,
+        }));
     let (_, infrastructure) = send(
         &router,
         Method::GET,
@@ -183,10 +200,7 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
             None,
         )
         .await?;
-        assert_eq!(
-            status,
-            StatusCode::BAD_GATEWAY
-        );
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
     }
     let binary_before = sqlx::query_as::<_, (i64, i64)>(
         "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",

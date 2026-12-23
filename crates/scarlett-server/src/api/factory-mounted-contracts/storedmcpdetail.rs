@@ -39,7 +39,11 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
             assert_eq!(status, StatusCode::OK, "{listed}");
             initial_version_id = listed["versions"]
                 .as_array()
-                .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 1))
+                .and_then(|versions| {
+                    versions
+                        .iter()
+                        .find(|version| version["versionNumber"] == 1)
+                })
                 .and_then(|version| version["id"].as_str())
                 .map(str::to_owned);
         }
@@ -70,7 +74,11 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     assert_eq!(status, StatusCode::OK, "{listed}");
     let version_id = listed["versions"]
         .as_array()
-        .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 2))
+        .and_then(|versions| {
+            versions
+                .iter()
+                .find(|version| version["versionNumber"] == 2)
+        })
         .and_then(|version| version["id"].as_str())
         .ok_or("PATCH did not persist a version 2")?
         .to_owned();

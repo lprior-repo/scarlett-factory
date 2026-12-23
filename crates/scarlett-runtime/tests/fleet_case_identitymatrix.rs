@@ -4,7 +4,7 @@ use std::path::Path;
 use scarlett_core::fleet::ModelTier;
 use scarlett_runtime::fleet_config::{FleetConfig, FleetConfigError};
 use scarlett_runtime::fleet_identity::{FleetIdentityError, FleetJobConfig, ProviderIdentity};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn route(provider: &str, model: &str, effort: Option<&str>) -> Value {
     let mut value = json!({"provider": provider, "model": model});
@@ -79,8 +79,8 @@ fn operator_route(provider: &str, model: &str, effort: Option<&str>) -> Value {
 }
 
 #[test]
-fn loaded_operator_registry_resolves_exact_project_role_and_rejects_route_drift(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn loaded_operator_registry_resolves_exact_project_role_and_rejects_route_drift()
+-> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("workspace");
     fs::create_dir(&root)?;
@@ -99,9 +99,11 @@ fn loaded_operator_registry_resolves_exact_project_role_and_rejects_route_drift(
     assert_eq!(configured.identity().effort(), None);
     assert_eq!(configured.model_tier(), ModelTier::Auto);
     assert_eq!(configured.role(), "implementer");
-    assert!(config
-        .configured_route_for_role("Project-exact", "implementer")?
-        .is_none());
+    assert!(
+        config
+            .configured_route_for_role("Project-exact", "implementer")?
+            .is_none()
+    );
     assert!(matches!(
         config.configured_route_for_role("project-exact", "reviewer"),
         Err(FleetConfigError::MissingRoute)
@@ -114,12 +116,10 @@ fn loaded_operator_registry_resolves_exact_project_role_and_rejects_route_drift(
         ("ai-deals", "auto", Some("low")),
     ] {
         assert!(matches!(
-            load_config(
-                &root,
-                &config_path,
-                operator_route(provider, model, effort)
-            ),
-            Err(FleetConfigError::Identity(FleetIdentityError::UnsupportedIdentity { .. }))
+            load_config(&root, &config_path, operator_route(provider, model, effort)),
+            Err(FleetConfigError::Identity(
+                FleetIdentityError::UnsupportedIdentity { .. }
+            ))
         ));
     }
 
@@ -144,12 +144,10 @@ fn loaded_operator_registry_resolves_exact_project_role_and_rejects_route_drift(
         ("openai-codex", "gpt-6.2-sol", None),
     ] {
         assert!(matches!(
-            load_config(
-                &root,
-                &config_path,
-                operator_route(provider, model, effort)
-            ),
-            Err(FleetConfigError::Identity(FleetIdentityError::UnsupportedIdentity { .. }))
+            load_config(&root, &config_path, operator_route(provider, model, effort)),
+            Err(FleetConfigError::Identity(
+                FleetIdentityError::UnsupportedIdentity { .. }
+            ))
         ));
     }
 
@@ -228,7 +226,9 @@ fn runtime_identity_and_receipts_cannot_drift_from_the_configured_route() {
         ("openai-codex", "gpt-6.2-sol", Some("high")),
     ] {
         assert!(
-            config.verify_runtime_identity(provider, model, effort).is_err(),
+            config
+                .verify_runtime_identity(provider, model, effort)
+                .is_err(),
             "runtime identity drift must not be normalized or routed elsewhere"
         );
     }

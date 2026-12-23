@@ -127,21 +127,35 @@ async fn assert_retry(pool: &PgPool) -> TestResult {
     let attempts = funded_attempts(pool).await?;
     let shape: Vec<_> = attempts
         .iter()
-        .map(|(generation, ordinal, status, granted, _)| (*generation, *ordinal, status.as_str(), *granted))
+        .map(|(generation, ordinal, status, granted, _)| {
+            (*generation, *ordinal, status.as_str(), *granted)
+        })
         .collect();
-    assert_eq!(shape, [(1, 1, "released", 2_000_000), (2, 2, "released", 2_000_000)]);
+    assert_eq!(
+        shape,
+        [(1, 1, "released", 2_000_000), (2, 2, "released", 2_000_000)]
+    );
     assert_only_unknown_calls_are_reserved(pool, 2).await
 }
 
 async fn assert_capped(pool: &PgPool) -> TestResult {
-    until(pool, "SELECT EXISTS (SELECT 1 FROM factory_pending_starts
-        WHERE kickoff_key='decision:' || $1::uuid::text || ':0' AND status='failed')").await?;
+    until(
+        pool,
+        "SELECT EXISTS (SELECT 1 FROM factory_pending_starts
+        WHERE kickoff_key='decision:' || $1::uuid::text || ':0' AND status='failed')",
+    )
+    .await?;
     let (attempts, error): (i32, Option<String>) =
         sqlx::query_as("SELECT attempts, last_error FROM factory_pending_starts")
             .fetch_one(pool)
             .await?;
     assert_eq!(attempts, 2);
-    assert!(error.as_deref().is_some_and(|error| error.contains("generation cap")), "{error:?}");
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains("generation cap")),
+        "{error:?}"
+    );
     assert_eq!(funded_attempts(pool).await?.len(), 1);
     assert_only_unknown_calls_are_reserved(pool, 1).await
 }
@@ -212,9 +226,13 @@ async fn move_parent(pool: &PgPool, parent: &str) -> TestResult {
         &authorization,
     )
     .await?;
-    assert!(matches!(outcome, RetirementOutcome::Queued { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, RetirementOutcome::Queued { .. }),
+        "{outcome:?}"
+    );
     let now = Utc::now().timestamp_millis();
-    units::factory_dispatch_runtime::kickoff_settlement::end_retired_run(&mut tx, &run, now).await?;
+    units::factory_dispatch_runtime::kickoff_settlement::end_retired_run(&mut tx, &run, now)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -224,14 +242,25 @@ async fn assert_moved(pool: &PgPool) -> TestResult {
     move_parent(pool, &parent).await?;
     provider_control("POST", "/test/release").await?;
     if let Err(error) = provider_control("GET", "/test/wait").await {
-        return Err(format!("no successor called the provider: {error}: {}", settlement_facts(pool).await?).into());
+        return Err(format!(
+            "no successor called the provider: {error}: {}",
+            settlement_facts(pool).await?
+        )
+        .into());
     }
     provider_control("POST", "/test/release").await?;
     until(pool, RETRY_SENT).await?;
     let attempts = funded_attempts(pool).await?;
-    assert!(attempts.iter().all(|attempt| attempt.2 == "released"), "{attempts:?}");
+    assert!(
+        attempts.iter().all(|attempt| attempt.2 == "released"),
+        "{attempts:?}"
+    );
     let last = attempts.last().ok_or("no funded attempt")?;
-    assert_eq!((last.0, last.4.as_str()), (2, parent.as_str()), "{attempts:?}");
+    assert_eq!(
+        (last.0, last.4.as_str()),
+        (2, parent.as_str()),
+        "{attempts:?}"
+    );
     assert_only_unknown_calls_are_reserved(pool, 2).await
 }
 
@@ -248,8 +277,17 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
     )
     .execute(pool)
     .await?;
-    let running = request(app, Method::GET, "/api/agent-controller/code/active-runs", None).await?;
-    assert_eq!(running["runs"][0]["threadId"], "fixture-session", "{running}");
+    let running = request(
+        app,
+        Method::GET,
+        "/api/agent-controller/code/active-runs",
+        None,
+    )
+    .await?;
+    assert_eq!(
+        running["runs"][0]["threadId"], "fixture-session",
+        "{running}"
+    );
     request(
         app,
         Method::POST,
@@ -258,11 +296,15 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
     )
     .await?;
     // The provider may already have charged for the call, so the run closes with no known outcome.
-    until(pool, "SELECT EXISTS (
+    until(
+        pool,
+        "SELECT EXISTS (
         SELECT 1 FROM factory_pending_starts s
         JOIN factory_open_runs r ON r.kickoff_id='factory-kickoff:' || s.id::text || ':1'
         WHERE s.kickoff_key='decision:' || $1::uuid::text || ':0' AND s.status='failed'
-          AND r.closed_at IS NOT NULL)").await?;
+          AND r.closed_at IS NOT NULL)",
+    )
+    .await?;
     let revision: i32 =
         sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
             .bind(CARD)
@@ -272,8 +314,10 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
         app,
         Method::POST,
         &format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/transition"),
-        Some(json!({"board":"work","stage":"canceled","expectedRevision":revision,
-            "requestId":"a1000000-0000-4000-8000-00000000000a","cause":"Stopped by a person"})),
+        Some(
+            json!({"board":"work","stage":"canceled","expectedRevision":revision,
+            "requestId":"a1000000-0000-4000-8000-00000000000a","cause":"Stopped by a person"}),
+        ),
     )
     .await?;
     assert_eq!(moved["result"]["stage"], "canceled");
@@ -356,34 +400,62 @@ async fn child_with_provider(mode: &str) -> TestResult {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     };
     git(&["init", "-q", "-b", "main", "source"])?;
-    git(&["-C", "source", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-        "commit", "-q", "--allow-empty", "-m", "fixture"])?;
+    git(&[
+        "-C",
+        "source",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fixture",
+    ])?;
     let revision = git(&["-C", "source", "rev-parse", "HEAD"])?;
     // A later commit, which only a successor of a moved parent may check out.
-    git(&["-C", "source", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-        "commit", "-q", "--allow-empty", "-m", "moved"])?;
+    git(&[
+        "-C",
+        "source",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "moved",
+    ])?;
     let moved = git(&["-C", "source", "rev-parse", "HEAD"])?;
     git(&["clone", "-q", "--bare", "source", "mirror.git"])?;
     for name in ["worktrees", "sandbox"] {
         std::fs::create_dir(root.path().join(name))?;
     }
     let map = root.path().join("repositories.json");
-    std::fs::write(&map, serde_json::to_vec(&json!([{
-        "org_id":"local", "factory_project_id":PROJECT,
-        "project_repository_id":"a1000000-0000-4000-8000-000000000003",
-        "mirror_path":root.path().join("mirror.git"), "revision":revision,
-        "remote_url":null, "publish_branch":null, "token_env":null
-    }]))?)?;
+    std::fs::write(
+        &map,
+        serde_json::to_vec(&json!([{
+            "org_id":"local", "factory_project_id":PROJECT,
+            "project_repository_id":"a1000000-0000-4000-8000-000000000003",
+            "mirror_path":root.path().join("mirror.git"), "revision":revision,
+            "remote_url":null, "publish_branch":null, "token_env":null
+        }]))?,
+    )?;
     let policy = root.path().join("funding.json");
-    std::fs::write(&policy, serde_json::to_vec(&json!({"entries":[{
-        "logicalTurnId":"factory-kickoff:a1000000-0000-4000-8000-000000000009",
-        "providerFundingScope":"telemetry", "provider":"openai", "model":"fixture-chat",
-        "credentialScope":"environment", "endpoint":format!("http://{addr}/v1"),
-        "orgId":"local", "projectId":PROJECT, "workItemId":"a1000000-0000-4000-8000-000000000006",
-        "limitMicrousd":5000000, "perCallMaxMicrousd":1000000,
-        "retryPolicy":{"generationCap":if mode == "capped" { 1 } else { 3 },
-            "reservationMicrousd":2000000,"retryDelayMs":100}
-    }]}))?)?;
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&json!({"entries":[{
+            "logicalTurnId":"factory-kickoff:a1000000-0000-4000-8000-000000000009",
+            "providerFundingScope":"telemetry", "provider":"openai", "model":"fixture-chat",
+            "credentialScope":"environment", "endpoint":format!("http://{addr}/v1"),
+            "orgId":"local", "projectId":PROJECT, "workItemId":"a1000000-0000-4000-8000-000000000006",
+            "limitMicrousd":5000000, "perCallMaxMicrousd":1000000,
+            "retryPolicy":{"generationCap":if mode == "capped" { 1 } else { 3 },
+                "reservationMicrousd":2000000,"retryDelayMs":100}
+        }]}))?,
+    )?;
     let output = timeout(
         LIMIT + LIMIT,
         Command::new(std::env::current_exe()?)
@@ -397,8 +469,14 @@ async fn child_with_provider(mode: &str) -> TestResult {
             .env("SCARLETT_LOCAL_REPOSITORY_MAP", map)
             .env("SCARLETT_SANDBOX_WORKTREE", root.path().join("worktrees"))
             .env("SCARLETT_SANDBOX_TEMP", root.path().join("sandbox"))
-            .env("SCARLETT_CARGO", std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .env("SCARLETT_RUSTC", std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .env(
+                "SCARLETT_CARGO",
+                std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+            )
+            .env(
+                "SCARLETT_RUSTC",
+                std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
+            )
             .env(
                 "SCARLETT_LOCAL_OBSERVABILITY",
                 if mode == "disabled" { "0" } else { "1" },
@@ -422,7 +500,11 @@ async fn child_with_provider(mode: &str) -> TestResult {
     let hits = hits.lock().unwrap();
     assert_eq!(
         hits.len(),
-        if matches!(mode, "retried" | "moved") { 2 } else { 1 },
+        if matches!(mode, "retried" | "moved") {
+            2
+        } else {
+            1
+        },
         "{mode}: provider must not be reinvoked on settlement retry"
     );
     assert_eq!(hits[0]["stream"], true);
@@ -472,7 +554,8 @@ async fn mounted(mode: &str) -> TestResult {
     .await?;
     // Pin the generated ID in this disposable database so the preloaded
     // policy authorizes only this kickoff, including settlement retries.
-    sqlx::raw_sql(r#"
+    sqlx::raw_sql(
+        r#"
         UPDATE scarlett_threads SET metadata = metadata::jsonb ||
             '{"factoryProjectRepositoryId":"a1000000-0000-4000-8000-000000000003"}'::jsonb
             WHERE id='fixture-session';
@@ -483,7 +566,10 @@ async fn mounted(mode: &str) -> TestResult {
         END $$;
         CREATE TRIGGER pin_fixture_kickoff BEFORE INSERT ON factory_pending_starts
             FOR EACH ROW EXECUTE FUNCTION pin_fixture_kickoff();
-    "#).execute(pool).await?;
+    "#,
+    )
+    .execute(pool)
+    .await?;
     units::factory_intake_registry::seed_new_project(pool, "local", PROJECT).await?;
     if retry {
         sqlx::query(
@@ -555,7 +641,10 @@ async fn mounted(mode: &str) -> TestResult {
             None,
         )
         .await?;
-        assert_eq!(next["decision"]["status"], "pending", "a stopped run must not block the next one");
+        assert_eq!(
+            next["decision"]["status"], "pending",
+            "a stopped run must not block the next one"
+        );
         return Ok(());
     }
     for _ in 0..32 {
@@ -984,7 +1073,10 @@ fn a_receipt_staged_before_the_rename_still_decodes() -> TestResult {
         "started_at_ms":1,"ended_at_ms":2,"provider":"mastra","model":null,"input_tokens":3,
         "output_tokens":4,"cache_read_tokens":null,"reasoning_tokens":null,"price":null
     }],"incomplete":false}))?;
-    assert_eq!(serde_json::to_value(evidence)?["calls"][0]["provider"], "scarlett");
+    assert_eq!(
+        serde_json::to_value(evidence)?["calls"][0]["provider"],
+        "scarlett"
+    );
     Ok(())
 }
 

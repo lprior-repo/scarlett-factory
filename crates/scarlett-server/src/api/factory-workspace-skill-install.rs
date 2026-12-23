@@ -222,7 +222,11 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
         Err((status, message)) => return error_parts(parts, status, message),
     };
     if bundle.id != name {
-        return error_parts(parts, StatusCode::BAD_REQUEST, "Registry returned a different skill");
+        return error_parts(
+            parts,
+            StatusCode::BAD_REQUEST,
+            "Registry returned a different skill",
+        );
     }
     let meta = json!({"skillName":name,"owner":owner,"repo":repo});
     match session.write(move |writer| {
@@ -292,7 +296,9 @@ async fn update(
         .ok_or_else(|| UpdateFailure::item("Missing repo"))?;
     let _skill_lock = tokio::time::timeout_at(deadline, session.lock_skill(name))
         .await
-        .map_err(|_| UpdateFailure::item("Registry update timed out while waiting for the skill lock"))?;
+        .map_err(|_| {
+            UpdateFailure::item("Registry update timed out while waiting for the skill lock")
+        })?;
     let bundle = tokio::time::timeout_at(deadline, download_github(api, raw, owner, repo, name))
         .await
         .map_err(|_| UpdateFailure::upstream(StatusCode::BAD_GATEWAY, "Registry update timed out"))?
@@ -304,7 +310,9 @@ async fn update(
     session
         .write(move |writer| apply(writer, &path, bundle, meta, true))
         .await
-        .map_err(|response| UpdateFailure::item(format!("Cannot update skill: {}", response.status())))
+        .map_err(|response| {
+            UpdateFailure::item(format!("Cannot update skill: {}", response.status()))
+        })
 }
 
 fn apply(
@@ -399,7 +407,9 @@ fn apply(
         if files_match
             && (updating
                 || (existing_files.len() == bundle_paths.len()
-                    && existing_files.iter().all(|existing| bundle_paths.contains(existing.as_str()))))
+                    && existing_files
+                        .iter()
+                        .all(|existing| bundle_paths.contains(existing.as_str()))))
             && metadata_matches
         {
             return Ok(bundle_file_count + 1);
@@ -420,10 +430,7 @@ fn apply(
             .iter()
             .map(|(file, _)| file.clone())
             .collect::<HashSet<_>>();
-        for entry in writer
-            .checkout()
-            .list(&WorkspacePath::parse(path)?, true)?
-        {
+        for entry in writer.checkout().list(&WorkspacePath::parse(path)?, true)? {
             if entry.kind != EntryKind::File
                 || entry.name == ".meta.json"
                 || included.contains(&entry.name)

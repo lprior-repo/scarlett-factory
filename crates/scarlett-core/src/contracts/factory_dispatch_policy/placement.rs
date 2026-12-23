@@ -99,7 +99,9 @@ pub fn select_host(
         if !satisfies(candidate, requirements) || !candidate.locality.cache_hit {
             continue;
         }
-        let extra_queue_delay = candidate.queue_delay_ms.saturating_sub(baseline.predicted_delay_ms);
+        let extra_queue_delay = candidate
+            .queue_delay_ms
+            .saturating_sub(baseline.predicted_delay_ms);
         if candidate.locality.predicted_saved_ms <= extra_queue_delay {
             continue;
         }
@@ -274,6 +276,9 @@ mod tests {
         );
 
         let candidates = [host(1, 1); MAX_HOST_CANDIDATES + 1];
-        assert_eq!(select_host(&candidates, REQUIREMENTS), Err(PlacementError::TooManyCandidates));
+        assert_eq!(
+            select_host(&candidates, REQUIREMENTS),
+            Err(PlacementError::TooManyCandidates)
+        );
     }
 }

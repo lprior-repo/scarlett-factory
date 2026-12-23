@@ -64,12 +64,19 @@ fn valid_server_configs(servers: &Value) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|kind| matches!(kind, "stdio" | "http"));
         let valid_fields = server.keys().all(|key| {
-            matches!(key.as_str(), "type" | "command" | "args" | "env" | "url" | "timeout")
+            matches!(
+                key.as_str(),
+                "type" | "command" | "args" | "env" | "url" | "timeout"
+            )
         });
         let valid_values = server.iter().all(|(key, value)| match key.as_str() {
             "type" | "command" | "url" => value.is_string(),
-            "args" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
-            "env" => value.as_object().is_some_and(|env| env.values().all(Value::is_string)),
+            "args" => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string)),
+            "env" => value
+                .as_object()
+                .is_some_and(|env| env.values().all(Value::is_string)),
             "timeout" => value.as_f64().is_some_and(|timeout| timeout >= 0.0),
             _ => true,
         });
@@ -82,7 +89,14 @@ fn valid_client_body(body: &Value, create: bool) -> bool {
         return false;
     };
     let allowed = if create {
-        &["id", "authorId", "metadata", "name", "description", "servers"][..]
+        &[
+            "id",
+            "authorId",
+            "metadata",
+            "name",
+            "description",
+            "servers",
+        ][..]
     } else {
         &["authorId", "metadata", "name", "description", "servers"][..]
     };
@@ -101,9 +115,11 @@ fn valid_change_message_body(body: &Value) -> bool {
     body.as_object().is_some_and(|object| {
         object.keys().all(|key| key == "changeMessage")
             && object.len() <= 1
-            && object
-                .get("changeMessage")
-                .is_none_or(|message| message.as_str().is_some_and(|message| message.chars().count() <= 500))
+            && object.get("changeMessage").is_none_or(|message| {
+                message
+                    .as_str()
+                    .is_some_and(|message| message.chars().count() <= 500)
+            })
     })
 }
 
@@ -117,10 +133,9 @@ fn valid_bracketed_order(uri: &axum::http::Uri, fields: &[&str]) -> bool {
                     return false;
                 }
             }
-            "orderBy[direction]"
-                if direction.replace(value.into_owned()).is_some() => {
-                    return false;
-                }
+            "orderBy[direction]" if direction.replace(value.into_owned()).is_some() => {
+                return false;
+            }
             _ => {}
         }
     }
@@ -232,7 +247,6 @@ async fn create_mcp_version_in(
     Ok(Some(shape_mcp_version(value(&row, "record"))))
 }
 
-
 async fn create_mcp_version(
     pool: &PgPool,
     id: &str,
@@ -274,7 +288,10 @@ async fn list_versions_mcp(
         .bind(offset)
         .fetch_all(pool)
         .await?;
-    Ok(rows.into_iter().map(|row| shape_mcp_version(value(&row, "record"))).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| shape_mcp_version(value(&row, "record")))
+        .collect())
 }
 
 async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMap) -> Response {
@@ -292,12 +309,22 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
         None => None,
     };
     if !valid_bracketed_order(uri, &["createdAt", "updatedAt"]) {
-        return err(StatusCode::BAD_REQUEST, "Invalid orderBy parameter", headers);
+        return err(
+            StatusCode::BAD_REQUEST,
+            "Invalid orderBy parameter",
+            headers,
+        );
     }
     let (order_column, direction) = collection_order(uri);
     let (page, per_page) = match super::parse_page_params(uri.query(), 100) {
         Ok((page, per_page)) if per_page <= 1000 => (page as i64, per_page as i64),
-        _ => return err(StatusCode::BAD_REQUEST, "Invalid pagination parameters", headers),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "Invalid pagination parameters",
+                headers,
+            );
+        }
     };
     let sql = format!(
         "SELECT to_jsonb(c)||jsonb_build_object('createdAtZ',c.\"createdAtZ\",'updatedAtZ',c.\"updatedAtZ\") AS parent,to_jsonb(v) AS version FROM scarlett_mcp_clients c LEFT JOIN scarlett_mcp_client_versions v ON v.id=CASE WHEN $1='draft' THEN (SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1) ELSE COALESCE(c.\"activeVersionId\",(SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) END WHERE c.status=$1 AND (NOT $2::boolean OR c.\"authorId\"=$3) AND ($4::jsonb IS NULL OR c.metadata @> $4) ORDER BY c.\"{order_column}\" {direction} OFFSET $5 LIMIT $6"
@@ -419,7 +446,13 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
     }
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let parent = sqlx::query("INSERT INTO scarlett_mcp_clients (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\",\"createdAtZ\",\"updatedAtZ\") VALUES ($1,'draft',$2,$3,now(),now(),now(),now()) ON CONFLICT (id) DO NOTHING RETURNING id")
         .bind(&id)
@@ -430,20 +463,54 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
     let inserted = match parent {
         Ok(Some(_)) => true,
         Ok(None) => false,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     if !inserted {
         let _ = transaction.rollback().await;
-        return err(StatusCode::CONFLICT, format!("MCP client with id {id} already exists"), headers);
+        return err(
+            StatusCode::CONFLICT,
+            format!("MCP client with id {id} already exists"),
+            headers,
+        );
     }
     let changed = json!(["name", "description", "servers"]);
-    match create_mcp_version_in(&mut transaction, &id, &config, changed, Some("Initial version")).await {
+    match create_mcp_version_in(
+        &mut transaction,
+        &id,
+        &config,
+        changed,
+        Some("Initial version"),
+    )
+    .await
+    {
         Ok(Some(_)) => {}
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored MCP client with id {id} not found"), headers),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     if transaction.commit().await.is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     match resolved_mcp(pool, &id, "draft").await {
         Ok(Some(client)) => native_json(StatusCode::OK, client, headers),
@@ -468,7 +535,13 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
     };
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let locked = sqlx::query_scalar::<_, String>(
         "SELECT id FROM scarlett_mcp_clients WHERE id=$1 FOR UPDATE",
@@ -478,8 +551,20 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
     .await;
     match locked {
         Ok(Some(_)) => {}
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored MCP client with id {id} not found"), headers),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     let Some(current) = (match resolved_mcp_in(&mut transaction, id, "draft").await {
         Ok(value) => value,
@@ -515,10 +600,30 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
     let resolved_metadata = resolve_metadata_patch(&current, &changes);
     if !changed_fields.is_empty() {
         let changed = serde_json::to_value(&changed_fields).unwrap_or_else(|_| json!([]));
-        match create_mcp_version_in(&mut transaction, id, &config, changed, Some("Auto-saved after edit")).await {
+        match create_mcp_version_in(
+            &mut transaction,
+            id,
+            &config,
+            changed,
+            Some("Auto-saved after edit"),
+        )
+        .await
+        {
             Ok(Some(_)) => {}
-            Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored MCP client with id {id} not found"), headers),
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Ok(None) => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    format!("Stored MCP client with id {id} not found"),
+                    headers,
+                );
+            }
+            Err(_) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         }
     }
     if sqlx::query("UPDATE scarlett_mcp_clients SET \"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1")
@@ -532,7 +637,11 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
     }
     if transaction.commit().await.is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     match resolved_mcp(pool, id, "draft").await {
         Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
@@ -615,9 +724,9 @@ async fn mcp_versions(
             crate::units::factory_scarlett_api_stored_resources::compare_query_validation(
                 request.uri().query(),
             )
-        {
-            return native_json(StatusCode::BAD_REQUEST, body, headers);
-        }
+    {
+        return native_json(StatusCode::BAD_REQUEST, body, headers);
+    }
     match sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
     )
@@ -644,14 +753,32 @@ async fn mcp_versions(
     if segments.len() == 2 && segments[1] == "versions" && method == Method::GET {
         let uri = request.uri().clone();
         if !valid_bracketed_order(&uri, &["versionNumber", "createdAt"]) {
-            return err(StatusCode::BAD_REQUEST, "Invalid orderBy parameter", headers);
+            return err(
+                StatusCode::BAD_REQUEST,
+                "Invalid orderBy parameter",
+                headers,
+            );
         }
         let (page, per_page) = match super::parse_page_params(uri.query(), 20) {
-            Ok((page, per_page)) if per_page <= 100 => match (i64::try_from(page), i64::try_from(per_page)) {
-                (Ok(page), Ok(per_page)) => (page, per_page),
-                _ => return err(StatusCode::BAD_REQUEST, "Invalid pagination parameters", headers),
-            },
-            _ => return err(StatusCode::BAD_REQUEST, "Invalid pagination parameters", headers),
+            Ok((page, per_page)) if per_page <= 100 => {
+                match (i64::try_from(page), i64::try_from(per_page)) {
+                    (Ok(page), Ok(per_page)) => (page, per_page),
+                    _ => {
+                        return err(
+                            StatusCode::BAD_REQUEST,
+                            "Invalid pagination parameters",
+                            headers,
+                        );
+                    }
+                }
+            }
+            _ => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid pagination parameters",
+                    headers,
+                );
+            }
         };
         let offset = page.checked_mul(per_page).unwrap_or(i64::MAX - per_page);
         let total = match sqlx::query_scalar::<_, i64>(
@@ -662,13 +789,26 @@ async fn mcp_versions(
         .await
         {
             Ok(total) => total,
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(_) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         };
         let (order_column, direction) = version_collection_order(&uri);
-        let page_values = match list_versions_mcp(pool, id, order_column, direction, per_page, offset).await {
-            Ok(values) => values,
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
-        };
+        let page_values =
+            match list_versions_mcp(pool, id, order_column, direction, per_page, offset).await {
+                Ok(values) => values,
+                Err(_) => {
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        headers,
+                    );
+                }
+            };
         return native_json(
             StatusCode::OK,
             json!({"versions":page_values,"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}),
@@ -688,7 +828,8 @@ async fn mcp_versions(
                 headers,
             );
         };
-        let versions = match list_versions_mcp(pool, id, "versionNumber", "DESC", i64::MAX, 0).await {
+        let versions = match list_versions_mcp(pool, id, "versionNumber", "DESC", i64::MAX, 0).await
+        {
             Ok(values) => values,
             Err(_) => {
                 return err(

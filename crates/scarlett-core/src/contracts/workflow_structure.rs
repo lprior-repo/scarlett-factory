@@ -175,7 +175,7 @@ mod truthiness_tests {
     use super::validate_workflow_structure;
     use serde_json::{Map, Value, json};
 
-    use crate::contracts::workflow_write_inputs::{journal_entries, WorkflowWriteState};
+    use crate::contracts::workflow_write_inputs::{WorkflowWriteState, journal_entries};
 
     fn has_diagnostic(graph: Value, code: &str) -> bool {
         let graph = graph.as_array().expect("test graph array");

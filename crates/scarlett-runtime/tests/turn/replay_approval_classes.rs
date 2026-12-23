@@ -5,8 +5,6 @@ use scarlett_runtime::turn::controller_turn::ApprovalDecision;
 use scarlett_runtime::turn::suspension_mirror::{Suspension, SuspensionMirror};
 use serde_json::{Map, Value, json};
 
-
-
 type Scenario = fn() -> Vec<Value>;
 
 const SCENARIOS: &[(&str, Scenario)] = &[
@@ -48,8 +46,6 @@ const SCENARIOS: &[(&str, Scenario)] = &[
     ),
 ];
 
-
-
 #[test]
 fn closed_hub_does_not_resume_a_claimed_suspension() {
     let hub = ApprovalHub::default();
@@ -62,7 +58,12 @@ fn closed_hub_does_not_resume_a_claimed_suspension() {
 
     hub.close().expect("hub closes");
     let resume = hub
-        .respond_to_suspension(json!("answer"), Some("call-1"), Some("thread-1"), Some("run-1"))
+        .respond_to_suspension(
+            json!("answer"),
+            Some("call-1"),
+            Some("thread-1"),
+            Some("run-1"),
+        )
         .expect("response call succeeds");
     assert!(resume.is_none(), "closed hub must not produce a resume");
 }

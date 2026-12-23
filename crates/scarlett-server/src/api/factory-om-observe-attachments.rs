@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    CustomProviders, ProjectReads, factory_scarlett_api_agent_controller::Registry,
-    factory_model_credential_reads::CredentialStatus, factory_model_projection::CredentialKind,
-    factory_projects, factory_request_gate, native_json,
+    CustomProviders, ProjectReads, factory_model_credential_reads::CredentialStatus,
+    factory_model_projection::CredentialKind, factory_projects, factory_request_gate,
+    factory_scarlett_api_agent_controller::Registry, native_json,
 };
 
 const BODY_LIMIT: usize = 65_536;

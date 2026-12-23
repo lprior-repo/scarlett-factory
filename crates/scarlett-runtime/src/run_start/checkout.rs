@@ -1,14 +1,14 @@
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::artifacts::ArtifactStore;
 use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
-use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::artifacts::rejection::{
     RejectionCode, RejectionContext, TrustedTestPolicy, VerificationRejection,
 };
+use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::run_start::session::RunBinding;
 use crate::sandbox::AllowedRoots;
 use base64::Engine as _;
@@ -39,7 +39,8 @@ pub async fn check_build_repository(
     let repository = repository.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         for key in ["SCARLETT_SANDBOX_WORKTREE", "SCARLETT_SANDBOX_TEMP"] {
-            let path = std::env::var(key).map_err(|_| format!("Set {key} to a sandbox directory"))?;
+            let path =
+                std::env::var(key).map_err(|_| format!("Set {key} to a sandbox directory"))?;
             if path.is_empty() || !Path::new(&path).is_dir() {
                 return Err(format!("Set {key} to an existing sandbox directory"));
             }
@@ -50,7 +51,11 @@ pub async fn check_build_repository(
             let mapping = load_mapping(PathBuf::from(path), &org, &project, repository.as_deref())?;
             validate_revision(&mapping.revision)?;
             validate_mapping_source(&mapping)?;
-            if mapping.mirror_path.as_deref().is_some_and(|path| !path.is_dir()) {
+            if mapping
+                .mirror_path
+                .as_deref()
+                .is_some_and(|path| !path.is_dir())
+            {
                 return Err("trusted local repository mirror directory is unavailable".to_owned());
             }
             Ok(())
@@ -154,7 +159,15 @@ pub fn require_unchanged_verification_policy(
     validate_revision(base).map_err(|_| RejectionCode::PolicyComparisonFailed)?;
     validate_revision(tree).map_err(|_| RejectionCode::PolicyComparisonFailed)?;
     let status = command
-        .args(["diff", "--quiet", "--no-ext-diff", "--no-renames", base, tree, "--"])
+        .args([
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-renames",
+            base,
+            tree,
+            "--",
+        ])
         .args([
             ":(glob)**/tests/**",
             ":(glob)**/Cargo.toml",
@@ -203,7 +216,8 @@ impl Checkout {
             .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
         let policy_path = ".scarlett-verification-policy.json";
         let base = &self.mapping.revision;
-        let entry = git.local(&["ls-tree", "--name-only", base, "--", policy_path])
+        let entry = git
+            .local(&["ls-tree", "--name-only", base, "--", policy_path])
             .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
         if entry.is_empty() {
             return Ok(Vec::new());
@@ -211,7 +225,8 @@ impl Checkout {
         if entry != policy_path {
             return Err(RejectionCode::InvalidManifest);
         }
-        let contents = git.local(&["show", &format!("{base}:{policy_path}")])
+        let contents = git
+            .local(&["show", &format!("{base}:{policy_path}")])
             .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
         Ok(TrustedTestPolicy::parse(&contents, package)?.required_tests)
     }
@@ -341,18 +356,28 @@ impl Checkout {
         }
         let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let base = self.applied_tree.as_deref().unwrap_or("HEAD");
-        if !git.local(&["diff", "--name-only", "--ignore-submodules=none", "--"])?.is_empty()
+        if !git
+            .local(&["diff", "--name-only", "--ignore-submodules=none", "--"])?
+            .is_empty()
             || !git
                 .local(&["ls-files", "--others", "--exclude-standard", "-z"])?
                 .is_empty()
             || !git
-                .local(&["diff", "--cached", "--name-only", "--ignore-submodules=none", base, "--"])?
+                .local(&[
+                    "diff",
+                    "--cached",
+                    "--name-only",
+                    "--ignore-submodules=none",
+                    base,
+                    "--",
+                ])?
                 .is_empty()
         {
             return Err("checkout changed before patch application".into());
         }
         let patch = patch_format::unified(patch, |path| {
-            read_patched_file(&self.roots.worktree, path).map_err(|error| format!("{path}: {error}"))
+            read_patched_file(&self.roots.worktree, path)
+                .map_err(|error| format!("{path}: {error}"))
         })
         .map_err(PatchError::Rejected)?;
         let scratch = tempfile::tempdir_in(self.workspace.path()).map_err(|e| e.to_string())?;
@@ -370,7 +395,14 @@ impl Checkout {
         // compared with that as well and not with the tree before them.
         let tracked = git.local(&["ls-tree", "-r", "-z", "HEAD"])?;
         let changes = git.local(&[
-            "diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--",
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "HEAD",
+            "--",
         ])?;
         self.check_edits(&tracked, &changes, scratch.path())
             .await
@@ -387,9 +419,11 @@ impl Checkout {
             .artifact_store
             .as_ref()
             .map(|store| {
-                store.put_scoped(&self.artifact_access, artifact).map_err(|error| {
-                    format!("could not store exact applied patch artifact: {error}")
-                })
+                store
+                    .put_scoped(&self.artifact_access, artifact)
+                    .map_err(|error| {
+                        format!("could not store exact applied patch artifact: {error}")
+                    })
             })
             .transpose()?;
         if let Some(previous) = self.applied_tree.as_deref() {
@@ -462,7 +496,8 @@ impl Checkout {
         package: &str,
         passed: u64,
     ) -> Result<ProtectedIntegrationAuthorization, String> {
-        self.require_receipt(tree, candidate_branch, package, passed).await?;
+        self.require_receipt(tree, candidate_branch, package, passed)
+            .await?;
         let root = std::env::var_os(RELEASE_AUTHORIZATIONS_ENV)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -473,21 +508,27 @@ impl Checkout {
             || paths_overlap(&root, self.workspace.path())
             || paths_overlap(&root, &self.roots.temp)
         {
-            return Err("Release authorizations must live outside checkout and temporary roots".into());
+            return Err(
+                "Release authorizations must live outside checkout and temporary roots".into(),
+            );
         }
         if self.mapping.mirror_path.is_some() {
-            return Err("Protected integration requires a fresh checkout from the configured remote".into());
+            return Err(
+                "Protected integration requires a fresh checkout from the configured remote".into(),
+            );
         }
-        let repository = self.remote_url().ok_or("Protected integration requires a configured remote")?;
+        let repository = self
+            .remote_url()
+            .ok_or("Protected integration requires a configured remote")?;
         let target = publication::protected_target(target)
             .ok_or("Release authorization target is not a protected branch")?;
-        validate_revision(tree)
-            .map_err(|_| "Release authorization tree is invalid")?;
+        validate_revision(tree).map_err(|_| "Release authorization tree is invalid")?;
         if self.applied_tree.as_deref() != Some(tree) {
             return Err("Release authorization tree does not match the applied checkout".into());
         }
         let path = root.join(format!("{}.json", tree));
-        let metadata = fs::symlink_metadata(&path).map_err(|_| "Missing protected release authorization")?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|_| "Missing protected release authorization")?;
         if !metadata.is_file() || metadata.len() > 16_384 {
             return Err("Invalid protected release authorization file".into());
         }
@@ -501,7 +542,8 @@ impl Checkout {
         if !signature_meta.is_file() || signature_meta.len() != 64 {
             return Err("Invalid protected release authorization signature".into());
         }
-        let signature = fs::read(signature_path).map_err(|_| "Release authorization signature read failed")?;
+        let signature =
+            fs::read(signature_path).map_err(|_| "Release authorization signature read failed")?;
         let key_path = std::env::var_os(RELEASE_PUBLIC_KEY_ENV)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -517,7 +559,9 @@ impl Checkout {
         }
         let key = fs::read(key_path).map_err(|_| "Trusted release-owner public key unavailable")?;
         if key.len() != 32 {
-            return Err("Trusted release-owner public key must contain exactly 32 raw bytes".into());
+            return Err(
+                "Trusted release-owner public key must contain exactly 32 raw bytes".into(),
+            );
         }
         let lease = self
             .publication_lease
@@ -527,7 +571,9 @@ impl Checkout {
         let release_owner_id = std::env::var(RELEASE_OWNER_ID_ENV)
             .ok()
             .filter(|value| !value.trim().is_empty() && value.trim() == value)
-            .ok_or("SCARLETT_RELEASE_OWNER_ID must identify the configured trusted release owner")?;
+            .ok_or(
+                "SCARLETT_RELEASE_OWNER_ID must identify the configured trusted release owner",
+            )?;
         let raw: publication::ProtectedAuthorization = serde_json::from_slice(&bytes)
             .map_err(|_| "Protected release authorization is invalid")?;
         if !publication::verify_protected_authorization(
@@ -592,7 +638,9 @@ impl Checkout {
             || paths_overlap(&root, self.workspace.path())
             || paths_overlap(&root, &self.roots.temp)
         {
-            return Err("Verification receipts must live outside checkout and temporary roots".into());
+            return Err(
+                "Verification receipts must live outside checkout and temporary roots".into(),
+            );
         }
         remove_receipt_pair(&root, tree)
     }
@@ -612,7 +660,9 @@ impl Checkout {
             || paths_overlap(&root, self.workspace.path())
             || paths_overlap(&root, &self.roots.temp)
         {
-            return Err("Release authorizations must live outside checkout and temporary roots".into());
+            return Err(
+                "Release authorizations must live outside checkout and temporary roots".into(),
+            );
         }
         remove_receipt_pair(&root, tree)
     }
@@ -658,7 +708,9 @@ impl Checkout {
                 require_unchanged_verification_policy(&mut command, &self.mapping.revision, tree)
             });
         if let Err(code) = policy {
-            return Err(Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await);
+            return Err(
+                Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await,
+            );
         }
         if let Err((code, message)) =
             self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)?
@@ -712,7 +764,9 @@ impl Checkout {
         let receipt_path = root.join(format!("{tree}.json"));
         let unusable = match fs::symlink_metadata(&receipt_path) {
             Err(_) => Some("Missing independent tree receipt"),
-            Ok(metadata) if !metadata.is_file() || metadata.len() > 16_384 => Some("Invalid receipt file"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() > 16_384 => {
+                Some("Invalid receipt file")
+            }
             Ok(_) => None,
         };
         if let Some(message) = unusable {
@@ -723,7 +777,9 @@ impl Checkout {
         let signature_path = root.join(format!("{tree}.sig"));
         let unusable = match fs::symlink_metadata(&signature_path) {
             Err(_) => Some("Missing independent receipt signature"),
-            Ok(metadata) if !metadata.is_file() || metadata.len() != 64 => Some("Invalid independent receipt signature"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() != 64 => {
+                Some("Invalid independent receipt signature")
+            }
             Ok(_) => None,
         };
         if let Some(message) = unusable {
@@ -819,7 +875,12 @@ impl Checkout {
         code: RejectionCode,
         message: &str,
     ) -> String {
-        tracing::warn!(task_id = lease.task_id, tree, code = code.as_str(), "publication refused: {message}");
+        tracing::warn!(
+            task_id = lease.task_id,
+            tree,
+            code = code.as_str(),
+            "publication refused: {message}"
+        );
         let result = VerificationRejection::new(code)
             .record_pg(
                 &lease.pool,
@@ -832,7 +893,10 @@ impl Checkout {
             )
             .await;
         if result.is_err() {
-            return format!("{}: {message}; could not persist typed receipt rejection", code.as_str());
+            return format!(
+                "{}: {message}; could not persist typed receipt rejection",
+                code.as_str()
+            );
         }
         format!("{}: {message}", code.as_str())
     }
@@ -844,12 +908,16 @@ impl Checkout {
         tree: &str,
         parent: &str,
     ) -> Result<(String, i64, bool, Option<String>), publication::PublishError> {
-        let lease = self.publication_lease.as_ref().ok_or(
-            publication::PublishError::InactiveBinding,
-        )?;
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or(publication::PublishError::InactiveBinding)?;
         let generation = i64::try_from(lease.generation)
             .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
-        let mut transaction = lease.pool.begin().await
+        let mut transaction = lease
+            .pool
+            .begin()
+            .await
             .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
         sqlx::query(
             "INSERT INTO scarlett_protected_publication_effects
@@ -872,7 +940,24 @@ impl Checkout {
         .execute(&mut *transaction)
         .await
         .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
-        let existing = sqlx::query_as::<_, (String, i64, String, String, String, String, String, String, String, String, i64, String, Option<String>)>(
+        let existing = sqlx::query_as::<
+            _,
+            (
+                String,
+                i64,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                Option<String>,
+            ),
+        >(
             "SELECT task_id, generation, repository, destination, candidate_branch,
                     expected_previous, tree, message, author_id, approver_id, commit_timestamp,
                     outcome, candidate_commit
@@ -883,8 +968,21 @@ impl Checkout {
         .await
         .map_err(|_| publication::PublishError::EffectRecordUnavailable)?
         .ok_or(publication::PublishError::EffectRecordUnavailable)?;
-        let (task_id, stored_generation, repository, destination, branch, expected,
-             recorded_tree, recorded_message, author, approver, timestamp, outcome, recorded_commit) = existing;
+        let (
+            task_id,
+            stored_generation,
+            repository,
+            destination,
+            branch,
+            expected,
+            recorded_tree,
+            recorded_message,
+            author,
+            approver,
+            timestamp,
+            outcome,
+            recorded_commit,
+        ) = existing;
         if task_id != lease.task_id
             || stored_generation != generation
             || repository != authorization.repository
@@ -904,9 +1002,16 @@ impl Checkout {
         {
             return Err(publication::PublishError::EffectIdentityConflict);
         }
-        transaction.commit().await
+        transaction
+            .commit()
+            .await
             .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
-        Ok((authorization.effect_id.clone(), timestamp, published, recorded_commit))
+        Ok((
+            authorization.effect_id.clone(),
+            timestamp,
+            published,
+            recorded_commit,
+        ))
     }
 
     async fn record_protected_effect_commit(
@@ -914,9 +1019,10 @@ impl Checkout {
         effect_id: &str,
         commit: &str,
     ) -> Result<(), publication::PublishError> {
-        let lease = self.publication_lease.as_ref().ok_or(
-            publication::PublishError::InactiveBinding,
-        )?;
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or(publication::PublishError::InactiveBinding)?;
         let updated = sqlx::query(
             "UPDATE scarlett_protected_publication_effects
              SET candidate_commit = $2
@@ -927,7 +1033,10 @@ impl Checkout {
         .bind(effect_id)
         .bind(commit)
         .bind(&lease.task_id)
-        .bind(i64::try_from(lease.generation).map_err(|_| publication::PublishError::EffectRecordUnavailable)?)
+        .bind(
+            i64::try_from(lease.generation)
+                .map_err(|_| publication::PublishError::EffectRecordUnavailable)?,
+        )
         .execute(&lease.pool)
         .await
         .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
@@ -942,9 +1051,10 @@ impl Checkout {
         effect_id: &str,
         commit: &str,
     ) -> Result<(), publication::PublishError> {
-        let lease = self.publication_lease.as_ref().ok_or(
-            publication::PublishError::InactiveBinding,
-        )?;
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or(publication::PublishError::InactiveBinding)?;
         mark_protected_effect_published_pg(
             &lease.pool,
             &lease.task_id,
@@ -978,7 +1088,8 @@ impl Checkout {
         }
         if message.is_empty() || message.len() > 500 || message.contains('\0') {
             return Err(publication::PublishError::InvalidRequest(
-                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes".to_owned(),
+                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes"
+                    .to_owned(),
             ));
         }
         let target = format!("refs/heads/{branch}");
@@ -997,7 +1108,8 @@ impl Checkout {
             if protected_target.is_none()
                 || authorization.target.strip_prefix("refs/heads/") != protected_target
                 || authorization.tree != tree
-                || authorization.candidate_branch != self.mapping.publish_branch.as_deref().unwrap_or_default()
+                || authorization.candidate_branch
+                    != self.mapping.publish_branch.as_deref().unwrap_or_default()
                 || authorization.message != message
                 || authorization.repository != authorized_repository
                 || authorization.expected_head != self.mapping.revision
@@ -1006,13 +1118,14 @@ impl Checkout {
             }
             Some(authorization)
         };
-        let remote_url = self
-            .mapping
-            .remote_url
-            .as_deref()
-            .ok_or_else(|| publication::PublishError::InvalidRequest("publishing requires a configured HTTPS remote".to_owned()))?;
+        let remote_url = self.mapping.remote_url.as_deref().ok_or_else(|| {
+            publication::PublishError::InvalidRequest(
+                "publishing requires a configured HTTPS remote".to_owned(),
+            )
+        })?;
         if remote_url != authorized_repository
-            || protected_authorization.is_some_and(|authorization| authorization.repository != remote_url)
+            || protected_authorization
+                .is_some_and(|authorization| authorization.repository != remote_url)
         {
             return Err(publication::PublishError::InvalidRequest(
                 "publication authorization does not match the configured repository".to_owned(),
@@ -1021,22 +1134,31 @@ impl Checkout {
         let git = Git::new(self.workspace.path(), &self.roots.worktree)
             .map_err(publication::PublishError::GitStart)?;
         let write_tree = publication::run_bounded(
-            git.command(None).map_err(publication::PublishError::GitStart)?,
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
             &["write-tree"],
             &mut active,
-        ).await?;
+        )
+        .await?;
         if write_tree.trim() != tree {
-            return Err(publication::PublishError::InvalidRequest("staged tree changed after verification".into()));
+            return Err(publication::PublishError::InvalidRequest(
+                "staged tree changed after verification".into(),
+            ));
         }
         let remote = Some((&self.mapping, remote_url));
         if protected_authorization.is_none() {
-            let refs_command = git.command(remote).map_err(publication::PublishError::GitStart)?;
+            let refs_command = git
+                .command(remote)
+                .map_err(publication::PublishError::GitStart)?;
             let refs = publication::run_bounded(
                 refs_command,
                 &["ls-remote", "--symref", remote_url, "HEAD", &target],
                 &mut active,
-            ).await.map_err(|error| match error {
-                publication::PublishError::InactiveBinding | publication::PublishError::Interrupted => error,
+            )
+            .await
+            .map_err(|error| match error {
+                publication::PublishError::InactiveBinding
+                | publication::PublishError::Interrupted => error,
                 _ => publication::PublishError::RemoteProbeFailed,
             })?;
             publication::check_remote_parent(
@@ -1055,63 +1177,98 @@ impl Checkout {
                     &authorization.expected_head,
                 )
                 .await?;
-            let mut commit_command = git.command(None).map_err(publication::PublishError::GitStart)?;
+            let mut commit_command = git
+                .command(None)
+                .map_err(publication::PublishError::GitStart)?;
             commit_command
                 .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
                 .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"));
             let commit = publication::run_bounded(
                 commit_command,
                 &[
-                    "-c", "user.name=Scarlett", "-c", "user.email=scarlett@localhost",
-                    "commit-tree", tree, "-p", &authorization.expected_head, "-m", message,
+                    "-c",
+                    "user.name=Scarlett",
+                    "-c",
+                    "user.email=scarlett@localhost",
+                    "commit-tree",
+                    tree,
+                    "-p",
+                    &authorization.expected_head,
+                    "-m",
+                    message,
                 ],
                 &mut active,
-            ).await?;
+            )
+            .await?;
             let commit = commit.trim().to_owned();
-            if recorded_commit.as_ref().is_some_and(|recorded| recorded != &commit) {
+            if recorded_commit
+                .as_ref()
+                .is_some_and(|recorded| recorded != &commit)
+            {
                 return Err(publication::PublishError::EffectIdentityConflict);
             }
             if !active().await {
                 return Err(publication::PublishError::InactiveBinding);
             }
             if !previously_published {
-                self.record_protected_effect_commit(&effect_id, &commit).await?;
+                self.record_protected_effect_commit(&effect_id, &commit)
+                    .await?;
             }
             publication::deliver_protected_effect(
-                git.command(remote).map_err(publication::PublishError::GitStart)?,
-                git.command(remote).map_err(publication::PublishError::GitStart)?,
-                git.command(remote).map_err(publication::PublishError::GitStart)?,
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
                 remote_url,
                 &target,
                 &authorization.expected_head,
                 &commit,
                 previously_published,
                 &mut active,
-            ).await?;
+            )
+            .await?;
             if !previously_published {
-                self.mark_protected_effect_published(&effect_id, &commit).await?;
+                self.mark_protected_effect_published(&effect_id, &commit)
+                    .await?;
             }
             return Ok(commit);
         } else {
-            let commit_command = git.command(None).map_err(publication::PublishError::GitStart)?;
+            let commit_command = git
+                .command(None)
+                .map_err(publication::PublishError::GitStart)?;
             if !active().await {
                 return Err(publication::PublishError::InactiveBinding);
             }
             let commit = publication::run_bounded(
                 commit_command,
                 &[
-                    "-c", "user.name=Scarlett", "-c", "user.email=scarlett@localhost",
-                    "commit-tree", tree, "-p", &self.mapping.revision, "-m", message,
+                    "-c",
+                    "user.name=Scarlett",
+                    "-c",
+                    "user.email=scarlett@localhost",
+                    "commit-tree",
+                    tree,
+                    "-p",
+                    &self.mapping.revision,
+                    "-m",
+                    message,
                 ],
                 &mut active,
-            ).await?;
+            )
+            .await?;
             (String::new(), commit.trim().to_owned())
         };
         if !active().await {
             return Err(publication::PublishError::InactiveBinding);
         }
-        let push = git.command(remote).map_err(publication::PublishError::GitStart)?;
-        let probe = git.command(remote).map_err(publication::PublishError::GitStart)?;
+        let push = git
+            .command(remote)
+            .map_err(publication::PublishError::GitStart)?;
+        let probe = git
+            .command(remote)
+            .map_err(publication::PublishError::GitStart)?;
         publication::push_verified(
             push,
             probe,
@@ -1122,11 +1279,11 @@ impl Checkout {
             protected_authorization.map(|authorization| authorization.expected_head.as_str()),
             protected_authorization.map(|_| commit.as_str()),
             active,
-
         )
         .await?;
         if protected_authorization.is_some() {
-            self.mark_protected_effect_published(&effect_id, &commit).await?;
+            self.mark_protected_effect_published(&effect_id, &commit)
+                .await?;
         }
         Ok(commit.to_owned())
     }
@@ -1150,7 +1307,10 @@ async fn mark_protected_effect_published_pg(
     .bind(effect_id)
     .bind(commit)
     .bind(task_id)
-    .bind(i64::try_from(generation).map_err(|_| publication::PublishError::EffectRecordUnavailable)?)
+    .bind(
+        i64::try_from(generation)
+            .map_err(|_| publication::PublishError::EffectRecordUnavailable)?,
+    )
     .execute(pool)
     .await
     .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
@@ -1424,9 +1584,18 @@ fn provision_workspace(
         let mirror = mirror_path
             .canonicalize()
             .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
-        let path = mirror.to_str().ok_or("mirror path is not UTF-8")?.to_owned();
+        let path = mirror
+            .to_str()
+            .ok_or("mirror path is not UTF-8")?
+            .to_owned();
         let git = Git::new(workspace.path(), workspace.path())?;
-        if git.local(&["--git-dir", path.as_str(), "rev-parse", "--is-bare-repository"])? != "true" {
+        if git.local(&[
+            "--git-dir",
+            path.as_str(),
+            "rev-parse",
+            "--is-bare-repository",
+        ])? != "true"
+        {
             return Err("trusted repository source must be a bare local mirror".into());
         }
         source_overlay::create_independent(&git, &mirror, &checkout_path)?;
@@ -1604,8 +1773,8 @@ mod receipt_invalidation_tests {
     use super::*;
 
     #[test]
-    fn invalidation_removes_receipt_and_signature_before_reverification(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn invalidation_removes_receipt_and_signature_before_reverification()
+    -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         fs::write(root.path().join("tree.json"), b"old receipt")?;
         fs::write(root.path().join("tree.sig"), b"old signature")?;
@@ -1618,8 +1787,7 @@ mod receipt_invalidation_tests {
     }
 
     #[test]
-    fn invalidation_fails_closed_on_non_file_receipts(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn invalidation_fails_closed_on_non_file_receipts() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("tree.json"))?;
         assert!(remove_receipt_pair(root.path(), "tree").is_err());
@@ -1648,14 +1816,17 @@ fn remove_receipt_pair(root: &Path, tree: &str) -> Result<(), String> {
 fn read_patched_file(root: &Path, path: &str) -> Result<String, String> {
     use crate::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
     let file = WorkspacePath::parse(path).map_err(|error| error.to_string())?;
-    let bytes = read_checkout_file(root, &file, 2 * 1024 * 1024).map_err(|error| error.to_string())?;
+    let bytes =
+        read_checkout_file(root, &file, 2 * 1024 * 1024).map_err(|error| error.to_string())?;
     String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_owned())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn read_patched_file(root: &Path, path: &str) -> Result<String, String> {
     let file = root.join(path);
-    if !fs::symlink_metadata(&file).is_ok_and(|entry| entry.is_file() && entry.len() <= 2 * 1024 * 1024) {
+    if !fs::symlink_metadata(&file)
+        .is_ok_and(|entry| entry.is_file() && entry.len() <= 2 * 1024 * 1024)
+    {
         return Err("Expected an ordinary file up to 2 MiB".to_owned());
     }
     fs::read_to_string(file).map_err(|error| error.to_string())
@@ -1715,7 +1886,9 @@ impl<'a> Git<'a> {
             "HEAD",
             "--",
         ])?;
-        let len = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+        let len = fs::metadata(&path)
+            .map_err(|error| error.to_string())?
+            .len();
         if len == 0 || len > 2 * 1024 * 1024 {
             return Err("combined patch must be nonempty and at most 2 MiB".into());
         }
@@ -1739,11 +1912,16 @@ impl<'a> Git<'a> {
             return Ok(());
         }
         if output.status.code().is_none_or(|code| code >= 124) {
-            return Err(PatchError::Failed(format!("Git apply failed ({})", output.status)));
+            return Err(PatchError::Failed(format!(
+                "Git apply failed ({})",
+                output.status
+            )));
         }
         let detail = String::from_utf8_lossy(&output.stderr).replace(input, "patch");
         let detail: String = detail.trim().chars().take(2000).collect();
-        Err(PatchError::Rejected(format!("The patch does not apply: {detail}")))
+        Err(PatchError::Rejected(format!(
+            "The patch does not apply: {detail}"
+        )))
     }
     #[cfg(target_os = "linux")]
     fn snapshot(&self, args: &[&str], lock: &fs::File) -> Result<String, String> {
@@ -1776,7 +1954,10 @@ impl<'a> Git<'a> {
     }
 
     fn command(&self, remote: Option<(&Mapping, &str)>) -> Result<Command, String> {
-        #[expect(clippy::disallowed_methods, reason = "Git runs here with a cleared environment")]
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Git runs here with a cleared environment"
+        )]
         let mut command = Command::new("/usr/bin/timeout");
         command
             .current_dir(self.cwd)
@@ -1883,19 +2064,35 @@ mod tests {
             matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"),
             "SCARLETT_PG_TEST_URL must point to disposable loopback PostgreSQL"
         );
-        let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connect PG test URL");
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("connect PG test URL");
         let schema = format!("protected_effect_{}", Uuid::new_v4().simple());
         sqlx::query(&format!("CREATE SCHEMA {schema}"))
-            .execute(&admin).await.expect("create isolated schema");
+            .execute(&admin)
+            .await
+            .expect("create isolated schema");
         let migration = include_str!("../../../../migrations/protected-publication-effects.sql")
             .replace("public.", &format!("{schema}."));
         sqlx::raw_sql(&migration)
-            .execute(&admin).await.expect("install effect table in isolated schema");
+            .execute(&admin)
+            .await
+            .expect("install effect table in isolated schema");
         let options = PgConnectOptions::from_str(&url)
             .expect("valid PostgreSQL URL")
             .options([("search_path", schema.as_str())]);
-        let pool_a = PgPoolOptions::new().max_connections(1).connect_with(options.clone()).await.expect("connect first isolated schema session");
-        let pool_b = PgPoolOptions::new().max_connections(1).connect_with(options).await.expect("connect second isolated schema session");
+        let pool_a = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await
+            .expect("connect first isolated schema session");
+        let pool_b = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("connect second isolated schema session");
         let effect_id = "a".repeat(64);
         let expected = "b".repeat(40);
         let tree = "c".repeat(40);
@@ -1935,7 +2132,9 @@ mod tests {
         pool_a.close().await;
         pool_b.close().await;
         sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-            .execute(&admin).await.expect("drop isolated schema");
+            .execute(&admin)
+            .await
+            .expect("drop isolated schema");
         admin.close().await;
         result.expect("protected effect PostgreSQL assertions");
     }
@@ -2080,14 +2279,31 @@ mod tests {
             "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100755\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n",
             "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
         ] {
-            let error = checkout.apply_patch(rejected_patch).await.err().ok_or("accepted")?;
-            let PatchError::Rejected(error) = error else { return Err(error.into()) };
-            assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
+            let error = checkout
+                .apply_patch(rejected_patch)
+                .await
+                .err()
+                .ok_or("accepted")?;
+            let PatchError::Rejected(error) = error else {
+                return Err(error.into());
+            };
+            assert!(
+                error.contains("throwaway.txt") && error.contains("ordinary files"),
+                "{error}"
+            );
         }
         // Without a verifier policy the server names only what no policy allows.
         let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
-        let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?.to_string();
-        assert!(error.contains(".cargo/config.toml") && error.contains("no verifier policy"), "{error}");
+        let error = checkout
+            .apply_patch(configuration)
+            .await
+            .err()
+            .ok_or("accepted")?
+            .to_string();
+        assert!(
+            error.contains(".cargo/config.toml") && error.contains("no verifier policy"),
+            "{error}"
+        );
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
         assert!(
@@ -2099,7 +2315,8 @@ mod tests {
         assert_eq!(checkout.applied_tree(), Some(tree.as_str()));
         let artifact_id = checkout.artifact_id().ok_or("patch artifact missing")?;
         assert_eq!(
-            ArtifactStore::open(&artifact_root)?.get_scoped(artifact_id, &checkout.artifact_access)?,
+            ArtifactStore::open(&artifact_root)?
+                .get_scoped(artifact_id, &checkout.artifact_access)?,
             patch.as_bytes()
         );
         assert_eq!(
@@ -2114,7 +2331,10 @@ mod tests {
         let repair = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-patched\n+fixed\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-original\n+updated\n";
         let second = checkout.roots.worktree.join("second.txt");
         fs::write(&second, "externally changed\n")?;
-        assert!(matches!(checkout.apply_patch(repair).await, Err(PatchError::Failed(_))));
+        assert!(matches!(
+            checkout.apply_patch(repair).await,
+            Err(PatchError::Failed(_))
+        ));
         assert_eq!(fs::read_to_string(&second)?, "externally changed\n");
         fs::write(&second, "original\n")?;
         let repaired = checkout.apply_patch(repair).await?;
@@ -2125,15 +2345,23 @@ mod tests {
             "fixed\n"
         );
         let stored = ArtifactStore::open(&artifact_root)?.get_scoped(
-            checkout.artifact_id().ok_or("missing combined repair artifact")?,
+            checkout
+                .artifact_id()
+                .ok_or("missing combined repair artifact")?,
             &checkout.artifact_access,
         )?;
         let mut fresh = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
-        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
+        assert_eq!(
+            fresh.apply_patch(std::str::from_utf8(&stored)?).await?,
+            repaired
+        );
         drop(fresh);
         let envelope = "*** Begin Patch\n*** Update File: value.txt\n@@\n-pinned\n+fixed\n*** Update File: second.txt\n@@\n-original\n+updated\n*** End Patch";
         let mut enveloped = provision_workspace(
-            mapping.clone(), workspaces.clone(), Some(ArtifactStore::open(&artifact_root)?), None,
+            mapping.clone(),
+            workspaces.clone(),
+            Some(ArtifactStore::open(&artifact_root)?),
+            None,
         )?;
         assert_eq!(enveloped.apply_patch(envelope).await?, repaired);
         let stored = ArtifactStore::open(&artifact_root)?.get_scoped(
@@ -2142,7 +2370,10 @@ mod tests {
         )?;
         drop(enveloped);
         let mut replayed = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
-        assert_eq!(replayed.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
+        assert_eq!(
+            replayed.apply_patch(std::str::from_utf8(&stored)?).await?,
+            repaired
+        );
         drop(replayed);
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);

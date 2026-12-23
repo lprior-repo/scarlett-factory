@@ -671,7 +671,6 @@ pub(super) async fn list_experiment_results(
             WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
               AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[])))
            FROM scarlett_experiments e WHERE e.id=$1 AND e."datasetId"=$2"#,
-
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&query)
         .bind(experiment_id)
@@ -831,23 +830,44 @@ pub(super) async fn list_experiments(
         Err(response) => return response,
     };
     let target_type = query_value(query, "targetType");
-    if target_type.as_deref().is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value)) {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}), headers);
+    if target_type
+        .as_deref()
+        .is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value))
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}),
+            headers,
+        );
     }
     let raw_order_field = query_value(query, "orderBy[field]");
     let raw_order_direction = query_value(query, "orderBy[direction]");
     if raw_order_field.is_some() != raw_order_direction.is_some() {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}),
+            headers,
+        );
     }
     let order_field = raw_order_field.unwrap_or_else(|| "createdAt".to_owned());
     let order_direction = raw_order_direction.unwrap_or_else(|| "DESC".to_owned());
     let sort_column = match order_field.as_str() {
         "createdAt" => "e.\"createdAt\"",
         "status" => "e.status",
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}),
+                headers,
+            );
+        }
     };
     if !["ASC", "DESC"].contains(&order_direction.as_str()) {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}),
+            headers,
+        );
     }
     let offset = page.saturating_mul(per_page);
     let empty_page = per_page == 0;
@@ -1311,7 +1331,13 @@ pub(super) async fn update_experiment_result(
 ) -> Response {
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
-        Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers()),
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
     };
     match sqlx::query_scalar::<_, i32>(
         "SELECT 1 FROM scarlett_experiments e JOIN scarlett_datasets d ON d.id=e.\"datasetId\"

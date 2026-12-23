@@ -202,42 +202,39 @@ pub(super) async fn update(
             .and_then(Value::as_object)
             .is_some_and(|settings| !settings.is_empty());
 
-    let updated = if directory_changed
-        || command_changed
-        || settings_changed
-        || repositories_changed
-    {
-        let mut query = QueryBuilder::new(
-            "UPDATE factory_projects SET updated_at = GREATEST( \
+    let updated =
+        if directory_changed || command_changed || settings_changed || repositories_changed {
+            let mut query = QueryBuilder::new(
+                "UPDATE factory_projects SET updated_at = GREATEST( \
                date_trunc('milliseconds', clock_timestamp()), \
                date_trunc('milliseconds', updated_at) + interval '1 millisecond')",
-        );
-        if directory_changed {
+            );
+            if directory_changed {
+                query
+                    .push(", sandbox_working_directory = ")
+                    .push_bind(patch.sandbox_working_directory.flatten());
+            }
+            if command_changed {
+                query
+                    .push(", workspace_setup_command = ")
+                    .push_bind(patch.workspace_setup_command.flatten());
+            }
+            if settings_changed {
+                query.push(", sandbox_settings = NULL");
+            }
+            query.push(" WHERE org_id = ").push_bind(org_id);
             query
-                .push(", sandbox_working_directory = ")
-                .push_bind(patch.sandbox_working_directory.flatten());
-        }
-        if command_changed {
+                .push(" AND id = ")
+                .push_bind(id)
+                .push("::uuid RETURNING ")
+                .push(environment_columns!());
             query
-                .push(", workspace_setup_command = ")
-                .push_bind(patch.workspace_setup_command.flatten());
-        }
-        if settings_changed {
-            query.push(", sandbox_settings = NULL");
-        }
-        query.push(" WHERE org_id = ").push_bind(org_id);
-        query
-            .push(" AND id = ")
-            .push_bind(id)
-            .push("::uuid RETURNING ")
-            .push(environment_columns!());
-        query
-            .build_query_as::<Environment>()
-            .fetch_one(&mut *tx)
-            .await?
-    } else {
-        current
-    };
+                .build_query_as::<Environment>()
+                .fetch_one(&mut *tx)
+                .await?
+        } else {
+            current
+        };
     let body = project_payload(&mut *tx, org_id, updated, integrations).await?;
     tx.commit().await?;
     Ok(Write::Native(body))

@@ -1374,17 +1374,21 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
     );
 
     for (path, body) in [
-        ("create-index", json!({"indexName":"extra","dimension":2,"unexpected":true})),
-        ("upsert", json!({"indexName":"extra","vectors":[[1,0]],"unexpected":true})),
-        ("query", json!({"indexName":"extra","queryVector":[1,0],"unexpected":true})),
+        (
+            "create-index",
+            json!({"indexName":"extra","dimension":2,"unexpected":true}),
+        ),
+        (
+            "upsert",
+            json!({"indexName":"extra","vectors":[[1,0]],"unexpected":true}),
+        ),
+        (
+            "query",
+            json!({"indexName":"extra","queryVector":[1,0],"unexpected":true}),
+        ),
     ] {
-        let response = request(
-            &router,
-            Method::POST,
-            &format!("{base}/{path}"),
-            Some(body),
-        )
-        .await?;
+        let response =
+            request(&router, Method::POST, &format!("{base}/{path}"), Some(body)).await?;
         assert_eq!(
             json_body(response, StatusCode::BAD_REQUEST).await?,
             json!({

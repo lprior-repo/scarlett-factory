@@ -73,17 +73,13 @@ impl Record {
         let message_status = response
             .get("output")
             .and_then(Value::as_array)
-            .and_then(|items| {
-                items
-                    .iter().find(|item| item["type"] != "reasoning")
-            })
+            .and_then(|items| items.iter().find(|item| item["type"] != "reasoning"))
             .and_then(|message| Status::from_wire(&message["status"]))
             .unwrap_or(status);
         let created_at = response["created_at"].as_i64().unwrap_or(created_at);
         let id = message_id();
         let completed_at = response["completed_at"].as_i64().or_else(|| {
-            (status == Status::Completed)
-                .then(|| chrono::Utc::now().timestamp().max(created_at))
+            (status == Status::Completed).then(|| chrono::Utc::now().timestamp().max(created_at))
         });
         let incomplete_details = incomplete_details(response);
         let metadata = Metadata {
@@ -134,8 +130,8 @@ impl Record {
             return None;
         }
         let text = take_text(content)?;
-        let message_status = Status::from_wire(&metadata.output_items[0]["status"])
-            .unwrap_or(metadata.status);
+        let message_status =
+            Status::from_wire(&metadata.output_items[0]["status"]).unwrap_or(metadata.status);
         if metadata.output_items
             != [output_item(
                 &row.response_id,
@@ -220,7 +216,11 @@ fn incomplete_details(response: &Value) -> Option<Value> {
 
 fn response_status(response: &Value) -> Option<Status> {
     match response["status"].as_str()? {
-        "completed" if response.get("incomplete_details").is_none_or(Value::is_null) => {
+        "completed"
+            if response
+                .get("incomplete_details")
+                .is_none_or(Value::is_null) =>
+        {
             Some(Status::Completed)
         }
         "completed" | "incomplete" => Some(Status::Incomplete),
@@ -257,7 +257,12 @@ mod tests {
         for status in ["completed", "incomplete"] {
             assert!(response_status(&json!({"status":status,"incomplete_details":null})).is_some());
         }
-        assert!(response_status(&json!({"status":"incomplete","incomplete_details":{"reason":"content_filter"}})).is_some());
+        assert!(
+            response_status(
+                &json!({"status":"incomplete","incomplete_details":{"reason":"content_filter"}})
+            )
+            .is_some()
+        );
         assert!(response_status(&json!({})).is_none());
     }
 
@@ -282,20 +287,34 @@ mod tests {
                 "type":"refusal","refusal":"I cannot help with that request."
             }]}]
         });
-        let record = super::Record::new(&input, "agent_test", "test", "test-version", 10, &response, None)
-            .expect("a terminal refusal is a usable response");
+        let record = super::Record::new(
+            &input,
+            "agent_test",
+            "test",
+            "test-version",
+            10,
+            &response,
+            None,
+        )
+        .expect("a terminal refusal is a usable response");
 
         let public = record.public();
         assert_eq!(public["status"], "completed");
-        assert_eq!(public["output"][0]["content"], json!([{
-            "type":"refusal","refusal":"I cannot help with that request."
-        }]));
+        assert_eq!(
+            public["output"][0]["content"],
+            json!([{
+                "type":"refusal","refusal":"I cannot help with that request."
+            }])
+        );
         assert!(public["completed_at"].as_i64().is_some());
 
         let stored = record.content();
-        assert_eq!(stored["parts"], json!([{
-            "type":"text","text":"I cannot help with that request."
-        }]));
+        assert_eq!(
+            stored["parts"],
+            json!([{
+                "type":"text","text":"I cannot help with that request."
+            }])
+        );
         assert_eq!(stored["metadata"]["scarlett"]["response"]["refusal"], true);
     }
 
@@ -323,8 +342,16 @@ mod tests {
                 "content":[{"type":"output_text","text":"partial answer"}]
             }]
         });
-        let record = super::Record::new(&input, "agent_test", "test", "test-version", 10, &response, None)
-            .expect("incomplete response with text is recordable");
+        let record = super::Record::new(
+            &input,
+            "agent_test",
+            "test",
+            "test-version",
+            10,
+            &response,
+            None,
+        )
+        .expect("incomplete response with text is recordable");
 
         let public = record.public();
         assert_eq!(public["status"], "incomplete");
@@ -333,11 +360,13 @@ mod tests {
         assert_eq!(public["output"][0]["status"], "incomplete");
 
         let stored = record.content();
-        assert_eq!(stored["metadata"]["scarlett"]["response"]["status"], "incomplete");
-        let metadata: super::Metadata = serde_json::from_value(
-            stored["metadata"]["scarlett"]["response"].clone(),
-        )
-        .expect("stored response metadata deserializes");
+        assert_eq!(
+            stored["metadata"]["scarlett"]["response"]["status"],
+            "incomplete"
+        );
+        let metadata: super::Metadata =
+            serde_json::from_value(stored["metadata"]["scarlett"]["response"].clone())
+                .expect("stored response metadata deserializes");
         assert!(matches!(metadata.status, Status::Incomplete));
         assert_eq!(metadata.output_items[0]["status"], "incomplete");
         assert_eq!(metadata.incomplete_details, Some(details.clone()));
@@ -379,8 +408,7 @@ fn provider_text(response: &Value) -> Option<(String, bool)> {
         && part["type"] == "refusal"
     {
         let text = part["refusal"].as_str()?;
-        return (!text.is_empty() && text.len() <= MAX_TEXT_BYTES)
-            .then(|| (text.to_owned(), true));
+        return (!text.is_empty() && text.len() <= MAX_TEXT_BYTES).then(|| (text.to_owned(), true));
     }
     let text = content.iter().try_fold(String::new(), |mut text, part| {
         if part["type"] != "output_text" {

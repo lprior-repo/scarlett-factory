@@ -141,7 +141,9 @@ async fn existing_pulls(
                 let repository = pull["head"]["repo"]["full_name"]
                     .as_str()
                     .unwrap_or_default();
-                let owner = repository.split_once('/').map_or(repository, |(owner, _)| owner);
+                let owner = repository
+                    .split_once('/')
+                    .map_or(repository, |(owner, _)| owner);
                 let branch = pull["head"]["ref"].as_str().unwrap_or_default();
                 head == &format!("{owner}:{branch}")
             });
@@ -170,7 +172,16 @@ async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult
     )
     .execute(&native.storage.pool)
     .await?;
-    let key = json!(["org", "user", "link", "session", "owner/repo", "branch", "main", "oid"]);
+    let key = json!([
+        "org",
+        "user",
+        "link",
+        "session",
+        "owner/repo",
+        "branch",
+        "main",
+        "oid"
+    ]);
     sqlx::query(
         "INSERT INTO scarlett_session_pull_receipts(identity_key, result, completed)
          VALUES($1, $2, true)",
@@ -234,7 +245,13 @@ async fn publish_session(fault: PublishFault) -> TestResult {
     .bind(REPOSITORY)
     .execute(&native.storage.pool)
     .await?;
-    native.mapping_repo_with_write(&mirror, &pin, ROW, "example/replay-repo", fault == PublishFault::ResultBeforeRestart)?;
+    native.mapping_repo_with_write(
+        &mirror,
+        &pin,
+        ROW,
+        "example/replay-repo",
+        fault == PublishFault::ResultBeforeRestart,
+    )?;
     let remote = native.temp.path().join("remote.git");
     git(
         native.temp.path(),
@@ -285,7 +302,14 @@ async fn publish_session(fault: PublishFault) -> TestResult {
     );
     let root = native.checkout();
     if fault == PublishFault::ResultBeforeRestart {
-        assert!(native.storage.sessions.session_workspace(PUBLIC).ok_or("missing workspace registration")?.can_write("local"));
+        assert!(
+            native
+                .storage
+                .sessions
+                .session_workspace(PUBLIC)
+                .ok_or("missing workspace registration")?
+                .can_write("local")
+        );
     }
     assert_eq!(
         post("commit", commit.clone()).await?,
@@ -389,20 +413,34 @@ async fn publish_session(fault: PublishFault) -> TestResult {
         crate::units::factory_router::ensure_github_project_schema(&native.storage.pool)
             .await
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        sqlx::query("ALTER TABLE scarlett_session_pull_receipts DROP CONSTRAINT fixture_break_result")
-            .execute(&native.storage.pool)
-            .await?;
+        sqlx::query(
+            "ALTER TABLE scarlett_session_pull_receipts DROP CONSTRAINT fixture_break_result",
+        )
+        .execute(&native.storage.pool)
+        .await?;
         let router = native.router();
-        assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started":true})));
+        assert_eq!(
+            start(&router).await?,
+            (StatusCode::OK, json!({"started":true}))
+        );
         let accepted = fs::read_to_string(remote.join("accepted-head"))?;
         assert_eq!(git(&root, &["rev-parse", "HEAD"])?, accepted);
-        assert_eq!(fs::read_to_string(root.join("proof/new.txt"))?, "also included\n");
+        assert_eq!(
+            fs::read_to_string(root.join("proof/new.txt"))?,
+            "also included\n"
+        );
         router
     } else {
         router
     };
     let post = async |op: &str, body: Value| {
-        request(&router, Method::POST, &format!("/web/github/projects/{LINK}/{op}"), Some(body)).await
+        request(
+            &router,
+            Method::POST,
+            &format!("/web/github/projects/{LINK}/{op}"),
+            Some(body),
+        )
+        .await
     };
     assert_eq!(
         post("pr", pr.clone()).await?,
@@ -435,7 +473,10 @@ async fn publish_session(fault: PublishFault) -> TestResult {
         )
         .fetch_one(&native.storage.pool)
         .await?;
-        assert_eq!(result, json!({"number":43,"url":"https://github.com/example/replay-repo/pull/43"}));
+        assert_eq!(
+            result,
+            json!({"number":43,"url":"https://github.com/example/replay-repo/pull/43"})
+        );
         assert!(completed);
         assert_eq!(receipt_audit, audit_id);
         let saved_audit: String = sqlx::query_scalar(
@@ -444,7 +485,10 @@ async fn publish_session(fault: PublishFault) -> TestResult {
         .fetch_one(&native.storage.pool)
         .await?;
         assert_eq!(saved_audit, audit_id);
-        assert_eq!(fs::read_to_string(remote.join("lookup-log"))?, "example:work main\n");
+        assert_eq!(
+            fs::read_to_string(remote.join("lookup-log"))?,
+            "example:work main\n"
+        );
     }
     sqlx::query(
         "UPDATE source_control_sessions SET user_id='peer',visibility='org' WHERE session_id=$1",
@@ -472,10 +516,19 @@ async fn interrupt_result_write(
     sqlx::query("ALTER TABLE scarlett_session_pull_receipts ADD CONSTRAINT fixture_break_result CHECK (result IS NULL)")
         .execute(pool)
         .await?;
-    let response = request(router, Method::POST, &format!("/web/github/projects/{LINK}/pr"), Some(pr.clone())).await?;
+    let response = request(
+        router,
+        Method::POST,
+        &format!("/web/github/projects/{LINK}/pr"),
+        Some(pr.clone()),
+    )
+    .await?;
     assert_eq!(response.0, StatusCode::BAD_GATEWAY, "{response:?}");
     assert_eq!(fs::read_to_string(remote.join("post-log"))?, "post\n");
-    assert_eq!(fs::read_to_string(remote.join("accepted-head"))?, git(remote, &["rev-parse", "work"])?);
+    assert_eq!(
+        fs::read_to_string(remote.join("accepted-head"))?,
+        git(remote, &["rev-parse", "work"])?
+    );
     assert!(!remote.join("lookup-log").exists());
     let (result, completed, audit_id): (Option<Value>, bool, String) = sqlx::query_as(
         "SELECT result,completed,audit_id::text FROM scarlett_session_pull_receipts",

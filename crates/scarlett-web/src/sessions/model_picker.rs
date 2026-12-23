@@ -10,7 +10,8 @@ const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "ma
 const DEFAULT_THINKING_LEVEL: &str = "medium";
 const MAX_MODEL_ID_CHARS: usize = 256;
 const UNAVAILABLE_SUFFIX: &str = " (unavailable)";
-const UNSUPPORTED_CHAT_REASON: &str = "This model does not have a verified controller chat route yet.";
+const UNSUPPORTED_CHAT_REASON: &str =
+    "This model does not have a verified controller chat route yet.";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,8 +148,7 @@ fn model_id_is_supported(catalog: &ModelCatalog, model_id: &str) -> bool {
 
 fn pack_head_usable(catalog: &ModelCatalog, pack: &ModelPack) -> bool {
     pack.models.first().is_some_and(|entry| {
-        model_id_is_usable(&entry.model_id)
-            && model_id_is_supported(catalog, &entry.model_id)
+        model_id_is_usable(&entry.model_id) && model_id_is_supported(catalog, &entry.model_id)
     })
 }
 
@@ -160,7 +160,12 @@ fn default_choice(catalog: &ModelCatalog) -> Choice {
     let usable = default_pack.is_some_and(|pack| pack_head_usable(catalog, pack));
     let reason = default_pack
         .and_then(|pack| pack.models.first())
-        .and_then(|entry| catalog.models.iter().find(|model| model.id == entry.model_id))
+        .and_then(|entry| {
+            catalog
+                .models
+                .iter()
+                .find(|model| model.id == entry.model_id)
+        })
         .filter(|model| model.chat_supported == Some(false))
         .map(|model| {
             model
@@ -171,7 +176,12 @@ fn default_choice(catalog: &ModelCatalog) -> Choice {
         .or_else(|| {
             default_pack
                 .and_then(|pack| pack.models.first())
-                .and_then(|entry| catalog.models.iter().find(|model| model.id == entry.model_id))
+                .and_then(|entry| {
+                    catalog
+                        .models
+                        .iter()
+                        .find(|model| model.id == entry.model_id)
+                })
                 .filter(|model| model.chat_supported == Some(false))
                 .map(|_| UNSUPPORTED_CHAT_REASON.to_owned())
         });
@@ -179,7 +189,9 @@ fn default_choice(catalog: &ModelCatalog) -> Choice {
         Some(_) if usable => "Factory default".to_owned(),
         Some(_) => format!(
             "Factory default{UNAVAILABLE_SUFFIX}{}",
-            reason.as_deref().map_or_else(String::new, |reason| format!(": {reason}"))
+            reason
+                .as_deref()
+                .map_or_else(String::new, |reason| format!(": {reason}"))
         ),
         None => "Factory default (no default pack set)".to_owned(),
     };
@@ -205,7 +217,11 @@ fn choices(data: &SessionModels) -> Vec<Choice> {
                     pack.name,
                     pack.models
                         .first()
-                        .and_then(|entry| data.catalog.models.iter().find(|model| model.id == entry.model_id))
+                        .and_then(|entry| data
+                            .catalog
+                            .models
+                            .iter()
+                            .find(|model| model.id == entry.model_id))
                         .filter(|model| model.chat_supported == Some(false))
                         .map(|model| {
                             format!(
@@ -791,7 +807,10 @@ mod tests {
         assert_eq!(pack.reason.as_deref(), Some(UNSUPPORTED_CHAT_REASON));
         assert!(!choice(&data, "pack:supported-pack").disabled);
         assert!(choice(&data, "default").disabled);
-        assert_eq!(choice(&data, "default").reason.as_deref(), Some(UNSUPPORTED_CHAT_REASON));
+        assert_eq!(
+            choice(&data, "default").reason.as_deref(),
+            Some(UNSUPPORTED_CHAT_REASON)
+        );
         assert!(!choice(&data, OPUS_KEY).disabled);
     }
 

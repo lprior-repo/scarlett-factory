@@ -181,12 +181,6 @@ mod tests {
 
     use super::{acknowledgement, mode_event};
 
-    
-
-    
-
-    
-
     async fn response(
         registry: &Arc<super::super::Registry>,
         live_runs: &Arc<LiveRunRegistry>,
@@ -217,10 +211,4 @@ mod tests {
         )
         .await
     }
-
-    
-
-    
-
-    
 }

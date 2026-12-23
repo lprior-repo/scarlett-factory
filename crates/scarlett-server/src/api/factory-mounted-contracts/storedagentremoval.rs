@@ -113,10 +113,11 @@ async fn persisted_agent_dependents_and_delete_keep_database_state_consistent() 
             .await?;
     assert_eq!((target_rows, target_versions), (0, 0));
 
-    let dependent_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_agents WHERE id=$1")
-        .bind(dependent_id)
-        .fetch_one(&fx.pool)
-        .await?;
+    let dependent_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_agents WHERE id=$1")
+            .bind(dependent_id)
+            .fetch_one(&fx.pool)
+            .await?;
     let dependent_versions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM scarlett_agent_versions WHERE \"agentId\"=$1")
             .bind(dependent_id)

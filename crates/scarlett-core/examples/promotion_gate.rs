@@ -357,7 +357,8 @@ fn validate_rollback(
         || rollback["release_authorized"].as_bool() != Some(false)
     {
         return Err(
-            "rollback report has missing/unknown schema, mode, scope, or claims rollout authority".to_owned(),
+            "rollback report has missing/unknown schema, mode, scope, or claims rollout authority"
+                .to_owned(),
         );
     }
     if rollback["baseline_sha256"].as_str() != Some(baseline_sha)
@@ -403,7 +404,9 @@ fn validate_rollback(
             || metrics["observed_cost_units"].as_u64() != observed_cost
             || metrics["cost_ceiling_units"].as_u64() != Some(100)
         {
-            return Err(format!("rollback rehearsal {reason} is missing, inconsistent, or failed"));
+            return Err(format!(
+                "rollback rehearsal {reason} is missing, inconsistent, or failed"
+            ));
         }
     }
     Ok(json!({
@@ -728,7 +731,9 @@ fn validate_dispatch_correctness(report: &Value, grants: u64, agents: u64) -> Re
         || required_u64(shadow, "mismatches")? != 0
         || shadow["matches"].as_bool() != Some(true)
     {
-        return Err(format!("tier {agents} shadow scheduler comparison failed or is incomplete"));
+        return Err(format!(
+            "tier {agents} shadow scheduler comparison failed or is incomplete"
+        ));
     }
     if required_u64(eq, "settlement_replays")? != grants
         || required_u64(eq, "lane_recompute_mismatches")? != 0
@@ -1057,7 +1062,8 @@ mod rollback_evidence_tests {
     fn rollback_evidence_requires_typed_observations_and_a_valid_digest() {
         let mut envelope = retained_rehearsal();
         envelope["evidence"]["trials"][1]["observed"]["observed_cost_units"] = json!(100);
-        let payload = serde_json::to_vec(&envelope["evidence"]).expect("serialize altered evidence");
+        let payload =
+            serde_json::to_vec(&envelope["evidence"]).expect("serialize altered evidence");
         envelope["evidence_sha256"] = json!(sha256(&payload));
         assert!(validate_rollback(&envelope, &"a".repeat(64), &"b".repeat(64)).is_err());
 

@@ -1,7 +1,9 @@
 use super::{BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, output, proposal, setup};
-use scarlett_runtime::artifacts::access::{ArtifactAccessScope, encode_signed_binding, signed_scope_payload};
 use anyhow::{Context, Result, ensure};
 use ring::signature::{ED25519, UnparsedPublicKey};
+use scarlett_runtime::artifacts::access::{
+    ArtifactAccessScope, encode_signed_binding, signed_scope_payload,
+};
 use serde_json::{Map, Value, json};
 use std::{fs, time::Instant};
 
@@ -91,15 +93,20 @@ pub(super) fn verify(
         .map_err(|_| anyhow::anyhow!("trusted supervisor binding signer is invalid"))?;
     let binding_signature = signing_key.sign(&signed_scope_payload(&scope));
     let binding = encode_signed_binding(&scope, binding_signature.as_ref())?;
-    let _store = scarlett_runtime::artifacts::ArtifactStore::initialize_with_trusted_caller_authority(
-        &lab.file("artifacts"), &fs::read(lab.file("caller.pub"))?,
-    )?;
+    let _store =
+        scarlett_runtime::artifacts::ArtifactStore::initialize_with_trusted_caller_authority(
+            &lab.file("artifacts"),
+            &fs::read(lab.file("caller.pub"))?,
+        )?;
     fs::write(lab.file("caller-binding"), &binding)?;
     let mut verify = lab.bin_cmd("dev");
     verify
         .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
         .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))
-        .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", lab.file("caller.pub"))
+        .env(
+            "SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY",
+            lab.file("caller.pub"),
+        )
         .env("SCARLETT_VERIFIER_PUBLIC_KEY", lab.file("verifier.pub"))
         .arg("verify")
         .arg("--checkout")
@@ -137,11 +144,24 @@ pub(super) fn verify(
             .arg("--task-id")
             .arg(lease["task_id"].as_str().context("missing lease task")?)
             .arg("--generation")
-            .arg(lease["generation"].as_u64().context("missing lease generation")?.to_string())
+            .arg(
+                lease["generation"]
+                    .as_u64()
+                    .context("missing lease generation")?
+                    .to_string(),
+            )
             .arg("--worker-id")
-            .arg(lease["worker_id"].as_str().context("missing lease worker")?)
+            .arg(
+                lease["worker_id"]
+                    .as_str()
+                    .context("missing lease worker")?,
+            )
             .arg("--author-id")
-            .arg(lease["worker_id"].as_str().context("missing lease worker")?)
+            .arg(
+                lease["worker_id"]
+                    .as_str()
+                    .context("missing lease worker")?,
+            )
             .arg("--repository")
             .arg(REMOTE)
             .arg("--branch")
@@ -149,14 +169,23 @@ pub(super) fn verify(
     }
     let mut verifier = verify.spawn()?;
     use std::io::Write;
-    let mut stdin = verifier.stdin.take().context("verifier input pipe unavailable")?;
+    let mut stdin = verifier
+        .stdin
+        .take()
+        .context("verifier input pipe unavailable")?;
     let result = std::thread::scope(|scope| {
         let writer = scope.spawn(move || stdin.write_all(&supervisor_input));
         let output = verifier.wait_with_output()?;
-        writer.join().map_err(|_| anyhow::anyhow!("supervisor input writer panicked"))??;
+        writer
+            .join()
+            .map_err(|_| anyhow::anyhow!("supervisor input writer panicked"))??;
         Ok::<_, anyhow::Error>(output)
     })?;
-    ensure!(result.status.success(), "independent verification failed: {}", result.status);
+    ensure!(
+        result.status.success(),
+        "independent verification failed: {}",
+        result.status
+    );
     let raw = String::from_utf8(result.stdout)?;
     ensure!(
         fs::read(lab.file("protected.rs"))?
@@ -206,7 +235,9 @@ pub(super) fn verify(
                 && receipt["author_id"] == lease["worker_id"]
                 && receipt["branch"] == BRANCH
                 && receipt["repository"] == REMOTE
-                && receipt["reviewer_id"].as_str().is_some_and(|id| id.starts_with("ed25519:"))
+                && receipt["reviewer_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("ed25519:"))
                 && receipt["reviewer_id"] != receipt["author_id"],
             "verification receipt identity binding mismatch"
         );
@@ -382,14 +413,19 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
         drop(app);
         drop(peer);
         let _replacement = lab.app(4218, &url, &executor, &instructions)?;
-        let generation = lease["generation"].as_u64().context("missing lease generation")?;
+        let generation = lease["generation"]
+            .as_u64()
+            .context("missing lease generation")?;
         let recovered = format!(
             "SELECT count(*) FROM factory_pending_starts WHERE status='failed' \
              AND claim_generation > {generation} AND lease_owner IS NULL"
         );
         let deadline = Instant::now() + std::time::Duration::from_secs(75);
         while lab.sql(&recovered)? != "1" {
-            ensure!(Instant::now() < deadline, "replacement did not fence the interrupted run");
+            ensure!(
+                Instant::now() < deadline,
+                "replacement did not fence the interrupted run"
+            );
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
         intake::replay(lab, &intake).context("replay after interruption")?;

@@ -181,10 +181,7 @@ pub(super) async fn prepare(
     turns: &[Turn<'_>],
     headers: &HeaderMap,
 ) -> Result<Option<Memory>, Response> {
-    if input
-        .get("memory")
-        .is_some_and(semantic_recall_requested)
-    {
+    if input.get("memory").is_some_and(semantic_recall_requested) {
         return Err(semantic_recall_error(headers));
     }
     let Some(memory) = input.get("memory").and_then(Value::as_object) else {
@@ -421,14 +418,17 @@ async fn estimate_history(
         }
     }
     if !changes.is_empty() {
-        sqlx::query(r#"UPDATE scarlett_messages m SET content = c.replacement
+        sqlx::query(
+            r#"UPDATE scarlett_messages m SET content = c.replacement
             FROM jsonb_to_recordset($3) AS c(id text, original jsonb, replacement text)
             WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id
-              AND public.scarlett_message_content(m.content) = c.original"#)
-            .bind(thread)
-            .bind(resource)
-            .bind(Value::Array(changes))
-            .execute(pool).await?;
+              AND public.scarlett_message_content(m.content) = c.original"#,
+        )
+        .bind(thread)
+        .bind(resource)
+        .bind(Value::Array(changes))
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }
@@ -621,7 +621,9 @@ fn stored_message_text(content: &Value) -> Option<Cow<'_, str>> {
         return Some(Cow::Borrowed(text));
     }
     let mut parts = content["parts"].as_array()?.iter().filter_map(|part| {
-        (part["type"] == "text").then(|| part["text"].as_str()).flatten()
+        (part["type"] == "text")
+            .then(|| part["text"].as_str())
+            .flatten()
     });
     let first = parts.next()?;
     let Some(second) = parts.next() else {
@@ -1165,7 +1167,9 @@ pub(super) async fn network_context(
     history_limit: i64,
 ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
     if thread_owned_by_another_resource(pool, thread, resource).await? {
-        return Err(scarlett_memory::MemoryError::ThreadNotFound(thread.to_owned()));
+        return Err(scarlett_memory::MemoryError::ThreadNotFound(
+            thread.to_owned(),
+        ));
     }
     if history_limit == 0 {
         return Ok(Vec::new());
@@ -1186,7 +1190,9 @@ pub(super) async fn append_network(
     ensure_thread: bool,
 ) -> Result<(), scarlett_memory::MemoryError> {
     if ensure_thread && !scarlett_memory::ensure_thread(pool, thread, resource).await? {
-        return Err(scarlett_memory::MemoryError::ThreadNotFound(thread.to_owned()));
+        return Err(scarlett_memory::MemoryError::ThreadNotFound(
+            thread.to_owned(),
+        ));
     }
     let mut tx = pool.begin().await?;
     append_network_in(&mut tx, thread, resource, role, text).await?;
@@ -1329,7 +1335,13 @@ impl StreamTurn {
 
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
         let (history, input) = self.run.stream_messages(self.started_at);
-        (history, input, self.observation.as_mut().and_then(|observation| observation.status.take()))
+        (
+            history,
+            input,
+            self.observation
+                .as_mut()
+                .and_then(|observation| observation.status.take()),
+        )
     }
     pub(super) async fn save(
         &self,
@@ -1667,7 +1679,8 @@ async fn last_messages(
     resource: &str,
 ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
     let mut messages =
-        scarlett_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc).await?;
+        scarlett_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc)
+            .await?;
     messages.reverse();
     Ok(messages)
 }
@@ -1981,13 +1994,19 @@ mod ordered_tool_tests {
         super::estimate_history(&pool, "target", "resource", &mut history, None).await?;
 
         let stored = super::last_messages(&pool, "target", "resource").await?;
-        let structured = stored.iter().find(|row| row["id"] == "structured").ok_or("missing structured message")?;
+        let structured = stored
+            .iter()
+            .find(|row| row["id"] == "structured")
+            .ok_or("missing structured message")?;
         assert!(
             structured["content"]["parts"][0]["providerMetadata"]["scarlett"]["tokenEstimate"]["tokens"]
                 .as_u64()
                 .is_some_and(|tokens| tokens > 0)
         );
-        let legacy = stored.iter().find(|row| row["id"] == "same-raw").ok_or("missing same-thread message")?;
+        let legacy = stored
+            .iter()
+            .find(|row| row["id"] == "same-raw")
+            .ok_or("missing same-thread message")?;
         assert_eq!(legacy["content"], "legacy plain text");
         let foreign = super::last_messages(&pool, "foreign", "resource").await?;
         assert_eq!(foreign[0]["content"], "other thread plain text");
@@ -2011,7 +2030,8 @@ mod ordered_tool_tests {
         database.apply(&schema[start..end]).await?;
         let pool = sqlx::PgPool::connect(&database.url()).await?;
         assert!(
-            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, "thread", "resource").await?
+            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, "thread", "resource")
+                .await?
         );
         let run = run(TaskStep {
             id: "message".into(),

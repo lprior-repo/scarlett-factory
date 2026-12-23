@@ -75,7 +75,9 @@ impl FactoryError {
         let code = match error {
             sqlx::Error::Database(database) => database.code().filter(|code| {
                 code.len() == 5
-                    && code.bytes().all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase())
+                    && code
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase())
             }),
             _ => None,
         };

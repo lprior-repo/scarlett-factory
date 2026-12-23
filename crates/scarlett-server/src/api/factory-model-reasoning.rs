@@ -31,8 +31,10 @@ pub(super) struct ReasoningRegistry {
 
 impl ReasoningRegistry {
     pub(super) fn pinned() -> Result<Self, serde_json::Error> {
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-model-reasoning-registry.json")))
-
+        serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/factory-model-reasoning-registry.json"
+        )))
     }
 
     pub(super) fn get_model_reasoning_options(

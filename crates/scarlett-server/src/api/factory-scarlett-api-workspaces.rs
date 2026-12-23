@@ -589,7 +589,11 @@ pub(super) async fn skills_sh_preview(request: Request) -> Response {
     };
     let (api, raw) = skills_registry_github(&request);
     match skill_bundle::preview_github(api, raw, &owner, &repo, &skill_name).await {
-        Ok(content) => native_json(StatusCode::OK, json!({"content":content}), request.headers()),
+        Ok(content) => native_json(
+            StatusCode::OK,
+            json!({"content":content}),
+            request.headers(),
+        ),
         Err((status, message)) => error(status, message, &request),
     }
 }
@@ -708,7 +712,6 @@ pub(super) fn encode_uri_component(value: &str) -> String {
     out
 }
 
-
 fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     if matches!(entry, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skillId')".to_owned());
@@ -725,7 +728,9 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
         };
         let valid = match input {
             "skillId" | "name" | "source" => matches!(value, JsValue::String(_)),
-            "installs" => matches!(value, JsValue::Number(number) if number.is_finite() && *number >= 0.0),
+            "installs" => {
+                matches!(value, JsValue::Number(number) if number.is_finite() && *number >= 0.0)
+            }
             _ => true,
         };
         if !valid {

@@ -8,8 +8,9 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::units::{
-    ProjectReads, factory_scarlett_api_agent_generate::notification,
-    factory_request_auth::RequestAuth, factory_session_reads::reaches_resource, native_json,
+    ProjectReads, factory_request_auth::RequestAuth,
+    factory_scarlett_api_agent_generate::notification, factory_session_reads::reaches_resource,
+    native_json,
 };
 
 const DEFAULT_LIMIT: u64 = 20;

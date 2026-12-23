@@ -77,11 +77,18 @@ pub(super) async fn read_metric(
     query: Option<&str>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let Some(route) = MetricRoute::from_path(path) else {
-        return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::NOT_FOUND, json!({"error": "Not found"}))));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::NOT_FOUND,
+            json!({"error": "Not found"}),
+        )));
     };
     let params = match validate_metric(route, query) {
         Ok(params) => params,
-        Err(response) => return Ok(super::observability_analytics::AdmissionReply::Complete(response)),
+        Err(response) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                response,
+            ));
+        }
     };
     let Some(client) = client else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -93,25 +100,34 @@ pub(super) async fn read_metric(
         &super::observability_analytics::OBSERVABILITY_ADMISSION,
         QUERY_DEADLINE,
     )
-    .await else {
+    .await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error": "Metric discovery is busy"}),
         )));
     };
-    let values =
-        match tokio::time::timeout_at(deadline, query_metric(client, route, &params)).await {
-            Err(_) => return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, json!({"error":"Metric discovery timed out"})))),
-            Ok(Err(QueryFailure::BudgetExceeded)) => {
-                return Ok(super::observability_analytics::AdmissionReply::Complete((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    json!({"error": BUDGET_EXCEEDED}),
-                )));
-            }
-            Ok(Err(QueryFailure::Db(error))) => return Err(error),
-            Ok(Ok(values)) => values,
-        };
-    Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, json!({route.response_key(): values}))))
+    let values = match tokio::time::timeout_at(deadline, query_metric(client, route, &params)).await
+    {
+        Err(_) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
+                StatusCode::GATEWAY_TIMEOUT,
+                json!({"error":"Metric discovery timed out"}),
+            )));
+        }
+        Ok(Err(QueryFailure::BudgetExceeded)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": BUDGET_EXCEEDED}),
+            )));
+        }
+        Ok(Err(QueryFailure::Db(error))) => return Err(error),
+        Ok(Ok(values)) => values,
+    };
+    Ok(super::observability_analytics::AdmissionReply::Complete((
+        StatusCode::OK,
+        json!({route.response_key(): values}),
+    )))
 }
 
 fn validate_metric(

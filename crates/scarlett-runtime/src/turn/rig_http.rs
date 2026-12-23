@@ -86,9 +86,10 @@ impl ClientPool {
 
         let client = Arc::new(build()?);
         if self.clients.len() == MAX_SCOPED_CLIENTS
-            && let Some(oldest) = self.insertion_order.pop_front() {
-                self.clients.remove(&oldest);
-            }
+            && let Some(oldest) = self.insertion_order.pop_front()
+        {
+            self.clients.remove(&oldest);
+        }
         self.clients.insert(key, Arc::clone(&client));
         self.insertion_order.push_back(key);
         Ok(client)
@@ -134,7 +135,14 @@ fn pooled_client(
     client_pool()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(base_url, tenant, credential, policy, transport_policy, build)
+        .get(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            transport_policy,
+            build,
+        )
 }
 
 pub(crate) fn pooled_transport_client(
@@ -145,7 +153,14 @@ pub(crate) fn pooled_transport_client(
     transport_policy: &str,
     build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
 ) -> Result<Arc<reqwest::Client>, FactoryError> {
-    pooled_client(base_url, tenant, credential, policy, transport_policy, build)
+    pooled_client(
+        base_url,
+        tenant,
+        credential,
+        policy,
+        transport_policy,
+        build,
+    )
 }
 
 fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
@@ -414,14 +429,23 @@ impl AsyncProvider for RigHttp {
 mod pool_tests {
     use super::*;
 
-    fn get(pool: &mut ClientPool, tenant: &str, credential: &str, policy: &str) -> Arc<reqwest::Client> {
+    fn get(
+        pool: &mut ClientPool,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Arc<reqwest::Client> {
         pool.get(
             "https://provider.example/v1",
             tenant,
             credential,
             policy,
             "transport-a",
-            || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+            || {
+                base_client_builder()
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))
+            },
         )
         .expect("test client builds")
     }
@@ -441,7 +465,11 @@ mod pool_tests {
                 "credential-a",
                 "policy-a",
                 "transport-a",
-                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+                || {
+                    base_client_builder()
+                        .build()
+                        .map_err(|error| FactoryError::new(error.to_string()))
+                },
             )
             .expect("test client builds");
 
@@ -457,7 +485,11 @@ mod pool_tests {
                 "credential-a",
                 "policy-a",
                 "transport-b",
-                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+                || {
+                    base_client_builder()
+                        .build()
+                        .map_err(|error| FactoryError::new(error.to_string()))
+                },
             )
             .expect("test client builds");
         assert!(!Arc::ptr_eq(&tenant_a, &other_transport));

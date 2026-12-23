@@ -33,7 +33,10 @@ pub(super) async fn handle(
     session_id: &str,
     thread_id: &str,
     headers: &HeaderMap,
-    (live_runs, runtime): (&std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>, Option<&super::TurnRuntime>),
+    (live_runs, runtime): (
+        &std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
+        Option<&super::TurnRuntime>,
+    ),
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
@@ -77,14 +80,18 @@ pub(super) async fn handle(
     let (deletion, live_thread) = {
         let mut sessions = registry.shard(&session_id).lock().await;
         if headers.contains_key(super::THREAD_HEADER)
-            && let Err(error) = super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+            && let Err(error) =
+                super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
         {
             return match error {
-                super::lifecycle::CreateError::Denied | super::lifecycle::CreateError::Policy(_) => session_not_found(headers),
+                super::lifecycle::CreateError::Denied
+                | super::lifecycle::CreateError::Policy(_) => session_not_found(headers),
                 error => storage_error(error, headers),
             };
         }
-        let live_thread = sessions.get(&*session_id).map(|session| session.thread.as_str());
+        let live_thread = sessions
+            .get(&*session_id)
+            .map(|session| session.thread.as_str());
         if super::thread_header_mismatch(headers, live_thread)
             || super::thread_header_mismatch(headers, Some(&thread_id))
         {
@@ -92,10 +99,17 @@ pub(super) async fn handle(
         }
         match target_exists(&storage.pool, &thread_id, &resource).await {
             Ok(true) => {}
-            Ok(false) => return native_json(StatusCode::NOT_FOUND, json!({"error":"Thread not found"}), headers),
+            Ok(false) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Thread not found"}),
+                    headers,
+                );
+            }
             Err(error) => return storage_error(error, headers),
         }
-        let Some(deletion) = runs::ThreadDeleteGuard::acquire(storage, &resource, &thread_id) else {
+        let Some(deletion) = runs::ThreadDeleteGuard::acquire(storage, &resource, &thread_id)
+        else {
             return storage_error("thread deletion already in progress", headers);
         };
         if let Some(runtime) = runtime {
@@ -104,7 +118,15 @@ pub(super) async fn handle(
         (deletion, live_thread.map(str::to_owned))
     };
     let stop = async {
-        runs::abort_thread(runs::storage_instance_id(storage), "code", Some(&resource), &thread_id, None, true).await?;
+        runs::abort_thread(
+            runs::storage_instance_id(storage),
+            "code",
+            Some(&resource),
+            &thread_id,
+            None,
+            true,
+        )
+        .await?;
         deletion.wait_for_release().await;
         live_runs.wait_for_quiescent(&thread_id).await;
         Ok::<_, runs::ThreadRunError>(())
@@ -146,7 +168,8 @@ pub(super) async fn handle(
             publish_thread_deleted(&events, cleared, &thread_id);
         }
         Ok::<_, sqlx::Error>(())
-    }).await;
+    })
+    .await;
     match committed {
         Ok(Ok(())) => native_json(StatusCode::OK, json!({"ok": true}), headers),
         Ok(Err(error)) => storage_error(error, headers),
@@ -190,10 +213,18 @@ async fn recoverable(
     }
 }
 
-async fn target_exists(pool: &sqlx::PgPool, thread: &str, resource: &str) -> Result<bool, sqlx::Error> {
+async fn target_exists(
+    pool: &sqlx::PgPool,
+    thread: &str,
+    resource: &str,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2)"#,
-    ).bind(thread).bind(resource).fetch_one(pool).await
+    )
+    .bind(thread)
+    .bind(resource)
+    .fetch_one(pool)
+    .await
 }
 
 async fn stage_delete(
@@ -255,12 +286,6 @@ mod tests {
     use serde_json::Value;
     use std::sync::Arc;
 
-    
-
-    
-
-    
-
     async fn route_response(
         registry: &Arc<Registry>,
         live_runs: &Arc<LiveRunRegistry>,
@@ -283,10 +308,6 @@ mod tests {
         )
         .await
     }
-
-    
-
-    
 
     async fn next_stream_value(
         subscription: &mut scarlett_runtime::stream::session_sse::SessionSseSubscription,
@@ -353,10 +374,4 @@ mod tests {
         snapshot["vectors"] = vector_rows;
         snapshot
     }
-
-    
-
-    
-
-    
 }

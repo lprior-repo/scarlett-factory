@@ -149,10 +149,7 @@ impl ActionFlightLedger {
     }
 
     #[cfg(test)]
-    fn with_blocked_observer(
-        mut self,
-        observer: tokio::sync::mpsc::Sender<()>,
-    ) -> Self {
+    fn with_blocked_observer(mut self, observer: tokio::sync::mpsc::Sender<()>) -> Self {
         self.blocked_observer = Some(observer);
         self
     }
@@ -403,12 +400,9 @@ impl ActionFlightLedger {
         let mut tx = self.pool.begin().await?;
         lock_action(&mut tx, &lease.action_key).await?;
         let existing_digest = validate_publish_state(&mut tx, lease, artifact_digest).await?;
-        let pin = match self.pin_scoped_exclusive_until_available(
-            store,
-            artifact_digest,
-            access,
-        )
-        .await
+        let pin = match self
+            .pin_scoped_exclusive_until_available(store, artifact_digest, access)
+            .await
         {
             Ok(pin) => pin,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -416,9 +410,18 @@ impl ActionFlightLedger {
                 return Err(FlightError::ArtifactBusy);
             }
             Err(error) => {
-                if matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) {
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+                ) {
                     if let Some(existing_digest) = &existing_digest {
-                        invalidate_locked_result(&mut tx, &lease.action_key, lease.generation, existing_digest).await?;
+                        invalidate_locked_result(
+                            &mut tx,
+                            &lease.action_key,
+                            lease.generation,
+                            existing_digest,
+                        )
+                        .await?;
                     } else {
                         invalidate_locked_lease(&mut tx, lease).await?;
                     }
@@ -440,7 +443,14 @@ impl ActionFlightLedger {
             Ok(pin) => pin,
             Err(error) => {
                 if let Some(existing_digest) = &existing_digest {
-                    if !invalidate_locked_result(&mut tx, &lease.action_key, lease.generation, existing_digest).await? {
+                    if !invalidate_locked_result(
+                        &mut tx,
+                        &lease.action_key,
+                        lease.generation,
+                        existing_digest,
+                    )
+                    .await?
+                    {
                         tx.rollback().await?;
                         return Err(FlightError::ArtifactStore(error));
                     }
@@ -578,7 +588,10 @@ impl ActionFlightLedger {
                 self.invalidate_action_result(&key, &digest).await?;
                 return Err(error);
             }
-            let pin = match self.pin_scoped_exclusive_until_available(store, &digest, access).await {
+            let pin = match self
+                .pin_scoped_exclusive_until_available(store, &digest, access)
+                .await
+            {
                 Ok(pin) => pin,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     return Err(FlightError::ArtifactBusy);
@@ -736,8 +749,7 @@ async fn validate_publish_state(
     let lease_expires_at: Option<DateTime<Utc>> = row.try_get("lease_expires_at")?;
     let database_now: DateTime<Utc> = row.try_get("now")?;
     let lease_expires_at = lease_expires_at.ok_or(FlightError::LeaseLost)?;
-    if current_owner.as_deref() != Some(lease.owner_id.as_str())
-        || lease_expires_at <= database_now
+    if current_owner.as_deref() != Some(lease.owner_id.as_str()) || lease_expires_at <= database_now
     {
         return Err(FlightError::LeaseLost);
     }
@@ -1244,88 +1256,133 @@ mod tests {
             .enable_all()
             .build()?;
         let result = runtime.block_on(async {
-        let fixture = PgFixture::new().await?;
-        let result = async {
-            let inputs = test_inputs().candidate(ActionIdentity::immutable("same-key-holder"));
-            let other_inputs = test_inputs().candidate(ActionIdentity::immutable("same-shard-contender"));
-            let directory = tempfile::tempdir()?;
-            let store = test_store(directory.path())?;
-            let access = test_access(&store, "tenant-a", "repository-a")?;
-            let first_lease = match fixture.ledger.claim(&inputs, "first-worker", Duration::from_secs(30)).await? {
-                ClaimResult::Acquired(lease) => lease,
-                other => return Err(io::Error::other(format!("expected first lease, got {other:?}" )).into()),
-            };
-            let other_lease = match fixture.ledger.claim(&other_inputs, "other-worker", Duration::from_secs(30)).await? {
-                ClaimResult::Acquired(lease) => lease,
-                other => return Err(io::Error::other(format!("expected other lease, got {other:?}" )).into()),
-            };
-            let first_digest = store.put_scoped(&access, b"first same-shard artifact")?;
-            let other_bytes = (0..100_000)
-                .find_map(|index| {
-                    let bytes = format!("other same-shard artifact {index}").into_bytes();
-                    (blake3::hash(&bytes).to_hex().as_str()[..2] == first_digest[..2]).then_some(bytes)
-                })
-                .ok_or_else(|| io::Error::other("could not find same-shard artifact"))?;
-            let other_digest = store.put_scoped(&access, &other_bytes)?;
-            let first_ledger = fixture.ledger.clone();
-            let first_lease_for_publish = first_lease.clone();
-            let first_digest_for_publish = first_digest.clone();
-            let first_store = ArtifactStore { root: store.root.clone() };
-            let first_access = access.clone();
-            let (entered, entered_rx) = oneshot::channel();
-            let (release, release_rx) = oneshot::channel();
-            let first = tokio::spawn(async move {
-                first_ledger.publish_inner(&first_lease_for_publish, &first_digest_for_publish, &first_store, &first_access, move || async move {
-                    let _ = entered.send(());
-                    let _ = release_rx.await;
-                    Ok(())
-                }).await
-            });
-            tokio::time::timeout(Duration::from_secs(2), entered_rx).await??;
-            let same_ledger = fixture.ledger.clone();
-            let same_store = ArtifactStore { root: store.root.clone() };
-            let same_access = access.clone();
-            let same_lease = first_lease.clone();
-            let same_digest = first_digest.clone();
-            let same = tokio::spawn(async move {
-                same_ledger.publish(&same_lease, &same_digest, &same_store, &same_access).await
-            });
-            let (other_blocked, mut other_blocked_rx) = tokio::sync::mpsc::channel(1);
-            let other_ledger = fixture.ledger.clone().with_blocked_observer(other_blocked);
-            let other_store = ArtifactStore { root: store.root.clone() };
-            let other_access = access.clone();
-            let other_lease = other_lease.clone();
-            let other_digest = other_digest.clone();
-            let other = tokio::spawn(async move {
-                other_ledger.publish(&other_lease, &other_digest, &other_store, &other_access).await
-            });
-            let contention_observed = tokio::time::timeout(Duration::from_secs(2), other_blocked_rx.recv())
-                .await;
-            if !matches!(contention_observed, Ok(Some(()))) {
-                first.abort();
-                same.abort();
-                other.abort();
-                drop(release);
-                let _ = tokio::time::timeout(Duration::from_secs(2), first).await;
-                let _ = tokio::time::timeout(Duration::from_secs(2), same).await;
-                let _ = tokio::time::timeout(Duration::from_secs(2), other).await;
-                return Err(io::Error::other(format!("same-shard contention was not observed: {contention_observed:?}")).into());
+            let fixture = PgFixture::new().await?;
+            let result = async {
+                let inputs = test_inputs().candidate(ActionIdentity::immutable("same-key-holder"));
+                let other_inputs =
+                    test_inputs().candidate(ActionIdentity::immutable("same-shard-contender"));
+                let directory = tempfile::tempdir()?;
+                let store = test_store(directory.path())?;
+                let access = test_access(&store, "tenant-a", "repository-a")?;
+                let first_lease = match fixture
+                    .ledger
+                    .claim(&inputs, "first-worker", Duration::from_secs(30))
+                    .await?
+                {
+                    ClaimResult::Acquired(lease) => lease,
+                    other => {
+                        return Err(io::Error::other(format!(
+                            "expected first lease, got {other:?}"
+                        ))
+                        .into());
+                    }
+                };
+                let other_lease = match fixture
+                    .ledger
+                    .claim(&other_inputs, "other-worker", Duration::from_secs(30))
+                    .await?
+                {
+                    ClaimResult::Acquired(lease) => lease,
+                    other => {
+                        return Err(io::Error::other(format!(
+                            "expected other lease, got {other:?}"
+                        ))
+                        .into());
+                    }
+                };
+                let first_digest = store.put_scoped(&access, b"first same-shard artifact")?;
+                let other_bytes = (0..100_000)
+                    .find_map(|index| {
+                        let bytes = format!("other same-shard artifact {index}").into_bytes();
+                        (blake3::hash(&bytes).to_hex().as_str()[..2] == first_digest[..2])
+                            .then_some(bytes)
+                    })
+                    .ok_or_else(|| io::Error::other("could not find same-shard artifact"))?;
+                let other_digest = store.put_scoped(&access, &other_bytes)?;
+                let first_ledger = fixture.ledger.clone();
+                let first_lease_for_publish = first_lease.clone();
+                let first_digest_for_publish = first_digest.clone();
+                let first_store = ArtifactStore {
+                    root: store.root.clone(),
+                };
+                let first_access = access.clone();
+                let (entered, entered_rx) = oneshot::channel();
+                let (release, release_rx) = oneshot::channel();
+                let first = tokio::spawn(async move {
+                    first_ledger
+                        .publish_inner(
+                            &first_lease_for_publish,
+                            &first_digest_for_publish,
+                            &first_store,
+                            &first_access,
+                            move || async move {
+                                let _ = entered.send(());
+                                let _ = release_rx.await;
+                                Ok(())
+                            },
+                        )
+                        .await
+                });
+                tokio::time::timeout(Duration::from_secs(2), entered_rx).await??;
+                let same_ledger = fixture.ledger.clone();
+                let same_store = ArtifactStore {
+                    root: store.root.clone(),
+                };
+                let same_access = access.clone();
+                let same_lease = first_lease.clone();
+                let same_digest = first_digest.clone();
+                let same = tokio::spawn(async move {
+                    same_ledger
+                        .publish(&same_lease, &same_digest, &same_store, &same_access)
+                        .await
+                });
+                let (other_blocked, mut other_blocked_rx) = tokio::sync::mpsc::channel(1);
+                let other_ledger = fixture.ledger.clone().with_blocked_observer(other_blocked);
+                let other_store = ArtifactStore {
+                    root: store.root.clone(),
+                };
+                let other_access = access.clone();
+                let other_lease = other_lease.clone();
+                let other_digest = other_digest.clone();
+                let other = tokio::spawn(async move {
+                    other_ledger
+                        .publish(&other_lease, &other_digest, &other_store, &other_access)
+                        .await
+                });
+                let contention_observed =
+                    tokio::time::timeout(Duration::from_secs(2), other_blocked_rx.recv()).await;
+                if !matches!(contention_observed, Ok(Some(()))) {
+                    first.abort();
+                    same.abort();
+                    other.abort();
+                    drop(release);
+                    let _ = tokio::time::timeout(Duration::from_secs(2), first).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), same).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), other).await;
+                    return Err(io::Error::other(format!(
+                        "same-shard contention was not observed: {contention_observed:?}"
+                    ))
+                    .into());
+                }
+                release
+                    .send(())
+                    .map_err(|_| io::Error::other("first publication stopped"))?;
+                assert!(tokio::time::timeout(Duration::from_secs(10), first).await???);
+                assert!(!tokio::time::timeout(Duration::from_secs(10), same).await???);
+                assert!(tokio::time::timeout(Duration::from_secs(10), other).await???);
+                Ok::<(), Box<dyn std::error::Error>>(())
             }
-            release.send(()).map_err(|_| io::Error::other("first publication stopped"))?;
-            assert!(tokio::time::timeout(Duration::from_secs(10), first).await???);
-            assert!(!tokio::time::timeout(Duration::from_secs(10), same).await???);
-            assert!(tokio::time::timeout(Duration::from_secs(10), other).await???);
-            Ok::<(), Box<dyn std::error::Error>>(())
-        }.await;
-        let cleanup = fixture.cleanup().await;
-        match (result, cleanup) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) => Err(error),
-            (Ok(()), Err(error)) => Err(error.into()),
-            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
-                "test failed ({error}); schema cleanup failed ({cleanup})"
-            )).into()),
-        }
+            .await;
+            let cleanup = fixture.cleanup().await;
+            match (result, cleanup) {
+                (Ok(()), Ok(())) => Ok(()),
+                (Err(error), Ok(())) => Err(error),
+                (Ok(()), Err(error)) => Err(error.into()),
+                (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                    "test failed ({error}); schema cleanup failed ({cleanup})"
+                ))
+                .into()),
+            }
         });
         runtime.shutdown_timeout(Duration::from_secs(2));
         result
@@ -1337,7 +1394,8 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = PgFixture::new().await?;
         let result = async {
-            let inputs = test_inputs().candidate(ActionIdentity::immutable("cancelled-publication"));
+            let inputs =
+                test_inputs().candidate(ActionIdentity::immutable("cancelled-publication"));
             let directory = tempfile::tempdir()?;
             let store = test_store(directory.path())?;
             let access = test_access(&store, "tenant-a", "repository-a")?;
@@ -1347,7 +1405,9 @@ mod tests {
                 .await?
             {
                 ClaimResult::Acquired(lease) => lease,
-                other => return Err(io::Error::other(format!("expected lease, got {other:?}" )).into()),
+                other => {
+                    return Err(io::Error::other(format!("expected lease, got {other:?}")).into());
+                }
             };
             let digest = store.put_scoped(&access, b"cancelled publication")?;
             let worker_ledger = fixture.ledger.clone();
@@ -1376,10 +1436,20 @@ mod tests {
             worker.abort();
             match worker.await {
                 Err(error) if error.is_cancelled() => {}
-                outcome => return Err(io::Error::other(format!("expected cancelled publication, got {outcome:?}" )).into()),
+                outcome => {
+                    return Err(io::Error::other(format!(
+                        "expected cancelled publication, got {outcome:?}"
+                    ))
+                    .into());
+                }
             }
 
-            assert!(fixture.ledger.publish(&lease, &digest, &store, &access).await?);
+            assert!(
+                fixture
+                    .ledger
+                    .publish(&lease, &digest, &store, &access)
+                    .await?
+            );
             assert_eq!(store.put_scoped(&access, b"cancelled publication")?, digest);
             Ok::<(), Box<dyn std::error::Error>>(())
         }
@@ -1406,12 +1476,23 @@ mod tests {
             let directory = tempfile::tempdir()?;
             let store = test_store(directory.path())?;
             let access = test_access(&store, "tenant-a", "repository-a")?;
-            let lease = match fixture.ledger.claim(&inputs, "busy-worker", Duration::from_secs(30)).await? {
+            let lease = match fixture
+                .ledger
+                .claim(&inputs, "busy-worker", Duration::from_secs(30))
+                .await?
+            {
                 ClaimResult::Acquired(lease) => lease,
-                other => return Err(io::Error::other(format!("expected lease, got {other:?}")).into()),
+                other => {
+                    return Err(io::Error::other(format!("expected lease, got {other:?}")).into());
+                }
             };
             let digest = store.put_scoped(&access, b"existing result remains present")?;
-            assert!(fixture.ledger.publish(&lease, &digest, &store, &access).await?);
+            assert!(
+                fixture
+                    .ledger
+                    .publish(&lease, &digest, &store, &access)
+                    .await?
+            );
 
             let pinned = store.pin_scoped_authorized(&digest, &access, true)?;
             let query = tokio::time::timeout(Duration::from_secs(13), async {
@@ -1421,7 +1502,9 @@ mod tests {
                 )
             })
             .await
-            .map_err(|_| io::Error::other("busy duplicate/lookup operation exceeded the retry deadline"))?;
+            .map_err(|_| {
+                io::Error::other("busy duplicate/lookup operation exceeded the retry deadline")
+            })?;
             let (publish, lookup) = query;
             assert!(matches!(publish, Err(super::FlightError::ArtifactBusy)));
             assert!(matches!(lookup, Err(super::FlightError::ArtifactBusy)));
@@ -1432,12 +1515,20 @@ mod tests {
                 ClaimResult::Published { ref artifact_digest } if artifact_digest == &digest
             ));
             assert_eq!(
-                fixture.ledger.lookup(&inputs, &store, &access).await?.as_deref(),
+                fixture
+                    .ledger
+                    .lookup(&inputs, &store, &access)
+                    .await?
+                    .as_deref(),
                 Some(digest.as_str())
             );
-            assert_eq!(store.get_scoped(&digest, &access)?, b"existing result remains present");
+            assert_eq!(
+                store.get_scoped(&digest, &access)?,
+                b"existing result remains present"
+            );
             Ok::<(), Box<dyn std::error::Error>>(())
-        }.await;
+        }
+        .await;
         let cleanup = fixture.cleanup().await;
         match (result, cleanup) {
             (Ok(()), Ok(())) => Ok(()),
@@ -1445,7 +1536,8 @@ mod tests {
             (Ok(()), Err(error)) => Err(error.into()),
             (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
                 "test failed ({error}); schema cleanup failed ({cleanup})"
-            )).into()),
+            ))
+            .into()),
         }
     }
 

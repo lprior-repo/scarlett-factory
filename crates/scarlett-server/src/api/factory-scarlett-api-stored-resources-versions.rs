@@ -13,15 +13,19 @@ pub(super) async fn versions(
 ) -> Response {
     if tail.is_empty() && method == Method::GET {
         let query = request.uri().query();
-        let (page, per_page) = match super::super::factory_scarlett_api_stored_extra::parse_page_params(query, 20) {
-            Ok((page, per_page)) if per_page <= 100 => (page, per_page),
-            _ => return invalid_page_params(headers),
-        };
+        let (page, per_page) =
+            match super::super::factory_scarlett_api_stored_extra::parse_page_params(query, 20) {
+                Ok((page, per_page)) if per_page <= 100 => (page, per_page),
+                _ => return invalid_page_params(headers),
+            };
         let (order_by, direction) = match version_order(query) {
             Ok(order) => order,
             Err(()) => return invalid_page_params(headers),
         };
-        let Some(offset) = page.checked_mul(per_page).and_then(|offset| i64::try_from(offset).ok()) else {
+        let Some(offset) = page
+            .checked_mul(per_page)
+            .and_then(|offset| i64::try_from(offset).ok())
+        else {
             return invalid_page_params(headers);
         };
         let parent_sql = match kind {
@@ -35,38 +39,76 @@ pub(super) async fn versions(
             ),
         };
         let exists = match kind {
-            Kind::Prompt => sqlx::query_scalar::<_, bool>(&parent_sql)
-                .bind(id)
-                .bind(prompt_scope)
-                .bind(SCOPE_KEY)
-                .fetch_one(pool)
-                .await,
-            Kind::Scorer => sqlx::query_scalar::<_, bool>(&parent_sql)
-                .bind(id)
-                .bind(scorer_org)
-                .fetch_one(pool)
-                .await,
+            Kind::Prompt => {
+                sqlx::query_scalar::<_, bool>(&parent_sql)
+                    .bind(id)
+                    .bind(prompt_scope)
+                    .bind(SCOPE_KEY)
+                    .fetch_one(pool)
+                    .await
+            }
+            Kind::Scorer => {
+                sqlx::query_scalar::<_, bool>(&parent_sql)
+                    .bind(id)
+                    .bind(scorer_org)
+                    .fetch_one(pool)
+                    .await
+            }
         };
         let exists = match exists {
             Ok(exists) => exists,
-            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         };
         if !exists {
-            return error(StatusCode::NOT_FOUND, format!("{} with id {id} not found", kind.noun()), headers);
+            return error(
+                StatusCode::NOT_FOUND,
+                format!("{} with id {id} not found", kind.noun()),
+                headers,
+            );
         }
         let total = match count_versions(pool, kind, id, prompt_scope).await {
             Ok(total) => usize::try_from(total).unwrap_or(usize::MAX),
-            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         };
         let per_page_i64 = match i64::try_from(per_page) {
             Ok(per_page) => per_page,
             Err(_) => return invalid_page_params(headers),
         };
-        let versions = match list_versions(pool, kind, id, prompt_scope, per_page_i64, offset, order_by, direction).await {
+        let versions = match list_versions(
+            pool,
+            kind,
+            id,
+            prompt_scope,
+            per_page_i64,
+            offset,
+            order_by,
+            direction,
+        )
+        .await
+        {
             Ok(value) => value,
-            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         };
-        let has_more = offset.saturating_add(i64::try_from(versions.len()).unwrap_or(i64::MAX)) < i64::try_from(total).unwrap_or(i64::MAX);
+        let has_more = offset.saturating_add(i64::try_from(versions.len()).unwrap_or(i64::MAX))
+            < i64::try_from(total).unwrap_or(i64::MAX);
         let mut payload = page_metadata(total, page, per_page, has_more);
         payload["versions"] = json!(versions);
         return native_json(StatusCode::OK, payload, headers);
@@ -98,17 +140,21 @@ pub(super) async fn versions(
             ),
         };
         let locked = match kind {
-            Kind::Prompt => sqlx::query(&parent_sql)
-                .bind(id)
-                .bind(prompt_scope)
-                .bind(SCOPE_KEY)
-                .fetch_optional(&mut *tx)
-                .await,
-            Kind::Scorer => sqlx::query(&parent_sql)
-                .bind(id)
-                .bind(scorer_org)
-                .fetch_optional(&mut *tx)
-                .await,
+            Kind::Prompt => {
+                sqlx::query(&parent_sql)
+                    .bind(id)
+                    .bind(prompt_scope)
+                    .bind(SCOPE_KEY)
+                    .fetch_optional(&mut *tx)
+                    .await
+            }
+            Kind::Scorer => {
+                sqlx::query(&parent_sql)
+                    .bind(id)
+                    .bind(scorer_org)
+                    .fetch_optional(&mut *tx)
+                    .await
+            }
         };
         match locked {
             Ok(Some(_)) => (),
@@ -371,17 +417,21 @@ pub(super) async fn versions(
             ),
         };
         let locked = match kind {
-            Kind::Prompt => sqlx::query(&parent_sql)
-                .bind(id)
-                .bind(prompt_scope)
-                .bind(SCOPE_KEY)
-                .fetch_optional(&mut *tx)
-                .await,
-            Kind::Scorer => sqlx::query(&parent_sql)
-                .bind(id)
-                .bind(scorer_org)
-                .fetch_optional(&mut *tx)
-                .await,
+            Kind::Prompt => {
+                sqlx::query(&parent_sql)
+                    .bind(id)
+                    .bind(prompt_scope)
+                    .bind(SCOPE_KEY)
+                    .fetch_optional(&mut *tx)
+                    .await
+            }
+            Kind::Scorer => {
+                sqlx::query(&parent_sql)
+                    .bind(id)
+                    .bind(scorer_org)
+                    .fetch_optional(&mut *tx)
+                    .await
+            }
         };
         match locked {
             Ok(Some(_)) => (),

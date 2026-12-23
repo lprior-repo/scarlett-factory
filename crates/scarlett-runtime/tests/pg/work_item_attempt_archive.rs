@@ -10,8 +10,8 @@ use scarlett_runtime::{
             retire_moved_parent_attempt,
         },
         work_item_funding::{
-            AttemptIdentity, reserve_initial_attempt, reserve_next_call,
-            set_work_item_limit, settle_call,
+            AttemptIdentity, reserve_initial_attempt, reserve_next_call, set_work_item_limit,
+            settle_call,
         },
     },
     run_start::lineage::{PendingAttemptIdentity, bind_initial_attempt},
@@ -41,7 +41,11 @@ fn policy(generation_cap: u32, reservation_microusd: u64) -> FundingPolicy {
     policy_for_item(ITEM, generation_cap, reservation_microusd)
 }
 
-fn policy_for_item(work_item_id: &str, generation_cap: u32, reservation_microusd: u64) -> FundingPolicy {
+fn policy_for_item(
+    work_item_id: &str,
+    generation_cap: u32,
+    reservation_microusd: u64,
+) -> FundingPolicy {
     FundingPolicy::from_json(
         format!(
             r#"{{"entries":[{{"logicalTurnId":"{TURN}","providerFundingScope":"{SCOPE}","provider":"provider","model":"model","credentialScope":"user","orgId":"{ORG}","projectId":"{PROJECT}","workItemId":"{work_item_id}","limitMicrousd":200,"perCallMaxMicrousd":{},"retryPolicy":{{"generationCap":{generation_cap},"reservationMicrousd":{reservation_microusd},"retryDelayMs":{RETRY_DELAY_MS}}}}}]}}"#,
@@ -70,7 +74,11 @@ fn identity_for_item_at_parent(
     }
 }
 
-fn retirement(identity: AttemptIdentity, observed_parent: String, now_ms: i64) -> AttemptRetirement {
+fn retirement(
+    identity: AttemptIdentity,
+    observed_parent: String,
+    now_ms: i64,
+) -> AttemptRetirement {
     let branch = format!("workers/{}", identity.work_item_id);
     AttemptRetirement {
         identity,
@@ -230,7 +238,15 @@ async fn replay_accepted_update(
     let actual = event
         .spent_microusd
         .ok_or("accepted event has no recorded charge")?;
-    let ticket = reserve_next_call(pool, identity, call_cost_microusd, "provider", "model", SCOPE).await?;
+    let ticket = reserve_next_call(
+        pool,
+        identity,
+        call_cost_microusd,
+        "provider",
+        "model",
+        SCOPE,
+    )
+    .await?;
     settle_call(pool, &ticket.ticket_id, actual).await?;
     scarlett_runtime::pg::work_item_funding::release_retry(pool, identity).await?;
     let completed = sqlx::query(
@@ -280,10 +296,6 @@ struct ThreeTraceEvent {
     successor_parent: Option<String>,
     terminal_reason: Option<String>,
 }
-
-
-
-
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
@@ -405,7 +417,12 @@ async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestRes
         let identity = setup_attempt(&pool, &uuid(802), 200, 100).await?;
         let authorization = policy(1, 100).authorize_retry(TURN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 20_000).await?;
-        assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::GenerationExhausted });
+        assert_eq!(
+            outcome,
+            RetirementOutcome::Exhausted {
+                reason: ExhaustionReason::GenerationExhausted
+            }
+        );
         let row: (String, Option<String>) = sqlx::query_as(
             "SELECT outcome, terminal_reason FROM factory_work_item_attempt_archive
              WHERE pending_start_id = $1::uuid",
@@ -413,7 +430,13 @@ async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestRes
         .bind(&identity.pending_start_id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(row, ("exhausted-generation".into(), Some("generation-exhausted".into())));
+        assert_eq!(
+            row,
+            (
+                "exhausted-generation".into(),
+                Some("generation-exhausted".into())
+            )
+        );
         let pending: (String, Option<String>) = sqlx::query_as(
             "SELECT status, lease_owner FROM factory_pending_starts WHERE id = $1::uuid",
         )

@@ -128,18 +128,17 @@ async fn controller_thread_routes_create_switch_rename_and_read_back() -> TestRe
     let (status, foreign_thread) = send(
         &router,
         Method::PUT,
-        &format!(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
-        ),
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"),
         Some(json!({"title":"Must not rename foreign thread"})),
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_thread}");
     assert_eq!(foreign_thread, json!({"error":"Thread not found"}));
-    let foreign_title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
-        .bind(foreign_thread_id)
-        .fetch_one(&fx.pool)
-        .await?;
+    let foreign_title: String =
+        sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+            .bind(foreign_thread_id)
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(foreign_title, "Foreign title");
 
     let (status, missing_session) = send(
@@ -220,17 +219,32 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     assert_eq!(persisted_metadata["preexisting"], "keep");
     assert_eq!(persisted_metadata["thinkingLevel"], "high");
     assert_eq!(persisted_metadata["notifications"], "both");
-    assert_eq!(persisted_metadata["permissionRules"], json!({"tools":{"read":"allow"}}));
+    assert_eq!(
+        persisted_metadata["permissionRules"],
+        json!({"tools":{"read":"allow"}})
+    );
     assert_eq!(persisted_metadata["observerModelId"], "synthetic/observer");
-    assert_eq!(persisted_metadata["reflectorModelId"], "synthetic/reflector");
-    assert_eq!(persisted_metadata["observerModelSelection"], json!({"kind":"model","modelId":"synthetic/observer"}));
+    assert_eq!(
+        persisted_metadata["reflectorModelId"],
+        "synthetic/reflector"
+    );
+    assert_eq!(
+        persisted_metadata["observerModelSelection"],
+        json!({"kind":"model","modelId":"synthetic/observer"})
+    );
     assert_eq!(persisted_metadata["reflectorModelSelection"], "auto");
     assert_eq!(persisted_metadata["observationThreshold"], 42000);
     assert_eq!(persisted_metadata["reflectionThreshold"], 54000);
     assert_eq!(persisted_metadata["cavemanObservations"], false);
     assert_eq!(persisted_metadata["observeAttachments"], json!(["image/*"]));
-    assert_eq!(persisted_metadata["subagentModelId"], "synthetic/subagent-default");
-    assert_eq!(persisted_metadata["subagentModelId_explore"], "synthetic/explorer");
+    assert_eq!(
+        persisted_metadata["subagentModelId"],
+        "synthetic/subagent-default"
+    );
+    assert_eq!(
+        persisted_metadata["subagentModelId_explore"],
+        "synthetic/explorer"
+    );
 
     let legacy_session = format!("{session_id}-legacy");
     let legacy_thread = format!("{thread_id}-legacy");
@@ -295,10 +309,16 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     assert_eq!(metadata["preexisting"], "keep");
     assert_eq!(metadata["thinkingLevel"], "high");
     assert_eq!(metadata["notifications"], "both");
-    assert_eq!(metadata["permissionRules"], json!({"tools":{"read":"allow"}}));
+    assert_eq!(
+        metadata["permissionRules"],
+        json!({"tools":{"read":"allow"}})
+    );
     assert_eq!(metadata["observerModelId"], "synthetic/observer");
     assert_eq!(metadata["reflectorModelId"], "synthetic/reflector");
-    assert_eq!(metadata["observerModelSelection"], json!({"kind":"model","modelId":"synthetic/observer"}));
+    assert_eq!(
+        metadata["observerModelSelection"],
+        json!({"kind":"model","modelId":"synthetic/observer"})
+    );
     assert_eq!(metadata["reflectorModelSelection"], "auto");
     assert_eq!(metadata["observationThreshold"], 42000);
     assert_eq!(metadata["reflectionThreshold"], 54000);
@@ -436,5 +456,3 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
 
     Ok(())
 }
-
-

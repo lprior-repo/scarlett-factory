@@ -83,7 +83,10 @@ pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
     for line in stdout.lines().map(str::trim) {
         if let Some(size) = line
             .strip_prefix("running ")
-            .and_then(|rest| rest.strip_suffix(" tests").or_else(|| rest.strip_suffix(" test")))
+            .and_then(|rest| {
+                rest.strip_suffix(" tests")
+                    .or_else(|| rest.strip_suffix(" test"))
+            })
             .and_then(|size| size.parse().ok())
         {
             if open.is_some() {
@@ -126,7 +129,10 @@ mod tests {
     fn complete_runs_are_counted_and_other_output_is_ignored() {
         let empty = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
         let panics = "\nrunning 1 test\nhello from a child process\ntest slow has been running for over 60 seconds\ntest slow - should panic ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nall doctests ran in 0.37s; merged doctests compilation took 0.37s\n";
-        assert_eq!(complete_harness_runs(&format!("{empty}{CLEAN}{panics}{CLEAN}")), Some(5));
+        assert_eq!(
+            complete_harness_runs(&format!("{empty}{CLEAN}{panics}{CLEAN}")),
+            Some(5)
+        );
     }
 
     #[test]

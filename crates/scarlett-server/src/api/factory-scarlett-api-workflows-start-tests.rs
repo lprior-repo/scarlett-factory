@@ -22,7 +22,8 @@ const OUTPUT_WORKFLOW: &str = "code-agent-output-processor";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 fn router(url: &str) -> (PgPool, Router) {
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     (pool, router)
@@ -601,7 +602,10 @@ async fn repeated_starts_keep_the_finished_outcome_within_each_workflow_identity
     let before = v2_storage(&pool, "code-agent-input-processor", original_run_id).await?;
     let (_fresh_pool, fresh) = router(&db.url());
     for (server, body) in [
-        (&mounted, json!({"inputData":{}, "initialState":{"old":true}})),
+        (
+            &mounted,
+            json!({"inputData":{}, "initialState":{"old":true}}),
+        ),
         (&mounted, json!({"inputData":bad})),
         (&fresh, json!({"inputData":{}, "initialState":{"new":true}})),
     ] {

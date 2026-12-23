@@ -60,7 +60,9 @@ use scarlett_core::contracts::factory_dispatch_policy::{
     decision_lane, settle,
 };
 use scarlett_core::contracts::factory_dispatch_settle::{AttemptError, Settled, settle_attempt};
-use scarlett_core::contracts::factory_dispatch_shadow::{Input as ShadowInput, compare as compare_shadow_scheduler};
+use scarlett_core::contracts::factory_dispatch_shadow::{
+    Input as ShadowInput, compare as compare_shadow_scheduler,
+};
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -761,12 +763,18 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     );
     assert_eq!(batch_ms.len(), BATCHES_PER_TIER);
     assert!(!iter_ns.is_empty());
-    assert_eq!(settle_replays, settle_calls, "every settlement event must replay exactly once");
+    assert_eq!(
+        settle_replays, settle_calls,
+        "every settlement event must replay exactly once"
+    );
     assert!(
         shadow_scheduler_samples >= BATCHES_PER_TIER as u64,
         "shadow scheduler must compare every batch pass"
     );
-    assert_eq!(shadow_scheduler_mismatches, 0, "shadow scheduler must match production decisions");
+    assert_eq!(
+        shadow_scheduler_mismatches, 0,
+        "shadow scheduler must match production decisions"
+    );
     assert_eq!(
         lane_mismatches, 0,
         "decision_lane recomputation must match the routed lane"

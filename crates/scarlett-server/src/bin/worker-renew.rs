@@ -41,9 +41,15 @@ impl Renewal {
             provider_run_id: required_argument(args, 9, "PROVIDER_RUN_ID")?,
         };
         ensure!(
-            [&request.worker_id, &request.work_id, &request.repo_id, &request.reservation_id, &request.provider_run_id]
-                .iter()
-                .all(|value| valid_fleet_identity(value)),
+            [
+                &request.worker_id,
+                &request.work_id,
+                &request.repo_id,
+                &request.reservation_id,
+                &request.provider_run_id
+            ]
+            .iter()
+            .all(|value| valid_fleet_identity(value)),
             "renewal identity contains an invalid identifier"
         );
         Ok(request)
@@ -52,9 +58,16 @@ impl Renewal {
 
 impl RenewalResponse {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        ensure!(!bytes.is_empty() && bytes.len() <= MAX_RESPONSE_BYTES, "gateway renewal response has an invalid size");
-        let response: Self = serde_json::from_slice(bytes).context("parsing gateway renewal response")?;
-        ensure!(response.lease_expires_at_ms > 0, "gateway returned a nonpositive lease expiry");
+        ensure!(
+            !bytes.is_empty() && bytes.len() <= MAX_RESPONSE_BYTES,
+            "gateway renewal response has an invalid size"
+        );
+        let response: Self =
+            serde_json::from_slice(bytes).context("parsing gateway renewal response")?;
+        ensure!(
+            response.lease_expires_at_ms > 0,
+            "gateway returned a nonpositive lease expiry"
+        );
         Ok(response)
     }
 }
@@ -68,7 +81,10 @@ fn valid_fleet_identity(value: &str) -> bool {
 }
 
 fn required_argument(args: &[String], index: usize, name: &str) -> Result<String> {
-    let value = args.get(index).with_context(|| format!("missing {name}"))?.clone();
+    let value = args
+        .get(index)
+        .with_context(|| format!("missing {name}"))?
+        .clone();
     ensure!(!value.is_empty(), "{name} must not be empty");
     Ok(value)
 }
@@ -84,7 +100,10 @@ async fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("positional arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(arguments.next().is_none(), "expected exactly {ARGUMENT_COUNT} positional arguments");
+    ensure!(
+        arguments.next().is_none(),
+        "expected exactly {ARGUMENT_COUNT} positional arguments"
+    );
     let origin = required_argument(&args, 0, "GATEWAY_HTTPS_ORIGIN")?;
     let ca = PathBuf::from(required_argument(&args, 1, "CA_PEM")?);
     let cert = PathBuf::from(required_argument(&args, 2, "CERT_PEM")?);
@@ -94,11 +113,19 @@ async fn run() -> Result<()> {
     let client = transport::Client::new(&origin, &ca, &cert, &key)
         .context("creating authenticated gateway client")?;
     let bytes = client
-        .request(hyper::Method::POST, "/v1/lease/renew", Some(request_body), MAX_RESPONSE_BYTES)
+        .request(
+            hyper::Method::POST,
+            "/v1/lease/renew",
+            Some(request_body),
+            MAX_RESPONSE_BYTES,
+        )
         .await
         .context("requesting worker lease renewal")?;
     let response = RenewalResponse::parse(&bytes)?;
-    println!("{}", serde_json::to_string(&response).context("encoding renewal response")?);
+    println!(
+        "{}",
+        serde_json::to_string(&response).context("encoding renewal response")?
+    );
     Ok(())
 }
 
@@ -112,10 +139,21 @@ mod tests {
     use super::*;
 
     fn args() -> Vec<String> {
-        ["https://gateway.example", "ca.pem", "cert.pem", "key.pem", "worker", "work", "repo", "reservation", "7", "provider-run"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        [
+            "https://gateway.example",
+            "ca.pem",
+            "cert.pem",
+            "key.pem",
+            "worker",
+            "work",
+            "repo",
+            "reservation",
+            "7",
+            "provider-run",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
     }
 
     #[test]
@@ -133,7 +171,13 @@ mod tests {
 
     #[test]
     fn invalid_renewal_arguments_are_refused() {
-        for (index, value) in [(4, ""), (4, "bad/value"), (8, "0"), (8, "9223372036854775808"), (9, "run\nvalue")] {
+        for (index, value) in [
+            (4, ""),
+            (4, "bad/value"),
+            (8, "0"),
+            (8, "9223372036854775808"),
+            (9, "run\nvalue"),
+        ] {
             let mut changed = args();
             changed[index] = value.to_owned();
             assert!(Renewal::from_arguments(&changed).is_err());
@@ -145,11 +189,17 @@ mod tests {
         for length in [257, 512] {
             let mut changed = args();
             changed[9] = "a".repeat(length);
-            assert!(Renewal::from_arguments(&changed).is_ok(), "rejected provider_run_id length {length}");
+            assert!(
+                Renewal::from_arguments(&changed).is_ok(),
+                "rejected provider_run_id length {length}"
+            );
         }
         let mut changed = args();
         changed[9] = "a".repeat(513);
-        assert!(Renewal::from_arguments(&changed).is_err(), "accepted provider_run_id length 513");
+        assert!(
+            Renewal::from_arguments(&changed).is_err(),
+            "accepted provider_run_id length 513"
+        );
     }
 
     #[test]
@@ -167,8 +217,12 @@ mod tests {
 
     #[test]
     fn positive_historic_expiry_is_returned_exactly_without_extra_fields() {
-        let response = RenewalResponse::parse(br#"{"lease_expires_at_ms":1}"#)
-            .expect("positive database lease expiry remains authoritative despite local clock skew");
-        assert_eq!(serde_json::to_string(&response).expect("serialize response"), r#"{"lease_expires_at_ms":1}"#);
+        let response = RenewalResponse::parse(br#"{"lease_expires_at_ms":1}"#).expect(
+            "positive database lease expiry remains authoritative despite local clock skew",
+        );
+        assert_eq!(
+            serde_json::to_string(&response).expect("serialize response"),
+            r#"{"lease_expires_at_ms":1}"#
+        );
     }
 }

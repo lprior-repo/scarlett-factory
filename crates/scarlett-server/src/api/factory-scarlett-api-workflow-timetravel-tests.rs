@@ -63,10 +63,17 @@ async fn post(
 }
 
 async fn completed(router: &Router, workflow: &str, run_id: &str) -> TestResult {
-    let phase = if workflow == INPUT { "input" } else { "outputStep" };
+    let phase = if workflow == INPUT {
+        "input"
+    } else {
+        "outputStep"
+    };
     for (action, body) in [
         ("create-run", json!({})),
-        ("start", json!({"inputData":{"phase":phase,"messages":[],"stepNumber":37}})),
+        (
+            "start",
+            json!({"inputData":{"phase":phase,"messages":[],"stepNumber":37}}),
+        ),
     ] {
         let (status, body) = post(router, workflow, run_id, action, body).await?;
         assert_eq!(status, StatusCode::OK, "{action}: {body}");
@@ -93,10 +100,22 @@ async fn completed_run_time_travel_stream_emits_executed_steps() -> TestResult {
     let run_id = "run-tt-stream";
     completed(&router, OUTPUT, run_id).await?;
     let before = detail(&router, OUTPUT, run_id).await?;
-    let (status, body) = post(&router, OUTPUT, run_id, "time-travel-stream", json!({"step":REPLY})).await?;
+    let (status, body) = post(
+        &router,
+        OUTPUT,
+        run_id,
+        "time-travel-stream",
+        json!({"step":REPLY}),
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let frames = body.strip_suffix('\u{1e}').ok_or("missing final record separator")?;
-    let events = frames.split('\u{1e}').map(serde_json::from_str).collect::<Result<Vec<Value>, _>>()?;
+    let frames = body
+        .strip_suffix('\u{1e}')
+        .ok_or("missing final record separator")?;
+    let events = frames
+        .split('\u{1e}')
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<Value>, _>>()?;
     let [start, step_start, step_result, finish] = events.as_slice() else {
         panic!("expected only the replayed suffix: {events:?}");
     };
@@ -111,7 +130,10 @@ async fn completed_run_time_travel_stream_emits_executed_steps() -> TestResult {
     let after = detail(&router, OUTPUT, run_id).await?;
     assert_eq!(after["result"], finish["payload"]["finalWorkflowResult"]);
     assert_eq!(after["steps"][CYBER], before["steps"][CYBER]);
-    assert_eq!(after["steps"][REPLY]["output"], step_result["payload"]["output"]);
+    assert_eq!(
+        after["steps"][REPLY]["output"],
+        step_result["payload"]["output"]
+    );
     Ok(())
 }
 
@@ -146,8 +168,12 @@ async fn unknown_or_nested_time_travel_step_leaves_checkpoint_intact() -> TestRe
     let run_id = "run-tt-invalid";
     completed(&router, INPUT, run_id).await?;
     let before = detail(&router, INPUT, run_id).await?;
-    for step in [json!("processor:does-not-exist"), json!([TASK, "processor:not-real"])] {
-        let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":step})).await?;
+    for step in [
+        json!("processor:does-not-exist"),
+        json!([TASK, "processor:not-real"]),
+    ] {
+        let (status, body) =
+            post(&router, INPUT, run_id, "time-travel", json!({"step":step})).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
     assert_eq!(detail(&router, INPUT, run_id).await?, before);
@@ -205,7 +231,9 @@ async fn concurrent_cancel_exact_snapshot_cas_conflicts() -> TestResult {
     let run_id = "run-tt-cas-conflict";
     completed(&router, INPUT, run_id).await?;
     let mut tx = pool.begin().await?;
-    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     sqlx::query(
         "SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE",
     )
@@ -215,9 +243,15 @@ async fn concurrent_cancel_exact_snapshot_cas_conflicts() -> TestResult {
     .await?;
     let replay_router = router.clone();
     let replay = tokio::spawn(async move {
-        post(&replay_router, INPUT, run_id, "time-travel", json!({"step":TASK}))
-            .await
-            .map_err(|error| error.to_string())
+        post(
+            &replay_router,
+            INPUT,
+            run_id,
+            "time-travel",
+            json!({"step":TASK}),
+        )
+        .await
+        .map_err(|error| error.to_string())
     });
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {

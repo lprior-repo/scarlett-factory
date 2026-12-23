@@ -13,8 +13,6 @@ use scarlett_runtime::agents::session_tools::{
 };
 use serde_json::Value;
 
-
-
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap().to_owned()
 }
@@ -38,8 +36,6 @@ fn row_of(value: &Value) -> Option<SessionRow> {
         origin_session_id: value["originSessionId"].as_str().map(str::to_owned),
     })
 }
-
-
 
 fn replay_titles(fixtures: &Value) {
     let titles = fixtures["titleFrom"].as_array().unwrap();

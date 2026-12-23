@@ -71,7 +71,8 @@ async fn seed_history(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange() -> Result<(), Box<dyn Error>> {
+async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange()
+-> Result<(), Box<dyn Error>> {
     support::with_scratch_database(DDL, |pool| async move {
         seed_history(&pool).await?;
         let scope = TurnScope {
@@ -89,7 +90,11 @@ async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange() -> Resu
         assert_eq!(prompt[0], json!({"role": "user", "content": "row-003"}));
         assert!(prompt.iter().all(|message| message["role"] == "user"));
         assert!(!prompt.iter().any(is_tool_message));
-        assert!(!prompt.iter().any(|message| message.get("tool_calls").is_some()));
+        assert!(
+            !prompt
+                .iter()
+                .any(|message| message.get("tool_calls").is_some())
+        );
 
         let full_history = load_thread_history(&pool, scope).await?;
         assert_eq!(full_history.rows().len(), 130);

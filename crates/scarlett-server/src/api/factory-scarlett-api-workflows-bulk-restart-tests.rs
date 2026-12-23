@@ -3,11 +3,11 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, StatusCode},
 };
+use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
     workflow_owner_leases::{claim_run_ownership, get_run_ownership},
     workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
-use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
 use std::{error::Error, time::Duration};
@@ -16,7 +16,8 @@ use tower::ServiceExt;
 
 const WORKFLOW: &str = "code-agent-input-processor";
 const ROUTE: &str = "/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs";
-const ROUTE_ASYNC: &str = "/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs-async";
+const ROUTE_ASYNC: &str =
+    "/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs-async";
 fn message() -> Value {
     json!({"message":"All active workflow runs restarted"})
 }
@@ -59,7 +60,9 @@ async fn post(router: &Router, path: &str) -> TestResult<Value> {
         )
         .await?;
     assert_eq!(response.status(), StatusCode::OK, "{path}");
-    Ok(serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?)
+    Ok(serde_json::from_slice(
+        &to_bytes(response.into_body(), 65_536).await?,
+    )?)
 }
 
 async fn stored_header(pool: &PgPool, run_id: &str) -> TestResult<Value> {
@@ -97,10 +100,12 @@ async fn seed_active_run(pool: &PgPool, run_id: &str, status: &str, native: bool
     }
     let graph = STEP_IDS
         .iter()
-        .map(|step_id| json!({
-            "type":"step",
-            "step":{"id":step_id,"component":"PROCESSOR","canSuspend":false},
-        }))
+        .map(|step_id| {
+            json!({
+                "type":"step",
+                "step":{"id":step_id,"component":"PROCESSOR","canSuspend":false},
+            })
+        })
         .collect::<Vec<_>>();
     let header = json!({
         "runId": run_id,
@@ -180,7 +185,9 @@ async fn async_route_restarts_eligible_running_run() -> TestResult {
     assert!(header.get("result").is_some());
     assert_eq!(header["__scarlettNativeProcessor"], json!(true));
     assert_eq!(
-        header["stepExecutionPath"].as_array().map(<Vec<Value>>::len),
+        header["stepExecutionPath"]
+            .as_array()
+            .map(<Vec<Value>>::len),
         Some(STEP_IDS.len()),
     );
     Ok(())
@@ -211,7 +218,9 @@ async fn bulk_restart_restarts_waiting_run_from_its_checkpoint() -> TestResult {
     assert!(header.get("result").is_some(), "{header}");
     assert_eq!(header["__scarlettNativeProcessor"], json!(true));
     assert_eq!(
-        header["stepExecutionPath"].as_array().map(<Vec<Value>>::len),
+        header["stepExecutionPath"]
+            .as_array()
+            .map(<Vec<Value>>::len),
         Some(STEP_IDS.len()),
     );
     Ok(())
@@ -221,9 +230,20 @@ async fn bulk_restart_restarts_waiting_run_from_its_checkpoint() -> TestResult {
 async fn bulk_restart_skips_run_held_by_live_owner() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     seed_running_run(&pool, "bulk-restart-held", true).await?;
-    let claim = claim_run_ownership(&pool, "bulk-restart-held", "bulk-restart-owner", 60_000, false, None).await?;
+    let claim = claim_run_ownership(
+        &pool,
+        "bulk-restart-held",
+        "bulk-restart-owner",
+        60_000,
+        false,
+        None,
+    )
+    .await?;
     assert!(claim.acquired);
-    let generation = claim.record.map(|record| record.generation).ok_or("claim without record")?;
+    let generation = claim
+        .record
+        .map(|record| record.generation)
+        .ok_or("claim without record")?;
     assert_eq!(post(&router, ROUTE_ASYNC).await?, message());
     let header = stored_header(&pool, "bulk-restart-held").await?;
     assert_eq!(header["status"], json!("running"));
@@ -242,19 +262,34 @@ async fn bulk_restart_isolates_unrestartable_runs() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     seed_running_run(&pool, "bulk-restart-good", true).await?;
     seed_running_run(&pool, "bulk-restart-held", true).await?;
-    claim_run_ownership(&pool, "bulk-restart-held", "bulk-restart-owner", 60_000, false, None).await?;
+    claim_run_ownership(
+        &pool,
+        "bulk-restart-held",
+        "bulk-restart-owner",
+        60_000,
+        false,
+        None,
+    )
+    .await?;
     seed_running_run(&pool, "bulk-restart-foreign", false).await?;
     seed_broken_running_run(&pool, "bulk-restart-broken").await?;
     assert_eq!(post(&router, ROUTE_ASYNC).await?, message());
     let good = stored_header(&pool, "bulk-restart-good").await?;
     assert_eq!(good["status"], json!("success"));
     assert!(good.get("result").is_some());
-    for run_id in ["bulk-restart-held", "bulk-restart-foreign", "bulk-restart-broken"] {
+    for run_id in [
+        "bulk-restart-held",
+        "bulk-restart-foreign",
+        "bulk-restart-broken",
+    ] {
         let header = stored_header(&pool, run_id).await?;
         assert_eq!(header["status"], json!("running"), "{run_id}");
         assert!(header.get("result").is_none(), "{run_id}");
     }
-    assert_eq!(stored_header(&pool, "bulk-restart-foreign").await?["__scarlettNativeProcessor"], json!(false));
+    assert_eq!(
+        stored_header(&pool, "bulk-restart-foreign").await?["__scarlettNativeProcessor"],
+        json!(false)
+    );
     Ok(())
 }
 

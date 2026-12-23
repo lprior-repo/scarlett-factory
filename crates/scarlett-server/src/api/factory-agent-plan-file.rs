@@ -56,8 +56,8 @@ async fn read_checkout(
     request: Request,
 ) -> Response {
     use crate::units::{
-        factory_scarlett_api_workspaces::registrations,
         factory_request_auth::{RequestAuthError, resolve_request_auth},
+        factory_scarlett_api_workspaces::registrations,
     };
     use rustix::io::Errno;
     use scarlett_runtime::session_runtime::workspace_fs::FsError;

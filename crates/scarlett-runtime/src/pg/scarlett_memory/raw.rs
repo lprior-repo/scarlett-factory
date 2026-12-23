@@ -9,7 +9,8 @@ const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITT
 const DISCOVER_MESSAGES: &str =
     r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1)"#;
 
-const LOCK_THREAD: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#;
+const LOCK_THREAD: &str =
+    r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#;
 
 const LOCK_MESSAGE_TUPLE: &str = r#"SELECT id FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 FOR UPDATE"#;
 
@@ -199,9 +200,10 @@ fn verify_sources_match_destinations(
 ) -> Result<(), MemoryError> {
     for message in messages {
         if let Some((_id, thread_id, resource)) = discovered.get(message.id)
-            && (thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id)) {
-                return Err(MemoryError::MessageScope);
-            }
+            && (thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id))
+        {
+            return Err(MemoryError::MessageScope);
+        }
     }
     Ok(())
 }

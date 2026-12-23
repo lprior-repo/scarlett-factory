@@ -27,10 +27,9 @@ pub(super) async fn check(connection: &mut PgConnection) -> Result<(), StartupSc
     .await?;
     let mut populated = Vec::new();
     for table in copies {
-        let has_rows: bool =
-            sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table})"))
-                .fetch_one(&mut *connection)
-                .await?;
+        let has_rows: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table})"))
+            .fetch_one(&mut *connection)
+            .await?;
         if has_rows {
             populated.push(table);
         }

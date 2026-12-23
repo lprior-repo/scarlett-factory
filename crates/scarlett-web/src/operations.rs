@@ -776,12 +776,18 @@ mod tests {
         };
         assert_eq!(cost_label(Some(0.0), Some(&full)), "0.0000 USD");
         assert_eq!(cost_label(Some(0.0001), Some(&full)), "0.0001 USD");
-        assert_eq!(cost_label(Some(f64::MIN_POSITIVE), Some(&full)), "<0.0001 USD");
+        assert_eq!(
+            cost_label(Some(f64::MIN_POSITIVE), Some(&full)),
+            "<0.0001 USD"
+        );
         assert_eq!(
             cost_label(Some(0.00001), Some(&high)),
             "<0.0001 USD · >99% priced"
         );
-        assert_eq!(cost_label(Some(1.25), Some(&low)), "1.2500 USD · <1% priced");
+        assert_eq!(
+            cost_label(Some(1.25), Some(&low)),
+            "1.2500 USD · <1% priced"
+        );
         assert_eq!(cost_label(None, Some(&low)), "Not reported · <1% priced");
         assert_eq!(cost_label(None, Some(&high)), "Not reported · >99% priced");
         let unknown = CostEvidence {

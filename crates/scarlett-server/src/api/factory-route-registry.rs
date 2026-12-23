@@ -16,24 +16,38 @@ include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     (method == Method::GET
-        && (matches!(path, "/ready" | "/web/verification" | "/web/jira/status"
-            | "/web/jira/projects" | "/web/slack/status" | "/connect/slack"
-            | "/connect/slack/oidc/start" | "/connect/slack/oidc/callback")
-            || path_matches("/web/jira/issues/:identifier", path)
+        && (matches!(
+            path,
+            "/ready"
+                | "/web/verification"
+                | "/web/jira/status"
+                | "/web/jira/projects"
+                | "/web/slack/status"
+                | "/connect/slack"
+                | "/connect/slack/oidc/start"
+                | "/connect/slack/oidc/callback"
+        ) || path_matches("/web/jira/issues/:identifier", path)
             || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
         || (method == Method::DELETE && path == "/web/channel-accounts")
         || (method == Method::PATCH && path == "/web/channel-accounts/default-factory")
-        || (method == Method::POST && (path == "/web/verification/review"
-            || path_matches("/web/user-sessions/:id/title", path)
-            || path_matches("/api/agents/:agentId/network/approval", path)
-            || path_matches("/api/agents/:agentId/approve-tool-call", path)
-            || path_matches("/api/agents/:agentId/decline-tool-call", path)
-            || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
-            || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
-            || path_matches("/api/agents/:agentId/stream/ui", path)
-            || path_matches("/api/workflows/:workflowId/restart-all-active-workflow-runs", path)
-            || path_matches("/api/workflows/:workflowId/restart-all-active-workflow-runs-async", path)
-            || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
+        || (method == Method::POST
+            && (path == "/web/verification/review"
+                || path_matches("/web/user-sessions/:id/title", path)
+                || path_matches("/api/agents/:agentId/network/approval", path)
+                || path_matches("/api/agents/:agentId/approve-tool-call", path)
+                || path_matches("/api/agents/:agentId/decline-tool-call", path)
+                || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
+                || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
+                || path_matches("/api/agents/:agentId/stream/ui", path)
+                || path_matches(
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs",
+                    path,
+                )
+                || path_matches(
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs-async",
+                    path,
+                )
+                || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
 
@@ -133,7 +147,6 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")).as_slice(),
-
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
@@ -176,7 +189,9 @@ pub(super) fn should_serve_spa_fallback(
         && !is_api
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
-        && !(web_path && (!explicitly_accepts_html(request_headers) || explicitly_accepts_json(request_headers)))
+        && !(web_path
+            && (!explicitly_accepts_html(request_headers)
+                || explicitly_accepts_json(request_headers)))
         && !mcp_path(path)
         && !is_registered
 }

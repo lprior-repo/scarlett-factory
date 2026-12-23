@@ -1,15 +1,15 @@
 use std::error::Error;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture,
 };
 use scarlett_runtime::turn::controller_turn::{
-    ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps,
-    Clock, IdSource, InteractiveTool, RequestBudget, ToolPermission, TurnCompletion, TurnConfig,
-    TurnTerminalReason, send_async_streaming,
+    ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner,
+    AsyncTurnDeps, Clock, IdSource, InteractiveTool, RequestBudget, ToolPermission, TurnCompletion,
+    TurnConfig, TurnTerminalReason, send_async_streaming,
 };
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -42,7 +42,9 @@ impl AsyncChatProvider for ScriptedProvider {
                     Ok(chunk)
                 }
             });
-            Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(chunks))))
+            Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(
+                chunks,
+            ))))
         })
     }
 }
@@ -93,7 +95,10 @@ impl AsyncApprovalGate for ApproveAll {
         Ok("fixture-run".to_owned())
     }
 
-    fn await_interactive<'a>(&'a mut self, _call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+    fn await_interactive<'a>(
+        &'a mut self,
+        _call: &'a str,
+    ) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
         Box::pin(async { Ok(Some(json!("yes"))) })
     }
 
@@ -297,8 +302,13 @@ async fn send_case(
             sink,
         },
         &mut events,
-    ).await;
-    let provider_calls = provider.bodies.lock().map(|bodies| bodies.len()).unwrap_or_default();
+    )
+    .await;
+    let provider_calls = provider
+        .bodies
+        .lock()
+        .map(|bodies| bodies.len())
+        .unwrap_or_default();
     CaseOutcome {
         events: events.0,
         provider_calls,
@@ -352,21 +362,38 @@ struct PolicyChanges {
 impl AsyncToolRunner for PolicyChanges {
     fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
         self.checks += 1;
-        let permission = if self.checks == 1 { ToolPermission::Ask } else { ToolPermission::Unavailable };
+        let permission = if self.checks == 1 {
+            ToolPermission::Ask
+        } else {
+            ToolPermission::Unavailable
+        };
         Box::pin(async move { permission })
     }
 
-    fn interactive<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Option<InteractiveTool>> {
+    fn interactive<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Option<InteractiveTool>> {
         let suspended = self.suspended;
         Box::pin(async move { suspended.then(|| InteractiveTool::Suspend(json!({}))) })
     }
 
-    fn run<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+    fn run<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
         self.executions += 1;
         Box::pin(async { Ok(Value::Null) })
     }
 
-    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+    fn resume_interactive<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _payload: Value,
+        answer: Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
         self.executions += 1;
         Box::pin(async move { Ok(answer) })
     }
@@ -375,19 +402,38 @@ impl AsyncToolRunner for PolicyChanges {
 #[tokio::test]
 async fn unavailable_policy_after_human_response_blocks_both_execution_paths() -> TestResult {
     for suspended in [false, true] {
-        let mut tools = PolicyChanges { checks: 0, executions: 0, suspended };
+        let mut tools = PolicyChanges {
+            checks: 0,
+            executions: 0,
+            suspended,
+        };
         let result = send_case(
             vec![tool_call_chunk(0, "call", "echo", "{}"), finish_chunk()],
             &mut tools,
             &mut ApproveAll,
             &mut SavedRows::default(),
             Arc::new(AtomicBool::new(false)),
-        ).await;
+        )
+        .await;
         assert_eq!(tools.executions, 0);
-        assert_eq!(count_events(&result.events, if suspended { "tool_suspended" } else { "tool_approval_required" }), 1);
-        assert!(result.events.iter().any(|event| event["type"] == "tool_end"
-            && event["denied"] == true
-            && event["result"].as_str().is_some_and(|reason| reason.contains("permissions are unavailable"))));
+        assert_eq!(
+            count_events(
+                &result.events,
+                if suspended {
+                    "tool_suspended"
+                } else {
+                    "tool_approval_required"
+                }
+            ),
+            1
+        );
+        assert!(result.events.iter().any(|event| {
+            event["type"] == "tool_end"
+                && event["denied"] == true
+                && event["result"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("permissions are unavailable"))
+        }));
     }
     Ok(())
 }
@@ -761,7 +807,8 @@ async fn approved_tools_share_the_same_round_limit() -> TestResult {
         &mut ApproveAll,
         &mut SavedRows::default(),
         Arc::new(AtomicBool::new(false)),
-    ).await;
+    )
+    .await;
     outcome.result?;
     assert_eq!(outcome.provider_calls, 5);
     assert_eq!(tools.runs, 5);

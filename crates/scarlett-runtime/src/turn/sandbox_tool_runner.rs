@@ -1,7 +1,7 @@
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -163,7 +163,11 @@ async fn run_command(
     oneshot::Sender<Result<JobOutcome, SandboxError>>,
     Result<JobOutcome, SandboxError>,
 )> {
-    let Command { spec, cancel, reply } = command;
+    let Command {
+        spec,
+        cancel,
+        reply,
+    } = command;
     if reply.is_closed() {
         return None;
     }
@@ -293,8 +297,9 @@ impl AsyncToolRunner for SandboxToolRunner {
                     (JobRequest::CargoTest { package, filter }, directory)
                 }
                 RUN_CARGO_CHECK => {
-                    let CargoCheckArgs { package, directory } = serde_json::from_value(args.clone())
-                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    let CargoCheckArgs { package, directory } =
+                        serde_json::from_value(args.clone())
+                            .map_err(|error| FactoryError::new(error.to_string()))?;
                     (JobRequest::CargoCheck { package }, directory)
                 }
                 _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
@@ -338,8 +343,8 @@ impl AsyncToolRunner for SandboxToolRunner {
                     return Err(stopped());
                 }
             };
-            let outcome = outcome
-                .map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
+            let outcome =
+                outcome.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
             Ok(outcome_json(&outcome))
         })
     }

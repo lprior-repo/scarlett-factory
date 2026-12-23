@@ -11,7 +11,8 @@ use crate::turn::FactoryError;
 
 pub type CancelFlag = Arc<AtomicBool>;
 pub type TurnFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-pub type ChatChunkStream = Pin<Box<dyn Stream<Item = Result<Value, FactoryError>> + Send + 'static>>;
+pub type ChatChunkStream =
+    Pin<Box<dyn Stream<Item = Result<Value, FactoryError>> + Send + 'static>>;
 
 pub enum AsyncChatReply {
     Stream(ChatChunkStream),

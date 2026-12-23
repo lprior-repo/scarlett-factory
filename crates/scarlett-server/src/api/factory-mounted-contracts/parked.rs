@@ -280,11 +280,15 @@ async fn restart_ends_a_parked_run_and_refuses_the_late_approval() -> TestResult
     let (status, created) = send(&router, Method::POST, session, Some(bind.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     live.register_run(SESSION_PARKED, "parked-run", true);
-    let hub = registry.live_gate(SESSION_PARKED).await.ok_or("missing controller")?;
+    let hub = registry
+        .live_gate(SESSION_PARKED)
+        .await
+        .ok_or("missing controller")?;
     let waiting = hub.clone();
     let call = tokio::spawn(async move {
         let mut gate = ParkingApprovalGate::new(waiting, SESSION_PARKED, "parked-run");
-        gate.decide("publish-call", "publish_patch", &json!({})).await
+        gate.decide("publish-call", "publish_patch", &json!({}))
+            .await
     });
     let other = hub.clone();
     let parked = tokio::task::spawn_blocking(move || {
@@ -315,14 +319,20 @@ async fn restart_ends_a_parked_run_and_refuses_the_late_approval() -> TestResult
         }
     }
     assert!(live.active_thread_ids().is_empty());
-    assert!(live.reserve(SESSION_PARKED).is_ok(), "the next message must not be blocked");
+    assert!(
+        live.reserve(SESSION_PARKED).is_ok(),
+        "the next message must not be blocked"
+    );
     let answered: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events WHERE metadata->>'toolCallId'='publish-call'",
     )
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(answered, 0);
-    assert!(!call.is_finished(), "the late approval must not release the parked call");
+    assert!(
+        !call.is_finished(),
+        "the late approval must not release the parked call"
+    );
     hub.close()?;
     assert!(timeout(Duration::from_secs(2), call).await??.is_err());
     Ok(())

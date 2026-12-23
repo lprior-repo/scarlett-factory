@@ -143,11 +143,7 @@ async fn get_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap)
     native_json(StatusCode::OK, Value::Object(result), headers)
 }
 
-async fn delete_workflow(
-    storage: &ProjectReads,
-    data: &Value,
-    headers: &HeaderMap,
-) -> Response {
+async fn delete_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap) -> Response {
     let Some(id) = data.get("id").and_then(Value::as_str) else {
         return invalid_id(headers);
     };

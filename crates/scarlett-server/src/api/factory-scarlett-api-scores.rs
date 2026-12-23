@@ -9,15 +9,18 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
-use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
-const SCORERS: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-scores-registry.json"));
+const SCORERS: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/factory-scarlett-api-scores-registry.json"
+));
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;

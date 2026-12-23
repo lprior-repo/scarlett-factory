@@ -63,7 +63,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
 
-static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 /// Resource caps surface as deterministic 503 failures after valid schema.
 /// Bounded output is capped by bucket rows times requested percentiles; excess
 /// returns an explicit 503 instead of silently truncating the series.
@@ -75,11 +76,19 @@ pub(super) async fn handle(
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            status,
+            encode(&payload),
+        )));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, payload)) => return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload)))),
+        Err((status, payload)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
+                status,
+                encode(&payload),
+            )));
+        }
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
@@ -99,7 +108,9 @@ pub(super) async fn handle(
             ),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Score percentiles is busy"})),
@@ -111,7 +122,10 @@ pub(super) async fn handle(
     let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
         .await
         .map_err(|_| AggregateError::Deadline("percentiles"))??;
-    Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))))
+    Ok(super::observability_analytics::AdmissionReply::Complete((
+        status,
+        encode(&payload),
+    )))
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` with pickParams projection:

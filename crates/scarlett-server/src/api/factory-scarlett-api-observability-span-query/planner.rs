@@ -1,5 +1,5 @@
 use super::sql::Param;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const GENERIC_ISSUE_MESSAGE: &str = "The value does not match the trace-query request contract";
 pub(super) const COMPLEXITY_MESSAGE: &str = "Predicates are limited to 100 nodes and 12 levels";
@@ -449,8 +449,7 @@ fn shape_failures_in_context(
                     for (index, arg) in args.iter().enumerate() {
                         path.push("args".to_owned());
                         path.push(index.to_string());
-                        let failed =
-                            shape_failures_in_context(arg, path, issues, inside_relation);
+                        let failed = shape_failures_in_context(arg, path, issues, inside_relation);
                         path.pop();
                         path.pop();
                         if failed {
@@ -922,8 +921,8 @@ fn plan_predicate_in_context(
 
 #[cfg(test)]
 mod tests {
-    use super::{plan_predicate, shape_failures, Issue, Planner};
-    use serde_json::{json, Value};
+    use super::{Issue, Planner, plan_predicate, shape_failures};
+    use serde_json::{Value, json};
 
     fn shape_is_valid(node: &Value) -> (bool, Vec<Issue>) {
         let mut path = vec!["where".to_owned()];

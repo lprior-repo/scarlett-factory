@@ -376,9 +376,9 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
             let path = file.path();
             let kind = file.file_type()?;
             if kind.is_dir() {
-                let parity_subtree = path
-                    .strip_prefix(&root)
-                    .is_ok_and(|relative| relative.starts_with(Path::new("verification/legacy-rust/parity")));
+                let parity_subtree = path.strip_prefix(&root).is_ok_and(|relative| {
+                    relative.starts_with(Path::new("verification/legacy-rust/parity"))
+                });
                 if !matches!(
                     file.file_name().to_str(),
                     Some(

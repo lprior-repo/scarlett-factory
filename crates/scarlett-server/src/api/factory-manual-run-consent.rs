@@ -100,4 +100,3 @@ pub(super) async fn consume(
     tx.commit().await?;
     Ok(())
 }
-

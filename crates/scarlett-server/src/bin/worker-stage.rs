@@ -51,9 +51,16 @@ impl Identity {
             generation,
         };
         ensure!(
-            [&identity.worker_id, &identity.work_id, &identity.repo_id, &identity.reservation_id]
-                .iter()
-                .all(|value| !value.is_empty() && value.len() <= 256 && !value.bytes().any(|byte| byte.is_ascii_control())),
+            [
+                &identity.worker_id,
+                &identity.work_id,
+                &identity.repo_id,
+                &identity.reservation_id
+            ]
+            .iter()
+            .all(|value| !value.is_empty()
+                && value.len() <= 256
+                && !value.bytes().any(|byte| byte.is_ascii_control())),
             "worker reservation identity contains an invalid identifier"
         );
         Ok(identity)
@@ -72,7 +79,10 @@ impl Identity {
             grant.artifacts.iter().any(|artifact| artifact == digest),
             "requested artifact is not included in the gateway grant"
         );
-        ensure!(grant.lease_expires_at_ms > now_millis()?, "gateway grant has expired");
+        ensure!(
+            grant.lease_expires_at_ms > now_millis()?,
+            "gateway grant has expired"
+        );
         Ok(())
     }
 }
@@ -90,22 +100,37 @@ impl StagedArtifact {
         bytes: &[u8],
     ) -> Result<Self> {
         identity.authorize(grant, digest)?;
-        ensure!(bytes.len() <= MAX_ARTIFACT_BYTES, "artifact exceeds the size limit");
+        ensure!(
+            bytes.len() <= MAX_ARTIFACT_BYTES,
+            "artifact exceeds the size limit"
+        );
         ensure!(
             blake3::hash(bytes).to_hex().as_str() == digest,
             "artifact content does not match its BLAKE3 digest"
         );
-        let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = output
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let mut temporary = NamedTempFile::new_in(parent)
             .with_context(|| format!("creating private staging file in {}", parent.display()))?;
         temporary
             .write_all(bytes)
             .context("writing staged artifact")?;
-        temporary.as_file().sync_all().context("syncing staged artifact")?;
+        temporary
+            .as_file()
+            .sync_all()
+            .context("syncing staged artifact")?;
         Ok(Self { temporary })
     }
 
-    fn persist(self, output: &Path, identity: &Identity, grant: &Grant, digest: &str) -> Result<()> {
+    fn persist(
+        self,
+        output: &Path,
+        identity: &Identity,
+        grant: &Grant,
+        digest: &str,
+    ) -> Result<()> {
         identity.authorize(grant, digest)?;
         self.temporary
             .persist_noclobber(output)
@@ -118,7 +143,8 @@ fn now_millis() -> Result<i64> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("system clock is before the Unix epoch")?;
-    i64::try_from(elapsed.as_millis()).context("system clock milliseconds exceed the supported range")
+    i64::try_from(elapsed.as_millis())
+        .context("system clock milliseconds exceed the supported range")
 }
 
 fn valid_digest(digest: &str) -> bool {
@@ -129,7 +155,10 @@ fn valid_digest(digest: &str) -> bool {
 }
 
 fn parse_grant(bytes: &[u8]) -> Result<Grant> {
-    ensure!(bytes.len() <= MAX_GRANT_BYTES, "gateway grant exceeds the size limit");
+    ensure!(
+        bytes.len() <= MAX_GRANT_BYTES,
+        "gateway grant exceeds the size limit"
+    );
     serde_json::from_slice(bytes).context("parsing gateway grant")
 }
 
@@ -153,14 +182,20 @@ async fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("positional arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(arguments.next().is_none(), "expected exactly {ARGUMENT_COUNT} positional arguments");
+    ensure!(
+        arguments.next().is_none(),
+        "expected exactly {ARGUMENT_COUNT} positional arguments"
+    );
     let origin = required_argument(&args, 0, "GATEWAY_HTTPS_ORIGIN")?;
     let ca = PathBuf::from(required_argument(&args, 1, "CA_PEM")?);
     let cert = PathBuf::from(required_argument(&args, 2, "CERT_PEM")?);
     let key = PathBuf::from(required_argument(&args, 3, "KEY_PEM")?);
     let identity = Identity::from_arguments(&args)?;
     let digest = required_argument(&args, 9, "DIGEST")?;
-    ensure!(valid_digest(&digest), "DIGEST must be a lowercase BLAKE3 hex digest");
+    ensure!(
+        valid_digest(&digest),
+        "DIGEST must be a lowercase BLAKE3 hex digest"
+    );
     let output = PathBuf::from(required_argument(&args, 10, "OUTPUT_FILE")?);
     let client = transport::Client::new(&origin, &ca, &cert, &key)
         .context("creating authenticated gateway client")?;
@@ -232,12 +267,16 @@ mod tests {
                 3 => changed.reservation_id = "other-reservation".to_owned(),
                 _ => changed.generation += 1,
             }
-            assert!(StagedArtifact::prepare(&output, &identity(), &changed, &digest, content).is_err());
+            assert!(
+                StagedArtifact::prepare(&output, &identity(), &changed, &digest, content).is_err()
+            );
             assert!(!output.exists());
         }
         let mut unlisted = grant();
         unlisted.artifacts.clear();
-        assert!(StagedArtifact::prepare(&output, &identity(), &unlisted, &digest, content).is_err());
+        assert!(
+            StagedArtifact::prepare(&output, &identity(), &unlisted, &digest, content).is_err()
+        );
         assert!(!output.exists());
     }
 
@@ -251,14 +290,22 @@ mod tests {
             .expect("stage artifact");
         let mut changed = grant();
         changed.reservation_id = "new-reservation".to_owned();
-        assert!(staged.persist(&output, &identity(), &changed, &digest).is_err());
+        assert!(
+            staged
+                .persist(&output, &identity(), &changed, &digest)
+                .is_err()
+        );
         assert!(!output.exists());
 
         let staged = StagedArtifact::prepare(&output, &identity(), &grant(), &digest, content)
             .expect("stage artifact");
         let mut expired = grant();
         expired.lease_expires_at_ms = 0;
-        assert!(staged.persist(&output, &identity(), &expired, &digest).is_err());
+        assert!(
+            staged
+                .persist(&output, &identity(), &expired, &digest)
+                .is_err()
+        );
         assert!(!output.exists());
     }
 
@@ -267,7 +314,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let output = directory.path().join("artifact");
         let digest = blake3::hash(b"different payload").to_hex().to_string();
-        let result = StagedArtifact::prepare(&output, &identity(), &grant(), &digest, b"verified payload");
+        let result =
+            StagedArtifact::prepare(&output, &identity(), &grant(), &digest, b"verified payload");
         assert!(result.is_err());
         assert!(!output.exists());
     }
@@ -282,12 +330,18 @@ mod tests {
             .expect("stage artifact");
 
         assert!(!output.exists());
-        assert_eq!(std::fs::read(staged.temporary.path()).expect("read private staged bytes"), content);
+        assert_eq!(
+            std::fs::read(staged.temporary.path()).expect("read private staged bytes"),
+            content
+        );
 
         staged
             .persist(&output, &identity(), &grant(), &digest)
             .expect("publish after final grant check");
-        assert_eq!(std::fs::read(&output).expect("read published artifact"), content);
+        assert_eq!(
+            std::fs::read(&output).expect("read published artifact"),
+            content
+        );
     }
 
     #[test]
@@ -299,7 +353,14 @@ mod tests {
         let digest = blake3::hash(content).to_hex().to_string();
         let staged = StagedArtifact::prepare(&output, &identity(), &grant(), &digest, content)
             .expect("stage artifact");
-        assert!(staged.persist(&output, &identity(), &grant(), &digest).is_err());
-        assert_eq!(std::fs::read(output).expect("read existing output"), b"original");
+        assert!(
+            staged
+                .persist(&output, &identity(), &grant(), &digest)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(output).expect("read existing output"),
+            b"original"
+        );
     }
 }

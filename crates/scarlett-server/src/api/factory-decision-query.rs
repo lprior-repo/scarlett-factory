@@ -309,9 +309,15 @@ mod tests {
 
     #[test]
     fn decision_id_filter_requires_uuid_and_is_retained_for_exact_query() {
-        let pairs = vec![(Cow::Borrowed("decisionId"), Cow::Borrowed("550e8400-e29b-41d4-a716-446655440000"))];
+        let pairs = vec![(
+            Cow::Borrowed("decisionId"),
+            Cow::Borrowed("550e8400-e29b-41d4-a716-446655440000"),
+        )];
         let query = DecisionQuery::parse(&pairs).expect("valid UUID filter should parse");
-        assert_eq!(query.decision_id, Some("550e8400-e29b-41d4-a716-446655440000"));
+        assert_eq!(
+            query.decision_id,
+            Some("550e8400-e29b-41d4-a716-446655440000")
+        );
 
         let invalid = vec![(Cow::Borrowed("decisionId"), Cow::Borrowed("not-a-uuid"))];
         assert!(DecisionQuery::parse(&invalid).is_none());

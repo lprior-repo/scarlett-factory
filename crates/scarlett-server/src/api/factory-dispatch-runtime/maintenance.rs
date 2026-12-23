@@ -65,18 +65,15 @@ impl Maintenance {
             return Ok(());
         }
         let mut progress = self.fleet_recovery.lock().await;
-        if progress.last_recovery_ms.is_some_and(|last| {
-            now_ms.saturating_sub(last) < FLEET_RECOVERY_INTERVAL_MS
-        }) {
+        if progress
+            .last_recovery_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < FLEET_RECOVERY_INTERVAL_MS)
+        {
             return Ok(());
         }
-        let recovered = recover_expired(
-            &self.effects.storage.pool,
-            "public",
-            FLEET_RECOVERY_BATCH,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
+        let recovered = recover_expired(&self.effects.storage.pool, "public", FLEET_RECOVERY_BATCH)
+            .await
+            .map_err(|error| error.to_string())?;
         progress.last_recovery_ms = Some(now_ms);
         if recovered > 0 {
             tracing::info!(recovered, "Expired fleet reservations recovered");
@@ -92,9 +89,10 @@ impl Maintenance {
     async fn recover_funding_if_due(&self) -> Result<(), String> {
         let now_ms = SystemClock::now_ms();
         let mut progress = self.funding_recovery.lock().await;
-        if progress.last_recovery_ms.is_some_and(|last| {
-            now_ms.saturating_sub(last) < FUNDING_RECOVERY_INTERVAL_MS
-        }) {
+        if progress
+            .last_recovery_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < FUNDING_RECOVERY_INTERVAL_MS)
+        {
             return Ok(());
         }
         let held = hold_dead_lease_tickets(&self.effects.storage.pool, FUNDING_RECOVERY_BATCH)
@@ -104,14 +102,20 @@ impl Maintenance {
             .await
             .map_err(|error| error.to_string())?;
         if released > 0 {
-            tracing::info!(released, "Unused grants of ended attempts returned to their work items");
+            tracing::info!(
+                released,
+                "Unused grants of ended attempts returned to their work items"
+            );
         }
         // A full batch may leave more behind; continue on the next step.
         if held.max(released) < u64::from(FUNDING_RECOVERY_BATCH) {
             progress.last_recovery_ms = Some(now_ms);
         }
         if held > 0 {
-            tracing::warn!(held, "Provider call charges left by dead leases need reconciliation");
+            tracing::warn!(
+                held,
+                "Provider call charges left by dead leases need reconciliation"
+            );
         }
         Ok(())
     }
@@ -133,14 +137,22 @@ impl Maintenance {
             .checked_mul(METRICS_HOUR_MS)
             .ok_or_else(|| "fleet metrics retention cutoff overflow".to_owned())?;
         let mut progress = self.metrics_retention.lock().await;
-        if progress.completed_cutoff_ms.is_some_and(|last| last >= cutoff_ms)
-            || progress.last_batch_ms.is_some_and(|last| {
-                now_ms.saturating_sub(last) < METRICS_RETENTION_INTERVAL_MS
-            })
+        if progress
+            .completed_cutoff_ms
+            .is_some_and(|last| last >= cutoff_ms)
+            || progress
+                .last_batch_ms
+                .is_some_and(|last| now_ms.saturating_sub(last) < METRICS_RETENTION_INTERVAL_MS)
         {
             return Ok(());
         }
-        let mut tx = self.effects.storage.pool.begin().await.map_err(|error| error.to_string())?;
+        let mut tx = self
+            .effects
+            .storage
+            .pool
+            .begin()
+            .await
+            .map_err(|error| error.to_string())?;
         let pruned = prune_before_in_tx(&mut tx, "public", cutoff_ms, METRICS_RETENTION_BATCH)
             .await
             .map_err(|error| error.to_string())?;
@@ -265,9 +277,10 @@ mod tests {
         )
         .fetch_all(pool)
         .await?;
-        let reserved = sqlx::query_scalar("SELECT reserved_microusd FROM factory_work_item_funding")
-            .fetch_one(pool)
-            .await?;
+        let reserved =
+            sqlx::query_scalar("SELECT reserved_microusd FROM factory_work_item_funding")
+                .fetch_one(pool)
+                .await?;
         Ok((tickets, reserved))
     }
 
@@ -293,9 +306,11 @@ mod tests {
         assert_eq!(funding(&pool).await?, recovered);
 
         // The live lease dies too, but the next pass is not due yet.
-        sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'")
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'",
+        )
+        .execute(&pool)
+        .await?;
         maintenance.step(MaintenanceLane::StageMessage).await?;
         assert_eq!(funding(&pool).await?, recovered);
         maintenance.funding_recovery.lock().await.last_recovery_ms = Some(0);

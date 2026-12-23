@@ -88,7 +88,8 @@ struct Fixture {
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;

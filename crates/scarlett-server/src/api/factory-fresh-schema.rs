@@ -161,18 +161,26 @@ async fn initialize(
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/protected-publication-effects.sql"))
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/factory-manual-run-consent.sql"))
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/gitlab-notification-deliveries.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/verification-rejections.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/protected-publication-effects.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/factory-manual-run-consent.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
@@ -213,9 +221,11 @@ async fn initialize(
             .execute(&mut *transaction)
             .await?;
     }
-    sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/scarlett-message-content-decoder.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
     // A table that an older server filled after the recorded upgrade also holds old values.
     let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
         stored_values::run(&mut transaction).await?

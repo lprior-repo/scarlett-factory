@@ -33,9 +33,7 @@ use scarlett_runtime::github::metadata::{Metadata, normalize};
 use scarlett_runtime::github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
-use scarlett_runtime::github::sender::{
-    CollaboratorPermissions, GithubContext,
-};
+use scarlett_runtime::github::sender::{CollaboratorPermissions, GithubContext};
 use scarlett_runtime::gitlab::gitlab_rules::{event_name, route_source_keys, untrusted_arrival};
 use scarlett_runtime::gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
 use scarlett_runtime::gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
@@ -246,13 +244,18 @@ async fn github_ingress(
         return Ok(dispatch(pool, app, parsed).await?);
     };
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await?;
-    let synchronized = github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
+    let synchronized =
+        github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
     let recorded = if synchronized {
         true
     } else {
         record_linked(pool, &linked, &ingest).await?
     };
-    Ok(GithubIngress::Acknowledged(if recorded { ignored } else { true }))
+    Ok(GithubIngress::Acknowledged(if recorded {
+        ignored
+    } else {
+        true
+    }))
 }
 
 async fn dispatch(
@@ -314,12 +317,12 @@ fn linked_ingest(
     })
 }
 
+#[path = "factory-github-delivery.rs"]
+mod github_delivery;
 #[path = "factory-github-issue-intake.rs"]
 mod github_issues;
 #[path = "factory-github-pull-request.rs"]
 mod github_pull_request;
-#[path = "factory-github-delivery.rs"]
-mod github_delivery;
 
 fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {
@@ -1233,7 +1236,6 @@ mod retry_tests;
 mod tests {
     use serde_json::{Value, json};
 
-
     use super::{gitlab_note_decision, owns_gitlab_branch};
 
     #[test]
@@ -1250,8 +1252,6 @@ mod tests {
         }
         Ok(())
     }
-
-    
 
     #[test]
     fn gitlab_issue_ownership_excludes_foreign_branches() {
@@ -1285,7 +1285,9 @@ mod tests {
         const IDENTITY: &str = "gitlab:octo/repo:delivery";
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         sqlx::query(
@@ -1370,9 +1372,16 @@ mod tests {
                 "idempotencyKey":format!("{IDENTITY}:address-merge-request-comment")
             }),
         };
-        let ignored = message.send(pool.begin().await?, &storage, board, None).await?;
+        let ignored = message
+            .send(pool.begin().await?, &storage, board, None)
+            .await?;
         assert!(!ignored);
-        Ok(HeldComment { _db: db, _pause: pause_dir, pause_file, storage })
+        Ok(HeldComment {
+            _db: db,
+            _pause: pause_dir,
+            pause_file,
+            storage,
+        })
     }
 
     #[tokio::test]
@@ -1430,7 +1439,10 @@ mod tests {
         )
         .fetch_all(&held.storage.pool)
         .await?;
-        assert_eq!(delivered, [("delivered".to_owned(), "address the comment".to_owned())]);
+        assert_eq!(
+            delivered,
+            [("delivered".to_owned(), "address the comment".to_owned())]
+        );
         Ok(())
     }
 
@@ -1455,7 +1467,12 @@ mod tests {
             let _logging = tracing::subscriber::set_default(subscriber);
             resume(&held).await?
         };
-        let Err(AttemptError::Failed { rule_rejected_settled: true, message, .. }) = &outcome else {
+        let Err(AttemptError::Failed {
+            rule_rejected_settled: true,
+            message,
+            ..
+        }) = &outcome
+        else {
             return Err(format!("the comment was dropped: {outcome:?}").into());
         };
         assert!(message.contains("comment"), "{message}");

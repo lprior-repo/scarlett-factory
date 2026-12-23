@@ -17,8 +17,8 @@ pub mod factory_dispatch_maintenance;
 pub mod factory_dispatch_owed;
 pub mod factory_dispatch_policy;
 pub mod factory_dispatch_settle;
-pub mod factory_dispatch_wake;
 pub mod factory_dispatch_shadow;
+pub mod factory_dispatch_wake;
 pub mod factory_phase_outcomes;
 pub mod github_pull_request_projection;
 
@@ -127,9 +127,7 @@ pub fn js_whitespace(character: char) -> bool {
 }
 
 pub(crate) fn is_safe_integer(number: f64) -> bool {
-    number.is_finite()
-        && number.fract() == 0.0
-        && number.abs() <= MAX_SAFE_INTEGER as f64
+    number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64
 }
 
 pub(crate) fn json_safe_integer(value: Option<&serde_json::Value>) -> Option<f64> {

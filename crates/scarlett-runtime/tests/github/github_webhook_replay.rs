@@ -5,6 +5,7 @@
     reason = "test helpers fail loudly on malformed fixtures"
 )]
 
+use hmac::{Hmac, KeyInit, Mac};
 use scarlett_core::contracts::github_subscription_keys::{
     parse_authorized_bots_env, resolve_authorized_bots,
 };
@@ -17,7 +18,6 @@ use scarlett_runtime::github::js::js_number_string;
 use scarlett_runtime::github::request::{self, DeliveryHeaders};
 use scarlett_runtime::github::sender::{CollaboratorPermissions, GithubContext};
 use scarlett_runtime::github::verdict::requests_changes_verdict;
-use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2_modern::Sha256;
 
@@ -101,7 +101,10 @@ fn github_webhook_authenticates_raw_bytes_before_utf8_json_parsing() {
     )
     .unwrap_err();
     assert_eq!(rejection.status, 401);
-    assert_eq!(rejection.body["message"], "Invalid GitHub webhook signature");
+    assert_eq!(
+        rejection.body["message"],
+        "Invalid GitHub webhook signature"
+    );
 
     let raw_signature = github_signature("webhook-secret", body);
     let rejection = request::parse(

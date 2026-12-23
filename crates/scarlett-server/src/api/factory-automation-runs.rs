@@ -267,7 +267,9 @@ pub(super) async fn handle(
         Ok(Enqueue::Committed) => Reply::queued(false),
         Ok(Enqueue::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Enqueue::Stale) => Reply::rejected("stale", Some("stale")),
-        Ok(Enqueue::Replayed(result)) => replay_reply(&result, &id, input.revision, &identity, &decision),
+        Ok(Enqueue::Replayed(result)) => {
+            replay_reply(&result, &id, input.revision, &identity, &decision)
+        }
         Err(failure) => return internal(failure, &parts.headers),
     };
     reply
@@ -282,7 +284,11 @@ pub(super) async fn handle(
         .await
 }
 
-async fn prior_result(pool: &PgPool, project: &str, identity: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn prior_result(
+    pool: &PgPool,
+    project: &str,
+    identity: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT result FROM factory_rule_ingress \
          WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3",

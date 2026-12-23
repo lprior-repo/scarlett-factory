@@ -15,11 +15,19 @@ fn admission_retry_after(response: &mut Response) {
     );
 }
 
-fn observability_json(status: StatusCode, body: Value, headers: &axum::http::HeaderMap) -> Response {
+fn observability_json(
+    status: StatusCode,
+    body: Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     native_json(status, body, headers)
 }
 
-fn observability_response(status: StatusCode, body: String, headers: &axum::http::HeaderMap) -> Response {
+fn observability_response(
+    status: StatusCode,
+    body: String,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     super::native_raw_json(status, body, headers)
 }
 
@@ -111,13 +119,19 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut body = String::new();
                     scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
                     let mut response = observability_response(status, body, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => {
@@ -145,13 +159,19 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut body = String::new();
                     scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
                     let mut response = observability_response(status, body, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Score aggregate failed"),
@@ -172,11 +192,17 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = observability_response(status, body, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Score percentiles failed"),
@@ -196,11 +222,17 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = observability_response(status, body, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Metric percentiles failed"),
@@ -320,11 +352,17 @@ pub(super) async fn handle(
             return match outcome {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = observability_json(status, payload, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(message) => {
@@ -352,11 +390,17 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Score breakdown failed"),
@@ -376,11 +420,17 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Feedback breakdown failed"),
@@ -400,11 +450,17 @@ pub(super) async fn handle(
             {
                 Ok(outcome) => {
                     let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = observability_response(status, body, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Feedback percentiles failed"),
@@ -418,15 +474,26 @@ pub(super) async fn handle(
             let zone = std::env::var_os("TZ");
             let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
             return match super::observability_metric_breakdown::handle(
-                &storage.pool, parsed, local, zone,
-            ).await {
+                &storage.pool,
+                parsed,
+                local,
+                zone,
+            )
+            .await
+            {
                 Ok(outcome) => {
                     let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                        super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
                     };
                     let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy { admission_retry_after(&mut response); }
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
                     response
                 }
                 Err(error) => timeseries_failure(&headers, error, "Metric breakdown failed"),
@@ -492,11 +559,17 @@ pub(super) async fn handle(
         return match outcome {
             Ok(outcome) => {
                 let (busy, (status, payload)) = match outcome {
-                    super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                    super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                    super::observability_analytics::AdmissionReply::Complete(response) => {
+                        (false, response)
+                    }
+                    super::observability_analytics::AdmissionReply::Busy(response) => {
+                        (true, response)
+                    }
                 };
                 let mut response = observability_json(status, payload, &headers);
-                if busy { admission_retry_after(&mut response); }
+                if busy {
+                    admission_retry_after(&mut response);
+                }
                 response
             }
             Err(error) => {
@@ -555,11 +628,17 @@ pub(super) async fn handle(
         {
             Ok(outcome) => {
                 let (busy, (status, body)) = match outcome {
-                    super::observability_analytics::AdmissionReply::Complete(response) => (false, response),
-                    super::observability_analytics::AdmissionReply::Busy(response) => (true, response),
+                    super::observability_analytics::AdmissionReply::Complete(response) => {
+                        (false, response)
+                    }
+                    super::observability_analytics::AdmissionReply::Busy(response) => {
+                        (true, response)
+                    }
                 };
                 let mut response = observability_json(status, body, headers);
-                if busy { admission_retry_after(&mut response); }
+                if busy {
+                    admission_retry_after(&mut response);
+                }
                 response
             }
             Err(error) => {
@@ -675,7 +754,9 @@ fn timeseries_failure(
     tracing::warn!(%error, "{failure}");
     let busy = matches!(error, AggregateError::AdmissionBusy(_));
     let (status, message) = match error {
-        AggregateError::AdmissionBusy(_) => (StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
+        AggregateError::AdmissionBusy(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
+        }
         AggregateError::Database { .. } => (StatusCode::INTERNAL_SERVER_ERROR, failure.to_owned()),
         AggregateError::Readiness(_) => (StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
         AggregateError::Deadline(_) => (StatusCode::SERVICE_UNAVAILABLE, failure.to_owned()),
@@ -911,7 +992,7 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod query_validation_tests {
-    use super::{validate_pagination_and_filters, StatusCode};
+    use super::{StatusCode, validate_pagination_and_filters};
 
     #[test]
     fn mode_must_be_a_supported_value_for_every_occurrence() {

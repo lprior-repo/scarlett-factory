@@ -75,9 +75,6 @@ CREATE TABLE factory_attention_receipts (
 );
 ";
 
-
-
-
 struct CapturedJudge {
     keep_calls: Mutex<Vec<String>>,
 }
@@ -240,8 +237,6 @@ fn binding_from_row(row: &Value) -> Result<RunBinding, Box<dyn Error>> {
     })
 }
 
-
-
 async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i64) -> TestResult {
     let already_revoked = fixture["input"]
         .as_array()
@@ -253,8 +248,6 @@ async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i6
     assert!(!revoke_run_binding(pool, &already, now_ms).await?);
     Ok(())
 }
-
-
 
 struct LiveCardJudge {
     cards: HashMap<(String, String), CardState>,
@@ -305,7 +298,6 @@ fn live_card_judge(fixture: &Value) -> Result<LiveCardJudge, Box<dyn Error>> {
         keep_calls: Mutex::new(Vec::new()),
     })
 }
-
 
 fn optional_string_field(row: &Value, key: &str) -> Result<Option<String>, Box<dyn Error>> {
     match &row[key] {
@@ -580,8 +572,6 @@ async fn terminal_receipt_ids(pool: &PgPool) -> Result<Vec<String>, Box<dyn Erro
         .map(|row| Ok(sqlx::Row::try_get::<String, _>(row, "id")?))
         .collect()
 }
-
-
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]

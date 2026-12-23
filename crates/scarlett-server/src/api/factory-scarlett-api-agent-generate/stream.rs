@@ -768,9 +768,10 @@ impl Relay {
                 }
                 (Ok(out), Delivery::ProviderFailed)
             }
-            ControlFlow::Break(End::Failure(StreamFailure::Storage)) => {
-                (self.projection.failure(out, StreamFailure::Storage), Delivery::Failed)
-            }
+            ControlFlow::Break(End::Failure(StreamFailure::Storage)) => (
+                self.projection.failure(out, StreamFailure::Storage),
+                Delivery::Failed,
+            ),
             ControlFlow::Break(End::Failure(error)) => self.fail_provider(out, error).await,
         }
     }
@@ -780,7 +781,10 @@ impl Relay {
         out: String,
         error: StreamFailure,
     ) -> (Result<String, StreamFailure>, Delivery) {
-        let memory = self.memory.as_ref().filter(|memory| memory.has_recorded_tools());
+        let memory = self
+            .memory
+            .as_ref()
+            .filter(|memory| memory.has_recorded_tools());
         let delivery = if Self::persist(memory, StreamOutcome::Tools).await.is_ok() {
             Delivery::ProviderFailed
         } else {
@@ -1010,7 +1014,8 @@ async fn drain_relay<T>(
     let mut output = Some(tx);
     while let Ok(Some(chunk)) = tokio::time::timeout(idle, chunks.next()).await {
         if let Some(tx) = &output
-            && (tx.is_closed() || !matches!(tokio::time::timeout(idle, tx.send(chunk)).await, Ok(Ok(()))))
+            && (tx.is_closed()
+                || !matches!(tokio::time::timeout(idle, tx.send(chunk)).await, Ok(Ok(()))))
         {
             output = None;
         }

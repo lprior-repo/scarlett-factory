@@ -306,7 +306,10 @@ async fn intake_requests_do_not_create_schema_before_boot_migration() -> TestRes
     )
     .fetch_all(&fx.pool)
     .await?;
-    assert!(intake_tables.is_empty(), "request created {intake_tables:?}");
+    assert!(
+        intake_tables.is_empty(),
+        "request created {intake_tables:?}"
+    );
     Ok(())
 }
 
@@ -339,12 +342,14 @@ async fn intake_upgrade_migrates_legacy_state_before_request_handling() -> TestR
     crate::units::factory_intake_init::ensure_schema(&fx.pool)
         .await
         .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
-    let migrated: Value = sqlx::query_scalar(
-        "SELECT config FROM intake_org_settings WHERE org_id = 'local'",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    assert_eq!(migrated["github"], json!({"enabled":true,"sourceIds":["legacy"]}));
+    let migrated: Value =
+        sqlx::query_scalar("SELECT config FROM intake_org_settings WHERE org_id = 'local'")
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(
+        migrated["github"],
+        json!({"enabled":true,"sourceIds":["legacy"]})
+    );
     let legacy_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM intake_settings")
         .fetch_one(&fx.pool)
         .await?;

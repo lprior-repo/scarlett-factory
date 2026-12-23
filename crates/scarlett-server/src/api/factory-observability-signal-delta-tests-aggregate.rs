@@ -12,7 +12,10 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 static ADMISSION_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) async fn router_for(fx: &Fixture) -> TestResult<Router> {
-    let saturation = crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.read().await;
+    let saturation =
+        crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+            .read()
+            .await;
     let guard = ADMISSION_TEST.lock().await;
     Ok(super::router_for(fx)
         .await?
@@ -87,7 +90,10 @@ async fn numeric_aggregates_project_sparse_records_and_emit_javascript_numbers()
 async fn metric_aggregate_sheds_a_third_request_and_recovers_after_cancellation() -> TestResult<()>
 {
     let fx = fixture().await?;
-    let _saturation = crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
+    let _saturation =
+        crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+            .write()
+            .await;
     let _guard = ADMISSION_TEST.lock().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)

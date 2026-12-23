@@ -11,7 +11,8 @@ type TestError = Box<dyn Error + Send + Sync>;
 
 async fn fixture() -> Result<(ReplayDb, PgPool), TestError> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     Ok((db, storage.pool))
 }
@@ -81,33 +82,53 @@ async fn listing_response(response: axum::response::Response) -> Result<Value, T
 }
 
 #[tokio::test]
-async fn stored_agent_list_filters_explicit_status_and_defaults_to_published() -> Result<(), TestError> {
+async fn stored_agent_list_filters_explicit_status_and_defaults_to_published()
+-> Result<(), TestError> {
     let (_db, pool) = fixture().await?;
 
     for status in ["draft", "published", "archived"] {
         seed_status_agent(&pool, &format!("status-{status}-owned"), status, "local").await?;
-        seed_status_agent(&pool, &format!("status-{status}-foreign"), status, "another-user").await?;
+        seed_status_agent(
+            &pool,
+            &format!("status-{status}-foreign"),
+            status,
+            "another-user",
+        )
+        .await?;
     }
 
     let default_results = listing(&pool).await?;
     assert_eq!(default_results["total"], 1);
     assert_eq!(default_results["agents"].as_array().map(Vec::len), Some(1));
     assert_eq!(default_results["agents"][0]["id"], "status-published-owned");
-    assert_eq!(default_results["agents"][0]["instructions"], "instructions for status-published-owned");
-    assert_eq!(default_results["agents"][0]["model"]["provider"], "test-provider");
+    assert_eq!(
+        default_results["agents"][0]["instructions"],
+        "instructions for status-published-owned"
+    );
+    assert_eq!(
+        default_results["agents"][0]["model"]["provider"],
+        "test-provider"
+    );
 
     for (status, expected_total) in [("draft", 1), ("published", 1), ("archived", 1)] {
         let results = listing_query(&pool, &format!("status={status}")).await?;
         assert_eq!(results["total"], expected_total, "status={status}");
-        let agents = results["agents"].as_array().ok_or("agents must be an array")?;
+        let agents = results["agents"]
+            .as_array()
+            .ok_or("agents must be an array")?;
         assert_eq!(agents.len(), expected_total as usize, "status={status}");
         for agent in agents {
             assert_eq!(agent["status"], status);
             assert_eq!(agent["authorId"], "local");
         }
-        let configured = agents.iter().find(|agent| agent["id"] == format!("status-{status}-owned"))
+        let configured = agents
+            .iter()
+            .find(|agent| agent["id"] == format!("status-{status}-owned"))
             .ok_or("owned status agent missing")?;
-        assert_eq!(configured["instructions"], format!("instructions for status-{status}-owned"));
+        assert_eq!(
+            configured["instructions"],
+            format!("instructions for status-{status}-owned")
+        );
         assert_eq!(configured["model"]["provider"], "test-provider");
     }
 
@@ -116,7 +137,8 @@ async fn stored_agent_list_filters_explicit_status_and_defaults_to_published() -
 }
 
 #[tokio::test]
-async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents() -> Result<(), TestError> {
+async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
+-> Result<(), TestError> {
     let (_db, pool) = fixture().await?;
 
     seed(&pool, 0).await?;
@@ -125,7 +147,9 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents() 
     assert_eq!(empty["total"], 0);
     assert_eq!(empty["hasMore"], false);
 
-    sqlx::query("TRUNCATE scarlett_agents CASCADE").execute(&pool).await?;
+    sqlx::query("TRUNCATE scarlett_agents CASCADE")
+        .execute(&pool)
+        .await?;
     seed(&pool, STORED_AGENT_PAGE_SIZE as i32).await?;
     let exact_page = listing(&pool).await?;
     assert_eq!(exact_page["agents"].as_array().map(Vec::len), Some(100));
@@ -134,7 +158,9 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents() 
     assert_eq!(exact_page["agents"][99]["id"], "stored-list-001");
     assert_eq!(exact_page["hasMore"], false);
 
-    sqlx::query("TRUNCATE scarlett_agents CASCADE").execute(&pool).await?;
+    sqlx::query("TRUNCATE scarlett_agents CASCADE")
+        .execute(&pool)
+        .await?;
     seed(&pool, STORED_AGENT_PAGE_SIZE as i32 + 1).await?;
     let over_page = listing(&pool).await?;
     assert_eq!(over_page["agents"].as_array().map(Vec::len), Some(100));

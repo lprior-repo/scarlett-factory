@@ -13,7 +13,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Checkout, artifact_resource, candidate, paths_overlap, publication, validate_revision};
+use super::{
+    Checkout, artifact_resource, candidate, paths_overlap, publication, validate_revision,
+};
 use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
 use crate::artifacts::rejection::RejectionCode;
 
@@ -59,7 +61,9 @@ impl VerificationRequest {
         let printable = |value: &str, max: usize| {
             !value.trim().is_empty()
                 && value.len() <= max
-                && value.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() || byte == b' ')
         };
         let digest = |value: &str| {
             value.len() == 64
@@ -128,7 +132,9 @@ pub fn private_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
         .map_err(|_| format!("{name} directory is unavailable"))?;
     let metadata = fs::metadata(&root).map_err(|_| format!("{name} directory is unavailable"))?;
     if !metadata.is_dir() || metadata.permissions().mode() & 0o007 != 0 {
-        return Err(format!("{name} must be a directory closed to other accounts"));
+        return Err(format!(
+            "{name} must be a directory closed to other accounts"
+        ));
     }
     Ok(root)
 }
@@ -143,7 +149,12 @@ fn read_regular(path: &Path, limit: u64) -> io::Result<(Vec<u8>, fs::Metadata)> 
         .custom_flags(flags)
         .open(path)?;
     let metadata = file.metadata()?;
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "expected a bounded regular file");
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a bounded regular file",
+        )
+    };
     if !metadata.is_file() || metadata.len() > limit {
         return Err(invalid());
     }
@@ -176,13 +187,12 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 /// Reads and validates one request file named by the verifier's own scan.
-pub fn read_request(
-    root: &Path,
-    id: &str,
-    now: i64,
-) -> Result<VerificationRequest, RejectionCode> {
-    let (bytes, _) = read_regular(&root.join(format!("{id}{REQUEST_SUFFIX}")), MAX_MESSAGE_BYTES)
-        .map_err(|_| RejectionCode::InvalidManifest)?;
+pub fn read_request(root: &Path, id: &str, now: i64) -> Result<VerificationRequest, RejectionCode> {
+    let (bytes, _) = read_regular(
+        &root.join(format!("{id}{REQUEST_SUFFIX}")),
+        MAX_MESSAGE_BYTES,
+    )
+    .map_err(|_| RejectionCode::InvalidManifest)?;
     let request: VerificationRequest =
         serde_json::from_slice(&bytes).map_err(|_| RejectionCode::InvalidManifest)?;
     if request.request_id != id {
@@ -219,7 +229,10 @@ pub fn finish_request(root: &Path, id: &str, answer: &VerificationAnswer) -> io:
 }
 
 pub fn read_answer(root: &Path, id: &str) -> io::Result<Option<VerificationAnswer>> {
-    match read_regular(&root.join(format!("{id}{ANSWER_SUFFIX}")), MAX_MESSAGE_BYTES) {
+    match read_regular(
+        &root.join(format!("{id}{ANSWER_SUFFIX}")),
+        MAX_MESSAGE_BYTES,
+    ) {
         Ok((bytes, _)) => Ok(Some(serde_json::from_slice(&bytes)?)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -274,7 +287,8 @@ impl Checkout {
         Fut: Future<Output = bool>,
     {
         // An empty value lets an operator switch off the unit file's default.
-        let Some(requests) = std::env::var_os(REQUESTS_ENV).filter(|value| !value.is_empty()) else {
+        let Some(requests) = std::env::var_os(REQUESTS_ENV).filter(|value| !value.is_empty())
+        else {
             return Ok(());
         };
         let configured_wait = match std::env::var(WAIT_ENV) {
@@ -298,7 +312,10 @@ impl Checkout {
             || paths_overlap(&root, &self.roots.temp)
             || paths_overlap(&root, &receipts)
         {
-            return Err("Verification requests must live outside checkout, temporary roots, and receipts".into());
+            return Err(
+                "Verification requests must live outside checkout, temporary roots, and receipts"
+                    .into(),
+            );
         }
         // A receipt that could never be accepted is not worth waiting for.
         self.verifier_public_key(&receipts)?;
@@ -363,16 +380,22 @@ impl Checkout {
                         code.safe_message()
                     ));
                 }
-                Err(_) => return Err("The independent verifier returned an unreadable answer".into()),
+                Err(_) => {
+                    return Err("The independent verifier returned an unreadable answer".into());
+                }
             }
             if !active().await {
-                return Err("Independent verification stopped because this run is no longer active".into());
+                return Err(
+                    "Independent verification stopped because this run is no longer active".into(),
+                );
             }
             if tokio::time::Instant::now() >= deadline {
                 let advice = if seconds < limit {
                     "This turn has no time left to wait longer".to_owned()
                 } else {
-                    format!("Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}")
+                    format!(
+                        "Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}"
+                    )
                 };
                 return Err(format!(
                     "No answer from the independent verifier within {seconds} seconds. {advice}"
@@ -463,7 +486,9 @@ impl VerifierPolicy {
                     .iter()
                     .all(|package| !package.name.is_empty() && packages.insert(&package.name))
             {
-                return Err("verifier policy needs unique package names for each repository".into());
+                return Err(
+                    "verifier policy needs unique package names for each repository".into(),
+                );
             }
             if let Some(package) = repository.packages.iter().find(|package| {
                 package.required_tests.is_empty() && !package.allow_no_required_tests
@@ -475,8 +500,9 @@ impl VerifierPolicy {
             }
             for package in &repository.packages {
                 if let Some(editable) = &package.editable {
-                    candidate::validate_patterns(editable)
-                        .map_err(|error| format!("verifier policy, package {:?}: {error}", package.name))?;
+                    candidate::validate_patterns(editable).map_err(|error| {
+                        format!("verifier policy, package {:?}: {error}", package.name)
+                    })?;
                 }
             }
             repository.artifact_scope()?;
@@ -515,7 +541,10 @@ impl VerifiedRepository {
     fn artifact_scope(&self) -> Result<ArtifactAccessScope, String> {
         ArtifactAccessScope::new(
             self.org_id.clone(),
-            artifact_resource(&self.factory_project_id, self.project_repository_id.as_deref()),
+            artifact_resource(
+                &self.factory_project_id,
+                self.project_repository_id.as_deref(),
+            ),
         )
         .map_err(|_| "verifier policy has an invalid project scope".to_owned())
     }
@@ -523,8 +552,11 @@ impl VerifiedRepository {
     /// Reads only artifacts stored for the project the operator named here.
     pub fn artifact_access(&self) -> Result<AuthorizedAccess, String> {
         let scope = self.artifact_scope()?;
-        AuthorizedAccess::authorize(&TrustedCallerScope::from_operator_scope(scope.clone()), &scope)
-            .map_err(|_| "verifier artifact access could not be authorized".to_owned())
+        AuthorizedAccess::authorize(
+            &TrustedCallerScope::from_operator_scope(scope.clone()),
+            &scope,
+        )
+        .map_err(|_| "verifier artifact access could not be authorized".to_owned())
     }
 }
 
@@ -590,7 +622,10 @@ mod tests {
         let root = tempfile::tempdir()?;
         let request = request();
         write_request(root.path(), &request)?;
-        assert_eq!(read_request(root.path(), &request.request_id, 1_000), Ok(request.clone()));
+        assert_eq!(
+            read_request(root.path(), &request.request_id, 1_000),
+            Ok(request.clone())
+        );
         let answer = VerificationAnswer::Rejected {
             code: RejectionCode::Tree,
             detail: "tree".into(),
@@ -603,7 +638,11 @@ mod tests {
             id: request.request_id.clone(),
         });
         // A withdrawn request must not gain an answer that nobody collects.
-        finish_request(root.path(), &request.request_id, &VerificationAnswer::Issued)?;
+        finish_request(
+            root.path(),
+            &request.request_id,
+            &VerificationAnswer::Issued,
+        )?;
         assert_eq!(fs::read_dir(root.path())?.count(), 0);
         Ok(())
     }
@@ -615,13 +654,22 @@ mod tests {
         let path = |id: &str| root.path().join(format!("{id}{REQUEST_SUFFIX}"));
         let other = Uuid::new_v4().simple().to_string();
         fs::write(path(&other), serde_json::to_vec(&request)?)?;
-        assert_eq!(read_request(root.path(), &other, 1_000), Err(RejectionCode::InvalidManifest));
+        assert_eq!(
+            read_request(root.path(), &other, 1_000),
+            Err(RejectionCode::InvalidManifest)
+        );
         let linked = Uuid::new_v4().simple().to_string();
         std::os::unix::fs::symlink(path(&other), path(&linked))?;
-        assert_eq!(read_request(root.path(), &linked, 1_000), Err(RejectionCode::InvalidManifest));
+        assert_eq!(
+            read_request(root.path(), &linked, 1_000),
+            Err(RejectionCode::InvalidManifest)
+        );
         let large = Uuid::new_v4().simple().to_string();
         fs::write(path(&large), vec![b' '; 17 * 1024])?;
-        assert_eq!(read_request(root.path(), &large, 1_000), Err(RejectionCode::InvalidManifest));
+        assert_eq!(
+            read_request(root.path(), &large, 1_000),
+            Err(RejectionCode::InvalidManifest)
+        );
         Ok(())
     }
 
@@ -645,11 +693,17 @@ mod tests {
         assert!(load(serde_json::json!({"repositories": [entry, entry]}), 0o600)?.is_err());
         assert!(load(serde_json::json!({"repositories": []}), 0o600)?.is_err());
         for (key, value) in [
-            ("trusted_ref", serde_json::json!("refs/heads/scarlett/topic")),
+            (
+                "trusted_ref",
+                serde_json::json!("refs/heads/scarlett/topic"),
+            ),
             ("trusted_ref", serde_json::json!("main")),
             ("mirror_path", serde_json::json!("repo.git")),
             ("packages", serde_json::json!([])),
-            ("packages", serde_json::json!([{"name": "fixture", "required_tests": []}])),
+            (
+                "packages",
+                serde_json::json!([{"name": "fixture", "required_tests": []}]),
+            ),
             (
                 "packages",
                 serde_json::json!([{"name": "fixture", "required_tests": [], "allow_no_required_tests": false}]),
@@ -658,7 +712,10 @@ mod tests {
         ] {
             let mut changed = entry.clone();
             changed[key] = value;
-            assert!(load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_err(), "{key}");
+            assert!(
+                load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_err(),
+                "{key}"
+            );
         }
         for (editable, valid) in [
             (serde_json::json!(["src/**/*.rs", "util/src/**"]), true),
@@ -668,7 +725,10 @@ mod tests {
         ] {
             let mut changed = entry.clone();
             changed["packages"][0]["editable"] = editable;
-            assert_eq!(load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_ok(), valid);
+            assert_eq!(
+                load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_ok(),
+                valid
+            );
         }
         let mut opted_out = entry.clone();
         opted_out["packages"] = serde_json::json!([

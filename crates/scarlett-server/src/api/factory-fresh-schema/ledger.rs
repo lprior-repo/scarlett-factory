@@ -78,9 +78,11 @@ pub(super) async fn record(
     applied: &[String],
 ) -> Result<(), sqlx::Error> {
     if !installed(connection).await? {
-        sqlx::raw_sql(include_str!("../../../../../migrations/scarlett-schema-upgrades.sql"))
-            .execute(&mut *connection)
-            .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/scarlett-schema-upgrades.sql"
+        ))
+        .execute(&mut *connection)
+        .await?;
     }
     for step in &STEPS {
         if applied.iter().any(|name| name == step.name) {

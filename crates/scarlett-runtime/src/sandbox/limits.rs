@@ -127,9 +127,7 @@ impl ResourceLimits {
 mod tests {
     use std::ffi::{OsStr, OsString};
 
-    use super::{
-        GIB, MEMORY_LIMIT_ENV, MIB, ResourceLimits, TASK_LIMIT_ENV, TMPFS_LIMIT_ENV,
-    };
+    use super::{GIB, MEMORY_LIMIT_ENV, MIB, ResourceLimits, TASK_LIMIT_ENV, TMPFS_LIMIT_ENV};
     use crate::sandbox::SandboxError;
 
     fn with(name: &'static str, value: &'static str) -> Result<ResourceLimits, SandboxError> {
@@ -152,7 +150,10 @@ mod tests {
 
     #[test]
     fn valid_overrides_apply() -> Result<(), SandboxError> {
-        assert_eq!(with(MEMORY_LIMIT_ENV, "2147483648")?.memory_bytes(), 2 * GIB);
+        assert_eq!(
+            with(MEMORY_LIMIT_ENV, "2147483648")?.memory_bytes(),
+            2 * GIB
+        );
         assert_eq!(with(TASK_LIMIT_ENV, "64")?.tasks(), 64);
         assert_eq!(with(TMPFS_LIMIT_ENV, "16777216")?.tmpfs_bytes(), 16 * MIB);
         Ok(())

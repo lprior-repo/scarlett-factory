@@ -38,12 +38,7 @@ impl BoardStorage for Storage {
         Box::pin(async { Ok(Some(Vec::new())) })
     }
 
-    fn seed_boards(
-        &self,
-        _: Scope,
-        _: Vec<StoredBoard>,
-        _: SeedOptions,
-    ) -> Fut<PortResult<()>> {
+    fn seed_boards(&self, _: Scope, _: Vec<StoredBoard>, _: SeedOptions) -> Fut<PortResult<()>> {
         Box::pin(async { Ok(()) })
     }
 

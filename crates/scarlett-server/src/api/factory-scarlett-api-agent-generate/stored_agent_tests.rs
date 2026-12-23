@@ -119,9 +119,9 @@ async fn responses(
             .any(|item| item["type"] == "function_call_output")
             && input.iter().any(|item| {
                 item["role"] == "user"
-                    && item["content"].as_array().is_some_and(|parts| {
-                        parts.iter().any(|part| part["text"] == REQUEST_TOOL)
-                    })
+                    && item["content"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(|part| part["text"] == REQUEST_TOOL))
             })
     });
     let stream = body["stream"] == true;

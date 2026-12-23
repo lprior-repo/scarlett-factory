@@ -497,7 +497,11 @@ async fn replay_execution(
     tx.commit().await?;
     if route == "time-travel-stream" {
         return Ok(factory_scarlett_api_workflow_stream::respond_suffix(
-            run.workflow_id, run.run_id, &prepared.outcome, start, headers,
+            run.workflow_id,
+            run.run_id,
+            &prepared.outcome,
+            start,
+            headers,
         ));
     }
     Ok(prepared.wire)
@@ -538,7 +542,12 @@ pub(super) async fn bulk_restart_sweep(
             break;
         };
         for run_id in &run_ids {
-            let run = MountedRun { pool, workflow_id, workflow, run_id };
+            let run = MountedRun {
+                pool,
+                workflow_id,
+                workflow,
+                run_id,
+            };
             match replay_execution(run, "restart", None, &headers).await {
                 Ok(response) if response.status().is_success() => restarted += 1,
                 Ok(_) => skipped += 1,
@@ -553,7 +562,12 @@ pub(super) async fn bulk_restart_sweep(
         }
         after = run_ids.pop();
     }
-    tracing::info!(workflow_id, restarted, skipped, "Bulk restart sweep finished");
+    tracing::info!(
+        workflow_id,
+        restarted,
+        skipped,
+        "Bulk restart sweep finished"
+    );
     Ok(())
 }
 

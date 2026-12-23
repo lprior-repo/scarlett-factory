@@ -10,7 +10,9 @@ pub trait ThreadHistory {
     fn take_pending_user_messages(&self) -> Result<Vec<(String, Value)>, FactoryError> {
         Ok(Vec::new())
     }
-    fn finish_with_pending_user_messages(&self) -> Result<Option<Vec<(String, Value)>>, FactoryError> {
+    fn finish_with_pending_user_messages(
+        &self,
+    ) -> Result<Option<Vec<(String, Value)>>, FactoryError> {
         let messages = self.take_pending_user_messages()?;
         Ok((!messages.is_empty()).then_some(messages))
     }

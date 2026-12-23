@@ -24,7 +24,8 @@ const RUN: &str = "lifecycle-run";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 fn router_at(url: &str) -> (PgPool, Router) {
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     (pool, router)
@@ -77,7 +78,12 @@ async fn create(router: &Router, action: &str, resource: &str) -> TestResult {
     Ok(())
 }
 
-async fn create_as(router: &Router, action: &str, run_id: &str, resource: &str) -> TestResult<Value> {
+async fn create_as(
+    router: &Router,
+    action: &str,
+    run_id: &str,
+    resource: &str,
+) -> TestResult<Value> {
     let path = format!("{action}/create-run?runId={run_id}");
     let body = json!({"resourceId": resource}).to_string();
     json_response(router, Method::POST, &path, &body, StatusCode::OK).await
@@ -231,15 +237,24 @@ async fn template_cancel_is_owner_scoped_and_persists_cancellation() -> TestResu
     let response = router.clone().oneshot(foreign).await?;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     to_bytes(response.into_body(), 65_536).await?;
-    assert_eq!(detail(&router, TEMPLATE, StatusCode::OK).await?["status"], "pending");
+    assert_eq!(
+        detail(&router, TEMPLATE, StatusCode::OK).await?["status"],
+        "pending"
+    );
 
     sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{__scarlettTemplateOwner}', '\"another-user\"'::jsonb, true) WHERE workflow_name = $1 AND run_id = $2")
         .bind(TEMPLATE_WORKFLOW)
         .bind(RUN)
         .execute(&pool)
         .await?;
-    assert_eq!(cancel(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"], "Workflow run not found");
-    assert_eq!(detail(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"], "Workflow run not found");
+    assert_eq!(
+        cancel(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"],
+        "Workflow run not found"
+    );
+    assert_eq!(
+        detail(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"],
+        "Workflow run not found"
+    );
     let hidden = json_response(
         &router,
         Method::POST,
@@ -282,10 +297,20 @@ async fn template_cancel_is_owner_scoped_and_persists_cancellation() -> TestResu
     let found = detail(&router, TEMPLATE, StatusCode::OK).await?;
     assert_eq!(found["status"], "canceled");
     assert_eq!(found["resourceId"], "template-owner");
-    assert_listed_run(&router, TEMPLATE, TEMPLATE_WORKFLOW, "template-owner", "canceled").await?;
+    assert_listed_run(
+        &router,
+        TEMPLATE,
+        TEMPLATE_WORKFLOW,
+        "template-owner",
+        "canceled",
+    )
+    .await?;
     let saved = storage(&pool).await?;
     assert_eq!(saved["runs"][0]["status"], "canceled");
-    assert_eq!(saved["runs"][0]["header"]["__scarlettTemplateOwner"], "local");
+    assert_eq!(
+        saved["runs"][0]["header"]["__scarlettTemplateOwner"],
+        "local"
+    );
     assert_eq!(saved["legacy"], json!([]));
     Ok(())
 }
@@ -313,12 +338,18 @@ async fn template_stream_persists_import_failure_and_emits_terminal_error() -> T
     assert_eq!(events[0]["runId"], RUN);
     assert_eq!(events[1]["type"], "workflow-finish");
     assert_eq!(events[1]["payload"]["workflowStatus"], "failed");
-    assert_eq!(events[1]["payload"]["metadata"]["error"], "template import is not available");
+    assert_eq!(
+        events[1]["payload"]["metadata"]["error"],
+        "template import is not available"
+    );
     let saved = storage(&pool).await?;
     assert_eq!(saved["runs"].as_array().ok_or("missing runs")?.len(), 1);
     assert_eq!(saved["runs"][0]["run_id"], RUN);
     assert_eq!(saved["runs"][0]["status"], "failed");
-    assert_eq!(saved["runs"][0]["header"]["error"], "template import is not available");
+    assert_eq!(
+        saved["runs"][0]["header"]["error"],
+        "template import is not available"
+    );
     Ok(())
 }
 
@@ -337,7 +368,10 @@ async fn template_start_persists_failure_and_observe_replays_error() -> TestResu
     assert_eq!(start, json!({"error":"template import is not available"}));
     let saved = storage(&pool).await?;
     assert_eq!(saved["runs"][0]["status"], "failed");
-    assert_eq!(saved["runs"][0]["header"]["error"], "template import is not available");
+    assert_eq!(
+        saved["runs"][0]["header"]["error"],
+        "template import is not available"
+    );
     assert_eq!(
         json_response(
             &router,
@@ -367,9 +401,18 @@ async fn template_start_persists_failure_and_observe_replays_error() -> TestResu
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(events[0]["type"], "workflow-start");
     assert_eq!(events[0]["payload"]["workflowId"], TEMPLATE_WORKFLOW);
-    assert_eq!(events.last().ok_or("missing finish event")?["type"], "workflow-finish");
-    assert_eq!(events.last().ok_or("missing finish event")?["payload"]["workflowStatus"], "failed");
-    assert_eq!(events.last().ok_or("missing finish event")?["payload"]["metadata"]["error"], "template import is not available");
+    assert_eq!(
+        events.last().ok_or("missing finish event")?["type"],
+        "workflow-finish"
+    );
+    assert_eq!(
+        events.last().ok_or("missing finish event")?["payload"]["workflowStatus"],
+        "failed"
+    );
+    assert_eq!(
+        events.last().ok_or("missing finish event")?["payload"]["metadata"]["error"],
+        "template import is not available"
+    );
     assert_eq!(storage(&pool).await?, saved);
     Ok(())
 }
@@ -391,7 +434,11 @@ async fn joined_process_requests_do_not_change_pending_or_terminal_checkpoints()
     let (start, terminal, resume) = tokio::join!(
         assert_processing_rejected(&router, &pending_start, "{}"),
         assert_processing_rejected(&router, &terminal_start, "{}"),
-        assert_processing_rejected(&router, &template_resume, r#"{"resumeData":{"approved":true}}"#),
+        assert_processing_rejected(
+            &router,
+            &template_resume,
+            r#"{"resumeData":{"approved":true}}"#
+        ),
     );
     start?;
     terminal?;

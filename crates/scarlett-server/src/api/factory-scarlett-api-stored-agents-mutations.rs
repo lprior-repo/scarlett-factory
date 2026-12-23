@@ -260,9 +260,10 @@ impl<'a> AgentWrite<'a> {
             .collect();
         let mut config = parsed_version(config);
         if let Some(record) = config.as_object_mut()
-            && record.get("description").is_some_and(Value::is_null) {
-                record.remove("description");
-            }
+            && record.get("description").is_some_and(Value::is_null)
+        {
+            record.remove("description");
+        }
         if config
             .as_object()
             .is_none_or(|config| !super::snapshot_config_issues(config).is_empty())
@@ -467,13 +468,12 @@ async fn patch_locked(
         .map(|field| json!(field))
         .collect();
     if metadata_changed {
-        let updated = sqlx::query(
-            r#"UPDATE scarlett_agents SET metadata=$2,"updatedAt"=now() WHERE id=$1"#,
-        )
-        .bind(id)
-        .bind(metadata.as_ref().ok_or(sqlx::Error::RowNotFound)?)
-        .execute(&mut *writer.tx)
-        .await?;
+        let updated =
+            sqlx::query(r#"UPDATE scarlett_agents SET metadata=$2,"updatedAt"=now() WHERE id=$1"#)
+                .bind(id)
+                .bind(metadata.as_ref().ok_or(sqlx::Error::RowNotFound)?)
+                .execute(&mut *writer.tx)
+                .await?;
         if updated.rows_affected() != 1 {
             return Err(sqlx::Error::RowNotFound.into());
         }

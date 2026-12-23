@@ -7,10 +7,10 @@ use tokio::sync::{Semaphore, oneshot};
 
 use super::super::{
     factory_agent_queue_input::{self, QueueTarget},
+    factory_request_auth::RequestAuth,
     factory_scarlett_api_agent_subscribe::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
-    factory_request_auth::RequestAuth,
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json};

@@ -4,7 +4,6 @@ use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 use thiserror::Error;
 
-
 pub const MAX_SELECTED_MESSAGES: usize = 100;
 pub const MAX_CONTEXT_MESSAGES: usize = 20;
 pub const MAX_ID_BYTES: usize = 512;
@@ -228,17 +227,16 @@ fn validate_input(
     candidates: &[CandidateHit],
     context: ContextRange,
 ) -> Result<(), HydrationError> {
-    let valid_id = |id: &str| {
-        !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
-    };
+    let valid_id =
+        |id: &str| !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control);
     if !valid_id(resource_id)
         || thread_id.is_some_and(|id| !valid_id(id))
         || candidates.len() > MAX_SELECTED_MESSAGES
         || context.before > MAX_CONTEXT_MESSAGES
         || context.after > MAX_CONTEXT_MESSAGES
-        || candidates
-            .iter()
-            .any(|candidate| !valid_id(&candidate.id) || candidate.score.is_some_and(|n| !n.is_finite()))
+        || candidates.iter().any(|candidate| {
+            !valid_id(&candidate.id) || candidate.score.is_some_and(|n| !n.is_finite())
+        })
     {
         return Err(HydrationError::InvalidInput);
     }
@@ -309,21 +307,37 @@ mod tests {
     #[test]
     fn rejects_unbounded_or_nonfinite_hydration_inputs() {
         assert!(validate_input("resource", None, &[], ContextRange::default()).is_ok());
-        assert!(validate_input(
-            "resource",
-            None,
-            &[],
-            ContextRange { before: MAX_CONTEXT_MESSAGES + 1, after: 0 }
-        )
-        .is_err());
-        assert!(validate_input(
-            "resource",
-            None,
-            &[CandidateHit { id: "message".to_owned(), score: Some(f64::NAN) }],
-            ContextRange::default()
-        )
-        .is_err());
-        let too_many = vec![CandidateHit { id: "message".to_owned(), score: None }; MAX_SELECTED_MESSAGES + 1];
+        assert!(
+            validate_input(
+                "resource",
+                None,
+                &[],
+                ContextRange {
+                    before: MAX_CONTEXT_MESSAGES + 1,
+                    after: 0
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_input(
+                "resource",
+                None,
+                &[CandidateHit {
+                    id: "message".to_owned(),
+                    score: Some(f64::NAN)
+                }],
+                ContextRange::default()
+            )
+            .is_err()
+        );
+        let too_many = vec![
+            CandidateHit {
+                id: "message".to_owned(),
+                score: None
+            };
+            MAX_SELECTED_MESSAGES + 1
+        ];
         assert!(validate_input("resource", None, &too_many, ContextRange::default()).is_err());
     }
 }

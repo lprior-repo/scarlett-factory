@@ -134,9 +134,8 @@ pub(in crate::units) fn validation_error(
         return None;
     }
     let Some(body) = body else {
-        return (method == Method::POST).then(|| {
-            invalid_body("objective", "string", "undefined", headers)
-        });
+        return (method == Method::POST)
+            .then(|| invalid_body("objective", "string", "undefined", headers));
     };
     let Value::Object(fields) = body else {
         return Some(invalid_body("root", "object", json_kind(body), headers));
@@ -453,9 +452,7 @@ mod tests {
                 "updatedAt":2,
                 "maxRuns":3,
                 "pausedReason":"approval"
-            }))[
-                "pausedReason"
-            ],
+            }))["pausedReason"],
             "approval"
         );
         assert_eq!(
@@ -467,9 +464,7 @@ mod tests {
                 "updatedAt":2,
                 "maxRuns":3,
                 "pausedReason":"approval"
-            }))[
-                "maxRuns"
-            ],
+            }))["maxRuns"],
             3
         );
     }

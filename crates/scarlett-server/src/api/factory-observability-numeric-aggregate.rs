@@ -124,8 +124,10 @@ const DISTINCT_COLUMN_REFINE_ISSUE: &str =
     "distinctColumn is required when aggregation is 'count_distinct'";
 const UNION_ISSUE: &str = "Invalid input";
 
-pub(super) static METRIC_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
-pub(super) static FEEDBACK_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+pub(super) static METRIC_ADMISSION: &Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
+pub(super) static FEEDBACK_ADMISSION: &Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 #[derive(Debug)]
 pub(super) enum Bind {

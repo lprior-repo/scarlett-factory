@@ -187,7 +187,10 @@ impl CompilerImageStore {
         }
     }
 
-    pub(crate) fn verify_completed_toolchain(&self, pinned: &PinnedToolchain) -> Result<(), SandboxError> {
+    pub(crate) fn verify_completed_toolchain(
+        &self,
+        pinned: &PinnedToolchain,
+    ) -> Result<(), SandboxError> {
         let images = self.root.join("images");
         let image = images.join(&pinned.image_key);
         let mounted = pinned_toolchain_path(&pinned.directory);
@@ -698,7 +701,10 @@ fn copy_workspace_entry(
     depth: usize,
 ) -> Result<(), SandboxError> {
     validate_workspace_entry(root, source, budget, depth)?;
-    #[expect(clippy::disallowed_methods, reason = "the sandbox stages files with reflink copies")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the sandbox stages files with reflink copies"
+    )]
     let result = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -805,7 +811,10 @@ pub(crate) fn copy_on_write(source: &Path, destination: &Path) -> Result<(), San
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|error| staging_error(parent, error))?;
     }
-    #[expect(clippy::disallowed_methods, reason = "the sandbox stages files with reflink copies")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the sandbox stages files with reflink copies"
+    )]
     let output = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -952,7 +961,8 @@ fn lock_image(images: &Path, key: &str) -> Result<File, SandboxError> {
         .mode(0o600)
         .open(&lock_path)
         .map_err(|error| staging_error(&lock_path, error))?;
-    lock.lock().map_err(|error| staging_error(&lock_path, error))?;
+    lock.lock()
+        .map_err(|error| staging_error(&lock_path, error))?;
     Ok(lock)
 }
 
@@ -976,7 +986,9 @@ fn same_directory(path: &Path, pinned: &File) -> Result<bool, SandboxError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(staging_error(path, error)),
     };
-    let pinned = pinned.metadata().map_err(|error| staging_error(path, error))?;
+    let pinned = pinned
+        .metadata()
+        .map_err(|error| staging_error(path, error))?;
     Ok(present.is_dir() && present.dev() == pinned.dev() && present.ino() == pinned.ino())
 }
 
@@ -1831,7 +1843,8 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>> {
+    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>>
+    {
         use crate::sandbox::Toolchain;
         use std::os::unix::fs::PermissionsExt;
 
@@ -1852,27 +1865,40 @@ mod tests {
         let store = super::CompilerImageStore::new(cache.path())?;
         let (image_toolchain, image_key) = store.prepare_toolchain(&toolchain, |destination| {
             fs::create_dir_all(destination.join("bin")).map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             for name in ["cargo", "rustc", "rustdoc"] {
                 let executable = destination.join("bin").join(name);
                 fs::write(&executable, b"verified tool").map_err(|error| {
-                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                    crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    }
                 })?;
-                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
-                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
-                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(
+                    |error| crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    },
+                )?;
             }
             fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             Ok(())
         })?;
         let image = image_toolchain.parent().ok_or("image path has no parent")?;
-        fs::set_permissions(image_toolchain.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(
+            image_toolchain.join("bin/rustc"),
+            fs::Permissions::from_mode(0o644),
+        )?;
         fs::write(image_toolchain.join("bin/rustc"), b"corrupt tool")?;
 
         let starts = std::sync::atomic::AtomicUsize::new(0);
@@ -1880,10 +1906,19 @@ mod tests {
             starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         });
-        assert!(matches!(rejected, Err(crate::sandbox::SandboxError::Staging { .. })));
+        assert!(matches!(
+            rejected,
+            Err(crate::sandbox::SandboxError::Staging { .. })
+        ));
         assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(!image.exists());
-        assert!(cache.path().join("images").join(format!("{image_key}.lock")).is_file());
+        assert!(
+            cache
+                .path()
+                .join("images")
+                .join(format!("{image_key}.lock"))
+                .is_file()
+        );
         Ok(())
     }
 
@@ -2075,7 +2110,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy() -> Result<(), Box<dyn Error>> {
+    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy()
+    -> Result<(), Box<dyn Error>> {
         use std::cell::Cell;
 
         let source = tempfile::tempdir()?;
@@ -2083,12 +2119,10 @@ mod tests {
 
         let before_failure = tempfile::tempdir()?;
         let before_destination = before_failure.path().join("workspace");
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &before_destination,
-            1024,
-            |_| None,
-        );
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &before_destination, 1024, |_| {
+                None
+            });
         assert!(result.is_err());
         assert!(!before_destination.exists());
 
@@ -2154,11 +2188,8 @@ mod tests {
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     let digest = super::tree_digest(path);
@@ -2167,8 +2198,7 @@ mod tests {
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read(source.path().join("input"))?, b"changed");
@@ -2184,26 +2214,23 @@ mod tests {
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     Some("different digest".into())
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         Ok(())
     }
 
     #[test]
-    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source() -> Result<(), Box<dyn Error>> {
+    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source()
+    -> Result<(), Box<dyn Error>> {
         use std::cell::Cell;
         use std::os::unix::fs::PermissionsExt;
 
@@ -2214,19 +2241,15 @@ mod tests {
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 3 {
                     None
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read(source_file)?, b"source");

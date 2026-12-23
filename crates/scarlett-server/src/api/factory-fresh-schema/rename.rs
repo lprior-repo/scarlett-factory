@@ -98,7 +98,10 @@ pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupS
             continue;
         }
         lock(connection, &new).await?;
-        match (has_rows(connection, &old).await?, has_rows(connection, &new).await?) {
+        match (
+            has_rows(connection, &old).await?,
+            has_rows(connection, &new).await?,
+        ) {
             (true, true) => conflicts.push(format!("{old} and {new}")),
             (false, true) => empty.push(old),
             (_, false) => {
@@ -117,7 +120,11 @@ pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupS
     let triggers = trigger_definitions(connection, &empty).await?;
     if !empty.is_empty() {
         // No CASCADE: an unexpected dependent, such as an operator's view, stops the upgrade.
-        execute(connection, &format!("DROP TABLE {}", qualified(&empty).join(", "))).await?;
+        execute(
+            connection,
+            &format!("DROP TABLE {}", qualified(&empty).join(", ")),
+        )
+        .await?;
     }
     for name in RENAMED_FUNCTIONS {
         rename_function(connection, name).await?;
@@ -184,7 +191,10 @@ async fn has_rows(connection: &mut PgConnection, table: &str) -> Result<bool, sq
 }
 
 fn qualified(tables: &[String]) -> Vec<String> {
-    tables.iter().map(|table| format!("public.{table}")).collect()
+    tables
+        .iter()
+        .map(|table| format!("public.{table}"))
+        .collect()
 }
 
 /// Drops the foreign keys that tables outside `targets` hold on them, and returns each one

@@ -8,16 +8,16 @@ use thiserror::Error;
 
 use crate::funding_policy::{FundingAuthorization, ModelPricing};
 use crate::pg::work_item_funding::{
-    AttemptIdentity, CallTicket, FundingError, mark_unknown_because, reserve_next_call, settle_call,
-    settle_call_because,
+    AttemptIdentity, CallTicket, FundingError, mark_unknown_because, reserve_next_call,
+    settle_call, settle_call_because,
 };
+use crate::turn::FactoryError;
 use crate::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream, TurnFuture,
 };
-use crate::turn::FactoryError;
 
-use super::provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
 use super::CompletedUsage;
+use super::provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
 
 #[derive(Debug, Error)]
 pub enum FundedProviderError {
@@ -383,9 +383,14 @@ fn resolve_charge(
     if usage.provider.as_deref() != Some(ticket.provider.as_str()) {
         return Err("the usage is not attributed to the funded provider".to_owned());
     }
-    let model = usage.model.as_deref().ok_or("the provider reported no model")?;
+    let model = usage
+        .model
+        .as_deref()
+        .ok_or("the provider reported no model")?;
     if model != ticket.model && !pricing.covers_reported_model(model) {
-        return Err(format!("the pricing does not cover reported model {model:?}"));
+        return Err(format!(
+            "the pricing does not cover reported model {model:?}"
+        ));
     }
     let amount = pricing
         .charge_microusd(&usage.billable)
@@ -421,11 +426,7 @@ fn exact_charge(usage: &CompletedUsage, ticket: &CallTicket) -> Option<i64> {
 }
 
 fn decimal_microusd(value: &str) -> Option<i64> {
-    if value.is_empty()
-        || value.len() > 20
-        || value.starts_with('-')
-        || value.starts_with('+')
-    {
+    if value.is_empty() || value.len() > 20 || value.starts_with('-') || value.starts_with('+') {
         return None;
     }
     let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
@@ -441,8 +442,7 @@ fn decimal_microusd(value: &str) -> Option<i64> {
         0
     } else {
         let digits = fraction.parse::<i64>().ok()?;
-        let scale = [1_000_000, 100_000, 10_000, 1_000, 100, 10, 1]
-            .get(fraction.len())?;
+        let scale = [1_000_000, 100_000, 10_000, 1_000, 100, 10, 1].get(fraction.len())?;
         digits.checked_mul(*scale)?
     };
     whole.checked_mul(1_000_000)?.checked_add(fractional)
@@ -487,7 +487,11 @@ mod tests {
         stream.finalizing = Some(Box::pin(std::future::pending()));
         let waker = futures::task::noop_waker();
         let mut cx = Context::from_waker(&waker);
-        assert!(std::pin::Pin::new(&mut stream).poll_next(&mut cx).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut stream)
+                .poll_next(&mut cx)
+                .is_pending()
+        );
         assert!(stream.ticket.is_some());
 
         stream.finalizing = Some(Box::pin(async { false }));
@@ -538,8 +542,14 @@ mod tests {
             usage: rig_core::completion::Usage::default(),
         };
         assert_eq!(exact_charge(&usage, &ticket), None);
-        assert_eq!(terminal_charge(Some(ProviderUsageOutcome::Missing), &ticket), None);
-        assert_eq!(terminal_charge(Some(ProviderUsageOutcome::Pending), &ticket), None);
+        assert_eq!(
+            terminal_charge(Some(ProviderUsageOutcome::Missing), &ticket),
+            None
+        );
+        assert_eq!(
+            terminal_charge(Some(ProviderUsageOutcome::Pending), &ticket),
+            None
+        );
         let partial = super::super::PartialUsage {
             provider: Some(Arc::from("provider")),
             model: Some("model".to_owned()),

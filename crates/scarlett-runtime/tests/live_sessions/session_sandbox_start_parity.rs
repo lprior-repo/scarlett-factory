@@ -80,8 +80,7 @@ fn load() -> Result<Value, Box<dyn Error>> {
     Ok(crate::fixture_yaml::read(path)?)
 }
 
-fn text
-<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
     value
         .get(key)
         .and_then(Value::as_str)

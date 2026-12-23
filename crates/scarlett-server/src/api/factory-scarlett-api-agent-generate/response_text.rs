@@ -5,10 +5,8 @@ use scarlett_runtime::turn::rig_http::RigHttp;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-use super::{
-    ToolPolicy, native_json, provider_status_error, provider_transport_error, request,
-};
 use super::provider::provider_http;
+use super::{ToolPolicy, native_json, provider_status_error, provider_transport_error, request};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in super::super) enum TextFormat {
@@ -130,10 +128,14 @@ mod response_status_tests {
                 )
             }),
         );
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind local fixture");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local fixture");
         let address = listener.local_addr().expect("read fixture address");
         let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("serve local fixture");
+            axum::serve(listener, app)
+                .await
+                .expect("serve local fixture");
         });
         let wire = WireRequest {
             path: "/responses".to_owned(),
@@ -148,7 +150,10 @@ mod response_status_tests {
         )
         .await
         .expect("successful provider response is returned");
-        assert_eq!(headers[axum::http::header::CONTENT_TYPE], "application/json");
+        assert_eq!(
+            headers[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
         assert_eq!(body["status"], "incomplete");
         assert_eq!(body["incomplete_details"]["reason"], "max_output_tokens");
         assert_eq!(body["id"], "resp_fixture");

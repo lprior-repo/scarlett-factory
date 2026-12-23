@@ -3,21 +3,24 @@ mod factory_schema;
 
 use scarlett_core::fleet::{BlockReason, FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, promote, reconcile, release, reserve, summary, FleetReservation,
-    ObservedWorker, PromotionOutcome, ReconcileRequest, ReserveOutcome, ReserveRequest,
-    TerminalOutcome,
+    FleetReservation, ObservedWorker, PromotionOutcome, ReconcileRequest, ReserveOutcome,
+    ReserveRequest, TerminalOutcome, ensure_fleet_schema_in, promote, reconcile, release, reserve,
+    summary,
 };
 use sqlx::PgPool;
 use std::{error::Error, time::Duration};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
 fn policy() -> Result<FleetPolicy, scarlett_core::fleet::FleetError> {
     FleetPolicy::new(64, 20, ResourceBudget::UNLIMITED)
 }
 
-fn sol_request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str) -> ReserveRequest<'a> {
+fn sol_request<'a>(
+    reservation_id: &'a str,
+    work_id: &'a str,
+    owner_id: &'a str,
+) -> ReserveRequest<'a> {
     ReserveRequest {
         reservation_id,
         work_id,
@@ -34,7 +37,11 @@ fn sol_request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str)
     }
 }
 
-fn auto_request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str) -> ReserveRequest<'a> {
+fn auto_request<'a>(
+    reservation_id: &'a str,
+    work_id: &'a str,
+    owner_id: &'a str,
+) -> ReserveRequest<'a> {
     ReserveRequest {
         reservation_id,
         work_id,
@@ -80,7 +87,9 @@ async fn start_auto_workers(pool: &PgPool, schema: &str, first: usize, end: usiz
         .await?
         {
             ReserveOutcome::Granted(reservation) => reservation,
-            outcome => return Err(format!("expected Auto worker reservation, got {outcome:?}").into()),
+            outcome => {
+                return Err(format!("expected Auto worker reservation, got {outcome:?}").into());
+            }
         };
         let worker_id = format!("auto-worker-{index}");
         let run_id = format!("auto-run-{index}");
@@ -127,7 +136,10 @@ async fn record_autos(
         },
     )
     .await?;
-    assert!(result.accepted, "the complete worker census should be accepted");
+    assert!(
+        result.accepted,
+        "the complete worker census should be accepted"
+    );
     Ok(())
 }
 
@@ -138,15 +150,11 @@ async fn admitted_sol(
     work_id: &str,
     owner_id: &str,
 ) -> Result<FleetReservation, Box<dyn Error>> {
-    match reserve(
-        pool,
-        schema,
-        sol_request(reservation_id, work_id, owner_id),
-    )
-    .await?
-    {
+    match reserve(pool, schema, sol_request(reservation_id, work_id, owner_id)).await? {
         ReserveOutcome::Granted(reservation) => Ok(reservation),
-        outcome => Err(format!("expected the ratio-supported Sol reservation, got {outcome:?}").into()),
+        outcome => {
+            Err(format!("expected the ratio-supported Sol reservation, got {outcome:?}").into())
+        }
     }
 }
 
@@ -159,7 +167,8 @@ async fn promotion_accepts_sol_low_at_the_exact_auto_ratio_boundary() -> TestRes
         start_auto_workers(&pool, &schema, 0, 20).await?;
         let observed_at_ms = db_time_after(&pool, None).await?;
         record_autos(&pool, &schema, "autos-at-boundary", observed_at_ms, 20).await?;
-        let reservation = admitted_sol(&pool, &schema, "sol-reservation", "sol-work", "sol-owner").await?;
+        let reservation =
+            admitted_sol(&pool, &schema, "sol-reservation", "sol-work", "sol-owner").await?;
 
         let promoted = promote(
             &pool,
@@ -188,7 +197,8 @@ async fn promotion_accepts_sol_low_at_the_exact_auto_ratio_boundary() -> TestRes
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn promotion_rechecks_sol_low_ratio_after_auto_attrition_without_reservation_bypass() -> TestResult {
+async fn promotion_rechecks_sol_low_ratio_after_auto_attrition_without_reservation_bypass()
+-> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolattrit").await?;
     let result: TestResult = async {
         ensure_fleet_schema_in(&pool, &schema, policy()?).await?;

@@ -27,7 +27,9 @@ impl Native {
         let root = temp.path().join("sandboxes");
         fs::create_dir(&root)?;
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         storage.sessions = Self::registry(&root)?;
         storage.integrations = &["github"];
         storage.pool = sqlx::postgres::PgPoolOptions::new()
@@ -78,7 +80,14 @@ impl Native {
         self.mapping_repo_with_write(mirror, revision, row, slug, false)
     }
 
-    fn mapping_repo_with_write(&mut self, mirror: &Path, revision: &str, row: &str, slug: &str, writable: bool) -> TestResult {
+    fn mapping_repo_with_write(
+        &mut self,
+        mirror: &Path,
+        revision: &str,
+        row: &str,
+        slug: &str,
+        writable: bool,
+    ) -> TestResult {
         let path = self.temp.path().join("operator-map.json");
         fs::write(&path, json!([{
             "session_id": PUBLIC, "session_row_id": row, "org_id": "local", "owner_id": "local",
@@ -322,19 +331,20 @@ async fn mounted_workspace_revision_identity_fences_recycled_registration() -> T
     let (mirror, pin) = seed_git(native.temp.path())?;
     native.mapping(&mirror, &pin, ROW)?;
     let first = native.router();
-    assert_eq!(start(&first).await?, (StatusCode::OK, json!({"started": true})));
+    assert_eq!(
+        start(&first).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
     let auth = RequestAuth {
         user_id: "local".to_owned(),
         org_id: "local".to_owned(),
     };
-    let (captured_revision, captured) = registrations::read_with_identity(
-        &native.storage,
-        &auth,
-        KEY,
-        |_, revision| revision.to_owned(),
-    )
-    .await?
-    .ok_or("pinned workspace read was not authorized")?;
+    let (captured_revision, captured) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("pinned workspace read was not authorized")?;
     assert_eq!(captured_revision, pin);
     assert_eq!(captured.pinned_revision(), pin);
     let initial_lease = registrations::publication_lease(&native.storage, &auth, KEY, &captured)
@@ -358,15 +368,16 @@ async fn mounted_workspace_revision_identity_fences_recycled_registration() -> T
     assert_ne!(recycled_revision, pin);
     native.mapping(&mirror, &recycled_revision, ROW)?;
     let recycled = native.router();
-    assert_eq!(start(&recycled).await?, (StatusCode::OK, json!({"started": true})));
-    let (recycled_revision, current) = registrations::read_with_identity(
-        &native.storage,
-        &auth,
-        KEY,
-        |_, revision| revision.to_owned(),
-    )
-    .await?
-    .ok_or("recycled pinned workspace read was not authorized")?;
+    assert_eq!(
+        start(&recycled).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
+    let (recycled_revision, current) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("recycled pinned workspace read was not authorized")?;
     assert_eq!(current.pinned_revision(), recycled_revision);
     assert_ne!(current.pinned_revision(), captured.pinned_revision());
     assert!(!current.same_registration(&captured));
@@ -395,15 +406,16 @@ async fn mounted_workspace_revision_identity_fences_recycled_registration() -> T
     native.restart_registry()?;
     native.mapping(&mirror, &pin, ROW)?;
     let same_revision = native.router();
-    assert_eq!(start(&same_revision).await?, (StatusCode::OK, json!({"started": true})));
-    let (_, same_revision_identity) = registrations::read_with_identity(
-        &native.storage,
-        &auth,
-        KEY,
-        |_, revision| revision.to_owned(),
-    )
-    .await?
-    .ok_or("same-revision registration read was not authorized")?;
+    assert_eq!(
+        start(&same_revision).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
+    let (_, same_revision_identity) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("same-revision registration read was not authorized")?;
     assert_eq!(same_revision_identity.pinned_revision(), pin);
     assert!(
         registrations::publication_lease(&native.storage, &auth, KEY, &captured)

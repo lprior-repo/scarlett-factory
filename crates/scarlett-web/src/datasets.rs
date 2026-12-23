@@ -32,7 +32,9 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
             let project_id = project_id.clone();
             async move {
                 let _ = project_id;
-                api::get::<DatasetList>("/api/datasets?perPage=100").await.map(|list| list.datasets)
+                api::get::<DatasetList>("/api/datasets?perPage=100")
+                    .await
+                    .map(|list| list.datasets)
             }
         }
     });
@@ -44,7 +46,11 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
         .read()
         .as_ref()
         .and_then(|result| result.as_ref().ok())
-        .and_then(|list| dataset_id.as_ref().and_then(|id| list.iter().find(|dataset| &dataset.id == id)))
+        .and_then(|list| {
+            dataset_id
+                .as_ref()
+                .and_then(|id| list.iter().find(|dataset| &dataset.id == id))
+        })
         .cloned();
     let selected_for_effect = selected.clone();
 

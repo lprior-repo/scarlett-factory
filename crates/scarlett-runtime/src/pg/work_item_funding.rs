@@ -114,7 +114,9 @@ pub enum FundingError {
     MissingPolicy,
     #[error("Configured work-item funding policy cannot be changed after initialization")]
     PolicyConflict,
-    #[error("Insufficient work-item funds: {available_microusd} available, {requested_microusd} requested")]
+    #[error(
+        "Insufficient work-item funds: {available_microusd} available, {requested_microusd} requested"
+    )]
     InsufficientFunds {
         available_microusd: i64,
         requested_microusd: i64,
@@ -135,12 +137,16 @@ pub enum FundingError {
     SettlementConflict,
     #[error("No call ticket has this id")]
     MissingTicket,
-    #[error("Charge of {actual_microusd} micro-USD exceeds the {reserved_microusd} reserved for this ticket")]
+    #[error(
+        "Charge of {actual_microusd} micro-USD exceeds the {reserved_microusd} reserved for this ticket"
+    )]
     ChargeAboveReservation {
         actual_microusd: i64,
         reserved_microusd: i64,
     },
-    #[error("A true amount is only recorded above the reservation, with the whole reservation charged")]
+    #[error(
+        "A true amount is only recorded above the reservation, with the whole reservation charged"
+    )]
     InvalidOverrun,
     #[error("The ticket's call may still be running under a live lease")]
     CallInProgress,
@@ -152,7 +158,6 @@ pub enum FundingError {
     Database(#[from] sqlx::Error),
 }
 
-
 impl AttemptIdentity {
     pub fn validate(&self) -> Result<(), FundingError> {
         if !valid_text(&self.pending_start_id, 36)
@@ -162,7 +167,10 @@ impl AttemptIdentity {
             || !valid_text(&self.work_item_id, 256)
             || self.work_item_generation <= 0
             || self.attempt_ordinal <= 0
-            || self.parent.as_deref().is_some_and(|parent| !valid_text(parent, 512))
+            || self
+                .parent
+                .as_deref()
+                .is_some_and(|parent| !valid_text(parent, 512))
             || !valid_text(&self.lease_owner, 512)
             || self.claim_generation <= 0
         {
@@ -191,8 +199,14 @@ pub async fn set_work_item_limit(
     limit_microusd: i64,
 ) -> Result<(), FundingError> {
     let mut tx = pool.begin().await?;
-    set_work_item_limit_in(&mut tx, org_id, factory_project_id, work_item_id, limit_microusd)
-        .await?;
+    set_work_item_limit_in(
+        &mut tx,
+        org_id,
+        factory_project_id,
+        work_item_id,
+        limit_microusd,
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -397,7 +411,8 @@ pub async fn reserve_next_call(
     scope: &str,
 ) -> Result<CallTicket, FundingError> {
     let mut tx = pool.begin().await?;
-    let ticket = reserve_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await?;
+    let ticket =
+        reserve_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await?;
     tx.commit().await?;
     Ok(ticket)
 }
@@ -518,7 +533,9 @@ pub async fn fund_attempt_in(
         .work_item_generation
         .checked_add(i64::from(called))
         .filter(|generation| *generation <= i64::from(generation_cap))
-        .ok_or(FundingError::GenerationCapReached { cap: generation_cap })?;
+        .ok_or(FundingError::GenerationCapReached {
+            cap: generation_cap,
+        })?;
     let retry = AttemptIdentity {
         work_item_generation,
         attempt_ordinal,
@@ -1309,7 +1326,9 @@ async fn read_reservation(
         .bind(identity.attempt_ordinal)
         .fetch_optional(&mut **tx)
         .await?;
-    row.map(reservation_from_row).transpose().map_err(Into::into)
+    row.map(reservation_from_row)
+        .transpose()
+        .map_err(Into::into)
 }
 
 async fn read_ticket_by_call(

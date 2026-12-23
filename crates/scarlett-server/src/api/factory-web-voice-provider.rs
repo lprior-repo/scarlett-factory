@@ -29,7 +29,6 @@ pub(super) enum Resolver {
     Mistral,
 }
 
-
 #[derive(Debug, PartialEq)]
 pub(super) struct Failure(pub(super) Value);
 

@@ -435,8 +435,18 @@ pub(crate) async fn claim_executed_starts<'e, E: PgExecutor<'e>>(
     claim: LeaseClaim<'_>,
     org_id: Option<&str>,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
-    let org = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
-    claim_starts(executor, claim, &format!("{org} AND {EXECUTED_START}"), org_id).await
+    let org = if org_id.is_some() {
+        "org_id = $5"
+    } else {
+        "TRUE"
+    };
+    claim_starts(
+        executor,
+        claim,
+        &format!("{org} AND {EXECUTED_START}"),
+        org_id,
+    )
+    .await
 }
 
 const RENEW_DECISION: &str = "UPDATE factory_deferred_decisions
@@ -759,9 +769,7 @@ pub async fn complete_pending_start(
         end_attempts_in(&mut tx, identity.id).await?;
     }
     tx.commit().await?;
-    row.as_ref()
-        .map(pending_start_from_row)
-        .transpose()
+    row.as_ref().map(pending_start_from_row).transpose()
 }
 
 #[derive(Clone, Copy)]
@@ -805,9 +813,13 @@ pub async fn update_pending_claim(
 ) -> Result<bool, sqlx::Error> {
     let (status, next_attempt, until_ms, failure_code, last_error) = match update {
         PendingClaimUpdate::Renew { until_ms } => ("leased", attempt, Some(until_ms), None, None),
-        PendingClaimUpdate::Defer { until_ms } => {
-            ("pending", attempt.saturating_sub(1).max(0), Some(until_ms), None, None)
-        }
+        PendingClaimUpdate::Defer { until_ms } => (
+            "pending",
+            attempt.saturating_sub(1).max(0),
+            Some(until_ms),
+            None,
+            None,
+        ),
         PendingClaimUpdate::Complete => ("sent", attempt, None, None, None),
         PendingClaimUpdate::Fail {
             terminal,
@@ -900,9 +912,7 @@ pub async fn fail_pending_start(
         end_attempts_in(&mut tx, identity.id).await?;
     }
     tx.commit().await?;
-    row.as_ref()
-        .map(pending_start_from_row)
-        .transpose()
+    row.as_ref().map(pending_start_from_row).transpose()
 }
 
 pub async fn next_claimable_at_ms(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
@@ -937,9 +947,7 @@ fn validate_deferred_owner(row: &PgRow, generation: u64) -> Result<(), sqlx::Err
         let stored_delivery = i64::from(row.try_get::<i32, _>("delivery_generation")?);
         let supplied_claim = u64::try_from(supplied_claim)
             .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-        if !guards::current(generation, supplied_claim)
-            || supplied_delivery != stored_delivery
-        {
+        if !guards::current(generation, supplied_claim) || supplied_delivery != stored_delivery {
             return Err(sqlx::Error::Protocol(
                 "deferred lease token does not match stored generations".to_owned(),
             ));

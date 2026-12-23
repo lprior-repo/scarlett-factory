@@ -3,9 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::sandbox::paths::Scope;
-use crate::sandbox::{
-    CURL, JobRequest, JobSpec, Probe, ResourceLimits, SLEEP, STAT, SandboxError,
-};
+use crate::sandbox::{CURL, JobRequest, JobSpec, Probe, ResourceLimits, SLEEP, STAT, SandboxError};
 
 const BWRAP: &str = "/usr/bin/bwrap";
 const SH: &str = "/usr/bin/sh";
@@ -693,7 +691,11 @@ mod tests {
         std::fs::create_dir(&present)?;
         assert_eq!(
             super::alternatives_ops(&present),
-            [OsStr::new("--ro-bind"), present.as_os_str(), present.as_os_str()]
+            [
+                OsStr::new("--ro-bind"),
+                present.as_os_str(),
+                present.as_os_str()
+            ]
         );
         let (plan, _scope, _worktree, _temp) = build_with(JobRequest::CargoCheck {
             package: "tiny".into(),

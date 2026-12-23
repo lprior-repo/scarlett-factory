@@ -138,7 +138,11 @@ async fn mounted_skill_prepare_formats_project_override_and_invoke_dispatches_ov
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
     assert_eq!(refusal["error"], "repository_setup_required");
-    assert!(refusal["message"].as_str().is_some_and(|text| text.contains("SCARLETT_SANDBOX_WORKTREE")));
+    assert!(
+        refusal["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("SCARLETT_SANDBOX_WORKTREE"))
+    );
 
     let (status, invoked) = send(
         &router,

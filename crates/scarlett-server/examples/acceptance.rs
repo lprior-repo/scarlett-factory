@@ -17,12 +17,12 @@ mod lab;
 mod preflight;
 #[path = "acceptance/proposal.rs"]
 mod proposal;
+#[path = "acceptance/refusal.rs"]
+mod refusal;
 #[path = "acceptance/setup.rs"]
 mod setup;
 #[path = "acceptance/witness.rs"]
 mod witness;
-#[path = "acceptance/refusal.rs"]
-mod refusal;
 use lab::{ChildGuard, Lab, http_status, output};
 use witness::verify;
 

@@ -121,9 +121,7 @@ impl RepoStartHooks {
             let reference = format!("refs/heads/{branch}");
             if branch.is_empty()
                 || branch.starts_with('-')
-                || !self
-                    .git(&["check-ref-format", &reference], None)?
-                    .success
+                || !self.git(&["check-ref-format", &reference], None)?.success
             {
                 return Err(format!("Refusing to start: invalid {label} '{branch}'."));
             }

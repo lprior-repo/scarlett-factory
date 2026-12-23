@@ -2,12 +2,6 @@ use serde_json::{Value, json};
 
 use super::{decode_cursor, decode_cursor_query, github, gitlab};
 
-
-
-
-
-
-
 fn recorded<'a>(pin: &'a Value, stage: &str, name: &str) -> &'a Value {
     pin[stage]["requests"]
         .as_array()
@@ -48,12 +42,6 @@ fn with_integration(item: serde_json::Map<String, Value>, integration: &str) -> 
     Value::Object(item)
 }
 
-
-
-
-
-
-
 fn base64url(text: &str) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text)
@@ -84,9 +72,6 @@ fn repeated_valid_cursor_parameters_are_rejected() {
         Err(super::ListedError::Cursor)
     ));
 }
-
-
-
 
 #[test]
 fn github_page_number_follows_parse_int() {

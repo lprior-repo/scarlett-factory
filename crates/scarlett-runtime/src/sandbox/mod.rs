@@ -58,7 +58,9 @@ pub const DEFAULT_STAGING_LIMIT_BYTES: u64 = 2_147_483_648;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobStatus {
     Succeeded,
-    Failed { code: Option<i32> },
+    Failed {
+        code: Option<i32>,
+    },
     TimedOut,
     Cancelled,
     OutputLimit,

@@ -74,9 +74,8 @@ fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String
                 .into(),
         );
     }
-    let url = url.ok_or(
-        "SCARLETT_PG_TEST_URL must point to a disposable local PostgreSQL database",
-    )?;
+    let url =
+        url.ok_or("SCARLETT_PG_TEST_URL must point to a disposable local PostgreSQL database")?;
     let options = url.parse::<sqlx::postgres::PgConnectOptions>()?;
     let host = options.get_host();
     let address = host
@@ -348,9 +347,11 @@ fn dispatcher_postgres_schema_names_are_isolated_and_valid() {
     for schema in [first, second] {
         assert!(schema.len() <= 63);
         assert!(schema.starts_with("dispatcher_"));
-        assert!(schema
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_'));
+        assert!(
+            schema
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        );
     }
 }
 
@@ -419,12 +420,11 @@ async fn dispatcher_schema_is_removed_when_test_body_fails() -> TestResult {
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
     let admin = PgPool::connect(&url).await?;
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
-    )
-    .bind(schema)
-    .fetch_one(&admin)
-    .await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
+            .bind(schema)
+            .fetch_one(&admin)
+            .await?;
     admin.close().await;
     assert!(!exists, "failed test body must not leave its schema behind");
     Ok(())
@@ -654,12 +654,11 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
     let claims = first.run_cycle(T0).await?;
     assert_eq!(claimed_ids(&claims), vec![id.clone()]);
     assert_eq!(claims.slots.run, 1);
-    let retry_now_ms: i64 = sqlx::query_scalar(
-        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
-    )
-    .bind(LEASE)
-    .fetch_one(&pool)
-    .await?;
+    let retry_now_ms: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1")
+            .bind(LEASE)
+            .fetch_one(&pool)
+            .await?;
     sqlx::query(
         "UPDATE factory_deferred_decisions \
          SET lease_expires_at = clock_timestamp() - interval '1 second' \
@@ -706,7 +705,11 @@ async fn dispatch_claim_child_before_worker_ack() -> TestResult {
         return Ok(());
     };
     assert!(schema.starts_with("dispatcher_process_death_"));
-    assert!(schema.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    );
     let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
@@ -721,9 +724,15 @@ async fn dispatch_claim_child_before_worker_ack() -> TestResult {
         })
         .connect(&url)
         .await?;
-    let claims = Dispatcher::new("first-process-epoch", pool).run_cycle(T0).await?;
+    let claims = Dispatcher::new("first-process-epoch", pool)
+        .run_cycle(T0)
+        .await?;
     assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
-    let owner = claims.decisions[0].row.lease_owner.as_deref().ok_or("missing claim")?;
+    let owner = claims.decisions[0]
+        .row
+        .lease_owner
+        .as_deref()
+        .ok_or("missing claim")?;
     use std::io::Write;
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "\ncommitted-claim:{owner}")?;
@@ -737,7 +746,12 @@ async fn kill_after_committed_claim(pool: &PgPool, schema: &str) -> Result<Strin
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::time::{Duration, timeout};
     let mut child = tokio::process::Command::new(std::env::current_exe()?)
-        .args(["dispatcher_runtime::dispatch_claim_child_before_worker_ack", "--exact", "--ignored", "--nocapture"])
+        .args([
+            "dispatcher_runtime::dispatch_claim_child_before_worker_ack",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
         .env("SCARLETT_DISPATCH_TEST_CHILD_SCHEMA", schema)
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
@@ -750,7 +764,8 @@ async fn kill_after_committed_claim(pool: &PgPool, schema: &str) -> Result<Strin
             }
         }
         Err("child exited without a committed claim".into())
-    }).await??;
+    })
+    .await??;
     let committed: (String, i64, bool) = sqlx::query_as(
         "SELECT lease_owner,claim_generation,completed_at IS NULL FROM factory_deferred_decisions WHERE id=$1::uuid",
     )
@@ -779,27 +794,64 @@ async fn committed_dispatch_claim_recovers_after_process_death_before_worker_ack
          BEGIN INSERT INTO worker_effects VALUES (NEW.id, NEW.claim_generation); RETURN NEW; END $$;
          CREATE TRIGGER durable_worker_effect AFTER UPDATE ON factory_deferred_decisions
          FOR EACH ROW WHEN (NEW.status = 'succeeded') EXECUTE FUNCTION record_effect();",
-    ).execute(&pool).await?;
+    )
+    .execute(&pool)
+    .await?;
     let stale = kill_after_committed_claim(&pool, &schema).await?;
     let id = uuid(1);
     let mut replacement = Dispatcher::new("replacement-process-epoch", pool.clone());
-    assert!(replacement.run_cycle(T0 + LEASE).await?.decisions.is_empty());
+    assert!(
+        replacement
+            .run_cycle(T0 + LEASE)
+            .await?
+            .decisions
+            .is_empty()
+    );
     sqlx::query("UPDATE factory_deferred_decisions SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1::uuid")
         .bind(&id).execute(&pool).await?;
     let grants = replacement.run_cycle(T0 + LEASE).await?;
     assert_eq!(claimed_ids(&grants), vec![id.clone()]);
-    let owner = grants.decisions[0].row.lease_owner.as_deref().ok_or("missing replacement claim")?;
+    let owner = grants.decisions[0]
+        .row
+        .lease_owner
+        .as_deref()
+        .ok_or("missing replacement claim")?;
     assert!(owner.starts_with("replacement-process-epoch:"));
-    assert_eq!(scarlett_runtime::pg::factory_dispatch_leases::claim_generation(owner).map(|g| g.get()), Some(2));
-    assert!(complete_deferred_decision(&pool, identity(&id, &stale), T0 + LEASE).await?.is_none());
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_effects").fetch_one(&pool).await?;
+    assert_eq!(
+        scarlett_runtime::pg::factory_dispatch_leases::claim_generation(owner).map(|g| g.get()),
+        Some(2)
+    );
+    assert!(
+        complete_deferred_decision(&pool, identity(&id, &stale), T0 + LEASE)
+            .await?
+            .is_none()
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_effects")
+        .fetch_one(&pool)
+        .await?;
     assert_eq!(count, 0);
-    assert!(complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE).await?.is_some());
-    assert!(complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE).await?.is_none());
+    assert!(
+        complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE)
+            .await?
+            .is_some()
+    );
+    assert!(
+        complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE)
+            .await?
+            .is_none()
+    );
     replacement.release(Slot::Run);
-    assert!(replacement.run_cycle(T0 + LEASE).await?.decisions.is_empty());
-    let effects: Vec<(String, i64)> = sqlx::query_as("SELECT decision_id::text,claim_generation FROM worker_effects")
-        .fetch_all(&pool).await?;
+    assert!(
+        replacement
+            .run_cycle(T0 + LEASE)
+            .await?
+            .decisions
+            .is_empty()
+    );
+    let effects: Vec<(String, i64)> =
+        sqlx::query_as("SELECT decision_id::text,claim_generation FROM worker_effects")
+            .fetch_all(&pool)
+            .await?;
     assert_eq!(effects, vec![(id, 2)]);
     drop_schema(pool, &schema, cleanup).await
 }
@@ -842,12 +894,11 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
             .as_deref()
             .is_some_and(|owner| owner.starts_with("owner-a:"))
     );
-    let retry_now_ms: i64 = sqlx::query_scalar(
-        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
-    )
-    .bind(LEASE)
-    .fetch_one(&pool)
-    .await?;
+    let retry_now_ms: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1")
+            .bind(LEASE)
+            .fetch_one(&pool)
+            .await?;
     sqlx::query(
         "UPDATE factory_pending_starts \
          SET lease_expires_at = clock_timestamp() - interval '1 second' \

@@ -36,7 +36,10 @@ async fn assert_method_rejected(
     let response = send(app, method, path).await?;
     assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     let body = axum::body::to_bytes(response.into_body(), 65_536).await?;
-    assert!(!body.is_empty(), "{path}: method rejection has no response body");
+    assert!(
+        !body.is_empty(),
+        "{path}: method rejection has no response body"
+    );
     Ok(())
 }
 
@@ -70,17 +73,14 @@ async fn web_mutations_reject_wrong_methods_before_any_effect() -> Result<(), Bo
         assert_method_rejected(&app, Method::DELETE, &path).await?;
         assert_method_rejected(&app, Method::PATCH, &path).await?;
     }
-    let automation = format!(
-        "/web/factory/projects/{PROJECT}/work-items/{CARD}/automation-runs"
-    );
+    let automation = format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/automation-runs");
     assert_method_rejected(&app, Method::GET, &automation).await?;
     assert_method_rejected(&app, Method::PUT, &automation).await?;
     assert_method_rejected(&app, Method::DELETE, &automation).await?;
     assert_method_rejected(&app, Method::PATCH, &automation).await?;
 
-    let working_pr = format!(
-        "/web/factory/projects/{PROJECT}/work-items/{CARD}/working-pull-request"
-    );
+    let working_pr =
+        format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/working-pull-request");
     assert_method_rejected(&app, Method::GET, &working_pr).await?;
     assert_method_rejected(&app, Method::POST, &working_pr).await?;
     assert_method_rejected(&app, Method::DELETE, &working_pr).await?;

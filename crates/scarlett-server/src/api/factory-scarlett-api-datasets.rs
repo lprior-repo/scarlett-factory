@@ -149,7 +149,10 @@ fn query_values(query: &str, key: &str) -> Vec<String> {
 }
 
 fn reject_unknown_fields(value: &Value, allowed: &[&str], headers: &HeaderMap) -> Option<Response> {
-    let unknown = value.as_object()?.keys().find(|key| !allowed.contains(&key.as_str()))?;
+    let unknown = value
+        .as_object()?
+        .keys()
+        .find(|key| !allowed.contains(&key.as_str()))?;
     Some(native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid request body","issues":[{"field":unknown,"message":"Unrecognized key"}]}),
@@ -193,18 +196,37 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
     let page = match query_value(query, "page").map(|value| value.parse::<i64>()) {
         None => 0,
         Some(Ok(page)) if (0..=9_007_199_254_740_991).contains(&page) => page,
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"page","message":"Invalid input: expected nonnegative safe integer"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"page","message":"Invalid input: expected nonnegative safe integer"}]}),
+                headers,
+            );
+        }
     };
     let per_page = match query_value(query, "perPage").map(|value| value.parse::<i64>()) {
         None => 10,
         Some(Ok(per_page)) if (0..=9_007_199_254_740_991).contains(&per_page) => per_page.min(100),
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"perPage","message":"Invalid input: expected nonnegative safe integer"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"perPage","message":"Invalid input: expected nonnegative safe integer"}]}),
+                headers,
+            );
+        }
     };
     let empty_page = per_page == 0;
     let offset = page.saturating_mul(per_page);
     let target_type = query_value(query, "targetType");
-    if target_type.as_deref().is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value)) {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}), headers);
+    if target_type
+        .as_deref()
+        .is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value))
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}),
+            headers,
+        );
     }
     let target_ids = query_values(query, "targetIds");
     let dataset_id_values = query_values(query, "datasetIds");
@@ -218,20 +240,37 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
     let dataset_ids_present = !dataset_id_values.is_empty();
     let dataset_ids = dataset_id_values;
     let order_field = query_value(query, "field").or_else(|| query_value(query, "orderBy[field]"));
-    let order_direction = query_value(query, "direction").or_else(|| query_value(query, "orderBy[direction]"));
+    let order_direction =
+        query_value(query, "direction").or_else(|| query_value(query, "orderBy[direction]"));
     if order_field.is_some() != order_direction.is_some() {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}),
+            headers,
+        );
     }
     let sort_column = match order_field.as_deref() {
         None | Some("createdAt") => "createdAt",
         Some("name") => "name",
         Some("updatedAt") => "updatedAt",
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}),
+                headers,
+            );
+        }
     };
     let direction = match order_direction.as_deref() {
         None | Some("DESC") => "DESC",
         Some("ASC") => "ASC",
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}),
+                headers,
+            );
+        }
     };
     let order = format!("d.\"{sort_column}\" {direction},d.id");
     let sql = format!(
@@ -554,7 +593,17 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
     };
     if let Some(response) = reject_unknown_fields(
         &value,
-        &["name", "description", "metadata", "inputSchema", "groundTruthSchema", "requestContextSchema", "targetType", "targetIds", "scorerIds"],
+        &[
+            "name",
+            "description",
+            "metadata",
+            "inputSchema",
+            "groundTruthSchema",
+            "requestContextSchema",
+            "targetType",
+            "targetIds",
+            "scorerIds",
+        ],
         &headers,
     ) {
         return response;
@@ -597,14 +646,18 @@ fn dataset_patch_issue(value: &Value) -> Option<Value> {
         ("targetIds", "array of strings", false),
         ("scorerIds", "array of strings", true),
     ] {
-        let Some(item) = value.get(field) else { continue };
+        let Some(item) = value.get(field) else {
+            continue;
+        };
         if nullable && item.is_null() {
             continue;
         }
         let valid = match expected {
             "string" => item.is_string(),
             "object" => item.is_object(),
-            "array of strings" => item.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+            "array of strings" => item
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string)),
             _ => false,
         };
         if !valid {
@@ -624,7 +677,18 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     };
     if let Some(response) = reject_unknown_fields(
         &value,
-        &["name", "description", "metadata", "inputSchema", "groundTruthSchema", "requestContextSchema", "tags", "targetType", "targetIds", "scorerIds"],
+        &[
+            "name",
+            "description",
+            "metadata",
+            "inputSchema",
+            "groundTruthSchema",
+            "requestContextSchema",
+            "tags",
+            "targetType",
+            "targetIds",
+            "scorerIds",
+        ],
         &headers,
     ) {
         return response;

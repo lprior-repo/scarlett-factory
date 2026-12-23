@@ -72,7 +72,9 @@ fn oversize_chunked_body_is_rejected_mid_read() -> TestResult {
     );
     let peer_aborted = peer.join().map_err(|_| "peer thread panicked")??;
     if peer_aborted && !rejected_oversize {
-        return Err("chunked response peer observed a client abort without an oversize rejection".into());
+        return Err(
+            "chunked response peer observed a client abort without an oversize rejection".into(),
+        );
     }
     match result {
         Err(OnceError::Oversize { limit_bytes }) => assert_eq!(limit_bytes, MAX_ONCE_BODY_BYTES),

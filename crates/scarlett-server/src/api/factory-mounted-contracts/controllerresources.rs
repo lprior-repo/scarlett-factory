@@ -29,9 +29,9 @@ async fn controller_resource_switch_reads_back_and_stays_session_scoped() -> Tes
     .execute(&fx.pool)
     .await?;
     sqlx::query("DELETE FROM factory_projects WHERE id = $1::uuid")
-    .bind(historical_resource)
-    .execute(&fx.pool)
-    .await?;
+        .bind(historical_resource)
+        .execute(&fx.pool)
+        .await?;
     let historical_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_threads WHERE id = 'mounted-controllerresources-historical-thread'",
     )

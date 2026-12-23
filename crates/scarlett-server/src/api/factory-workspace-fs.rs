@@ -388,7 +388,10 @@ mod git_timeout_tests {
         let pid = std::fs::read_to_string(&pid_file)?;
         // A child that was killed but not reaped would remain here as a zombie.
         let entry = std::path::Path::new("/proc").join(pid.trim());
-        assert!(!pid.trim().is_empty() && !entry.exists(), "{entry:?} remains");
+        assert!(
+            !pid.trim().is_empty() && !entry.exists(),
+            "{entry:?} remains"
+        );
         Ok(())
     }
 

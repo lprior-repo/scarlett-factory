@@ -244,13 +244,7 @@ async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
         json!({"name":"Malformed metadata","description":"d","instructions":"i","metadata":[]}),
         json!({"name":"Malformed tree","description":"d","instructions":"i","files":[{"name":"folder","type":"folder","children":[{"name":"nested","type":"file","unexpected":true}]}]}),
     ] {
-        let (status, _) = send(
-            &router,
-            Method::POST,
-            "/api/stored/skills",
-            Some(body),
-        )
-        .await?;
+        let (status, _) = send(&router, Method::POST, "/api/stored/skills", Some(body)).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
     let stored_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skills")
@@ -312,7 +306,8 @@ async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
 }
 
 #[tokio::test]
-async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and_atomic() -> TestResult {
+async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and_atomic()
+-> TestResult {
     let name = "stored_skill_patch_author_and_visibility_transitions_are_authorized_and_atomic";
     if std::env::var("SCARLETT_STORED_SKILLS_CONTRACT").as_deref() != Ok(name) {
         return run_with_skills_base(name).await;
@@ -323,7 +318,12 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
         &router,
         Method::POST,
         "/api/stored/skills",
-        Some(skill_input("skill-transition", "Transition Skill", "forged", "private")),
+        Some(skill_input(
+            "skill-transition",
+            "Transition Skill",
+            "forged",
+            "private",
+        )),
     )
     .await?;
     assert_eq!(created_status, StatusCode::OK, "{created}");
@@ -375,7 +375,9 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     assert_eq!(unchanged["visibility"], "private");
     assert_eq!(unchanged["description"], created["description"]);
     let timestamp_sql = r#"SELECT to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') FROM scarlett_skills WHERE id='skill-transition'"#;
-    let unchanged_updated_at: String = sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
+    let unchanged_updated_at: String = sqlx::query_scalar(timestamp_sql)
+        .fetch_one(&fx.pool)
+        .await?;
     let (replayed_status, replayed) = send(
         &router,
         Method::PATCH,
@@ -385,7 +387,9 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     .await?;
     assert_eq!(replayed_status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed, created);
-    let replayed_updated_at: String = sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
+    let replayed_updated_at: String = sqlx::query_scalar(timestamp_sql)
+        .fetch_one(&fx.pool)
+        .await?;
     assert_eq!(replayed_updated_at, unchanged_updated_at);
 
     let (public_status, public) = send(
@@ -397,7 +401,9 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     .await?;
     assert_eq!(public_status, StatusCode::OK, "{public}");
     assert_eq!(public["visibility"], "public");
-    let public_updated_at: String = sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
+    let public_updated_at: String = sqlx::query_scalar(timestamp_sql)
+        .fetch_one(&fx.pool)
+        .await?;
     let (unowned_private_status, _) = send(
         &router,
         Method::PATCH,
@@ -413,13 +419,24 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
         None,
     )
     .await?;
-    assert_eq!(after_rejected_release_status, StatusCode::OK, "{after_rejected_release}");
+    assert_eq!(
+        after_rejected_release_status,
+        StatusCode::OK,
+        "{after_rejected_release}"
+    );
     assert_eq!(after_rejected_release["authorId"], "local");
     assert_eq!(after_rejected_release["visibility"], "public");
-    assert_eq!(after_rejected_release["description"], "Transition Skill description");
-    assert_eq!(after_rejected_release["resolvedVersionId"], unchanged["resolvedVersionId"]);
-    let still_unchanged_updated_at: String =
-        sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
+    assert_eq!(
+        after_rejected_release["description"],
+        "Transition Skill description"
+    );
+    assert_eq!(
+        after_rejected_release["resolvedVersionId"],
+        unchanged["resolvedVersionId"]
+    );
+    let still_unchanged_updated_at: String = sqlx::query_scalar(timestamp_sql)
+        .fetch_one(&fx.pool)
+        .await?;
     assert_eq!(still_unchanged_updated_at, public_updated_at);
     let (unowned_public_status, unowned_public) = send(
         &router,
@@ -456,7 +473,12 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
         &router,
         Method::POST,
         "/api/stored/skills",
-        Some(skill_input("skill-delete", "Delete Skill", "forged", "private")),
+        Some(skill_input(
+            "skill-delete",
+            "Delete Skill",
+            "forged",
+            "private",
+        )),
     )
     .await?;
     assert_eq!(created_status, StatusCode::OK, "{created}");
@@ -464,13 +486,20 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
         &router,
         Method::POST,
         "/api/stored/skills",
-        Some(skill_input("foreign-public-skill", "Foreign Public", "local", "public")),
+        Some(skill_input(
+            "foreign-public-skill",
+            "Foreign Public",
+            "local",
+            "public",
+        )),
     )
     .await?;
     assert_eq!(foreign_status, StatusCode::OK, "{foreign_public}");
-    sqlx::query("UPDATE scarlett_skills SET \"authorId\"='other-user' WHERE id='foreign-public-skill'")
-        .execute(&fx.pool)
-        .await?;
+    sqlx::query(
+        "UPDATE scarlett_skills SET \"authorId\"='other-user' WHERE id='foreign-public-skill'",
+    )
+    .execute(&fx.pool)
+    .await?;
     let (foreign_read_status, foreign_read) = send(
         &router,
         Method::GET,
@@ -501,7 +530,10 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(foreign_state, ("other-user".to_owned(), "public".to_owned(), 1));
+    assert_eq!(
+        foreign_state,
+        ("other-user".to_owned(), "public".to_owned(), 1)
+    );
 
     let (patched_status, patched) = send(
         &router,
@@ -633,22 +665,37 @@ async fn stored_skill_publish_serializes_with_delete() -> TestResult {
         &router,
         Method::POST,
         "/api/stored/skills",
-        Some(skill_input("publish-delete-race", "Race Skill", "local", "private")),
+        Some(skill_input(
+            "publish-delete-race",
+            "Race Skill",
+            "local",
+            "private",
+        )),
     )
     .await?;
     assert_eq!(created_status, StatusCode::OK, "{created}");
     let directory = skill_directory()?;
-    fs::write(directory.0.join("SKILL.md"), "---\nname: Race Skill\ndescription: published race\n---\nRace instructions.")?;
+    fs::write(
+        directory.0.join("SKILL.md"),
+        "---\nname: Race Skill\ndescription: published race\n---\nRace instructions.",
+    )?;
 
     let mut blocker = fx.pool.begin().await?;
-    sqlx::query_scalar::<_, String>(r#"SELECT id FROM scarlett_skills WHERE id='publish-delete-race' FOR UPDATE"#)
-        .fetch_one(&mut *blocker)
-        .await?;
+    sqlx::query_scalar::<_, String>(
+        r#"SELECT id FROM scarlett_skills WHERE id='publish-delete-race' FOR UPDATE"#,
+    )
+    .fetch_one(&mut *blocker)
+    .await?;
     let delete_router = router.clone();
     let delete = tokio::spawn(async move {
-        send(&delete_router, Method::DELETE, "/api/stored/skills/publish-delete-race", None)
-            .await
-            .map_err(|error| error.to_string())
+        send(
+            &delete_router,
+            Method::DELETE,
+            "/api/stored/skills/publish-delete-race",
+            None,
+        )
+        .await
+        .map_err(|error| error.to_string())
     });
     let wait_for_lockers = async {
         loop {
@@ -695,9 +742,15 @@ async fn stored_skill_publish_serializes_with_delete() -> TestResult {
     .await??;
     blocker.commit().await?;
 
-    let (delete_status, delete_body) = delete.await.map_err(std::io::Error::other)?.map_err(std::io::Error::other)?;
+    let (delete_status, delete_body) = delete
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(std::io::Error::other)?;
     assert_eq!(delete_status, StatusCode::OK, "{delete_body}");
-    let (publish_status, publish_body) = publish.await.map_err(std::io::Error::other)?.map_err(std::io::Error::other)?;
+    let (publish_status, publish_body) = publish
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(std::io::Error::other)?;
     assert_eq!(publish_status, StatusCode::NOT_FOUND, "{publish_body}");
     let remaining = sqlx::query_as::<_, (i64, i64)>(
         r#"SELECT (SELECT COUNT(*) FROM scarlett_skills WHERE id='publish-delete-race'), (SELECT COUNT(*) FROM scarlett_skill_versions WHERE "skillId"='publish-delete-race')"#,

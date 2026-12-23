@@ -287,7 +287,13 @@ impl WorkspaceReadLease {
     }
 
     pub async fn release(self) -> Result<(), ReadError> {
-        let Self { _scope, _checkout, _slot, _reader, .. } = self;
+        let Self {
+            _scope,
+            _checkout,
+            _slot,
+            _reader,
+            ..
+        } = self;
         _scope.rollback().await?;
         drop((_checkout, _slot, _reader));
         Ok(())
@@ -387,8 +393,8 @@ impl ReadEscrow {
             entry.session.id(),
             &entry.binding,
         )) {
-            Ok(true) if entry.is_live() && self.checkout.is_current() => Ok(Some(
-                WorkspaceReadLease {
+            Ok(true) if entry.is_live() && self.checkout.is_current() => {
+                Ok(Some(WorkspaceReadLease {
                     identity: WorkspaceReadIdentity {
                         registration: entry.clone(),
                         pinned_revision,
@@ -397,8 +403,8 @@ impl ReadEscrow {
                     _scope: scope,
                     _slot: self._slot,
                     _reader: self._reader,
-                },
-            )),
+                }))
+            }
             result => {
                 let released = runtime.block_on(scope.rollback());
                 if let Err(error) = released {
@@ -446,20 +452,20 @@ impl ReadEscrow {
             entry.session.id(),
             &entry.binding,
         ));
-        let value = if matches!(supported, Ok(true))
-            && entry.is_live()
-            && self.checkout.is_current()
-        {
-            entry.binding.pinned_revision.as_ref().map(|revision| (
-                read(&self.checkout, revision),
-                WorkspaceReadIdentity {
-                    registration: entry.clone(),
-                    pinned_revision: revision.clone(),
-                },
-            ))
-        } else {
-            None
-        };
+        let value =
+            if matches!(supported, Ok(true)) && entry.is_live() && self.checkout.is_current() {
+                entry.binding.pinned_revision.as_ref().map(|revision| {
+                    (
+                        read(&self.checkout, revision),
+                        WorkspaceReadIdentity {
+                            registration: entry.clone(),
+                            pinned_revision: revision.clone(),
+                        },
+                    )
+                })
+            } else {
+                None
+            };
         let released = runtime.block_on(lease.rollback());
         supported?;
         released?;

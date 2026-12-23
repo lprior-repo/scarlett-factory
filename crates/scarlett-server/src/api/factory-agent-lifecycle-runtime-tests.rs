@@ -124,9 +124,7 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
     )
     .await
     .map_err(|_| "could not resume journal")?;
-    let mut chunk = String::from(
-        "data: {\"type\":\"first\"}\n\ndata: {\"type\":\"second\"}\n\n",
-    );
+    let mut chunk = String::from("data: {\"type\":\"first\"}\n\ndata: {\"type\":\"second\"}\n\n");
     assert!(journal.append(&mut chunk, "running").await.is_err());
     assert!(chunk.contains("first"));
     assert!(!chunk.contains("second"));
@@ -152,7 +150,10 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
     let first = cursor.next().await?.ok_or("missing accepted event")?;
     assert!(first.contains("\"type\":\"first\""));
     assert!(first.contains("\"index\":65535"));
-    let terminal = cursor.next().await?.ok_or("missing replay truncation event")?;
+    let terminal = cursor
+        .next()
+        .await?
+        .ok_or("missing replay truncation event")?;
     assert!(terminal.contains("Agent event journal limit exceeded"));
     assert_eq!(cursor.next().await?, None);
     Ok(())
@@ -187,7 +188,10 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
         };
-        assert!(matches!(foreign_owner.next().await, Err(sqlx::Error::RowNotFound)));
+        assert!(matches!(
+            foreign_owner.next().await,
+            Err(sqlx::Error::RowNotFound)
+        ));
         let mut foreign_agent = Cursor {
             pool: pool.clone(),
             run_id: "running".to_owned(),
@@ -197,7 +201,10 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
         };
-        assert!(matches!(foreign_agent.next().await, Err(sqlx::Error::RowNotFound)));
+        assert!(matches!(
+            foreign_agent.next().await,
+            Err(sqlx::Error::RowNotFound)
+        ));
 
         let mut running = Cursor {
             pool: pool.clone(),

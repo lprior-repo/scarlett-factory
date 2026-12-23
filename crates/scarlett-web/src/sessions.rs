@@ -5,9 +5,9 @@ mod composer;
 mod model_picker;
 mod thread_actions;
 mod title;
-mod workspace;
 #[cfg(test)]
 mod transcript_tests;
+mod workspace;
 
 use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
@@ -593,7 +593,11 @@ fn signal_row(message: &Message) -> Option<SignalRow> {
             if matches!(id, "tasks" | "goal") {
                 return Some(SignalRow::Hidden);
             }
-            let mode = if state["mode"] == "delta" { "delta" } else { "snapshot" };
+            let mode = if state["mode"] == "delta" {
+                "delta"
+            } else {
+                "snapshot"
+            };
             Some(SignalRow::Shown(format!("{} · {mode}", sentence_case(id))))
         }
         ("system-reminder", _) | ("reactive", Some("system-reminder")) => Some(reminder()),
@@ -823,7 +827,9 @@ fn covers_loaded_history(snapshot: &MessagesResponse, loaded: &[Message]) -> boo
 }
 
 fn reconcile_live(live: &mut Vec<approvals::LiveMessage>, saved: &MessagesResponse) {
-    live.retain(|message| !message.settled && !saved.messages.iter().any(|row| row.id == message.id));
+    live.retain(|message| {
+        !message.settled && !saved.messages.iter().any(|row| row.id == message.id)
+    });
 }
 
 fn refresh_transcript(
@@ -957,7 +963,9 @@ pub(super) fn SessionPage(
     let running = use_signal(|| false);
     let mut threads_revision = use_signal(|| 0_u64);
 
-    use_effect(use_reactive!(|workspace_id, session_id_override, thread_id| {
+    use_effect(use_reactive!(|workspace_id,
+                              session_id_override,
+                              thread_id| {
         revision.read();
         let session_id = transcript_session(
             workspace_id.as_deref(),
@@ -996,7 +1004,11 @@ pub(super) fn SessionPage(
     let body = match &*state {
         None => rsx! { p { role: "status", "Loading transcript…" } },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
-        Some(Ok(current)) => transcript_body(current, on_older, live.read().iter().any(|message| !message.text.is_empty())),
+        Some(Ok(current)) => transcript_body(
+            current,
+            on_older,
+            live.read().iter().any(|message| !message.text.is_empty()),
+        ),
     };
     let share_url = match (
         workspace_id.as_deref(),

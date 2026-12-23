@@ -93,10 +93,6 @@ mod tests {
     use crate::live_sessions::live_runs::LiveRunRegistry;
     use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
 
-    
-
-    
-
     struct Scripted {
         threads: Mutex<Vec<String>>,
         events: Vec<Value>,
@@ -138,10 +134,6 @@ mod tests {
             })
             .unwrap_or_else(|e| panic!("{e}"))
     }
-
-    
-
-    
 
     #[tokio::test]
     async fn a_turn_runs_on_the_session_thread_after_a_switch() {

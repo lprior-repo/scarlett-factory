@@ -367,8 +367,6 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
     .await
 }
 
-
-
 fn group(id: &str, range: &str, content: &str) -> ObservationGroup {
     ObservationGroup {
         id: id.to_owned(),
@@ -377,10 +375,6 @@ fn group(id: &str, range: &str, content: &str) -> ObservationGroup {
         content: content.to_owned(),
     }
 }
-
-
-
-
 
 type IndexedRow = (String, String, String, String, String);
 
@@ -503,10 +497,6 @@ async fn thread_row(pool: &PgPool) -> Result<(Option<String>, Option<Value>), Bo
     ))
 }
 
-
-
-
-
 #[tokio::test]
 async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -553,8 +543,6 @@ async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(),
     .await
 }
 
-
-
 async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), String> {
     commit_active_observations(
         pool,
@@ -572,7 +560,3 @@ async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), St
     .map(|_| ())
     .map_err(|error| error.to_string())
 }
-
-
-
-

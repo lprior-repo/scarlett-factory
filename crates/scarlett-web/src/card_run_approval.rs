@@ -28,9 +28,16 @@ enum Frame {
         #[serde(rename = "toolName")]
         tool_name: String,
     },
-    MessageStart { message: Value },
-    MessageUpdate { id: String, event: Value },
-    MessageEnd { id: String },
+    MessageStart {
+        message: Value,
+    },
+    MessageUpdate {
+        id: String,
+        event: Value,
+    },
+    MessageEnd {
+        id: String,
+    },
     ToolApprovalResolved {
         #[serde(rename = "threadId")]
         thread_id: String,
@@ -71,9 +78,10 @@ impl ApprovalState {
             }
             Frame::MessageUpdate { id, event }
                 if self.assistant_message.as_deref() == Some(id.as_str())
-                    && self.pending.as_ref().is_some_and(|pending| {
-                        response_matches(&event, &pending.tool_call_id)
-                    }) =>
+                    && self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| response_matches(&event, &pending.tool_call_id)) =>
             {
                 self.pending = None;
             }
@@ -148,7 +156,10 @@ pub(super) fn CardRunApproval(
         return rsx! {};
     };
     let destination = if session_id == thread_id {
-        Route::UserSession { project_id, thread_id }
+        Route::UserSession {
+            project_id,
+            thread_id,
+        }
     } else {
         Route::WorkspaceSession {
             project_id,
@@ -189,9 +200,11 @@ pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: St
     let Some(Ok(card)) = loaded.as_ref() else {
         return rsx! {};
     };
-    let Some(session) = card.sessions.get(&role).filter(|session| {
-        !session.session_id.is_empty() && !session.thread_id.is_empty()
-    }) else {
+    let Some(session) = card
+        .sessions
+        .get(&role)
+        .filter(|session| !session.session_id.is_empty() && !session.thread_id.is_empty())
+    else {
         return rsx! {};
     };
     rsx! {
@@ -268,12 +281,21 @@ mod tests {
         apply(&mut state, message_start("thread-b", "message-b"));
         apply(&mut state, answer("message-b", "call-a", "result", None));
         apply(&mut state, message_start("thread-a", "message-a"));
-        apply(&mut state, answer("message-a", "other-call", "result", None));
+        apply(
+            &mut state,
+            answer("message-a", "other-call", "result", None),
+        );
         apply(
             &mut state,
             answer("message-a", "call-a", "output-denied", Some(true)),
         );
-        assert_eq!(state.pending.as_ref().map(|call| call.tool_call_id.as_str()), Some("call-a"));
+        assert_eq!(
+            state
+                .pending
+                .as_ref()
+                .map(|call| call.tool_call_id.as_str()),
+            Some("call-a")
+        );
     }
 
     #[test]

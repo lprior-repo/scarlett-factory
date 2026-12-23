@@ -37,12 +37,28 @@ fn save_query_with_author<'q>(
 }
 
 const ROOT_FIELDS: &[&str] = &[
-    "id", "authorId", "description", "metadata", "inputSchema", "outputSchema",
-    "stateSchema", "requestContextSchema", "graph", "schedule", "dependencies",
+    "id",
+    "authorId",
+    "description",
+    "metadata",
+    "inputSchema",
+    "outputSchema",
+    "stateSchema",
+    "requestContextSchema",
+    "graph",
+    "schedule",
+    "dependencies",
 ];
 const DEPENDENCY_FIELDS: &[&str] = &[
-    "id", "authorId", "description", "metadata", "inputSchema", "outputSchema", "stateSchema",
-    "requestContextSchema", "graph",
+    "id",
+    "authorId",
+    "description",
+    "metadata",
+    "inputSchema",
+    "outputSchema",
+    "stateSchema",
+    "requestContextSchema",
+    "graph",
 ];
 
 fn workflow_id_valid(id: &str) -> bool {
@@ -62,12 +78,17 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
         && definition["inputSchema"].is_object()
         && definition["outputSchema"].is_object()
         && definition.get("stateSchema").is_none_or(Value::is_object)
-        && definition.get("requestContextSchema").is_none_or(Value::is_object)
+        && definition
+            .get("requestContextSchema")
+            .is_none_or(Value::is_object)
         && definition["graph"].is_array()
-        && (!root || definition.get("schedule").is_none_or(|schedule| {
-            schedule.is_object()
-                || schedule.as_array().is_some_and(|items| items.iter().all(Value::is_object))
-        }))
+        && (!root
+            || definition.get("schedule").is_none_or(|schedule| {
+                schedule.is_object()
+                    || schedule
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(Value::is_object))
+            }))
 }
 
 const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
@@ -89,15 +110,15 @@ async fn prepare(
         Some(_) => return Err(err(StatusCode::BAD_REQUEST, "Invalid request body")),
     };
     if !definition_valid(config, true)
-        || dependencies.iter().any(|definition| !definition_valid(definition, false))
+        || dependencies
+            .iter()
+            .any(|definition| !definition_valid(definition, false))
     {
         return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
     }
     for definition in dependencies.iter().chain(std::iter::once(config)) {
-        let (Some(id), Some(graph)) = (
-            definition["id"].as_str(),
-            definition["graph"].as_array(),
-        ) else {
+        let (Some(id), Some(graph)) = (definition["id"].as_str(), definition["graph"].as_array())
+        else {
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         };
         if graph.is_empty() {
@@ -116,7 +137,9 @@ async fn prepare(
 }
 
 fn ordered_definitions(config: &Value, order: Vec<usize>) -> impl Iterator<Item = &Value> {
-    let dependencies = config["dependencies"].as_array().map_or(&[][..], Vec::as_slice);
+    let dependencies = config["dependencies"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     order.into_iter().map(move |index| {
         if index == dependencies.len() {
             config
@@ -127,11 +150,16 @@ fn ordered_definitions(config: &Value, order: Vec<usize>) -> impl Iterator<Item 
 }
 
 fn success(config: &Value) -> (StatusCode, Value) {
-    let dependencies = config["dependencies"].as_array().map_or(&[][..], Vec::as_slice);
+    let dependencies = config["dependencies"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     let mut response = json!({"ok":true,"id":config["id"]});
     if !dependencies.is_empty() {
         response["dependencyIds"] = Value::Array(
-            dependencies.iter().map(|entry| entry["id"].clone()).collect(),
+            dependencies
+                .iter()
+                .map(|entry| entry["id"].clone())
+                .collect(),
         );
     }
     (StatusCode::OK, response)

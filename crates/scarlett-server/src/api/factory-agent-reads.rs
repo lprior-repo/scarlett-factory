@@ -64,8 +64,14 @@ pub(super) fn goal_response(goal: Option<Value>) -> Value {
     fields.retain(|field, _| {
         matches!(
             field.as_str(),
-            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
-                | "startedAt" | "updatedAt" | "pausedReason"
+            "id" | "objective"
+                | "status"
+                | "runsUsed"
+                | "maxRuns"
+                | "judgeModelId"
+                | "startedAt"
+                | "updatedAt"
+                | "pausedReason"
         )
     });
     // The native registry has no per-agent override for the run budget.
@@ -528,7 +534,9 @@ mod tests {
 
     #[test]
     fn agent_lookup_uses_registered_registry() {
-        assert!(factory_scarlett_api_agents::agent_is_registered("code-agent"));
+        assert!(factory_scarlett_api_agents::agent_is_registered(
+            "code-agent"
+        ));
         assert!(!factory_scarlett_api_agents::agent_is_registered(
             "missing-route-check-agent"
         ));
@@ -564,8 +572,9 @@ mod tests {
     }
 
     async fn reads_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
-        let storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            &db.url(),
+        );
         let pool = storage.pool.clone();
         let router = crate::units::test_app(storage);
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -722,7 +731,10 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         )
         .await?;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"goal": {"objective": "Ship parity", "maxRuns": 7}}));
+        assert_eq!(
+            body,
+            json!({"goal": {"objective": "Ship parity", "maxRuns": 7}})
+        );
 
         let (_, body) = get_json(
             &router,

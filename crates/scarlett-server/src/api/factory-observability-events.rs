@@ -325,9 +325,10 @@ pub(super) fn parse_query(
     let mode_values = collect(pairs, "mode");
     let delta = matches!(mode_values.as_slice(), ["delta"]);
     if let [single] = mode_values.as_slice()
-        && !matches!(*single, "page" | "delta") {
-            issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
-        }
+        && !matches!(*single, "page" | "delta")
+    {
+        issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
+    }
     let order_dir = parse_direction(pairs, issues);
     // Primary logs-query semantics: an empty cursor fails the length rule AND,
     // when delta is not active, the delta-gating rule; both issues are emitted.
@@ -559,7 +560,9 @@ fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<
 }
 
 fn feedback_review_status_projection(payload: &str) -> String {
-    format!("CASE WHEN {payload}->>'reviewStatus' = 'reviewed' THEN 'reviewed' ELSE 'needs-review' END")
+    format!(
+        "CASE WHEN {payload}->>'reviewStatus' = 'reviewed' THEN 'reviewed' ELSE 'needs-review' END"
+    )
 }
 
 pub(super) fn feedback_projection(payload: &str, timestamp: &str) -> String {

@@ -53,7 +53,10 @@ pub fn resolve_tenant_provider_default_model(
 ) -> Resolution<'static> {
     #[cfg_attr(
         not(test),
-        expect(clippy::infallible_destructuring_match, reason = "test builds have more states")
+        expect(
+            clippy::infallible_destructuring_match,
+            reason = "test builds have more states"
+        )
     )]
     let credentials = match credential_state {
         #[cfg(test)]
@@ -147,6 +150,4 @@ mod tests {
         fallback: Option<&'a str>,
         resolver_failed: bool,
     }
-
-    
 }

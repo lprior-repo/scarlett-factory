@@ -42,7 +42,8 @@ const REPOSITORY: &str = "https://example.invalid/fixture.git";
 const BRANCH: &str = "scarlett/fixture";
 const SOURCE: &str = "pub fn add(a: i32, b: i32) -> i32 {\n    a - b\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn guard() {\n        assert_eq!(super::add(2, 0), 2);\n    }\n}\n";
 /// Fails until the candidate fixes `add`.
-const PROTECTED_TEST: &str = "#[test]\nfn adds_pair() {\n    assert_eq!(fixture::add(2, 3), 5);\n}\n";
+const PROTECTED_TEST: &str =
+    "#[test]\nfn adds_pair() {\n    assert_eq!(fixture::add(2, 3), 5);\n}\n";
 
 /// Prints the results that the policy requires without running a test.
 const FORGED_RUN: &str = r#"#!/bin/sh
@@ -62,22 +63,37 @@ const TRUSTED_FILES: [(&str, &str); 17] = [
         "Cargo.toml",
         "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nmacros = { path = \"macros\" }\nutil = { path = \"util\" }\nvended = \"1\"\n\n[build-dependencies]\nhelper = { path = \"helper\" }\n",
     ),
-    ("build.rs", "#[path = \"build/link.rs\"]\nmod link;\n\nfn main() {\n    link::run();\n    helper::run();\n}\n"),
+    (
+        "build.rs",
+        "#[path = \"build/link.rs\"]\nmod link;\n\nfn main() {\n    link::run();\n    helper::run();\n}\n",
+    ),
     ("build/link.rs", "pub fn run() {}\n"),
     ("src/extra.rs", "// Nothing here yet.\n"),
     ("ci/notes.rs", "// Not part of any package.\n"),
-    ("helper/Cargo.toml", "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    (
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
     ("helper/src/lib.rs", "pub fn run() {}\n"),
     (
         "macros/Cargo.toml",
         "[package]\nname = \"macros\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\nproc-macro = true\n",
     ),
     ("macros/src/lib.rs", "// No macros yet.\n"),
-    ("util/Cargo.toml", "[package]\nname = \"util\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    (
+        "util/Cargo.toml",
+        "[package]\nname = \"util\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
     ("util/src/lib.rs", "pub fn zero() -> i32 {\n    0\n}\n"),
-    ("vendor/vended/Cargo.toml", "[package]\nname = \"vended\"\nversion = \"1.0.0\"\nedition = \"2021\"\n"),
+    (
+        "vendor/vended/Cargo.toml",
+        "[package]\nname = \"vended\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+    ),
     ("vendor/vended/.cargo-checksum.json", "{\"files\":{}}"),
-    ("vendor/vended/src/lib.rs", "pub fn one() -> i32 {\n    1\n}\n"),
+    (
+        "vendor/vended/src/lib.rs",
+        "pub fn one() -> i32 {\n    1\n}\n",
+    ),
     (
         ".cargo/config.toml",
         "[build]\nrustflags = [\"-Clinker=ci/link.sh\", \"-Clinker-flavor=gcc\"]\n\n[target.'cfg(all())']\nrunner = \"ci/run.sh\"\n\n[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \"vendor\"\n",
@@ -96,7 +112,12 @@ fn git(directory: &Path, args: &[&str]) -> TestResult<String> {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(directory)
-        .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
         .args(args)
         .output()?;
     if !output.status.success() {
@@ -155,7 +176,14 @@ impl Lab {
     ) -> TestResult<Self> {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
-        for name in ["requests", "receipts", "artifacts", "scratch", "keys", "sandbox"] {
+        for name in [
+            "requests",
+            "receipts",
+            "artifacts",
+            "scratch",
+            "keys",
+            "sandbox",
+        ] {
             fs::create_dir(dir.join(name))?;
             fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700))?;
         }
@@ -210,7 +238,8 @@ impl Lab {
             }])
             .to_string(),
         )?;
-        let keygen = Command::new(env!("CARGO_BIN_EXE_dev")).arg("verify")
+        let keygen = Command::new(env!("CARGO_BIN_EXE_dev"))
+            .arg("verify")
             .arg("keygen")
             .arg("--private-key")
             .arg(lab.file("keys/verifier.pk8"))
@@ -233,7 +262,10 @@ impl Lab {
             "trusted_ref": "refs/heads/main", "packages": [package]
         }]});
         fs::write(self.file("policy.json"), policy.to_string())?;
-        Ok(fs::set_permissions(self.file("policy.json"), fs::Permissions::from_mode(0o600))?)
+        Ok(fs::set_permissions(
+            self.file("policy.json"),
+            fs::Permissions::from_mode(0o600),
+        )?)
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -241,7 +273,9 @@ impl Lab {
     }
 
     fn revision(&self, name: &str) -> TestResult<String> {
-        Ok(git(&self.file("mirror.git"), &["rev-parse", name])?.trim().to_owned())
+        Ok(git(&self.file("mirror.git"), &["rev-parse", name])?
+            .trim()
+            .to_owned())
     }
 
     fn rustc() -> PathBuf {
@@ -270,7 +304,10 @@ impl Lab {
             .env("SCARLETT_ARTIFACT_STORE", self.file("artifacts"))
             .env("SCARLETT_VERIFIER_POLICY", self.file("policy.json"))
             .env("SCARLETT_VERIFIER_SCRATCH", self.file("scratch"))
-            .env("SCARLETT_VERIFIER_SIGNING_KEY", self.file("keys/verifier.pk8"))
+            .env(
+                "SCARLETT_VERIFIER_SIGNING_KEY",
+                self.file("keys/verifier.pk8"),
+            )
             .env("SCARLETT_CARGO", env!("CARGO"))
             .env("SCARLETT_RUSTC", Self::rustc())
             .stdin(Stdio::null());
@@ -282,12 +319,18 @@ impl Lab {
         let status = Command::new(std::env::current_exe()?)
             .args([name, "--exact", "--nocapture"])
             .env(CHILD, &self.dir)
-            .env("SCARLETT_LOCAL_REPOSITORY_MAP", self.file("repositories.json"))
+            .env(
+                "SCARLETT_LOCAL_REPOSITORY_MAP",
+                self.file("repositories.json"),
+            )
             .env("SCARLETT_VERIFICATION_REQUESTS", self.file("requests"))
             .env("SCARLETT_VERIFICATION_WAIT_SECONDS", wait)
             .env("SCARLETT_VERIFIED_RECEIPTS", self.file("receipts"))
             .env("SCARLETT_ARTIFACT_STORE", self.file("artifacts"))
-            .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("keys/verifier.pub"))
+            .env(
+                "SCARLETT_VERIFIER_PUBLIC_KEY",
+                self.file("keys/verifier.pub"),
+            )
             .env("SCARLETT_VERIFIED_TOOLCHAIN", Self::toolchain()?)
             .env_remove("SCARLETT_VERIFIER_SIGNING_KEY")
             .status()?;
@@ -307,12 +350,26 @@ impl Lab {
     ) -> TestResult<VerificationRequest> {
         let work = tempfile::tempdir_in(&self.dir)?;
         let checkout = work.path().join("checkout");
-        git(&self.dir, &["clone", "-q", "mirror.git", checkout.to_str().ok_or("path")?])?;
+        git(
+            &self.dir,
+            &[
+                "clone",
+                "-q",
+                "mirror.git",
+                checkout.to_str().ok_or("path")?,
+            ],
+        )?;
         change(&checkout)?;
         git(&checkout, &["add", "--all", "--force"])?;
-        let patch = git(&checkout, &["diff", "--cached", "--binary", "--ignore-submodules=none"])?;
+        let patch = git(
+            &checkout,
+            &["diff", "--cached", "--binary", "--ignore-submodules=none"],
+        )?;
         let policy = VerifierPolicy::load(&self.file("policy.json"))?;
-        let access = policy.repository(REPOSITORY).ok_or("policy")?.artifact_access()?;
+        let access = policy
+            .repository(REPOSITORY)
+            .ok_or("policy")?
+            .artifact_access()?;
         let store = ArtifactStore::open(&self.file("artifacts"))?;
         Ok(VerificationRequest {
             request_id: Uuid::new_v4().simple().to_string(),
@@ -370,11 +427,19 @@ fn child_lab() -> Option<Lab> {
 /// Provisions the real checkout for a leased run and applies the good patch.
 async fn leased_checkout(
     lab: &Lab,
-) -> TestResult<(scarlett_runtime::run_start::checkout::Checkout, String, sqlx::PgPool, String)> {
+) -> TestResult<(
+    scarlett_runtime::run_start::checkout::Checkout,
+    String,
+    sqlx::PgPool,
+    String,
+)> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
         .map_err(|_| "SCARLETT_PG_TEST_URL must name a disposable loopback database")?;
     let options = PgConnectOptions::from_str(&url)?;
-    assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
+    assert!(matches!(
+        options.get_host(),
+        "127.0.0.1" | "localhost" | "::1"
+    ));
     let schema = format!("verify_serve_{}", Uuid::new_v4().simple());
     let pool = PgPoolOptions::new()
         .max_connections(2)
@@ -428,9 +493,12 @@ async fn leased_checkout(
     .ok_or("no checkout was provisioned")?;
     let candidate = lab.candidate(&fixed())?;
     let policy = VerifierPolicy::load(&lab.file("policy.json"))?;
-    let access = policy.repository(REPOSITORY).ok_or("policy")?.artifact_access()?;
-    let patch = ArtifactStore::open(&lab.file("artifacts"))?
-        .get_scoped(&candidate.artifact_id, &access)?;
+    let access = policy
+        .repository(REPOSITORY)
+        .ok_or("policy")?
+        .artifact_access()?;
+    let patch =
+        ArtifactStore::open(&lab.file("artifacts"))?.get_scoped(&candidate.artifact_id, &access)?;
     let tree = checkout.apply_patch(std::str::from_utf8(&patch)?).await?;
     assert_eq!(tree, candidate.tree);
     Ok((checkout, tree, pool, schema))
@@ -459,13 +527,18 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
     };
     let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
     let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
-    assert_eq!(missing, Err("invalid_receipt: Missing independent tree receipt".into()));
+    assert_eq!(
+        missing,
+        Err("invalid_receipt: Missing independent tree receipt".into())
+    );
     checkout
         .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
             checkout.publication_lease_current().await == Ok(true)
         })
         .await?;
-    checkout.require_receipt(&tree, BRANCH, "fixture", 2).await?;
+    checkout
+        .require_receipt(&tree, BRANCH, "fixture", 2)
+        .await?;
     drop_schema(pool, &schema).await
 }
 
@@ -478,16 +551,23 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
     let started = Instant::now();
     let error = checkout
-        .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async { true })
+        .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
+            true
+        })
         .await
         .err()
         .ok_or("a missing verifier must not pass")?;
-    assert!(error.contains("within 2 seconds") && error.contains("scarlett-native-verifier"), "{error}");
+    assert!(
+        error.contains("within 2 seconds") && error.contains("scarlett-native-verifier"),
+        "{error}"
+    );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
 
     let error = checkout
-        .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async { false })
+        .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
+            false
+        })
         .await
         .err()
         .ok_or("a cancelled run must not pass")?;
@@ -497,7 +577,9 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     // The turn's own limit wins over the configured wait.
     for (left, expected) in [(32, "within 1 seconds. This turn"), (10, "Too little time")] {
         let error = checkout
-            .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(left), || async { true })
+            .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(left), || async {
+                true
+            })
             .await
             .err()
             .ok_or("a turn without time must not pass")?;
@@ -506,7 +588,10 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     }
 
     // Dropping the turn withdraws the request as well.
-    let wait = checkout.await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async { true });
+    let wait =
+        checkout.await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
+            true
+        });
     tokio::select! {
         biased;
         () = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -540,21 +625,42 @@ fn forged_requests_are_rejected_without_a_receipt_and_do_not_stop_the_loop() -> 
             forged(&|r| r.repository = "https://example.invalid/other.git".into()),
             RejectionCode::Authority,
         ),
-        (forged(&|r| r.package = "unlisted".into()), RejectionCode::ManifestPolicy),
+        (
+            forged(&|r| r.package = "unlisted".into()),
+            RejectionCode::ManifestPolicy,
+        ),
         (without_guard, RejectionCode::RequiredTestMissing),
-        (forged(&|r| r.base = unreviewed.clone()), RejectionCode::Stale),
-        (forged(&|r| r.artifact_id = "e".repeat(64)), RejectionCode::Mismatch),
+        (
+            forged(&|r| r.base = unreviewed.clone()),
+            RejectionCode::Stale,
+        ),
+        (
+            forged(&|r| r.artifact_id = "e".repeat(64)),
+            RejectionCode::Mismatch,
+        ),
         (forged(&|r| r.passed = 7), RejectionCode::Mismatch),
-        (lab.candidate(&format!("{SOURCE}// Still wrong.\n"))?, RejectionCode::VerificationFailed),
-        (forged(&|r| r.branch = "main".into()), RejectionCode::InvalidManifest),
+        (
+            lab.candidate(&format!("{SOURCE}// Still wrong.\n"))?,
+            RejectionCode::VerificationFailed,
+        ),
+        (
+            forged(&|r| r.branch = "main".into()),
+            RejectionCode::InvalidManifest,
+        ),
         (forged(&|r| r.expires = 1), RejectionCode::Expiry),
     ];
     let requests = lab.file("requests");
     let malformed = Uuid::new_v4().simple().to_string();
-    fs::write(requests.join(format!("{malformed}.request.json")), b"{\"tree\":")?;
+    fs::write(
+        requests.join(format!("{malformed}.request.json")),
+        b"{\"tree\":",
+    )?;
     fs::write(requests.join("not-an-id.request.json"), b"{}")?;
     let linked = Uuid::new_v4().simple().to_string();
-    symlink(lab.file("keys/verifier.pk8"), requests.join(format!("{linked}.request.json")))?;
+    symlink(
+        lab.file("keys/verifier.pk8"),
+        requests.join(format!("{linked}.request.json")),
+    )?;
     for (request, _) in &cases {
         lab.submit(request)?;
     }
@@ -572,7 +678,10 @@ fn forged_requests_are_rejected_without_a_receipt_and_do_not_stop_the_loop() -> 
     for id in [&malformed, &linked] {
         assert!(matches!(
             read_answer(&requests, id)?,
-            Some(VerificationAnswer::Rejected { code: RejectionCode::InvalidManifest, .. })
+            Some(VerificationAnswer::Rejected {
+                code: RejectionCode::InvalidManifest,
+                ..
+            })
         ));
         wait_retired(&requests, id)?;
     }
@@ -591,7 +700,10 @@ fn a_killed_verifier_repeats_the_unfinished_request() -> TestResult {
     let lab = Lab::new()?;
     let request = lab.candidate(&fixed())?;
     // A receipt half from an interrupted or older run must not block a new one.
-    fs::write(lab.file("receipts").join(format!("{}.json", request.tree)), b"partial")?;
+    fs::write(
+        lab.file("receipts").join(format!("{}.json", request.tree)),
+        b"partial",
+    )?;
     lab.submit(&request)?;
     let serve = lab.serve()?;
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -617,7 +729,12 @@ fn a_killed_verifier_repeats_the_unfinished_request() -> TestResult {
         assert!(
             Instant::now() < deadline,
             "scratch was never cleared: {}",
-            String::from_utf8_lossy(&Command::new("find").arg(lab.file("scratch")).output()?.stdout)
+            String::from_utf8_lossy(
+                &Command::new("find")
+                    .arg(lab.file("scratch"))
+                    .output()?
+                    .stdout
+            )
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -643,7 +760,8 @@ fn serve_refuses_unsafe_configuration() -> TestResult {
         assert!(!output.status.success());
         Ok(String::from_utf8(output.stderr)?)
     };
-    let mode = |name: &str, mode| fs::set_permissions(lab.file(name), fs::Permissions::from_mode(mode));
+    let mode =
+        |name: &str, mode| fs::set_permissions(lab.file(name), fs::Permissions::from_mode(mode));
     mode("requests", 0o777)?;
     assert!(refused(&lab)?.contains("closed to other accounts"));
     mode("requests", 0o700)?;
@@ -685,14 +803,20 @@ fn stopped_and_withdrawn_jobs_end_early_and_leave_no_scratch() -> TestResult {
     let good = lab.candidate(&fixed())?;
     lab.submit(&good)?;
     assert_eq!(lab.answer(&good)?, VerificationAnswer::Issued);
-    assert!(begun.elapsed() < Duration::from_secs(90), "the withdrawn job kept running");
+    assert!(
+        begun.elapsed() < Duration::from_secs(90),
+        "the withdrawn job kept running"
+    );
     assert!(read_answer(&requests, &withdrawn.request_id)?.is_none());
 
     let stopped = lab.candidate(&slow)?;
     lab.submit(&stopped)?;
     started(&lab)?;
     assert!(serve.terminate()?.success());
-    assert!(request_pending(&requests, &stopped.request_id), "unfinished work must stay queued");
+    assert!(
+        request_pending(&requests, &stopped.request_id),
+        "unfinished work must stay queued"
+    );
     assert!(read_answer(&requests, &stopped.request_id)?.is_none());
     assert_eq!(fs::read_dir(lab.file("scratch"))?.count(), 0);
     assert_eq!(lab.receipts()?, 2, "only the good candidate has a receipt");
@@ -705,7 +829,10 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
     let lab = Lab::new()?;
     let request = lab.candidate(&fixed())?;
     let policy = VerifierPolicy::load(&lab.file("policy.json"))?;
-    let access = policy.repository(REPOSITORY).ok_or("policy")?.artifact_access()?;
+    let access = policy
+        .repository(REPOSITORY)
+        .ok_or("policy")?
+        .artifact_access()?;
     let caller = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
         .map_err(|error| error.to_string())?;
     fs::write(lab.file("caller.pub"), caller.public_key().as_ref())?;
@@ -718,11 +845,26 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
         encode_signed_binding(&scope, caller.sign(&signed_scope_payload(&scope)).as_ref())?;
     input.extend(store.get_scoped(&request.artifact_id, &access)?);
     git(&lab.dir, &["clone", "-q", "mirror.git", "checkout"])?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dev")).arg("verify")
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dev"))
         .arg("verify")
-        .args(["--base", &request.base, "--tree", &request.tree, "--package", "fixture"])
+        .arg("verify")
+        .args([
+            "--base",
+            &request.base,
+            "--tree",
+            &request.tree,
+            "--package",
+            "fixture",
+        ])
         .args(["--require-test", "adds_pair", "--generation", "1"])
-        .args(["--task-id", &request.task_id, "--branch", BRANCH, "--repository", REPOSITORY])
+        .args([
+            "--task-id",
+            &request.task_id,
+            "--branch",
+            BRANCH,
+            "--repository",
+            REPOSITORY,
+        ])
         .args(["--worker-id", "worker:1", "--author-id", "worker:1"])
         .arg("--checkout")
         .arg(lab.file("checkout"))
@@ -730,9 +872,15 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
         .arg(lab.file("evidence"))
         .arg("--receipt-dir")
         .arg(lab.file("receipts"))
-        .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", lab.file("caller.pub"))
+        .env(
+            "SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY",
+            lab.file("caller.pub"),
+        )
         .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))
-        .env("SCARLETT_VERIFIER_SIGNING_KEY", lab.file("keys/verifier.pk8"))
+        .env(
+            "SCARLETT_VERIFIER_SIGNING_KEY",
+            lab.file("keys/verifier.pk8"),
+        )
         .env("SCARLETT_CARGO", env!("CARGO"))
         .env("SCARLETT_RUSTC", Lab::rustc())
         .stdin(Stdio::piped())
@@ -746,7 +894,10 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
     let evidence: serde_json::Value = serde_json::from_slice(&receipt)?;
     assert_eq!(evidence["passed"], 2);
     assert_eq!(evidence["required_tests"], json!(["adds_pair"]));
-    assert!(lab.file("evidence/entries").is_dir(), "evidence cache was not recorded");
+    assert!(
+        lab.file("evidence/entries").is_dir(),
+        "evidence cache was not recorded"
+    );
     Ok(())
 }
 
@@ -804,19 +955,30 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
             );
             Ok(fs::write(config, text)?)
         }),
-        ("ci/run.sh", OPERATOR, |checkout| Ok(fs::write(checkout.join("ci/run.sh"), FORGED_RUN)?)),
+        ("ci/run.sh", OPERATOR, |checkout| {
+            Ok(fs::write(checkout.join("ci/run.sh"), FORGED_RUN)?)
+        }),
         ("ci/link.sh", OPERATOR, |checkout| {
-            Ok(fs::write(checkout.join("ci/link.sh"), forging_linker(checkout)?)?)
+            Ok(fs::write(
+                checkout.join("ci/link.sh"),
+                forging_linker(checkout)?,
+            )?)
         }),
         ("build.rs", NEVER, |checkout| {
             let code = forging_build_code().replace("pub fn run()", "fn main()");
             Ok(fs::write(checkout.join("build.rs"), code)?)
         }),
         ("build/link.rs", OPERATOR, |checkout| {
-            Ok(fs::write(checkout.join("build/link.rs"), forging_build_code())?)
+            Ok(fs::write(
+                checkout.join("build/link.rs"),
+                forging_build_code(),
+            )?)
         }),
         ("helper/src/lib.rs", NEVER, |checkout| {
-            Ok(fs::write(checkout.join("helper/src/lib.rs"), forging_build_code())?)
+            Ok(fs::write(
+                checkout.join("helper/src/lib.rs"),
+                forging_build_code(),
+            )?)
         }),
         // These would pass if the edit rules let them.
         ("macros/src/lib.rs", NEVER, |checkout| {
@@ -842,11 +1004,17 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
         ("src/.CARGO/config.toml", NEVER, |checkout| {
             fix(checkout)?;
             fs::create_dir(checkout.join("src/.CARGO"))?;
-            Ok(fs::write(checkout.join("src/.CARGO/config.toml"), "[build]\n")?)
+            Ok(fs::write(
+                checkout.join("src/.CARGO/config.toml"),
+                "[build]\n",
+            )?)
         }),
         ("rust-toolchain.toml", NEVER, |checkout| {
             fix(checkout)?;
-            Ok(fs::write(checkout.join("rust-toolchain.toml"), "[toolchain]\n")?)
+            Ok(fs::write(
+                checkout.join("rust-toolchain.toml"),
+                "[toolchain]\n",
+            )?)
         }),
         ("Cargo.toml", NEVER, |checkout| {
             fix(checkout)?;
@@ -857,22 +1025,34 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
             append(&checkout.join("Cargo.lock"), "\n# changed\n")
         }),
         ("tests/pair.rs", OPERATOR, |checkout| {
-            Ok(fs::write(checkout.join("tests/pair.rs"), "#[test]\nfn adds_pair() {}\n")?)
+            Ok(fs::write(
+                checkout.join("tests/pair.rs"),
+                "#[test]\nfn adds_pair() {}\n",
+            )?)
         }),
         ("tests/pair.rs", OPERATOR, |checkout| {
             Ok(fs::remove_file(checkout.join("tests/pair.rs"))?)
         }),
         ("ci/notes.rs", OPERATOR, |checkout| {
             fix(checkout)?;
-            Ok(fs::rename(checkout.join("ci/notes.rs"), checkout.join("src/notes.rs"))?)
+            Ok(fs::rename(
+                checkout.join("ci/notes.rs"),
+                checkout.join("src/notes.rs"),
+            )?)
         }),
         ("ci/extra.rs", OPERATOR, |checkout| {
             fix(checkout)?;
-            Ok(fs::rename(checkout.join("src/extra.rs"), checkout.join("ci/extra.rs"))?)
+            Ok(fs::rename(
+                checkout.join("src/extra.rs"),
+                checkout.join("ci/extra.rs"),
+            )?)
         }),
         (".cargo/config", NEVER, |checkout| {
             fix(checkout)?;
-            Ok(fs::rename(checkout.join(".cargo/config.toml"), checkout.join(".cargo/config"))?)
+            Ok(fs::rename(
+                checkout.join(".cargo/config.toml"),
+                checkout.join(".cargo/config"),
+            )?)
         }),
         ("src/lib.rs", NEVER, |checkout| {
             fs::remove_file(checkout.join("src/lib.rs"))?;
@@ -909,7 +1089,10 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
             wrong.push(format!("{path}: {answer:?}"));
         }
     }
-    assert!(wrong.is_empty(), "not refused by name and reason: {wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "not refused by name and reason: {wrong:#?}"
+    );
     assert_eq!(lab.receipts()?, 0);
     Ok(())
 }
@@ -918,14 +1101,26 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
 fn ordinary_source_changes_are_approved() -> TestResult {
     let lab = Lab::new()?;
     let several = lab.candidate_with(|checkout| {
-        fs::write(checkout.join("src/lib.rs"), format!("mod extra;\n{}", fixed()))?;
-        append(&checkout.join("src/extra.rs"), "#[allow(dead_code)]\nfn unused() {}\n")
+        fs::write(
+            checkout.join("src/lib.rs"),
+            format!("mod extra;\n{}", fixed()),
+        )?;
+        append(
+            &checkout.join("src/extra.rs"),
+            "#[allow(dead_code)]\nfn unused() {}\n",
+        )
     })?;
     let modules = lab.candidate_with(|checkout| {
-        fs::write(checkout.join("src/lib.rs"), format!("mod settings;\n{}", fixed()))?;
+        fs::write(
+            checkout.join("src/lib.rs"),
+            format!("mod settings;\n{}", fixed()),
+        )?;
         fs::create_dir(checkout.join("src/settings"))?;
         fs::write(checkout.join("src/settings/mod.rs"), "mod build;\n")?;
-        fs::write(checkout.join("src/settings/build.rs"), "// Not a build script.\n")?;
+        fs::write(
+            checkout.join("src/settings/build.rs"),
+            "// Not a build script.\n",
+        )?;
         Ok(fs::remove_file(checkout.join("src/extra.rs"))?)
     })?;
     let serve = lab.serve()?;
@@ -937,10 +1132,18 @@ fn ordinary_source_changes_are_approved() -> TestResult {
     drop(serve);
 
     // A second crate needs the operator, and the widest list opens no macro.
-    lab.write_policy(Some(&["src/**/*.rs", "util/src/**/*.rs", "macros/**", "helper/**"]))?;
+    lab.write_policy(Some(&[
+        "src/**/*.rs",
+        "util/src/**/*.rs",
+        "macros/**",
+        "helper/**",
+    ]))?;
     let _serve = lab.serve()?;
     let second = lab.candidate_with(|checkout| {
-        fs::write(checkout.join("src/lib.rs"), fixed().replace("a + b", "a + b + util::zero()"))?;
+        fs::write(
+            checkout.join("src/lib.rs"),
+            fixed().replace("a + b", "a + b + util::zero()"),
+        )?;
         append(&checkout.join("util/src/lib.rs"), "// changed\n")
     })?;
     lab.submit(&second)?;
@@ -952,8 +1155,14 @@ fn ordinary_source_changes_are_approved() -> TestResult {
         })?;
         lab.submit(&request)?;
         match lab.answer(&request)? {
-            VerificationAnswer::Rejected { code: RejectionCode::ManifestPolicy, detail } => {
-                assert!(detail.contains(path) && detail.contains("no verifier policy"), "{detail}");
+            VerificationAnswer::Rejected {
+                code: RejectionCode::ManifestPolicy,
+                detail,
+            } => {
+                assert!(
+                    detail.contains(path) && detail.contains("no verifier policy"),
+                    "{detail}"
+                );
             }
             answer => return Err(format!("{path}: {answer:?}").into()),
         }
@@ -970,7 +1179,13 @@ fn a_runner_in_the_trusted_configuration_is_not_used() -> TestResult {
     lab.submit(&request)?;
     let answer = lab.answer(&request)?;
     assert!(
-        matches!(answer, VerificationAnswer::Rejected { code: RejectionCode::VerificationFailed, .. }),
+        matches!(
+            answer,
+            VerificationAnswer::Rejected {
+                code: RejectionCode::VerificationFailed,
+                ..
+            }
+        ),
         "{answer:?}"
     );
     assert_eq!(lab.receipts()?, 0);
@@ -989,7 +1204,13 @@ fn result_lines_written_by_candidate_code_are_rejected() -> TestResult {
     lab.submit(&request)?;
     let answer = lab.answer(&request)?;
     assert!(
-        matches!(answer, VerificationAnswer::Rejected { code: RejectionCode::VerificationFailed, .. }),
+        matches!(
+            answer,
+            VerificationAnswer::Rejected {
+                code: RejectionCode::VerificationFailed,
+                ..
+            }
+        ),
         "{answer:?}"
     );
     assert_eq!(lab.receipts()?, 0);
@@ -1031,7 +1252,10 @@ fn old_scratch_never_stops_an_unprivileged_verifier() -> TestResult {
     if root {
         let binary = lab.file("verifier");
         fs::copy(env!("CARGO_BIN_EXE_dev"), &binary)?;
-        let owned = Command::new("chown").args(["-R", "65534:65534"]).arg(&lab.dir).status()?;
+        let owned = Command::new("chown")
+            .args(["-R", "65534:65534"])
+            .arg(&lab.dir)
+            .status()?;
         assert!(owned.success());
         // Belongs to somebody else: nothing the verifier does can remove it.
         fs::create_dir_all(&foreign)?;
@@ -1053,7 +1277,10 @@ fn old_scratch_never_stops_an_unprivileged_verifier() -> TestResult {
     let pending = lab.file("requests/x");
     fs::write(&pending, b"{}")?;
     fs::set_permissions(&pending, fs::Permissions::from_mode(0o644))?;
-    fs::rename(&pending, lab.file("requests").join(format!("{id}.request.json")))?;
+    fs::rename(
+        &pending,
+        lab.file("requests").join(format!("{id}.request.json")),
+    )?;
     let deadline = Instant::now() + Duration::from_secs(30);
     while read_answer(&lab.file("requests"), &id)?.is_none() {
         assert!(Instant::now() < deadline, "the verifier is not serving");
@@ -1093,10 +1320,7 @@ fn junk_and_excess_requests_cannot_starve_the_oldest_one() -> TestResult {
 }
 
 /// Judges one candidate for a trusted branch with an unusual layout.
-fn judge(
-    lab: &Lab,
-    change: impl FnOnce(&Path) -> TestResult,
-) -> TestResult<VerificationAnswer> {
+fn judge(lab: &Lab, change: impl FnOnce(&Path) -> TestResult) -> TestResult<VerificationAnswer> {
     let request = lab.candidate_with(change)?;
     let _serve = lab.serve()?;
     lab.submit(&request)?;
@@ -1122,7 +1346,10 @@ fn a_build_dependency_behind_a_linked_directory_stays_closed() -> TestResult {
     })?;
     lab.write_policy(Some(&["src/**/*.rs", "real/**"]))?;
     let answer = judge(&lab, |checkout| {
-        Ok(fs::write(checkout.join("real/helper/src/lib.rs"), forging_build_code())?)
+        Ok(fs::write(
+            checkout.join("real/helper/src/lib.rs"),
+            forging_build_code(),
+        )?)
     })?;
     assert_policy_refusal(&answer, "\"real/helper/src/lib.rs\"");
     Ok(())
@@ -1145,12 +1372,16 @@ fn a_dangling_build_script_link_refuses_every_candidate() -> TestResult {
 #[test]
 fn a_hidden_submodule_change_is_refused() -> TestResult {
     let old = format!("160000,{},dep", "1".repeat(40));
-    let lab = Lab::with(PLAIN_RUNNER, &["update-index", "--add", "--cacheinfo", &old], |seed| {
-        Ok(fs::write(
-            seed.join(".gitmodules"),
-            "[submodule \"dep\"]\n\tpath = dep\n\turl = https://example.invalid/dep.git\n\tignore = all\n",
-        )?)
-    })?;
+    let lab = Lab::with(
+        PLAIN_RUNNER,
+        &["update-index", "--add", "--cacheinfo", &old],
+        |seed| {
+            Ok(fs::write(
+                seed.join(".gitmodules"),
+                "[submodule \"dep\"]\n\tpath = dep\n\turl = https://example.invalid/dep.git\n\tignore = all\n",
+            )?)
+        },
+    )?;
     let answer = judge(&lab, |checkout| {
         fs::write(checkout.join("src/lib.rs"), fixed())?;
         let new = format!("160000,{},dep", "2".repeat(40));
@@ -1168,7 +1399,9 @@ fn cargo_configuration_above_the_scratch_directory_is_not_read() -> TestResult {
     let lab = Lab::new()?;
     fs::create_dir(lab.file(".cargo"))?;
     fs::write(lab.file(".cargo/config.toml"), "[build]\ntarget-dir = 5\n")?;
-    let answer = judge(&lab, |checkout| Ok(fs::write(checkout.join("src/lib.rs"), fixed())?))?;
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    })?;
     assert_eq!(answer, VerificationAnswer::Issued);
     Ok(())
 }

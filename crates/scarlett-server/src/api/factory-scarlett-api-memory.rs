@@ -1,4 +1,3 @@
-
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
@@ -14,10 +13,10 @@ use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
-#[path = "factory-memory-threads.rs"]
-mod mutations;
 #[path = "factory-memory-clone-om.rs"]
 mod clone_om;
+#[path = "factory-memory-threads.rs"]
+mod mutations;
 #[path = "factory-memory-observations.rs"]
 mod observations;
 #[path = "factory-memory-working.rs"]
@@ -366,18 +365,34 @@ async fn read_messages(
     };
     let submitted_order = match value(query, "orderBy") {
         Some(raw) => match serde_json::from_str::<serde_json::Map<String, Value>>(raw) {
-            Ok(order) if order.keys().all(|key| matches!(key.as_str(), "field" | "direction"))
-                && order.values().all(Value::is_string) => Some(order),
+            Ok(order)
+                if order
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "field" | "direction"))
+                    && order.values().all(Value::is_string) =>
+            {
+                Some(order)
+            }
             _ => return invalid_order_by(headers, "field"),
         },
         None => None,
     };
-    let order_value = |key| submitted_order.as_ref().and_then(|order| order.get(key)).and_then(Value::as_str);
-    let field = value(query, "orderBy[field]").or_else(|| order_value("field")).unwrap_or("createdAt");
+    let order_value = |key| {
+        submitted_order
+            .as_ref()
+            .and_then(|order| order.get(key))
+            .and_then(Value::as_str)
+    };
+    let field = value(query, "orderBy[field]")
+        .or_else(|| order_value("field"))
+        .unwrap_or("createdAt");
     if field != "createdAt" {
         return invalid_order_by(headers, "field");
     }
-    let order = match value(query, "orderBy[direction]").or_else(|| order_value("direction")).unwrap_or("ASC") {
+    let order = match value(query, "orderBy[direction]")
+        .or_else(|| order_value("direction"))
+        .unwrap_or("ASC")
+    {
         "ASC" => Order::Asc,
         "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
@@ -697,7 +712,10 @@ fn create_thread_body_issues(body: &Value) -> Vec<Value> {
         .chain(optional_string_issue(body, "title"))
         .chain(optional_record_issue(body, "metadata"))
         .chain(optional_string_issue(body, "threadId"))
-        .chain(unexpected_keys(body, &["resourceId", "title", "metadata", "threadId"]))
+        .chain(unexpected_keys(
+            body,
+            &["resourceId", "title", "metadata", "threadId"],
+        ))
         .collect()
 }
 
@@ -733,7 +751,10 @@ async fn save_messages(
         return response;
     }
     let Some(object) = body.as_object() else {
-        return invalid_request_body(headers, vec![issue("root", "Invalid input: expected object")]);
+        return invalid_request_body(
+            headers,
+            vec![issue("root", "Invalid input: expected object")],
+        );
     };
     let issues = object
         .keys()
@@ -812,7 +833,10 @@ fn valid_message_ids(value: &Value) -> bool {
 
 async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
     let Some(object) = body.as_object() else {
-        return invalid_request_body(headers, vec![issue("root", "Invalid input: expected object")]);
+        return invalid_request_body(
+            headers,
+            vec![issue("root", "Invalid input: expected object")],
+        );
     };
     let mut issues = object
         .keys()

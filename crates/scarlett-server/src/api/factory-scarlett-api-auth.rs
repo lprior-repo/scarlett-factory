@@ -1,7 +1,7 @@
 use axum::Extension;
 use axum::extract::{Path, Request};
-use axum::http::header::LOCATION;
 use axum::http::StatusCode;
+use axum::http::header::LOCATION;
 use axum::response::Response;
 use serde_json::json;
 
@@ -229,11 +229,7 @@ pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn field_validation_error(
-    headers: &axum::http::HeaderMap,
-    field: &str,
-    message: &str,
-) -> Response {
+fn field_validation_error(headers: &axum::http::HeaderMap, field: &str, message: &str) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -255,11 +251,7 @@ fn validate_credentials_body(
     if let Some(field) = object.keys().find(|field| {
         !matches!(field.as_str(), "email" | "password") && !(sign_up && field.as_str() == "name")
     }) {
-        return Err(field_validation_error(
-            headers,
-            field,
-            "Unrecognized key",
-        ));
+        return Err(field_validation_error(headers, field, "Unrecognized key"));
     }
     let email = match object.get("email").and_then(serde_json::Value::as_str) {
         Some(email) => email,
@@ -271,10 +263,7 @@ fn validate_credentials_body(
             ));
         }
     };
-    let password = match object
-        .get("password")
-        .and_then(serde_json::Value::as_str)
-    {
+    let password = match object.get("password").and_then(serde_json::Value::as_str) {
         Some(password) => password,
         None => {
             return Err(expected_string_error(
@@ -288,7 +277,11 @@ fn validate_credentials_body(
         && let Some(name) = object.get("name")
         && !name.is_string()
     {
-        return Err(expected_string_error(headers, "name", received_type(Some(name))));
+        return Err(expected_string_error(
+            headers,
+            "name",
+            received_type(Some(name)),
+        ));
     }
     static EMAIL_PATTERN: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
         std::sync::LazyLock::new(|| {
@@ -307,7 +300,11 @@ fn validate_credentials_body(
         }
     };
     if !email_is_valid {
-        return Err(field_validation_error(headers, "email", "Invalid email address"));
+        return Err(field_validation_error(
+            headers,
+            "email",
+            "Invalid email address",
+        ));
     }
     if password.is_empty() {
         return Err(field_validation_error(
@@ -365,10 +362,7 @@ pub(super) async fn github_connect(
     github_start(Extension(storage), request).await
 }
 
-async fn github_start(
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
+async fn github_start(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -397,7 +391,13 @@ async fn github_start(
     save_installation(&storage, request, external_id, account_name, "User").await
 }
 
-async fn save_installation(storage: &ProjectReads, request: Request, external_id: String, account_name: String, account_type: &str) -> Response {
+async fn save_installation(
+    storage: &ProjectReads,
+    request: Request,
+    external_id: String,
+    account_name: String,
+    account_type: &str,
+) -> Response {
     let stored = sqlx::query(
         "INSERT INTO source_control_installations \
          (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, \
@@ -425,11 +425,20 @@ async fn save_installation(storage: &ProjectReads, request: Request, external_id
 #[path = "factory-github-oauth.rs"]
 mod github_oauth;
 
-pub(super) async fn github_callback(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
+pub(super) async fn github_callback(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     if !super::factory_request_gate::local_request(&request) {
-        return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers());
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
-    let Some((id, name, kind)) = github_oauth::complete(&storage, request.uri().query().unwrap_or_default()).await else {
+    let Some((id, name, kind)) =
+        github_oauth::complete(&storage, request.uri().query().unwrap_or_default()).await
+    else {
         return github_redirect(request, "/?github=error");
     };
     save_installation(&storage, request, id, name, &kind).await

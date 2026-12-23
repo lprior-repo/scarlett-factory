@@ -244,8 +244,8 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
 }
 
 #[tokio::test]
-async fn mounted_trace_scoring_rejects_retired_scarlett_model_without_calling_endpoint() -> TestResult
-{
+async fn mounted_trace_scoring_rejects_retired_scarlett_model_without_calling_endpoint()
+-> TestResult {
     let fixture = fixture().await?;
     insert_fixture(&fixture.pool).await?;
     let mut gateway = Gateway::start().await?;

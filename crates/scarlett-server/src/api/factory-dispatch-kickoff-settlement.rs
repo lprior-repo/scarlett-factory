@@ -183,7 +183,9 @@ impl Attempt<'_> {
         message: &str,
     ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
-        let run = self.latest(&mut tx).await?
+        let run = self
+            .latest(&mut tx)
+            .await?
             .filter(|run| run.attempt == self.record.attempts && is_open(run));
         if let Some(run) = &run {
             if run.run.owner_id.as_deref() != Some(self.owner) {
@@ -275,7 +277,10 @@ impl Attempt<'_> {
                     self.settle_receipt(&mut tx, &run, &receipt, now, observability_enabled)
                         .await?
                 }
-                None => self.settle_without_receipt(&mut tx, &run, now, "aborted").await?,
+                None => {
+                    self.settle_without_receipt(&mut tx, &run, now, "aborted")
+                        .await?
+                }
             };
         Ok((tx, disposition))
     }
@@ -295,12 +300,14 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         lock_settling_binding(tx, run).await?;
-        let usage = telemetry_settlement::settle(
-            tx, &run.run, run.attempt, receipt, observability_enabled,
-        )
-        .await?;
+        let usage =
+            telemetry_settlement::settle(tx, &run.run, run.attempt, receipt, observability_enabled)
+                .await?;
         scarlett_runtime::events::record_run_history(
-            tx, &run.run, receipt.at_ms, Some((history_reason(receipt.end().outcome), usage)),
+            tx,
+            &run.run,
+            receipt.at_ms,
+            Some((history_reason(receipt.end().outcome), usage)),
         )
         .await?;
         if !scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await? {
@@ -327,13 +334,18 @@ impl Attempt<'_> {
     ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
         let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
-        if run.attempt != self.record.attempts || run.run.owner_id.as_deref() != Some(self.owner)
+        if run.attempt != self.record.attempts
+            || run.run.owner_id.as_deref() != Some(self.owner)
             || !is_open(&run)
         {
             return Err(Error::OwnershipLost);
         }
         let reason = if interrupted { "aborted" } else { "error" };
-        if self.settle_without_receipt(&mut tx, &run, now, reason).await? != Recovery::Settled {
+        if self
+            .settle_without_receipt(&mut tx, &run, now, reason)
+            .await?
+            != Recovery::Settled
+        {
             return Err(Error::Unsettled);
         }
         tx.commit().await?;
@@ -367,10 +379,13 @@ impl Attempt<'_> {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Complete) => Ok(Recovery::LegacyComplete),
-            Some(RunOutcome::Interrupted) => self.acknowledge_run_failure(tx, attempt, now, true).await,
-            Some(_) if terminal_failure(attempt)
-                || attempt == self.record.attempts
-                || self.manual_consent_consumed(tx).await? =>
+            Some(RunOutcome::Interrupted) => {
+                self.acknowledge_run_failure(tx, attempt, now, true).await
+            }
+            Some(_)
+                if terminal_failure(attempt)
+                    || attempt == self.record.attempts
+                    || self.manual_consent_consumed(tx).await? =>
             {
                 self.acknowledge_run_failure(tx, attempt, now, terminal_failure(attempt))
                     .await
@@ -396,11 +411,16 @@ pub(in crate::units) async fn end_retired_run(
         factory_project_id: &attempt.factory_project_id,
         owner_id: &attempt.lease_owner,
     };
-    let run =
-        runs::lock_kickoff_run(tx, lease, &attempt.binding_id, prefix, attempt.attempt_ordinal)
-            .await?
-            .filter(|run| run.run.kickoff_id == attempt.run_id)
-            .ok_or(Error::OwnershipLost)?;
+    let run = runs::lock_kickoff_run(
+        tx,
+        lease,
+        &attempt.binding_id,
+        prefix,
+        attempt.attempt_ordinal,
+    )
+    .await?
+    .filter(|run| run.run.kickoff_id == attempt.run_id)
+    .ok_or(Error::OwnershipLost)?;
     apply_end(tx, &run, run.attempt, at, &bare_end(RunOutcome::Error)).await
 }
 
@@ -488,17 +508,25 @@ async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), 
         "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
            AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
     )
-    .bind(&run.run.binding_id).bind(&run.run.org_id)
-    .bind(&run.run.factory_project_id).bind(&run.run.work_item_id)
-    .execute(&mut **tx).await?;
+    .bind(&run.run.binding_id)
+    .bind(&run.run.org_id)
+    .bind(&run.run.factory_project_id)
+    .bind(&run.run.work_item_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
 async fn retire_stopped_run(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
     let run = &run.run;
     super::super::factory_work_item_transition_store::retire_stopped_bindings(
-        tx, &run.org_id, &run.factory_project_id, &run.work_item_id, &[&run.binding_id],
-    ).await
+        tx,
+        &run.org_id,
+        &run.factory_project_id,
+        &run.work_item_id,
+        &[&run.binding_id],
+    )
+    .await
 }
 
 async fn apply_end(

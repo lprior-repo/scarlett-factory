@@ -381,12 +381,6 @@ mod tests {
     use super::super::test_support::{registry, storage};
     use super::*;
 
-    
-
-    
-
-    
-
     fn assert_original(produced: Value, expected: &Value) {
         assert_eq!(produced, *expected, "merged permission rules");
         assert_eq!(
@@ -395,16 +389,4 @@ mod tests {
             "merged permission rules key order",
         );
     }
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
 }

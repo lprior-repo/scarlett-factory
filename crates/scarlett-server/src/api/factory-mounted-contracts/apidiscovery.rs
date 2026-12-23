@@ -151,10 +151,16 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
-    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/factory-openapi.json"
+    )))?;
     assert_eq!(openapi["info"]["title"], "Scarlett Factory API");
     assert_eq!(openapi["servers"][0]["url"], "/api");
-    assert_eq!(openapi["paths"].as_object().map(serde_json::Map::len), Some(314));
+    assert_eq!(
+        openapi["paths"].as_object().map(serde_json::Map::len),
+        Some(314)
+    );
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -230,7 +236,10 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
         "liveKitConnectionRouteEnabled",
         "observabilityEnabled",
     ] {
-        assert_eq!(packages_route["responseSchema"]["properties"][field]["type"], "boolean");
+        assert_eq!(
+            packages_route["responseSchema"]["properties"][field]["type"],
+            "boolean"
+        );
     }
     assert_eq!(
         packages_route["responseSchema"]["properties"]["runtime"]["required"],

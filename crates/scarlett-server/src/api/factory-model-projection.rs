@@ -365,8 +365,6 @@ pub(super) fn collation() -> Result<&'static CollatorBorrowed<'static>, Projecti
 mod tests {
     use super::*;
 
-    
-
     #[test]
     fn unsupported_builtin_models_project_an_explicit_chat_denial() {
         let input = ProjectionInput {

@@ -37,8 +37,6 @@ fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
         .collect()
 }
 
-
-
 #[derive(Default)]
 struct FakeStore {
     ensure_fails: bool,
@@ -189,8 +187,6 @@ fn run_case(case: &Value) -> Result<Run, String> {
         record: fake.record.borrow().clone().unwrap_or(Value::Null),
     })
 }
-
-
 
 #[test]
 fn local_openai_credentials_do_not_create_scarlett_gateway_access() {

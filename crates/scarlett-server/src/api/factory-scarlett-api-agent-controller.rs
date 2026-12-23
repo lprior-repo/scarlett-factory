@@ -108,10 +108,12 @@ mod turn;
 use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
 pub(in crate::units) use turn::{
-    FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
-    FleetPrepareError, TurnStartError, FailureLabel, failure_label,
+    FailureLabel, FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
+    FleetPrepareError, TurnStartError, failure_label,
 };
-pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message};
+pub(super) use turn::{
+    TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message,
+};
 
 use std::sync::Arc;
 
@@ -294,7 +296,11 @@ fn thread_header_mismatch(headers: &HeaderMap, active: Option<&str>) -> bool {
 }
 
 fn thread_conflict(headers: &HeaderMap) -> Response {
-    native_json(StatusCode::CONFLICT, json!({"error":"This thread is no longer active for this session."}), headers)
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":"This thread is no longer active for this session."}),
+        headers,
+    )
 }
 
 async fn active_runs_body(
@@ -594,7 +600,8 @@ pub(super) async fn handle(
         );
     }
     if workspace::route_controller(&path).is_some() {
-        return match workspace::try_handle(Some(storage.sessions.workspace_factory()), request).await
+        return match workspace::try_handle(Some(storage.sessions.workspace_factory()), request)
+            .await
         {
             Some(answer) => answer,
             None => native_json(
@@ -721,7 +728,10 @@ pub(super) async fn handle(
         return steer::handle(
             &storage,
             &registry,
-            parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref),
+            parts
+                .extensions
+                .get::<Arc<turn::TurnRuntime>>()
+                .map(Arc::as_ref),
             steer::SteerRequest {
                 controller_id: controller,
                 session_id: session,
@@ -808,7 +818,13 @@ pub(super) async fn handle(
             session,
             thread,
             &parts.headers,
-            (&live_runs, parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref)),
+            (
+                &live_runs,
+                parts
+                    .extensions
+                    .get::<Arc<turn::TurnRuntime>>()
+                    .map(Arc::as_ref),
+            ),
         )
         .await;
     }
@@ -948,7 +964,10 @@ pub(super) async fn handle(
         && matches!(*route, "tool-approval" | "tool-suspension")
     {
         return approval::handle(
-            parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref),
+            parts
+                .extensions
+                .get::<Arc<turn::TurnRuntime>>()
+                .map(Arc::as_ref),
             &registry,
             &storage,
             controller,
@@ -1212,8 +1231,6 @@ mod state_write_replay_tests {
     use super::{body_contract, validation_failure};
     use axum::http::Method;
     use serde_json::{Value, json};
-
-    
 }
 
 #[cfg(test)]

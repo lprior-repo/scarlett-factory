@@ -7,12 +7,14 @@ async fn mounted_model_preferences_round_trip_defaults_and_packs() -> TestResult
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
-    let schema_ready: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    assert!(schema_ready, "mounted fixture must install model preference schema before requests");
+    let schema_ready: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
+    assert!(
+        schema_ready,
+        "mounted fixture must install model preference schema before requests"
+    );
 
     let (status, cold) = send(&router, Method::GET, "/web/config/default-model", None).await?;
     assert_eq!(status, StatusCode::OK, "{cold}");
@@ -292,7 +294,12 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     let fx = fixture().await?;
     let router = catalog_router(&fx);
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
-    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
+    let endpoint = format!(
+        "http://{}/v1",
+        tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await?
+            .local_addr()?
+    );
     sqlx::query(
         "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
     )
@@ -328,10 +335,19 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{fresh_catalog}");
-    assert_eq!(fresh_catalog["modelSelection"], json!({"kind":"pack","packId":"synthetic-fast"}));
-    assert_eq!(fresh_catalog["defaultModelId"], "offline-fixture/synthetic-model");
+    assert_eq!(
+        fresh_catalog["modelSelection"],
+        json!({"kind":"pack","packId":"synthetic-fast"})
+    );
+    assert_eq!(
+        fresh_catalog["defaultModelId"],
+        "offline-fixture/synthetic-model"
+    );
     assert_eq!(fresh_catalog["defaultModelPackId"], "synthetic-fast");
-    assert_eq!(fresh_catalog["modelPacks"][0]["models"][0]["modelId"], "offline-fixture/synthetic-model");
+    assert_eq!(
+        fresh_catalog["modelPacks"][0]["models"][0]["modelId"],
+        "offline-fixture/synthetic-model"
+    );
 
     let (status, selection) = send(
         &router,
@@ -374,7 +390,12 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     let fx = fixture().await?;
     let router = catalog_router(&fx);
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
-    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
+    let endpoint = format!(
+        "http://{}/v1",
+        tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await?
+            .local_addr()?
+    );
     sqlx::query(
         "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
     )

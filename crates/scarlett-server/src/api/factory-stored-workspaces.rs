@@ -24,9 +24,14 @@ fn workspace_search_valid(value: &Value) -> bool {
         "autoIndexPaths",
     ];
     exact_fields(value, &allowed)
-        && ["vectorProvider", "embedderProvider", "embedderModel", "searchIndexName"]
-            .iter()
-            .all(|field| value.get(*field).is_none_or(Value::is_string))
+        && [
+            "vectorProvider",
+            "embedderProvider",
+            "embedderModel",
+            "searchIndexName",
+        ]
+        .iter()
+        .all(|field| value.get(*field).is_none_or(Value::is_string))
         && ["vectorConfig", "embedderConfig"]
             .iter()
             .all(|field| value.get(*field).is_none_or(Value::is_object))
@@ -38,7 +43,9 @@ fn workspace_search_valid(value: &Value) -> bool {
                         .all(|field| bm25.get(*field).is_none_or(Value::is_number)))
         })
         && value.get("autoIndexPaths").is_none_or(|paths| {
-            paths.as_array().is_some_and(|paths| paths.iter().all(Value::is_string))
+            paths
+                .as_array()
+                .is_some_and(|paths| paths.iter().all(Value::is_string))
         })
 }
 
@@ -50,10 +57,12 @@ fn workspace_tools_valid(value: &Value) -> bool {
         && value.get("tools").is_none_or(|tools| {
             tools.as_object().is_some_and(|tools| {
                 tools.values().all(|tool| {
-                    exact_fields(tool, &["enabled", "requireApproval", "requireReadBeforeWrite"])
-                        && ["enabled", "requireApproval", "requireReadBeforeWrite"]
-                            .iter()
-                            .all(|field| tool.get(*field).is_none_or(Value::is_boolean))
+                    exact_fields(
+                        tool,
+                        &["enabled", "requireApproval", "requireReadBeforeWrite"],
+                    ) && ["enabled", "requireApproval", "requireReadBeforeWrite"]
+                        .iter()
+                        .all(|field| tool.get(*field).is_none_or(Value::is_boolean))
                 })
             })
         })
@@ -91,15 +100,16 @@ const WORKSPACE_CONFIG_FIELDS: &[&str] = &[
 ];
 
 fn workspace_fields_valid(workspace: &Value) -> bool {
-    WORKSPACE_CONFIG_FIELDS
-        .iter()
-        .all(|field| workspace.get(*field).is_none_or(|value| workspace_field_valid(field, value)))
+    WORKSPACE_CONFIG_FIELDS.iter().all(|field| {
+        workspace
+            .get(*field)
+            .is_none_or(|value| workspace_field_valid(field, value))
+    })
 }
 
 fn workspace_config_valid(config: &Value) -> bool {
     exact_fields(config, WORKSPACE_CONFIG_FIELDS) && workspace_fields_valid(config)
 }
-
 
 fn valid_workspace_body(body: &Value, create: bool) -> bool {
     const CREATE_FIELDS: &[&str] = &[
@@ -165,16 +175,19 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
         return Err(());
     };
     object.retain(|field, _| FIELDS.contains(&field.as_str()));
-    strip_nulls(&mut workspace, &[
-        "metadata",
-        "filesystem",
-        "sandbox",
-        "mounts",
-        "search",
-        "skills",
-        "tools",
-        "operationTimeout",
-    ]);
+    strip_nulls(
+        &mut workspace,
+        &[
+            "metadata",
+            "filesystem",
+            "sandbox",
+            "mounts",
+            "search",
+            "skills",
+            "tools",
+            "operationTimeout",
+        ],
+    );
     if runtime_registered {
         workspace["runtimeRegistered"] = json!(false);
     }
@@ -183,10 +196,18 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
         || !workspace.get("createdAt").is_some_and(valid_datetime)
         || !workspace.get("updatedAt").is_some_and(valid_datetime)
         || !workspace.get("name").is_some_and(Value::is_string)
-        || workspace.get("activeVersionId").is_some_and(|value| !value.is_null() && !value.is_string())
-        || workspace.get("resolvedVersionId").is_some_and(|value| !value.is_string())
-        || workspace.get("authorId").is_some_and(|value| !value.is_null() && !value.is_string())
-        || workspace.get("metadata").is_some_and(|value| !value.is_object())
+        || workspace
+            .get("activeVersionId")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        || workspace
+            .get("resolvedVersionId")
+            .is_some_and(|value| !value.is_string())
+        || workspace
+            .get("authorId")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        || workspace
+            .get("metadata")
+            .is_some_and(|value| !value.is_object())
         || !WORKSPACE_CONFIG_FIELDS.iter().all(|field| {
             workspace.get(*field).is_none_or(|value| {
                 (field == &"description" && value.is_null()) || workspace_field_valid(field, value)
@@ -198,11 +219,10 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
     Ok(workspace)
 }
 
-
 fn valid_datetime(value: &Value) -> bool {
-    value.as_str().is_some_and(|value| {
-        chrono::DateTime::parse_from_rfc3339(value).is_ok()
-    })
+    value
+        .as_str()
+        .is_some_and(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok())
 }
 
 const WORKSPACE_TIMESTAMP_PROJECTION: &str = "jsonb_set(jsonb_set(to_jsonb(w),'{createdAt}',to_jsonb(to_char(w.\"createdAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))),'{updatedAt}',to_jsonb(to_char(w.\"updatedAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')))";
@@ -212,8 +232,13 @@ async fn resolved_workspace<'e, E>(executor: E, id: &str) -> Result<Option<Value
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let query = format!("SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE w.id=$1");
-    let row = sqlx::query(&query).bind(id).fetch_optional(executor).await?;
+    let query = format!(
+        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE w.id=$1"
+    );
+    let row = sqlx::query(&query)
+        .bind(id)
+        .fetch_optional(executor)
+        .await?;
     Ok(row.map(|row| {
         let mut parent = value(&row, "parent");
         let version = value(&row, "version");
@@ -248,7 +273,10 @@ fn merge_workspace_record(parent: &mut Value, version: &Value) {
     }
 }
 
-async fn latest_workspace_version<'e, E>(executor: E, id: &str) -> Result<Option<Value>, sqlx::Error>
+async fn latest_workspace_version<'e, E>(
+    executor: E,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
@@ -412,14 +440,24 @@ async fn create_workspace(pool: &PgPool, request: Request, headers: &HeaderMap) 
     let author_id = crate::units::factory_request_auth::LOCAL_USER_ID;
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let inserted = match sqlx::query("INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC') ON CONFLICT (id) DO NOTHING").bind(&id).bind(author_id).bind(config.get("metadata")).execute(&mut *transaction).await {
         Ok(result) => result.rows_affected() == 1,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
     };
     if !inserted {
-        return err(StatusCode::CONFLICT, format!("Workspace with id {id} already exists"), headers);
+        return err(
+            StatusCode::CONFLICT,
+            format!("Workspace with id {id} already exists"),
+            headers,
+        );
     }
     if create_workspace_version(
         &mut transaction,
@@ -451,12 +489,28 @@ async fn create_workspace(pool: &PgPool, request: Request, headers: &HeaderMap) 
     let workspace = match resolved_workspace(&mut *transaction, &id).await {
         Ok(Some(workspace)) => match project_workspace(workspace, false) {
             Ok(workspace) => workspace,
-            Err(()) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(()) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         },
-        Ok(None) | Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Ok(None) | Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     if transaction.commit().await.is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     native_json(StatusCode::OK, workspace, headers)
 }
@@ -477,7 +531,13 @@ async fn update_workspace(
     }
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let exists = match sqlx::query("SELECT id FROM scarlett_workspaces WHERE id=$1 FOR UPDATE")
         .bind(id)
@@ -485,10 +545,20 @@ async fn update_workspace(
         .await
     {
         Ok(row) => row.is_some(),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     if !exists {
-        return err(StatusCode::NOT_FOUND, format!("Stored workspace with id {id} not found"), headers);
+        return err(
+            StatusCode::NOT_FOUND,
+            format!("Stored workspace with id {id} not found"),
+            headers,
+        );
     }
     let Some(current) = (match resolved_workspace(&mut *transaction, id).await {
         Ok(v) => v,
@@ -535,7 +605,11 @@ async fn update_workspace(
         }
     }
     if !workspace_config_valid(&config) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     if !changed.is_empty() {
         let msg = format!("Updated {}", changed.join(", "));
@@ -565,7 +639,13 @@ async fn update_workspace(
         .await
         {
             Ok(metadata) => metadata,
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(_) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         };
         stored_metadata.as_ref() != Some(metadata)
     } else {
@@ -576,13 +656,35 @@ async fn update_workspace(
     let workspace = match resolved_workspace(&mut *transaction, id).await {
         Ok(Some(workspace)) => match project_workspace(workspace, false) {
             Ok(workspace) => workspace,
-            Err(()) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(()) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         },
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored workspace with id {id} not found"), headers),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored workspace with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     if transaction.commit().await.is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     native_json(StatusCode::OK, workspace, headers)
 }
@@ -610,7 +712,11 @@ async fn delete_workspace(pool: &PgPool, id: &str, headers: &HeaderMap) -> Respo
     }
     .await;
     if matches!(result, Ok(false)) {
-        return err(StatusCode::NOT_FOUND, format!("Stored workspace with id {id} not found"), headers);
+        return err(
+            StatusCode::NOT_FOUND,
+            format!("Stored workspace with id {id} not found"),
+            headers,
+        );
     }
     if result.is_err() {
         return err(
@@ -648,9 +754,13 @@ pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &Header
     match method {
         Method::GET => match resolved_workspace(pool, id).await {
             Ok(Some(v)) => match project_workspace(v, false) {
-            Ok(workspace) => native_json(StatusCode::OK, workspace, headers),
-            Err(()) => err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
-        },
+                Ok(workspace) => native_json(StatusCode::OK, workspace, headers),
+                Err(()) => err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                ),
+            },
             Ok(None) => err(
                 StatusCode::NOT_FOUND,
                 format!("Stored workspace with id {id} not found"),

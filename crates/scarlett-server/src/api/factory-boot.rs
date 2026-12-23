@@ -90,7 +90,8 @@ mod tests {
     ];
 
     #[tokio::test]
-    async fn startup_catalog_installs_application_schemas() -> Result<(), Box<dyn Error + Send + Sync>> {
+    async fn startup_catalog_installs_application_schemas()
+    -> Result<(), Box<dyn Error + Send + Sync>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = sqlx::PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -108,7 +109,10 @@ mod tests {
         .fetch_all(&pool)
         .await?;
         tables.sort();
-        let mut expected: Vec<String> = CATALOG_TABLES.iter().map(|table| (*table).to_owned()).collect();
+        let mut expected: Vec<String> = CATALOG_TABLES
+            .iter()
+            .map(|table| (*table).to_owned())
+            .collect();
         expected.sort();
         assert_eq!(tables, expected);
 

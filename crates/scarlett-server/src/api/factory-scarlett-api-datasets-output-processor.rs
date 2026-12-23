@@ -115,15 +115,13 @@ impl<'a> OutputStep<'a> {
                 "Native output processor requires an object state",
             ));
         }
-        let retry_count = match input.get("retryCount").filter(|value| !value.is_null()) {
-            Some(value) => value
-                .as_f64()
-                .map(|count| u64::from(count > 0.0))
-                .ok_or(ProcessorError::Input(
-                    "Native output processor requires a number retryCount",
-                ))?,
-            None => 0,
-        };
+        let retry_count =
+            match input.get("retryCount").filter(|value| !value.is_null()) {
+                Some(value) => value.as_f64().map(|count| u64::from(count > 0.0)).ok_or(
+                    ProcessorError::Input("Native output processor requires a number retryCount"),
+                )?,
+                None => 0,
+            };
         Ok(Self {
             input,
             state,

@@ -1,8 +1,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::fields::session_url;
 use super::WorkItemRunBinding;
+use super::fields::session_url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewSourceUnavailable {
@@ -182,9 +182,9 @@ pub fn review_source(
 
 #[cfg(test)]
 mod tests {
-    use super::{review_source, ReviewSourceUnavailable};
+    use super::{ReviewSourceUnavailable, review_source};
     use crate::processors::work_item::WorkItemRunBinding;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn binding(work_item_id: &str, active: bool) -> WorkItemRunBinding {
         WorkItemRunBinding {

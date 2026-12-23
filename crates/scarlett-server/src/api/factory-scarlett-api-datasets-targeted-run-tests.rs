@@ -11,7 +11,6 @@ mod scoring;
 const EXPERIMENT: &str = "/api/datasets/ds/experiments/targeted";
 const TARGET: &str = "code-agent-output-processor";
 
-
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 async fn send(
@@ -106,10 +105,6 @@ async fn assert_unscored_effects(pool: &PgPool, receipts: i64) -> sqlx::Result<(
     );
     assert_no_scoring_jobs(pool).await
 }
-
-
-
-
 
 #[tokio::test]
 async fn targeted_result_dates_are_utc_on_both_schemas() -> TestResult {
@@ -211,9 +206,11 @@ async fn concurrent_attempts(router: &Router, path: &str) -> TestResult<(Value, 
 async fn targeted_run_settlement_observes_mounted_finalize_and_purge() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "scorerIds"='["configured-default"]' WHERE id='ds'"#)
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_datasets SET "scorerIds"='["configured-default"]' WHERE id='ds'"#,
+    )
+    .execute(&pool)
+    .await?;
     let secret = json!({"input":{"phase":"outputStep","messages":[],"text":"private marker"},
         "groundTruth":{"secret":"private marker"},"metadata":{"secret":"private marker"},"scorerIds":[]});
     let purged_item = add(&router, secret.clone()).await?;
@@ -317,10 +314,11 @@ async fn targeted_run_rechecks_experiment_pin_even_if_the_same_item_is_visible()
     let run = BEFORE_SETTLEMENT.scope(hook.clone(), send(&router, Method::POST, &path, "{}", None));
     let change_pin = async {
         hook.captured.notified().await;
-        let updated =
-            sqlx::query(r#"UPDATE scarlett_experiments SET "datasetVersion"=1 WHERE id='targeted'"#)
-                .execute(&pool)
-                .await;
+        let updated = sqlx::query(
+            r#"UPDATE scarlett_experiments SET "datasetVersion"=1 WHERE id='targeted'"#,
+        )
+        .execute(&pool)
+        .await;
         hook.resume.notify_one();
         updated
     };
@@ -526,9 +524,11 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         .bind(TARGET)
         .execute(&pool)
         .await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "scorerIds"='["configured-scorer"]' WHERE id='ds'"#)
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_datasets SET "scorerIds"='["configured-scorer"]' WHERE id='ds'"#,
+    )
+    .execute(&pool)
+    .await?;
     assert_eq!(
         send(&router, Method::POST, &path, "{}", None).await?,
         (

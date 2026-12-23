@@ -57,7 +57,10 @@ fn expected_payload(input: &ReferenceInput) -> Value {
     })
 }
 
-fn baseline_codec(inputs: &[ReferenceInput], iterations: usize) -> Result<(Vec<Value>, u64), Box<dyn Error>> {
+fn baseline_codec(
+    inputs: &[ReferenceInput],
+    iterations: usize,
+) -> Result<(Vec<Value>, u64), Box<dyn Error>> {
     let mut decoded = Vec::with_capacity(inputs.len());
     let mut wire_bytes = 0_u64;
     for _ in 0..iterations {
@@ -90,7 +93,8 @@ fn owned_js_codec(
         for input in inputs {
             let payload = expected_payload(input);
             let json_bytes = serde_json::to_vec(&payload)?;
-            let value = js_text::json_value(&json_bytes).map_err(|_| "owned JSON decoder rejected generated input")?;
+            let value = js_text::json_value(&json_bytes)
+                .map_err(|_| "owned JSON decoder rejected generated input")?;
             let encoded_json = js_text::json_stringify(&value);
             let encoded = format!("{SOURCE_PREFIX}{}", URL_SAFE_NO_PAD.encode(encoded_json));
             wire_bytes = wire_bytes
@@ -109,13 +113,17 @@ fn owned_js_codec(
     Ok((decoded, wire_bytes))
 }
 
-fn product_codec(inputs: &[ReferenceInput], iterations: usize) -> Result<(Vec<Value>, u64), Box<dyn Error>> {
+fn product_codec(
+    inputs: &[ReferenceInput],
+    iterations: usize,
+) -> Result<(Vec<Value>, u64), Box<dyn Error>> {
     let mut decoded = Vec::with_capacity(inputs.len());
     let mut wire_bytes = 0_u64;
     for _ in 0..iterations {
         decoded.clear();
         for input in inputs {
-            let encoded = gitlab_reference::encode_canonical_source_id(&input.host, &input.project_id);
+            let encoded =
+                gitlab_reference::encode_canonical_source_id(&input.host, &input.project_id);
             wire_bytes = wire_bytes
                 .checked_add(u64::try_from(encoded.len())?)
                 .ok_or("codec size counter overflow")?;
@@ -131,7 +139,10 @@ fn verify_codec_parity(inputs: &[ReferenceInput], iterations: usize) -> Result<(
     let (baseline, _) = baseline_codec(inputs, iterations)?;
     let (owned, _) = owned_js_codec(inputs, iterations)?;
     let (product, _) = product_codec(inputs, iterations)?;
-    if baseline.len() != inputs.len() || owned.len() != inputs.len() || product.len() != inputs.len() {
+    if baseline.len() != inputs.len()
+        || owned.len() != inputs.len()
+        || product.len() != inputs.len()
+    {
         return Err("codec output count does not match the input corpus".into());
     }
     for (((expected, base), owned), actual) in inputs.iter().zip(baseline).zip(owned).zip(product) {
@@ -377,7 +388,11 @@ fn run() -> Result<Value, Box<dyn Error>> {
     verify_index_parity(&entries, &ordered, &sorted)?;
     let indexmap_serialized_bytes = serialized_index_bytes(ordered.iter())?;
     let btreemap_serialized_bytes = serialized_index_bytes(sorted.iter())?;
-    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
 
     Ok(json!({
         "schema": "scarlett.codec-index-trial.v1",

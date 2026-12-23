@@ -48,7 +48,11 @@ async fn schema_setup(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
-fn identity(pending_id: &str, binding_owner: &str, claim_generation: i64) -> PendingAttemptIdentity {
+fn identity(
+    pending_id: &str,
+    binding_owner: &str,
+    claim_generation: i64,
+) -> PendingAttemptIdentity {
     PendingAttemptIdentity {
         pending_start_id: pending_id.to_owned(),
         org_id: ORG.to_owned(),
@@ -109,7 +113,9 @@ async fn binds_actual_parent_and_locks_only_the_fenced_durable_generation() -> T
 
         let mut tx = begin(&pool).await?;
         assert!(bind_initial_attempt(&mut tx, &identity, PARENT, 1).await?);
-        let lineage = lock_pending_attempt(&mut tx, &identity).await?.ok_or("lease lost")?;
+        let lineage = lock_pending_attempt(&mut tx, &identity)
+            .await?
+            .ok_or("lease lost")?;
         assert_eq!(lineage.work_item_generation, 1);
         assert_eq!(lineage.observed_parent, PARENT);
         assert_eq!(lineage.attempt_ordinal, 1);

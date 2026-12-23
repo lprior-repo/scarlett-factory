@@ -11,7 +11,8 @@ use super::{
 };
 use crate::units::hono_decode_component;
 
-const OWNED_SOURCE_SQL: &str = r#"SELECT title, "resourceId" FROM scarlett_threads WHERE id = $1 FOR SHARE"#;
+const OWNED_SOURCE_SQL: &str =
+    r#"SELECT title, "resourceId" FROM scarlett_threads WHERE id = $1 FOR SHARE"#;
 
 const CLONE_THREAD_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
     INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
@@ -55,7 +56,15 @@ pub(in crate::units) async fn handle(
     raw_body: Option<&[u8]>,
     headers: &HeaderMap,
 ) -> Response {
-    handle_inner(storage, registry, controller_id, session_id, raw_body, headers).await
+    handle_inner(
+        storage,
+        registry,
+        controller_id,
+        session_id,
+        raw_body,
+        headers,
+    )
+    .await
 }
 
 async fn handle_inner(
@@ -177,9 +186,9 @@ async fn handle_inner(
         .bind(&session)
         .execute(&mut *tx)
         .await
-        {
-            return failed(error, headers);
-        }
+    {
+        return failed(error, headers);
+    }
     let Persisted {
         title: clone_title,
         created_at,
@@ -206,12 +215,8 @@ async fn handle_inner(
             "metadata": Value::Object(event_metadata),
         }
     });
-    let response_body = super::thread_create::thread_body_fields(
-        &new_id,
-        &clone_title,
-        &ctx.resource,
-        &created_at,
-    );
+    let response_body =
+        super::thread_create::thread_body_fields(&new_id, &clone_title, &ctx.resource, &created_at);
     if let Err(error) = prepared
         .commit_with(tx, move |binding| {
             let events = match &binding {

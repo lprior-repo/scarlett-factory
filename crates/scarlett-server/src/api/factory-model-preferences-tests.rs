@@ -12,9 +12,11 @@ fn missing_table_classification_is_limited_to_postgres_undefined_table() {
 }
 
 #[tokio::test]
-async fn startup_migration_creates_preference_storage() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn startup_migration_creates_preference_storage()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -23,12 +25,14 @@ async fn startup_migration_creates_preference_storage() -> Result<(), Box<dyn st
 
     crate::units::factory_model_preferences::ensure_schema(&pool).await?;
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(table_exists, "startup migration must create preferences storage");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        table_exists,
+        "startup migration must create preferences storage"
+    );
     Ok(())
 }
 
@@ -36,7 +40,8 @@ async fn startup_migration_creates_preference_storage() -> Result<(), Box<dyn st
 async fn startup_migration_upgrades_preferences_without_losing_existing_data()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -78,7 +83,8 @@ async fn startup_migration_upgrades_preferences_without_losing_existing_data()
 async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -93,9 +99,8 @@ async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(body["modelId"], Value::Null);
     assert_eq!(body["modelPacks"], json!([]));
 
@@ -110,12 +115,14 @@ async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
     let response = router.oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(!table_exists, "a request must not create preference storage");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        !table_exists,
+        "a request must not create preference storage"
+    );
     Ok(())
 }
 
@@ -124,7 +131,8 @@ async fn rejected_cold_preference_writes_do_not_create_storage()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -153,12 +161,14 @@ async fn rejected_cold_preference_writes_do_not_create_storage()
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(!table_exists, "rejected writes must not create preference storage");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        !table_exists,
+        "rejected writes must not create preference storage"
+    );
     Ok(())
 }
 
@@ -167,7 +177,8 @@ async fn cold_personal_model_reader_returns_empty_defaults_without_creating_stor
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -180,12 +191,14 @@ async fn cold_personal_model_reader_returns_empty_defaults_without_creating_stor
     assert_eq!(defaults.packs.packs, json!([]));
     assert_eq!(defaults.packs.default_id, Value::Null);
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(!table_exists, "personal defaults lookup must remain read-only");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        !table_exists,
+        "personal defaults lookup must remain read-only"
+    );
     Ok(())
 }
 
@@ -194,7 +207,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -209,9 +223,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(
         body,
         json!({
@@ -222,12 +235,14 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         })
     );
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(!table_exists, "a read must not create its preferences table");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        !table_exists,
+        "a read must not create its preferences table"
+    );
 
     crate::units::factory_model_preferences::ensure_schema(&pool).await?;
     sqlx::query("INSERT INTO user_default_models (id, org_id, user_id, model_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', 'preserved-provider/model', now())")
@@ -241,17 +256,18 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::from(r#"{"modelId":"fixture-provider/model"}"#))?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let written: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let written: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(written["modelId"], "fixture-provider/model");
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert!(table_exists, "startup migration must initialize its storage");
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.user_default_models') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        table_exists,
+        "startup migration must initialize its storage"
+    );
 
     let request = Request::builder()
         .method(Method::GET)
@@ -260,9 +276,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let readback: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let readback: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(readback["modelId"], "fixture-provider/model");
     assert_eq!(readback["thinkingLevel"], "medium");
 
@@ -276,9 +291,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         ))?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let written: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let written: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(written["modelId"], "fixture-provider/pack-model");
     assert_eq!(written["defaultModelPackId"], "cold-pack");
 
@@ -289,9 +303,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let readback: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let readback: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(readback["modelPacks"][0]["id"], "cold-pack");
     assert_eq!(
         readback["modelPacks"][0]["models"][0]["modelId"],
@@ -306,9 +319,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::from(r#"{"modelPacks":[],"defaultModelPackId":null}"#))?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let cleared: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let cleared: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(cleared["modelId"], Value::Null);
     assert_eq!(cleared["modelPacks"], json!([]));
     assert_eq!(cleared["defaultModelPackId"], Value::Null);
@@ -320,9 +332,8 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .body(Body::empty())?;
     let response = router.oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
-    let after_clear: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?,
-    )?;
+    let after_clear: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
     assert_eq!(after_clear["modelId"], Value::Null);
     assert_eq!(after_clear["modelPacks"], json!([]));
     assert_eq!(after_clear["defaultModelPackId"], Value::Null);

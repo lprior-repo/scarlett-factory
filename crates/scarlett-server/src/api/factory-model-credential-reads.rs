@@ -266,5 +266,3 @@ async fn migrate_credential(
     transaction.commit().await?;
     Ok(())
 }
-
-

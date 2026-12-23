@@ -107,7 +107,8 @@ pub struct TrustedTestPolicy {
 
 impl TrustedTestPolicy {
     pub fn parse(contents: &str, package: &str) -> Result<Self, RejectionCode> {
-        let policy: Self = serde_json::from_str(contents).map_err(|_| RejectionCode::InvalidManifest)?;
+        let policy: Self =
+            serde_json::from_str(contents).map_err(|_| RejectionCode::InvalidManifest)?;
         if policy.policy.trim().is_empty() || policy.package.trim().is_empty() {
             return Err(RejectionCode::InvalidManifest);
         }
@@ -121,11 +122,17 @@ impl TrustedTestPolicy {
 
 pub fn validate_required_tests(tests: &[String]) -> Result<(), RejectionCode> {
     if tests.len() > 32
-        || tests.iter().any(|name| name.is_empty() || name.len() > 128 || name.contains([',', '\n']))
+        || tests
+            .iter()
+            .any(|name| name.is_empty() || name.len() > 128 || name.contains([',', '\n']))
     {
         return Err(RejectionCode::InvalidManifest);
     }
-    if tests.iter().enumerate().any(|(index, name)| tests[..index].contains(name)) {
+    if tests
+        .iter()
+        .enumerate()
+        .any(|(index, name)| tests[..index].contains(name))
+    {
         return Err(RejectionCode::RequiredTestDuplicate);
     }
     Ok(())
@@ -165,11 +172,16 @@ pub fn check_required_tests(stdout: &str, required: &[String]) -> Result<(), Rej
 }
 
 impl CargoVerificationCommand {
-    pub fn count_with_required(self, stdout: &str, required: &[String]) -> Result<u64, RejectionCode> {
+    pub fn count_with_required(
+        self,
+        stdout: &str,
+        required: &[String],
+    ) -> Result<u64, RejectionCode> {
         let result = self.count(stdout);
         match result {
             Err(RejectionCode::TestsIgnored)
-                if check_required_tests(stdout, required) == Err(RejectionCode::RequiredTestIgnored) =>
+                if check_required_tests(stdout, required)
+                    == Err(RejectionCode::RequiredTestIgnored) =>
             {
                 Err(RejectionCode::RequiredTestIgnored)
             }
@@ -312,7 +324,9 @@ impl RejectionCode {
             Self::RequiredTestMissing => "A required verification test did not pass",
             Self::RequiredTestIgnored => "A required verification test was ignored",
             Self::RequiredTestFailed => "A required verification test failed",
-            Self::RequiredTestDuplicate => "A required verification test produced ambiguous evidence",
+            Self::RequiredTestDuplicate => {
+                "A required verification test produced ambiguous evidence"
+            }
             Self::VerificationFailed => "Independent verification failed",
             Self::TestsFiltered => "Verification tests were filtered",
             Self::TestsEmpty => "No verification tests ran",
@@ -321,7 +335,9 @@ impl RejectionCode {
             Self::ReviewUnavailable => "Independent review incomplete: reviewer unavailable",
             Self::ReviewTimeout => "Independent review incomplete: reviewer timed out",
             Self::ReviewMalformed => "Independent review incomplete: malformed reviewer output",
-            Self::SeparatePolicyReview => "Protected verification files require separate policy review",
+            Self::SeparatePolicyReview => {
+                "Protected verification files require separate policy review"
+            }
             Self::PolicyComparisonFailed => "Could not compare protected verification files",
             Self::InvalidReceipt => "Verification receipt is invalid",
             Self::MissingBinding => "Verification receipt is missing a required binding",
@@ -330,7 +346,9 @@ impl RejectionCode {
             Self::Policy => "Verification receipt policy is not accepted",
             Self::Tree => "Verification receipt tree does not match the candidate",
             Self::Authority => "Verification receipt authority does not match the candidate",
-            Self::AuthorMismatch => "Verification receipt author does not match the candidate worker",
+            Self::AuthorMismatch => {
+                "Verification receipt author does not match the candidate worker"
+            }
             Self::AuthorReviewerConflict => "Verification receipt author and reviewer must differ",
             Self::Stale => "Verification receipt is stale",
             Self::Expiry => "Verification receipt is outside its validity window",
@@ -386,7 +404,8 @@ impl VerificationRejection {
         pool: &PgPool,
         context: RejectionContext<'_>,
     ) -> Result<(), RejectionPersistenceError> {
-        self.record_pg_in(&mut *pool.acquire().await?, context).await
+        self.record_pg_in(&mut *pool.acquire().await?, context)
+            .await
     }
 
     pub async fn record_pg_in(
@@ -513,7 +532,9 @@ impl RejectionHistory {
         let bytes = serde_json::to_vec(&record)
             .map_err(|_| io::Error::other("verification rejection encoding failed"))?;
         if bytes.len() > MAX_RECORD_BYTES {
-            return Err(io::Error::other("verification rejection record exceeds its limit"));
+            return Err(io::Error::other(
+                "verification rejection record exceeds its limit",
+            ));
         }
         let destination = self.root.join(format!("{}.json", record.id));
         let temporary = self.root.join(format!(".{}.tmp", record.id));
@@ -541,7 +562,10 @@ impl RejectionHistory {
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             if entry.file_type()?.is_file()
-                && entry.path().extension().is_some_and(|extension| extension == "json")
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
             {
                 paths.push(entry.path());
                 if paths.len() > MAX_RECORDS {
@@ -552,7 +576,10 @@ impl RejectionHistory {
                 }
             }
         }
-        let mut records = paths.into_iter().map(read_record).collect::<io::Result<Vec<_>>>()?;
+        let mut records = paths
+            .into_iter()
+            .map(read_record)
+            .collect::<io::Result<Vec<_>>>()?;
         records.sort_by_key(|record| record.created_at_ms);
         Ok(records)
     }
@@ -562,11 +589,16 @@ impl RejectionHistory {
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             if entry.file_type()?.is_file()
-                && entry.path().extension().is_some_and(|extension| extension == "json")
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
             {
                 count += 1;
                 if count > MAX_RECORDS {
-                    return Err(io::Error::other("verification rejection history exceeds its limit"));
+                    return Err(io::Error::other(
+                        "verification rejection history exceeds its limit",
+                    ));
                 }
             }
         }
@@ -621,9 +653,7 @@ fn read_record(path: PathBuf) -> io::Result<RejectionRecord> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        RejectionCategory, RejectionCode, RejectionHistory, VerificationRejection,
-    };
+    use super::{RejectionCategory, RejectionCode, RejectionHistory, VerificationRejection};
     use std::fs;
     use std::io;
 

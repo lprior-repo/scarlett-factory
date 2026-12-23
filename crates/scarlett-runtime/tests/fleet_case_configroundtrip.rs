@@ -115,7 +115,9 @@ fn canonical_operator_config_preserves_lane_route_identity_and_resource_units() 
     );
 
     assert_eq!(config.lanes().len(), 1);
-    let lane = config.lane("factory-project-ops").ok_or("configured lane missing")?;
+    let lane = config
+        .lane("factory-project-ops")
+        .ok_or("configured lane missing")?;
     assert_eq!(lane.key(), "operations");
     assert_eq!(lane.project_id(), "factory-project-ops");
     assert_eq!(lane.project_name(), "Operations");
@@ -190,12 +192,16 @@ fn canonical_operator_config_preserves_lane_route_identity_and_resource_units() 
 
     assert!(config.lane("Factory-project-ops").is_none());
     assert!(config.lane("factory-project-ops-typo").is_none());
-    assert!(config
-        .route_for_role("factory-project-ops-typo", "work")
-        .is_none());
-    assert!(config
-        .route_for_role("factory-project-ops", "work-typo")
-        .is_none());
+    assert!(
+        config
+            .route_for_role("factory-project-ops-typo", "work")
+            .is_none()
+    );
+    assert!(
+        config
+            .route_for_role("factory-project-ops", "work-typo")
+            .is_none()
+    );
     assert!(matches!(
         config.configured_route_for_role("factory-project-ops", "work-typo"),
         Err(FleetConfigError::MissingRoute)

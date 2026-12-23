@@ -9,7 +9,8 @@ const FAILED_ID: &str = "a9200000-0000-4000-8000-000000000004";
 const WORK_ITEM: &str = "a9300000-0000-4000-8000-000000000001";
 
 #[tokio::test]
-async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_consumed_claim() -> TestResult<()> {
+async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_consumed_claim()
+-> TestResult<()> {
     use sqlx::Row;
 
     let fx = fixture().await?;
@@ -39,36 +40,70 @@ async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_con
         .bind(&run_id).bind(binding).bind(project).bind(card).bind(owner).execute(&fx.pool).await?;
 
     let attempt = super::super::factory_run_outcome::AttemptIdentity {
-        pending_start_id: pending.to_owned(), run_id, org_id: "local".to_owned(),
-        factory_project_id: project.to_owned(), binding_id: binding.to_owned(),
-        work_item_id: card.to_owned(), role: "work".to_owned(),
-        session_id: "consent-session".to_owned(), thread_id: "consent-thread".to_owned(),
-        resource_id: "consent-resource".to_owned(), logical_turn_id: format!("factory-kickoff:{pending}"),
-        lease_owner: owner.to_owned(), attempt_ordinal: 1, claim_generation: 1,
+        pending_start_id: pending.to_owned(),
+        run_id,
+        org_id: "local".to_owned(),
+        factory_project_id: project.to_owned(),
+        binding_id: binding.to_owned(),
+        work_item_id: card.to_owned(),
+        role: "work".to_owned(),
+        session_id: "consent-session".to_owned(),
+        thread_id: "consent-thread".to_owned(),
+        resource_id: "consent-resource".to_owned(),
+        logical_turn_id: format!("factory-kickoff:{pending}"),
+        lease_owner: owner.to_owned(),
+        attempt_ordinal: 1,
+        claim_generation: 1,
     };
     sqlx::query("UPDATE factory_board_items SET revision = 2 WHERE id = $1::uuid")
-        .bind(card).execute(&fx.pool).await?;
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+        .bind(card)
+        .execute(&fx.pool)
+        .await?;
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     let mut preparation = fx.pool.begin().await?;
     super::super::factory_manual_run_consent::attach_prepared_revision(
-        &mut preparation, project, &format!("decision:{decision}:0"), card, 2, 3,
-    ).await?;
+        &mut preparation,
+        project,
+        &format!("decision:{decision}:0"),
+        card,
+        2,
+        3,
+    )
+    .await?;
     preparation.commit().await?;
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     let mut preparation = fx.pool.begin().await?;
     super::super::factory_manual_run_consent::attach_prepared_revision(
-        &mut preparation, project, &format!("decision:{decision}:0"), card, 1, 2,
-    ).await?;
+        &mut preparation,
+        project,
+        &format!("decision:{decision}:0"),
+        card,
+        1,
+        2,
+    )
+    .await?;
     preparation.commit().await?;
     let mut stale = attempt.clone();
     stale.claim_generation += 1;
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &stale).await, Err(sqlx::Error::RowNotFound)));
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &stale).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await?;
     let consumed = sqlx::query("SELECT consumed_at IS NOT NULL, consumed_pending_start_id::text FROM factory_manual_run_consents WHERE decision_id = $1::uuid")
         .bind(decision).fetch_one(&fx.pool).await?;
     assert!(consumed.try_get::<bool, _>(0)?);
     assert_eq!(consumed.try_get::<String, _>(1)?, pending);
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     Ok(())
 }
 
@@ -88,8 +123,8 @@ async fn mutation_snapshot(pool: &sqlx::PgPool, project: &str) -> TestResult<Val
 }
 
 #[tokio::test]
-async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overtaken_work() -> TestResult {
-
+async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overtaken_work()
+-> TestResult {
     let fx = fixture().await?;
     let project = "a9300000-0000-4000-8000-000000000021";
     let work_item = "a9300000-0000-4000-8000-000000000022";
@@ -158,8 +193,12 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
         "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) VALUES \
          ($1::uuid, $2::text, now()), ($3::uuid, $4::text, now())",
     )
-    .bind(eval).bind(eval_ingress).bind(overtaken_eval).bind(overtaken_ingress)
-    .execute(&fx.pool).await?;
+    .bind(eval)
+    .bind(eval_ingress)
+    .bind(overtaken_eval)
+    .bind(overtaken_ingress)
+    .execute(&fx.pool)
+    .await?;
     sqlx::query(
         "INSERT INTO factory_deferred_decisions \
          (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain, decision, status, attempts, delivery_generation, failure_occurrence, failure_code, last_error, approved_by, available_at, created_at, updated_at) VALUES \
@@ -218,7 +257,20 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
          FROM factory_deferred_decisions WHERE id = $1::uuid",
     )
     .bind(decision).fetch_one(&fx.pool).await?;
-    assert_eq!(retried, ("retry".to_owned(), 0, 4, 2, None, None, Some("local".to_owned()), true, false));
+    assert_eq!(
+        retried,
+        (
+            "retry".to_owned(),
+            0,
+            4,
+            2,
+            None,
+            None,
+            Some("local".to_owned()),
+            true,
+            false
+        )
+    );
     let receipts: Vec<i64> = sqlx::query_scalar(
         "SELECT occurrence FROM factory_attention_receipts WHERE factory_project_id = $1 AND source_id = $2 AND kind = 'automation-failed' ORDER BY occurrence",
     )
@@ -233,10 +285,13 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
          FROM factory_manual_run_consents WHERE decision_id = $1::uuid ORDER BY delivery_generation",
     )
     .bind(decision).fetch_all(&fx.pool).await?;
-    assert_eq!(consents, vec![
-        (3, "local".to_owned(), 6, true, Some(old_pending.to_owned())),
-        (4, "local".to_owned(), 7, false, None),
-    ]);
+    assert_eq!(
+        consents,
+        vec![
+            (3, "local".to_owned(), 6, true, Some(old_pending.to_owned())),
+            (4, "local".to_owned(), 7, false, None),
+        ]
+    );
 
     let (status, duplicate) = send(&router, Method::POST, &retry_path, None).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{duplicate}");
@@ -244,12 +299,16 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     let generation_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_manual_run_consents WHERE decision_id = $1::uuid",
     )
-    .bind(decision).fetch_one(&fx.pool).await?;
+    .bind(decision)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(generation_count, 2);
     let current_generation: i32 = sqlx::query_scalar(
         "SELECT delivery_generation FROM factory_deferred_decisions WHERE id = $1::uuid",
     )
-    .bind(decision).fetch_one(&fx.pool).await?;
+    .bind(decision)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(current_generation, 4);
 
     let stale_path = format!("/web/factory/projects/{project}/decisions/{stale_decision}/retry");
@@ -260,11 +319,22 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
         "SELECT status, attempts, delivery_generation, approved_by, failure_code FROM factory_deferred_decisions WHERE id = $1::uuid",
     )
     .bind(stale_decision).fetch_one(&fx.pool).await?;
-    assert_eq!(stale_state, ("failed".to_owned(), 2, 8, Some("local".to_owned()), Some("run_failed".to_owned())));
+    assert_eq!(
+        stale_state,
+        (
+            "failed".to_owned(),
+            2,
+            8,
+            Some("local".to_owned()),
+            Some("run_failed".to_owned())
+        )
+    );
     let stale_proofs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_manual_run_consents WHERE decision_id = $1::uuid",
     )
-    .bind(stale_decision).fetch_one(&fx.pool).await?;
+    .bind(stale_decision)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(stale_proofs, 0);
 
     sqlx::query(
@@ -276,8 +346,22 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     .bind(new_binding).bind(project).bind(work_item).bind(old_binding)
     .execute(&fx.pool).await?;
     for (pending, binding, generation, owner, thread, session) in [
-        (old_pending, old_binding, 3, prior_owner, "prior-thread", "prior-session"),
-        (new_pending, new_binding, 4, next_owner, "retry-thread", "retry-session"),
+        (
+            old_pending,
+            old_binding,
+            3,
+            prior_owner,
+            "prior-thread",
+            "prior-session",
+        ),
+        (
+            new_pending,
+            new_binding,
+            4,
+            next_owner,
+            "retry-thread",
+            "retry-session",
+        ),
     ] {
         sqlx::query(
             "INSERT INTO factory_pending_starts \
@@ -294,29 +378,50 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
         .bind(work_item).bind(session).bind(thread).bind(owner)
         .execute(&fx.pool).await?;
     }
-    let attempt = |pending: &str, binding: &str, owner: &str, thread: &str, resource: &str, session: &str| {
-        super::super::factory_run_outcome::AttemptIdentity {
-            pending_start_id: pending.to_owned(),
-            run_id: format!("factory-kickoff:{pending}:1"),
-            org_id: "local".to_owned(),
-            factory_project_id: project.to_owned(),
-            binding_id: binding.to_owned(),
-            work_item_id: work_item.to_owned(),
-            role: "work".to_owned(),
-            session_id: session.to_owned(),
-            thread_id: thread.to_owned(),
-            resource_id: resource.to_owned(),
-            logical_turn_id: format!("factory-kickoff:{pending}"),
-            lease_owner: owner.to_owned(),
-            attempt_ordinal: 1,
-            claim_generation: 1,
-        }
-    };
-    let prior_attempt = attempt(old_pending, old_binding, prior_owner, "prior-thread", "prior-resource", "prior-session");
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &prior_attempt).await, Err(sqlx::Error::RowNotFound)));
-    let current_attempt = attempt(new_pending, new_binding, next_owner, "retry-thread", "retry-resource", "retry-session");
+    let attempt =
+        |pending: &str, binding: &str, owner: &str, thread: &str, resource: &str, session: &str| {
+            super::super::factory_run_outcome::AttemptIdentity {
+                pending_start_id: pending.to_owned(),
+                run_id: format!("factory-kickoff:{pending}:1"),
+                org_id: "local".to_owned(),
+                factory_project_id: project.to_owned(),
+                binding_id: binding.to_owned(),
+                work_item_id: work_item.to_owned(),
+                role: "work".to_owned(),
+                session_id: session.to_owned(),
+                thread_id: thread.to_owned(),
+                resource_id: resource.to_owned(),
+                logical_turn_id: format!("factory-kickoff:{pending}"),
+                lease_owner: owner.to_owned(),
+                attempt_ordinal: 1,
+                claim_generation: 1,
+            }
+        };
+    let prior_attempt = attempt(
+        old_pending,
+        old_binding,
+        prior_owner,
+        "prior-thread",
+        "prior-resource",
+        "prior-session",
+    );
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &prior_attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+    let current_attempt = attempt(
+        new_pending,
+        new_binding,
+        next_owner,
+        "retry-thread",
+        "retry-resource",
+        "retry-session",
+    );
     super::super::factory_manual_run_consent::consume(&fx.pool, &current_attempt).await?;
-    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &current_attempt).await, Err(sqlx::Error::RowNotFound)));
+    assert!(matches!(
+        super::super::factory_manual_run_consent::consume(&fx.pool, &current_attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     let consumed: (bool, Option<String>) = sqlx::query_as(
         "SELECT consumed_at IS NOT NULL, consumed_pending_start_id::text FROM factory_manual_run_consents \
          WHERE decision_id = $1::uuid AND delivery_generation = 4",
@@ -345,12 +450,16 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     assert_eq!(after_stale["receipts"], untouched_snapshot["receipts"]);
     assert_eq!(after_stale["consents"], untouched_snapshot["consents"]);
 
-    let overtaken_path = format!("/web/factory/projects/{project}/decisions/{overtaken_decision}/retry");
+    let overtaken_path =
+        format!("/web/factory/projects/{project}/decisions/{overtaken_decision}/retry");
     let (status, overtaken) = send(&router, Method::POST, &overtaken_path, None).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{overtaken}");
     assert_eq!(overtaken["error"], "decision_not_retryable");
     let after_overtaken = manual_retry_snapshot(&fx.pool, project).await?;
-    assert_eq!(after_overtaken["decisions"], untouched_snapshot["decisions"]);
+    assert_eq!(
+        after_overtaken["decisions"],
+        untouched_snapshot["decisions"]
+    );
     assert_eq!(after_overtaken["audits"], untouched_snapshot["audits"]);
     assert_eq!(after_overtaken["receipts"], untouched_snapshot["receipts"]);
     assert_eq!(after_overtaken["consents"], untouched_snapshot["consents"]);
@@ -358,11 +467,22 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
         "SELECT status, attempts, delivery_generation, approved_by, failure_code FROM factory_deferred_decisions WHERE id = $1::uuid",
     )
     .bind(overtaken_decision).fetch_one(&fx.pool).await?;
-    assert_eq!(untouched, ("failed".to_owned(), 2, 5, Some("local".to_owned()), Some("run_failed".to_owned())));
+    assert_eq!(
+        untouched,
+        (
+            "failed".to_owned(),
+            2,
+            5,
+            Some("local".to_owned()),
+            Some("run_failed".to_owned())
+        )
+    );
     let overtaken_proofs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_manual_run_consents WHERE decision_id = $1::uuid",
     )
-    .bind(overtaken_decision).fetch_one(&fx.pool).await?;
+    .bind(overtaken_decision)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(overtaken_proofs, 0);
     let old_proof: (i64, Option<i64>, bool, Option<String>) = sqlx::query_as(
         "SELECT authorized_revision, prepared_revision, consumed_at IS NOT NULL, consumed_pending_start_id::text FROM factory_manual_run_consents \
@@ -372,8 +492,12 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     assert_eq!(old_proof, (6, Some(7), true, Some(old_pending.to_owned())));
 
     for table in ["factory_open_runs", "factory_pending_starts"] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE factory_project_id = $1"))
-            .bind(project).execute(&fx.pool).await?;
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE factory_project_id = $1"
+        ))
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
     }
     let own_start = "a9300000-0000-4000-8000-000000000040";
     sqlx::query(
@@ -388,7 +512,10 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     assert_eq!(status, StatusCode::CONFLICT, "{edited_after_start}");
     assert_eq!(edited_after_start["error"], "decision_stale");
     sqlx::query("UPDATE factory_pending_starts SET prepared_response = $2 WHERE id = $1::uuid")
-        .bind(own_start).bind(json!({"prepared":{"revision":7}})).execute(&fx.pool).await?;
+        .bind(own_start)
+        .bind(json!({"prepared":{"revision":7}}))
+        .execute(&fx.pool)
+        .await?;
     let (status, approved) = send(&router, Method::POST, &stale_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{approved}");
     let authorized: i64 = sqlx::query_scalar(
@@ -417,7 +544,8 @@ async fn manual_retry_snapshot(pool: &sqlx::PgPool, project: &str) -> TestResult
 }
 
 #[tokio::test]
-async fn failed_attention_pagination_follows_completion_order_without_gaps_or_duplicates() -> TestResult {
+async fn failed_attention_pagination_follows_completion_order_without_gaps_or_duplicates()
+-> TestResult {
     let fx = fixture().await?;
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
@@ -484,9 +612,15 @@ async fn failed_attention_pagination_follows_completion_order_without_gaps_or_du
         );
         before = body["nextCursor"].as_str().map(str::to_owned);
         if actual.len() < expected.len() {
-            assert!(before.is_some(), "pagination stopped before all failures: {body}");
+            assert!(
+                before.is_some(),
+                "pagination stopped before all failures: {body}"
+            );
         } else {
-            assert!(before.is_none(), "pagination continued after all failures: {body}");
+            assert!(
+                before.is_none(),
+                "pagination continued after all failures: {body}"
+            );
         }
     }
     assert_eq!(actual, expected);
@@ -540,7 +674,9 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
          SELECT gen_random_uuid(), id::text, now() FROM receipt RETURNING id::text",
     )
     .bind(PROJECT)
-    .bind(json!({"itemId":WORK_ITEM,"revision":1,"decisions":[{"type":"sendMessage","role":"work"}]}))
+    .bind(
+        json!({"itemId":WORK_ITEM,"revision":1,"decisions":[{"type":"sendMessage","role":"work"}]}),
+    )
     .fetch_one(&fx.pool)
     .await?;
     sqlx::query(
@@ -605,7 +741,10 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
             assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
         }
     }
-    assert_eq!(mutation_snapshot(&fx.pool, PROJECT).await?, before_wrong_methods);
+    assert_eq!(
+        mutation_snapshot(&fx.pool, PROJECT).await?,
+        before_wrong_methods
+    );
     let (status, attention) = send(
         &router,
         Method::GET,
@@ -731,7 +870,10 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
     .bind(PROJECT)
     .fetch_all(&fx.pool)
     .await?;
-    assert_eq!(consents, vec![(APPROVE_ID.to_owned(), 0, "local".to_owned(), 1)]);
+    assert_eq!(
+        consents,
+        vec![(APPROVE_ID.to_owned(), 0, "local".to_owned(), 1)]
+    );
 
     let (status, decisions) = send(
         &router,

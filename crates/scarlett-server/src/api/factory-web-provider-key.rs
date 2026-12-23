@@ -318,7 +318,6 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -326,18 +325,12 @@ mod tests {
     };
     use serde_json::Value;
 
-    
-
     fn refusal(text: &str) -> (u16, Value) {
         match parse_key(text) {
             Ok(_) => panic!("accepted a refused body"),
             Err((status, body)) => (status.as_u16(), body),
         }
     }
-
-    
-
-    
 
     #[test]
     fn key_is_trimmed_and_unknown_scope_falls_back_to_user() {

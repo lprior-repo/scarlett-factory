@@ -1,7 +1,9 @@
 use super::super::factory_scarlett_api_agent_controller::om_read::{
     RECORD_COLUMNS, ReadError, project,
 };
-use super::{QueryPair, invalid_agent_id, invalid_query_field, native_json, storage_failure, value};
+use super::{
+    QueryPair, invalid_agent_id, invalid_query_field, native_json, storage_failure, value,
+};
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,

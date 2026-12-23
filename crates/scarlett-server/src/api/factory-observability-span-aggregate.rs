@@ -15,7 +15,8 @@ use std::time::Duration;
 
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 pub(super) async fn handle(
     pool: &PgPool,
@@ -37,22 +38,31 @@ pub(super) async fn handle(
             json!({"code":"SPAN_AGGREGATE_UNSUPPORTED","message":DOMAIN_UNAVAILABLE}),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
         )));
     };
     match tokio::time::timeout_at(deadline, run(pool, &plan)).await {
-        Ok(Ok(value)) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, value))),
-        Ok(Err(sql::Failure::Resource)) => Ok(super::observability_analytics::AdmissionReply::Complete((
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
+        Ok(Ok(value)) => Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::OK,
+            value,
         ))),
-        Ok(Err(sql::Failure::Timeout)) | Err(_) => Ok(super::observability_analytics::AdmissionReply::Complete((
-            StatusCode::GATEWAY_TIMEOUT,
-            json!({"code":"TRACE_QUERY_EXECUTION_TIMEOUT","message":"The query exceeded its execution timeout"}),
-        ))),
+        Ok(Err(sql::Failure::Resource)) => {
+            Ok(super::observability_analytics::AdmissionReply::Complete((
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
+            )))
+        }
+        Ok(Err(sql::Failure::Timeout)) | Err(_) => {
+            Ok(super::observability_analytics::AdmissionReply::Complete((
+                StatusCode::GATEWAY_TIMEOUT,
+                json!({"code":"TRACE_QUERY_EXECUTION_TIMEOUT","message":"The query exceeded its execution timeout"}),
+            )))
+        }
         Ok(Err(sql::Failure::Other(error))) => Err(error),
     }
 }

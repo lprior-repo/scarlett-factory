@@ -79,7 +79,10 @@ pub(super) async fn handle(
         pool: &storage.pool,
         project: &project,
         integrations: storage.integrations,
-        registry: request.extensions().get::<std::sync::Arc<super::factory_scarlett_api_agent_controller::Registry>>().map(std::sync::Arc::as_ref),
+        registry: request
+            .extensions()
+            .get::<std::sync::Arc<super::factory_scarlett_api_agent_controller::Registry>>()
+            .map(std::sync::Arc::as_ref),
     };
     match scope.read(query).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -244,24 +247,46 @@ impl Scope<'_> {
         });
         let result = merge_attention_pages(&pages, query.limit);
         let waiting = self.waiting_runs().await?;
-        let latest = waiting.first().and_then(|row| Some(Latest {
-            key: row["key"].as_str()?.to_owned(), at: row["occurredAt"].as_str()?.to_owned(), unread: true,
-        }));
+        let latest = waiting.first().and_then(|row| {
+            Some(Latest {
+                key: row["key"].as_str()?.to_owned(),
+                at: row["occurredAt"].as_str()?.to_owned(),
+                unread: true,
+            })
+        });
         let count = waiting.len() as i64;
-        let waiting_runs = if query.before.is_none() && query.view != View::Archived
+        let waiting_runs = if query.before.is_none()
+            && query.view != View::Archived
             && query.includes(AttentionKind::AgentWaiting)
         {
-            waiting.into_iter().filter(|row| {
-                query.search.is_empty() || ["title", "detail"].into_iter().any(|field| {
-                    let units: Vec<_> = row[field].as_str().unwrap_or("").to_lowercase().encode_utf16().collect();
-                    units.windows(query.search.len()).any(|window| window == query.search)
+            waiting
+                .into_iter()
+                .filter(|row| {
+                    query.search.is_empty()
+                        || ["title", "detail"].into_iter().any(|field| {
+                            let units: Vec<_> = row[field]
+                                .as_str()
+                                .unwrap_or("")
+                                .to_lowercase()
+                                .encode_utf16()
+                                .collect();
+                            units
+                                .windows(query.search.len())
+                                .any(|window| window == query.search)
+                        })
                 })
-            }).collect()
-        } else { Vec::new() };
+                .collect()
+        } else {
+            Vec::new()
+        };
         let kinds = Kinds {
             automation_failed: failed,
             automation_proposed: proposed,
-            agent_waiting: Summary { open: count, unread: count, latest },
+            agent_waiting: Summary {
+                open: count,
+                unread: count,
+                latest,
+            },
         };
         Ok(Read::Found(serde_json::to_vec(&WirePage {
             items: result.items,
@@ -273,7 +298,9 @@ impl Scope<'_> {
     }
 
     async fn waiting_runs(&self) -> Result<Vec<Value>, sqlx::Error> {
-        let Some(registry) = self.registry else { return Ok(Vec::new()); };
+        let Some(registry) = self.registry else {
+            return Ok(Vec::new());
+        };
         let runs = sqlx::query_as::<_, (String, String, String, Option<String>, i64)>(
             "SELECT kickoff_id, session_id, thread_id, work_item_name, started_at FROM factory_open_runs \
              WHERE org_id=$1 AND factory_project_id=$2 AND closed_at IS NULL AND started_at IS NOT NULL \
@@ -298,13 +325,15 @@ impl Scope<'_> {
         pending.sort_unstable_by(|a, b| (b.4, &b.0).cmp(&(a.4, &a.0)));
         let mut waiting = Vec::new();
         for (run, session, thread, title, started, tool) in pending.into_iter().take(200) {
-                let detail = match tool.as_str() {
-                    "ask_user" => "Agent is waiting for an answer",
-                    "submit_plan" => "Plan waiting for review",
-                    _ => "Agent is waiting for tool approval",
-                };
-                let at = item::iso_from_millis(started).map_err(|error| sqlx::Error::Protocol(format!("Invalid open run timestamp: {error:?}")))?;
-                waiting.push(json!({
+            let detail = match tool.as_str() {
+                "ask_user" => "Agent is waiting for an answer",
+                "submit_plan" => "Plan waiting for review",
+                _ => "Agent is waiting for tool approval",
+            };
+            let at = item::iso_from_millis(started).map_err(|error| {
+                sqlx::Error::Protocol(format!("Invalid open run timestamp: {error:?}"))
+            })?;
+            waiting.push(json!({
                     "key":format!("agent-waiting:{run}"),"kind":"agent-waiting",
                     "title":title.unwrap_or_else(|| detail.to_owned()),"detail":detail,
                     "occurredAt":at,

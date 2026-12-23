@@ -87,7 +87,11 @@ pub async fn delete_messages(
     }
     let threads = owning_threads(&mut tx, ids).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE id = ANY($1)");
-    sqlx::query(&sql).bind(ids).execute(&mut *tx).await.map_err(map_lineage_error)?;
+    sqlx::query(&sql)
+        .bind(ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_lineage_error)?;
     bump_threads(&mut tx, &distinct_threads(threads)).await?;
     tx.commit().await?;
     Ok(())

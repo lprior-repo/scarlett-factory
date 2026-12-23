@@ -1,8 +1,7 @@
 use ring::signature::KeyPair;
 use std::{
     error::Error,
-    fs,
-    io,
+    fs, io,
     io::Write,
     process::{Command, Stdio},
 };
@@ -35,7 +34,11 @@ fn run_verifier(
     let caller_key_path = store_path.join("caller.pub");
     fs::write(
         &caller_key_path,
-        if forged_key { forged.public_key().as_ref() } else { private.public_key().as_ref() },
+        if forged_key {
+            forged.public_key().as_ref()
+        } else {
+            private.public_key().as_ref()
+        },
     )?;
     let mut child = Command::new(env!("CARGO_BIN_EXE_dev"))
         .arg("verify")
@@ -67,7 +70,12 @@ fn run_verifier(
     let mut input = binding;
     input.extend_from_slice(patch);
     // A verifier that refuses the caller's key exits without reading its input.
-    match child.stdin.take().ok_or("verifier stdin unavailable")?.write_all(&input) {
+    match child
+        .stdin
+        .take()
+        .ok_or("verifier stdin unavailable")?
+        .write_all(&input)
+    {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => return Err(error.into()),
         _ => {}
     }
@@ -110,7 +118,10 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
     git(&repository, &["init", "-q"]);
 
     let protected_test = repository.join("crates/fixture/tests/protected.rs");
-    fs::write(&protected_test, "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 5); }\n")?;
+    fs::write(
+        &protected_test,
+        "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 5); }\n",
+    )?;
     fs::create_dir(repository.join("crates/fixture/src"))?;
     fs::write(repository.join("crates/fixture/src/lib.rs"), "")?;
     fs::write(
@@ -142,8 +153,14 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
         .trim()
         .to_owned();
 
-    fs::write(&protected_test, "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 0); }\n")?;
-    git(&repository, &["add", "--", "crates/fixture/tests/protected.rs"]);
+    fs::write(
+        &protected_test,
+        "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 0); }\n",
+    )?;
+    git(
+        &repository,
+        &["add", "--", "crates/fixture/tests/protected.rs"],
+    );
     let tree = String::from_utf8(git(&repository, &["write-tree"]).stdout)?
         .trim()
         .to_owned();
@@ -154,15 +171,24 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
     let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
         .map_err(|error| io::Error::other(error.to_string()))?;
     let store = ArtifactStore::initialize_with_trusted_caller_authority(
-        &store_path, private.public_key().as_ref(),
+        &store_path,
+        private.public_key().as_ref(),
     )?;
-    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    let owner_access =
+        store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
     store.put_scoped(&owner_access, &patch)?;
 
     let cache_path = root.path().join("cache");
     let forged_authority = run_verifier(
-        &repository, &base, &tree, &patch, &store_path, &cache_path,
-        "tenant-a", "repository-a", true,
+        &repository,
+        &base,
+        &tree,
+        &patch,
+        &store_path,
+        &cache_path,
+        "tenant-a",
+        "repository-a",
+        true,
     )?;
     assert!(!forged_authority.status.success());
     assert!(String::from_utf8_lossy(&forged_authority.stderr).contains("caller authority"));
@@ -236,7 +262,15 @@ fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
     };
 
     let missing = run_verifier(
-        temporary.path(), "base", "tree", b"", &store, temporary.path(), "tenant", "resource", false,
+        temporary.path(),
+        "base",
+        "tree",
+        b"",
+        &store,
+        temporary.path(),
+        "tenant",
+        "resource",
+        false,
     )?;
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("dev verify trust-caller"));
@@ -283,9 +317,11 @@ fn verifier_rejects_cross_tenant_artifact_before_checkout_or_cache_effects() -> 
     let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
         .map_err(|error| io::Error::other(error.to_string()))?;
     let store = ArtifactStore::initialize_with_trusted_caller_authority(
-        &store_path, private.public_key().as_ref(),
+        &store_path,
+        private.public_key().as_ref(),
     )?;
-    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    let owner_access =
+        store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
     store.put_scoped(&owner_access, patch)?;
 
     let output = run_verifier(
@@ -341,9 +377,11 @@ fn verifier_rejects_artifact_from_another_logical_resource() -> TestResult {
     let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
         .map_err(|error| io::Error::other(error.to_string()))?;
     let store = ArtifactStore::initialize_with_trusted_caller_authority(
-        &store_path, private.public_key().as_ref(),
+        &store_path,
+        private.public_key().as_ref(),
     )?;
-    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    let owner_access =
+        store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
     store.put_scoped(&owner_access, patch)?;
 
     let output = run_verifier(

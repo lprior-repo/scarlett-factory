@@ -247,7 +247,9 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
         }
     }
 
-    async fn until<T>(mut observe: impl FnMut() -> Option<T>) -> Result<T, tokio::time::error::Elapsed> {
+    async fn until<T>(
+        mut observe: impl FnMut() -> Option<T>,
+    ) -> Result<T, tokio::time::error::Elapsed> {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
                 if let Some(value) = observe() {
@@ -255,7 +257,8 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }).await
+        })
+        .await
     }
 
     fn supervisor_child(root: &Path) -> Option<(u32, std::fs::File)> {
@@ -263,13 +266,19 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
             let Ok(children) = std::fs::read_to_string(thread.path().join("children")) else {
                 continue;
             };
-            for pid in children.split_whitespace().filter_map(|value| value.parse::<u32>().ok()) {
+            for pid in children
+                .split_whitespace()
+                .filter_map(|value| value.parse::<u32>().ok())
+            {
                 let proc = PathBuf::from(format!("/proc/{pid}"));
                 let Ok(cwd) = std::fs::read_link(proc.join("cwd")) else {
                     continue;
                 };
-                if cwd.starts_with(root) && cwd.ends_with("scratch")
-                    && let Ok(writer) = std::fs::OpenOptions::new().write(true).open(proc.join("fd/1"))
+                if cwd.starts_with(root)
+                    && cwd.ends_with("scratch")
+                    && let Ok(writer) = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(proc.join("fd/1"))
                 {
                     return Some((pid, writer));
                 }
@@ -287,30 +296,56 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
             .count()
     }
 
-    let cache = PathBuf::from(std::env::var_os("SCARLETT_COMPILER_IMAGE_DIR").ok_or("isolated compiler cache is required")?);
+    let cache = PathBuf::from(
+        std::env::var_os("SCARLETT_COMPILER_IMAGE_DIR")
+            .ok_or("isolated compiler cache is required")?,
+    );
     let workspace = tempfile::tempdir()?;
     let scratch = tempfile::tempdir()?;
     assert_eq!(pinned_images(&cache), 0);
     let (tx, rx) = tokio::sync::watch::channel(false);
     let cancel = Cancel(tx);
-    let job = tokio::spawn(supervisor::run(spec(workspace.path(), scratch.path(), JobRequest::Probe(Probe::Sleep { millis: 1500 }))?, rx));
-    let (pgid, held_stdout) = until(|| supervisor_child(scratch.path())).await
+    let job = tokio::spawn(supervisor::run(
+        spec(
+            workspace.path(),
+            scratch.path(),
+            JobRequest::Probe(Probe::Sleep { millis: 1500 }),
+        )?,
+        rx,
+    ));
+    let (pgid, held_stdout) = until(|| supervisor_child(scratch.path()))
+        .await
         .map_err(|_| "sandbox child did not start with observable stdout")?;
-    until(|| (!Path::new(&format!("/proc/{pgid}")).exists()).then_some(())).await
+    until(|| (!Path::new(&format!("/proc/{pgid}")).exists()).then_some(()))
+        .await
         .map_err(|_| "sandbox child did not exit before stdout drain")?;
-    assert!(!job.is_finished(), "the child exited but the held-open stdout must keep the supervisor draining");
+    assert!(
+        !job.is_finished(),
+        "the child exited but the held-open stdout must keep the supervisor draining"
+    );
     let draining_pins = pinned_images(&cache);
-    assert!(draining_pins > 0, "draining must still own its compiler image pin");
+    assert!(
+        draining_pins > 0,
+        "draining must still own its compiler image pin"
+    );
 
     let mut blockers = Vec::new();
     for _ in 0..3 {
         let root = tempfile::tempdir()?;
         let (tx, rx) = tokio::sync::watch::channel(false);
-        let task = tokio::spawn(supervisor::run(spec(workspace.path(), root.path(), JobRequest::Probe(Probe::Sleep { millis: 25_000 }))?, rx));
+        let task = tokio::spawn(supervisor::run(
+            spec(
+                workspace.path(),
+                root.path(),
+                JobRequest::Probe(Probe::Sleep { millis: 25_000 }),
+            )?,
+            rx,
+        ));
         blockers.push((Cancel(tx), root, task));
     }
     for (_, root, _) in &blockers {
-        let (_, writer) = until(|| supervisor_child(root.path())).await
+        let (_, writer) = until(|| supervisor_child(root.path()))
+            .await
             .map_err(|_| "the three blocking jobs did not take their slots")?;
         drop(writer);
     }
@@ -318,8 +353,19 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
     assert!(saturated_pins > draining_pins);
     let queued_root = tempfile::tempdir()?;
     let (queued_tx, queued_rx) = tokio::sync::watch::channel(false);
-    let mut queued = tokio::spawn(supervisor::run(spec(workspace.path(), queued_root.path(), JobRequest::Probe(Probe::Sleep { millis: 25_000 }))?, queued_rx));
-    assert!(tokio::time::timeout(Duration::from_millis(25), &mut queued).await.is_err());
+    let mut queued = tokio::spawn(supervisor::run(
+        spec(
+            workspace.path(),
+            queued_root.path(),
+            JobRequest::Probe(Probe::Sleep { millis: 25_000 }),
+        )?,
+        queued_rx,
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), &mut queued)
+            .await
+            .is_err()
+    );
     queued_tx.send(true)?;
     let queued = tokio::time::timeout(Duration::from_secs(2), queued).await???;
     assert_eq!(queued.status, JobStatus::Cancelled);
@@ -327,25 +373,43 @@ async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() ->
     assert_eq!(std::fs::read_dir(queued_root.path())?.count(), 0);
 
     cancel.0.send(true)?;
-    let outcome = tokio::time::timeout(Duration::from_secs(3), job).await
+    let outcome = tokio::time::timeout(Duration::from_secs(3), job)
+        .await
         .map_err(|_| "cancellation did not interrupt the confirmed post-exit stdout drain")???;
     assert_eq!(outcome.status, JobStatus::Cancelled);
     assert_eq!(outcome.process_group, Some(pgid));
     assert!(!has_process_group_member(pgid));
     drop(held_stdout);
-    assert_eq!(pinned_images(&cache), saturated_pins - draining_pins, "cancel must release the drained job's image pin");
+    assert_eq!(
+        pinned_images(&cache),
+        saturated_pins - draining_pins,
+        "cancel must release the drained job's image pin"
+    );
 
     let replacement_root = tempfile::tempdir()?;
     let (_replacement_tx, replacement_rx) = tokio::sync::watch::channel(false);
-    let replacement = tokio::time::timeout(Duration::from_secs(5), supervisor::run(
-        spec(workspace.path(), replacement_root.path(), JobRequest::Probe(Probe::Sleep { millis: 1 }))?,
-        replacement_rx,
-    )).await??;
+    let replacement = tokio::time::timeout(
+        Duration::from_secs(5),
+        supervisor::run(
+            spec(
+                workspace.path(),
+                replacement_root.path(),
+                JobRequest::Probe(Probe::Sleep { millis: 1 }),
+            )?,
+            replacement_rx,
+        ),
+    )
+    .await??;
     assert_eq!(replacement.status, JobStatus::Succeeded);
     assert!(replacement.process_group.is_some());
     for (blocker_cancel, _root, task) in blockers {
         blocker_cancel.0.send(true)?;
-        assert_eq!(tokio::time::timeout(Duration::from_secs(3), task).await???.status, JobStatus::Cancelled);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), task)
+                .await???
+                .status,
+            JobStatus::Cancelled
+        );
     }
     assert_eq!(pinned_images(&cache), 0);
     Ok(())
@@ -535,12 +599,16 @@ fn allocate() {
         outcome.status
     );
     assert!(
-        outcome.stderr.contains("memory allocation of 5368709120 bytes failed"),
+        outcome
+            .stderr
+            .contains("memory allocation of 5368709120 bytes failed"),
         "{}",
         outcome.stderr
     );
     assert!(
-        outcome.stderr.contains("sandbox limits: 4294967296 bytes of memory per process"),
+        outcome
+            .stderr
+            .contains("sandbox limits: 4294967296 bytes of memory per process"),
         "{}",
         outcome.stderr
     );
@@ -563,9 +631,16 @@ fn die() {
     )
     .await?;
     // Nobody ran out of memory, so this stays an ordinary failure with a reason.
-    assert_eq!(outcome.status, JobStatus::Failed { code: Some(101) }, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.status,
+        JobStatus::Failed { code: Some(101) },
+        "{}",
+        outcome.stderr
+    );
     assert!(
-        outcome.stderr.contains("sandbox: a process of this job was killed by SIGKILL"),
+        outcome
+            .stderr
+            .contains("sandbox: a process of this job was killed by SIGKILL"),
         "{}",
         outcome.stderr
     );
@@ -591,9 +666,16 @@ fn fork() {
 "#,
     )
     .await?;
-    assert_eq!(outcome.status, JobStatus::ResourceLimit, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.status,
+        JobStatus::ResourceLimit,
+        "{}",
+        outcome.stderr
+    );
     assert!(
-        outcome.stderr.contains("stopped at its limit of 96 processes and threads"),
+        outcome
+            .stderr
+            .contains("stopped at its limit of 96 processes and threads"),
         "{}",
         outcome.stderr
     );
@@ -617,7 +699,10 @@ fn an_invalid_limit_refuses_the_tool_runner() -> TestResult {
                 .output()?;
             assert!(output.status.success(), "{output:?}");
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(stdout.contains(&format!("refused={refused}")), "{value:?}: {stdout}");
+            assert!(
+                stdout.contains(&format!("refused={refused}")),
+                "{value:?}: {stdout}"
+            );
         }
         return Ok(());
     }

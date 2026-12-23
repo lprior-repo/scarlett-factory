@@ -72,7 +72,10 @@ impl Fixture {
     }
 }
 
-async fn send_with_retry_after(router: &Router, raw: Body) -> TestResult<(StatusCode, Value, Option<String>)> {
+async fn send_with_retry_after(
+    router: &Router,
+    raw: Body,
+) -> TestResult<(StatusCode, Value, Option<String>)> {
     let request = Request::builder()
         .method(Method::POST)
         .uri(PATH)
@@ -81,8 +84,11 @@ async fn send_with_retry_after(router: &Router, raw: Body) -> TestResult<(Status
         .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
     let status = response.status();
-    let retry_after = response.headers().get(header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok()).map(str::to_owned);
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
     let value = serde_json::from_slice(&bytes)
         .map_err(|err| format!("{status}: {err}: {}", String::from_utf8_lossy(&bytes)))?;
@@ -581,11 +587,17 @@ async fn resource_rejection_fails_explicitly_when_buckets_times_percentiles_exce
 #[tokio::test]
 async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestResult<()> {
     let f = Fixture::start().await?;
-    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+        .write()
+        .await;
     let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
-    use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
-    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    use crate::units::observability_analytics::{
+        OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT,
+    };
+    let permits = OBSERVABILITY_ADMISSION
+        .acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32)
+        .await?;
     tokio::time::pause();
     let queued = send_with_retry_after(&router, Body::from(body));
     tokio::pin!(queued);
@@ -604,7 +616,9 @@ async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestRes
 #[tokio::test]
 async fn cancelling_a_blocked_percentile_leaves_shared_pool_usable() -> TestResult<()> {
     let f = Fixture::start().await?;
-    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+        .write()
+        .await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&f.db.url())

@@ -243,7 +243,9 @@ pub(super) async fn settle(
     .bind(&run.kickoff_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(staged) = staged else { return Ok(json!({"status": "unreported"})) };
+    let Some(staged) = staged else {
+        return Ok(json!({"status": "unreported"}));
+    };
     let evidence = &staged.evidence.0;
     if staged.org_id != run.org_id
         || staged.factory_project_id != run.factory_project_id
@@ -255,7 +257,10 @@ pub(super) async fn settle(
     {
         return Err(invalid_receipt());
     }
-    let usage = evidence.audit_usage.clone().unwrap_or_else(|| json!({"status": "unreported"}));
+    let usage = evidence
+        .audit_usage
+        .clone()
+        .unwrap_or_else(|| json!({"status": "unreported"}));
     if run.org_id != LOCAL || evidence.audit_only {
         return Ok(usage);
     }
@@ -306,7 +311,8 @@ fn audit_usage(calls: &[CompletedUsage]) -> Option<Value> {
         return None;
     }
     let truncated = step_count - steps.len();
-    let mut usage = json!({"status": "recorded", "stepCount": step_count, "totals": totals, "steps": steps});
+    let mut usage =
+        json!({"status": "recorded", "stepCount": step_count, "totals": totals, "steps": steps});
     if truncated != 0 {
         usage["stepsTruncated"] = json!(truncated);
     }

@@ -860,8 +860,13 @@ pub(super) async fn handle(
             json!({"code": "TRACE_QUERY_DISCOVERY_UNSUPPORTED", "message": DOMAIN_UNAVAILABLE}),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
-        return Ok(super::observability_analytics::AdmissionReply::Busy((StatusCode::SERVICE_UNAVAILABLE, resource_payload())));
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
+            StatusCode::SERVICE_UNAVAILABLE,
+            resource_payload(),
+        )));
     };
     let outcome = tokio::time::timeout_at(deadline, async {
         if values_route {
@@ -872,17 +877,29 @@ pub(super) async fn handle(
     })
     .await;
     match outcome {
-        Ok(Ok(payload)) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, payload))),
+        Ok(Ok(payload)) => Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::OK,
+            payload,
+        ))),
         Ok(Err(error)) => {
             if is_discovery_statement_timeout(&error) {
-                return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, timeout_payload())));
+                return Ok(super::observability_analytics::AdmissionReply::Complete((
+                    StatusCode::GATEWAY_TIMEOUT,
+                    timeout_payload(),
+                )));
             }
             if is_resource_limit(&error) {
-                return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::SERVICE_UNAVAILABLE, resource_payload())));
+                return Ok(super::observability_analytics::AdmissionReply::Complete((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    resource_payload(),
+                )));
             }
             Err(error.to_string())
         }
-        Err(_) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, timeout_payload()))),
+        Err(_) => Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::GATEWAY_TIMEOUT,
+            timeout_payload(),
+        ))),
     }
 }
 

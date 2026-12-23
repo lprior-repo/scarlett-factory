@@ -99,13 +99,38 @@ type Rename = fn(&mut Value) -> bool;
 const CONTEXTS: [(&str, &str, Option<&str>, Rename); 9] = [
     ("scarlett_dataset_items", "requestContext", None, context),
     ("scarlett_dataset_run_jobs", "requestContext", None, context),
-    ("scarlett_schedules", "target", Some("requestContext"), context),
+    (
+        "scarlett_schedules",
+        "target",
+        Some("requestContext"),
+        context,
+    ),
     ("scarlett_workflow_definitions", "schedule", None, schedules),
     ("scarlett_workflow_definitions", "graph", None, graph),
-    ("scarlett_workflow_runs", "header", Some("requestContext"), context),
-    ("scarlett_workflow_runs", "header", Some("serializedStepGraph"), graph),
-    ("scarlett_workflow_snapshot", "snapshot", Some("requestContext"), context),
-    ("scarlett_workflow_snapshot", "snapshot", Some("serializedStepGraph"), graph),
+    (
+        "scarlett_workflow_runs",
+        "header",
+        Some("requestContext"),
+        context,
+    ),
+    (
+        "scarlett_workflow_runs",
+        "header",
+        Some("serializedStepGraph"),
+        graph,
+    ),
+    (
+        "scarlett_workflow_snapshot",
+        "snapshot",
+        Some("requestContext"),
+        context,
+    ),
+    (
+        "scarlett_workflow_snapshot",
+        "snapshot",
+        Some("serializedStepGraph"),
+        graph,
+    ),
 ];
 
 const RESERVED_CONTEXT_KEYS: [&str; 16] = [
@@ -200,13 +225,14 @@ async fn rewrite(
     update: &str,
     convert: impl Fn(&str) -> Option<String>,
 ) -> Result<u64, sqlx::Error> {
-    sqlx::query(&format!("DECLARE stored_values NO SCROLL CURSOR FOR {select}"))
-        .execute(&mut *connection)
-        .await?;
+    sqlx::query(&format!(
+        "DECLARE stored_values NO SCROLL CURSOR FOR {select}"
+    ))
+    .execute(&mut *connection)
+    .await?;
     let mut rewritten = 0;
     loop {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as(FETCH).fetch_all(&mut *connection).await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(FETCH).fetch_all(&mut *connection).await?;
         if rows.is_empty() {
             break;
         }

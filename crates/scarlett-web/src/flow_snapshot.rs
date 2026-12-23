@@ -346,10 +346,6 @@ fn render_board(board: &Board) -> Element {
 mod tests {
     use super::*;
 
-    
-
-    
-
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
         assert_eq!(duration(0), "0s");
@@ -360,16 +356,6 @@ mod tests {
         assert_eq!(duration(3_660_000), "1h 1m");
         assert_eq!(duration(90_000_000), "1d 1h");
     }
-
-    
-
-    
-
-    
-
-    
-
-    
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Step {
@@ -410,10 +396,4 @@ mod tests {
             _ => (false, seen),
         }
     }
-
-    
-
-    
-
-    
 }

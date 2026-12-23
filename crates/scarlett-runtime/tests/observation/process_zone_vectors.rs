@@ -7,12 +7,6 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
-
-
-
-
-
 #[test]
 fn oversized_posix_offsets_are_rejected() {
     assert!(PosixZone::parse("EST167").is_some());

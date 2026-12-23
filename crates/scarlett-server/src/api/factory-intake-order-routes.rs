@@ -515,7 +515,9 @@ mod mounted_reroute {
     -> Result<(), Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -535,10 +537,8 @@ mod mounted_reroute {
             crate::units::complete_legacy_split(&pool, &storage.split_window).await?,
             1
         );
-        let runtime = crate::units::DispatchRuntime::new(
-            pool.clone(),
-            tokio::sync::watch::channel(false).1,
-        );
+        let runtime =
+            crate::units::DispatchRuntime::new(pool.clone(), tokio::sync::watch::channel(false).1);
         let app = crate::units::router(
             storage,
             Default::default(),
@@ -587,12 +587,11 @@ mod mounted_reroute {
         assert_eq!(moved.0.as_deref(), Some("review"));
         assert_eq!(moved.1, 2);
         assert_eq!(moved.2.0, ["intake"]);
-        let legacy: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
-            "SELECT board, revision, stages FROM work_items WHERE id = $1::uuid",
-        )
-        .bind(ITEM)
-        .fetch_one(&pool)
-        .await?;
+        let legacy: (Option<String>, i32, sqlx::types::Json<Vec<String>>) =
+            sqlx::query_as("SELECT board, revision, stages FROM work_items WHERE id = $1::uuid")
+                .bind(ITEM)
+                .fetch_one(&pool)
+                .await?;
         assert_eq!(legacy.0.as_deref(), Some("work"));
         assert_eq!(legacy.1, 1);
         assert_eq!(legacy.2.0, ["intake"]);

@@ -1,4 +1,4 @@
-use super::super::{factory_scarlett_api_agents as agents, factory_request_gate, native_json};
+use super::super::{factory_request_gate, factory_scarlett_api_agents as agents, native_json};
 use super::{ProjectReads, invalid_issues, mutations, read_body, received, response};
 use axum::{
     extract::{Extension, Path, Request},
@@ -101,7 +101,16 @@ async fn load(pool: &PgPool) -> Result<RwLock<HashMap<String, Selection>>, sqlx:
     .await?;
     Ok(RwLock::new(
         rows.into_iter()
-            .map(|(id, version, model, list)| (id, Selection { version, model, list }))
+            .map(|(id, version, model, list)| {
+                (
+                    id,
+                    Selection {
+                        version,
+                        model,
+                        list,
+                    },
+                )
+            })
             .collect(),
     ))
 }

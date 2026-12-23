@@ -12,7 +12,6 @@ pub(super) fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-
 pub(super) fn json_text_len(value: &Value) -> usize {
     usize::try_from(json_length(value)).unwrap_or(usize::MAX)
 }

@@ -5,7 +5,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use clap::Args;
 use crate::artifacts::{ArtifactStore, access::AuthorizedAccess, rejection::RejectionCode};
 use crate::run_start::checkout::exchange::{
     VerificationAnswer, VerificationRequest, VerifiedPackage, VerifiedRepository, VerifierPolicy,
@@ -13,6 +12,7 @@ use crate::run_start::checkout::exchange::{
     request_pending,
 };
 use crate::sandbox::compiler_image::make_removable;
+use clap::Args;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 
@@ -133,14 +133,19 @@ impl Verifier {
         let roots = [&requests, &receipts, &scratch, &store];
         for (index, root) in roots.iter().enumerate() {
             if key.starts_with(root) {
-                return Err("signing key must be outside every directory the verifier shares".into());
+                return Err(
+                    "signing key must be outside every directory the verifier shares".into(),
+                );
             }
             if roots
                 .iter()
                 .skip(index + 1)
                 .any(|other| root.starts_with(other) || other.starts_with(root))
             {
-                return Err("requests, receipts, scratch and artifact store must be separate directories".into());
+                return Err(
+                    "requests, receipts, scratch and artifact store must be separate directories"
+                        .into(),
+                );
             }
         }
         let policy = VerifierPolicy::load(&options.policy)?;
@@ -154,7 +159,9 @@ impl Verifier {
         }
         for executable in [&options.cargo, &options.rustc] {
             if !executable.is_absolute() || !executable.is_file() {
-                return Err("SCARLETT_CARGO and SCARLETT_RUSTC must name absolute executables".into());
+                return Err(
+                    "SCARLETT_CARGO and SCARLETT_RUSTC must name absolute executables".into(),
+                );
             }
         }
         Ok(Self {
@@ -296,7 +303,10 @@ impl Verifier {
         let request = match read_request(&self.requests, id, chrono::Utc::now().timestamp()) {
             Ok(request) => request,
             Err(RejectionCode::Expiry) => {
-                return refuse(RejectionCode::Expiry, "the request is outside its time window");
+                return refuse(
+                    RejectionCode::Expiry,
+                    "the request is outside its time window",
+                );
             }
             Err(code) => return refuse(code, "the request is malformed"),
         };
@@ -382,12 +392,10 @@ impl Verifier {
         patch: Vec<u8>,
         cancel: watch::Receiver<bool>,
     ) -> Result<()> {
-        let job = Job(
-            tempfile::Builder::new()
-                .prefix(JOB_PREFIX)
-                .tempdir_in(&self.scratch)?
-                .keep(),
-        );
+        let job = Job(tempfile::Builder::new()
+            .prefix(JOB_PREFIX)
+            .tempdir_in(&self.scratch)?
+            .keep());
         let checkout = job.0.join("source");
         let work = job.0.join("work");
         let cache = job.0.join("evidence");
@@ -433,7 +441,9 @@ impl Verifier {
 }
 
 fn clone_base(mirror: &Path, checkout: &Path, base: &str) -> Result<()> {
-    let parent = checkout.parent().ok_or("verification checkout has no parent")?;
+    let parent = checkout
+        .parent()
+        .ok_or("verification checkout has no parent")?;
     let source = mirror.to_str().ok_or("non-UTF8 path")?;
     let target = checkout
         .file_name()
@@ -441,7 +451,15 @@ fn clone_base(mirror: &Path, checkout: &Path, base: &str) -> Result<()> {
         .ok_or("non-UTF8 path")?;
     run_git(
         parent,
-        &["clone", "--no-local", "--no-checkout", "--no-tags", "--", source, target],
+        &[
+            "clone",
+            "--no-local",
+            "--no-checkout",
+            "--no-tags",
+            "--",
+            source,
+            target,
+        ],
     )?;
     run_git(checkout, &["checkout", "--detach", base])?;
     Ok(())

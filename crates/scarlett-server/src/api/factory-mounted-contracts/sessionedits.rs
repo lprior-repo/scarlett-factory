@@ -84,7 +84,11 @@ async fn title_provider(output: &str) -> TestResult<TitleProvider> {
         State(state): State<TitleProviderState>,
         Json(request): Json<Value>,
     ) -> Json<Value> {
-        state.requests.lock().expect("title provider requests").push(request);
+        state
+            .requests
+            .lock()
+            .expect("title provider requests")
+            .push(request);
         Json(json!({
             "id":"session-title-response",
             "status":"completed",
@@ -104,18 +108,27 @@ async fn title_provider(output: &str) -> TestResult<TitleProvider> {
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    Ok(TitleProvider { base, requests, task })
+    Ok(TitleProvider {
+        base,
+        requests,
+        task,
+    })
 }
 
 async fn seed_title_model(fx: &Fixture, default_model: Option<&str>) -> TestResult {
-    sqlx::query("UPDATE factory_projects SET model_scope='factory', default_model_id=$2 WHERE id=$1::uuid")
-        .bind(PROJECT)
-        .bind(default_model)
-        .execute(&fx.pool)
-        .await?;
+    sqlx::query(
+        "UPDATE factory_projects SET model_scope='factory', default_model_id=$2 WHERE id=$1::uuid",
+    )
+    .bind(PROJECT)
+    .bind(default_model)
+    .execute(&fx.pool)
+    .await?;
     if default_model.is_some() {
-        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
-        let encrypted = storage.sandbox_env_key.encrypt(&json!({"type":"api_key","key":TITLE_KEY}))?;
+        let storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+        let encrypted = storage
+            .sandbox_env_key
+            .encrypt(&json!({"type":"api_key","key":TITLE_KEY}))?;
         sqlx::query("INSERT INTO model_provider_credentials (id,org_id,user_id,provider,type,data,created_at,updated_at) VALUES (gen_random_uuid(),'local',NULL,'openai-codex','api_key',$1,now(),now())")
             .bind(sqlx::types::Json(encrypted))
             .execute(&fx.pool)
@@ -125,7 +138,8 @@ async fn seed_title_model(fx: &Fixture, default_model: Option<&str>) -> TestResu
 }
 
 async fn title_router(fx: &Fixture) -> TestResult<Router> {
-    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = INTEGRATIONS;
     storage.native_features = true;
@@ -141,14 +155,22 @@ async fn title_router(fx: &Fixture) -> TestResult<Router> {
 }
 
 #[tokio::test]
-async fn mounted_session_title_post_generates_persists_and_rejects_unsafe_boundaries() -> TestResult {
+async fn mounted_session_title_post_generates_persists_and_rejects_unsafe_boundaries() -> TestResult
+{
     if std::env::var_os("SCARLETT_LOOPBACK_CONTRACT").is_none() {
         let provider = title_provider("Reduce Database Query Latency").await?;
         run_with_provider(&provider.base, TITLE_KEY).await?;
-        let requests = provider.requests.lock().expect("title provider request lock");
+        let requests = provider
+            .requests
+            .lock()
+            .expect("title provider request lock");
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["model"], "session-title-model");
-        assert!(requests[0].to_string().contains("How can I reduce database query latency?"));
+        assert!(
+            requests[0]
+                .to_string()
+                .contains("How can I reduce database query latency?")
+        );
         provider.task.abort();
         return Ok(());
     }
@@ -210,7 +232,10 @@ async fn mounted_session_title_post_generates_persists_and_rejects_unsafe_bounda
     )
     .await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{missing_model}");
-    assert_eq!(missing_model["error"], "No supported title model is configured for this session.");
+    assert_eq!(
+        missing_model["error"],
+        "No supported title model is configured for this session."
+    );
     let final_titles: (String, String, Value) = sqlx::query_as(
         r#"SELECT s.title, t.title, t.metadata::jsonb FROM source_control_sessions s
            JOIN scarlett_threads t ON t.id = $2 WHERE s.session_id = $1"#,
@@ -251,11 +276,15 @@ async fn mounted_session_title_post_generates_persists_and_rejects_unsafe_bounda
 }
 
 #[tokio::test]
-async fn mounted_session_title_post_rejects_empty_provider_output_without_mutating_titles() -> TestResult {
+async fn mounted_session_title_post_rejects_empty_provider_output_without_mutating_titles()
+-> TestResult {
     if std::env::var_os("SCARLETT_LOOPBACK_CONTRACT").is_none() {
         let provider = title_provider("   ").await?;
         run_with_provider(&provider.base, TITLE_KEY).await?;
-        let requests = provider.requests.lock().expect("title provider request lock");
+        let requests = provider
+            .requests
+            .lock()
+            .expect("title provider request lock");
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["model"], "session-title-model");
         provider.task.abort();
@@ -555,7 +584,14 @@ async fn mounted_session_title_put_normalizes_and_updates_persisted_session_and_
     .bind(SESSION_TITLE)
     .execute(&fx.pool)
     .await?;
-    let persisted_before_replay: (Option<String>, String, String, String, String, serde_json::Value) = sqlx::query_as(
+    let persisted_before_replay: (
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        serde_json::Value,
+    ) = sqlx::query_as(
         r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
                 t."updatedAtZ"::text, t.metadata::jsonb
          FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
@@ -576,7 +612,14 @@ async fn mounted_session_title_put_normalizes_and_updates_persisted_session_and_
     .await?;
     assert_eq!(replay_status, StatusCode::OK, "{replay}");
     assert_eq!(replay["title"], "New title");
-    let persisted_after_replay: (Option<String>, String, String, String, String, serde_json::Value) = sqlx::query_as(
+    let persisted_after_replay: (
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        serde_json::Value,
+    ) = sqlx::query_as(
         r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
                 t."updatedAtZ"::text, t.metadata::jsonb
          FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
@@ -612,16 +655,22 @@ async fn mounted_session_title_failure_rolls_back_thread_title_and_pin() -> Test
     .execute(&fx.pool)
     .await?;
 
-    let before_failure: (Option<String>, String, String, String, String, serde_json::Value) =
-        sqlx::query_as(
-            r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+    let before_failure: (
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        serde_json::Value,
+    ) = sqlx::query_as(
+        r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
                     t."updatedAtZ"::text, t.metadata::jsonb
              FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
              WHERE s.session_id = $1"#,
-        )
-        .bind(SESSION_TITLE)
-        .fetch_one(&fx.pool)
-        .await?;
+    )
+    .bind(SESSION_TITLE)
+    .fetch_one(&fx.pool)
+    .await?;
     let (status, failure) = send(
         &router,
         Method::PUT,
@@ -638,16 +687,22 @@ async fn mounted_session_title_failure_rolls_back_thread_title_and_pin() -> Test
     )
     .execute(&fx.pool)
     .await?;
-    let after_failure: (Option<String>, String, String, String, String, serde_json::Value) =
-        sqlx::query_as(
-            r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+    let after_failure: (
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        serde_json::Value,
+    ) = sqlx::query_as(
+        r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
                     t."updatedAtZ"::text, t.metadata::jsonb
              FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
              WHERE s.session_id = $1"#,
-        )
-        .bind(SESSION_TITLE)
-        .fetch_one(&fx.pool)
-        .await?;
+    )
+    .bind(SESSION_TITLE)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(after_failure, before_failure);
     assert_eq!(after_failure.0.as_deref(), Some("Original fixture title"));
     assert_eq!(after_failure.1, "Thread title");

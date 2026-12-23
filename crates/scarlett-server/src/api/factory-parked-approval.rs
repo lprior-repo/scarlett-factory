@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
 use super::{
-    ProjectReads, factory_audit_write, factory_scarlett_api_agent_controller::Registry,
-    factory_route_registry, local_mutation_request, native_json,
+    ProjectReads, factory_audit_write, factory_route_registry,
+    factory_scarlett_api_agent_controller::Registry, local_mutation_request, native_json,
 };
 use std::sync::Arc;
 
@@ -86,8 +86,16 @@ pub(super) async fn handle(
     let decline = (answer.decision == "decline")
         .then_some(answer.reason.unwrap_or("Declined from the card."));
     let (call, tool) = match registry
-        .answer_parked(&storage, parts.extensions.get::<Arc<super::factory_scarlett_api_agent_controller::TurnRuntime>>().map(Arc::as_ref),
-            &session_id, answer.call, decline)
+        .answer_parked(
+            &storage,
+            parts
+                .extensions
+                .get::<Arc<super::factory_scarlett_api_agent_controller::TurnRuntime>>()
+                .map(Arc::as_ref),
+            &session_id,
+            answer.call,
+            decline,
+        )
         .await
     {
         Ok(Some(answered)) => answered,

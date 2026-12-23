@@ -1,10 +1,10 @@
+use crate::boards::{Board, StoredBoard, board_flow, stored_board_config};
 use scarlett_core::board_engine::factory_contract::{
     has_pull_request, source_external_id, work_item_branch_source,
 };
 use scarlett_core::board_engine::pull_requests::{
     PullRequestItem, pull_request_source_number, working_pull_request,
 };
-use crate::boards::{Board, StoredBoard, board_flow, stored_board_config};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row, types::Json};
@@ -66,7 +66,9 @@ pub enum ReviewVerdictError {
     BindingUnavailable,
     #[error("Bound Factory work item not found.")]
     WorkItemNotFound,
-    #[error("This session does not review the card in its current phase ({0}); it cannot record a verdict.")]
+    #[error(
+        "This session does not review the card in its current phase ({0}); it cannot record a verdict."
+    )]
     PhaseNotGranted(String),
     #[error("Self-review verdicts require an authenticated bound agent tool call.")]
     MissingToolCall,
@@ -78,11 +80,17 @@ pub enum ReviewVerdictError {
     InvalidHeadSha,
     #[error("findings must contain non-whitespace text.")]
     InvalidFindings,
-    #[error("reviewedHeadSha {provided} is not the current head of this pull request. Review and record the verdict on {current}.")]
+    #[error(
+        "reviewedHeadSha {provided} is not the current head of this pull request. Review and record the verdict on {current}."
+    )]
     StalePullRequestHead { provided: String, current: String },
-    #[error("The Review card changed while recording the verdict; call again to record it on the current card.")]
+    #[error(
+        "The Review card changed while recording the verdict; call again to record it on the current card."
+    )]
     ReviewRevisionConflict,
-    #[error("The card changed while recording the verdict; call again to record it on the current card.")]
+    #[error(
+        "The card changed while recording the verdict; call again to record it on the current card."
+    )]
     SelfReviewRevisionConflict,
 }
 
@@ -103,7 +111,10 @@ pub async fn record_review_verdict(
     request: ReviewVerdictRequest<'_>,
 ) -> Result<RecordedReviewVerdict, ReviewVerdictError> {
     let head_sha = normalized_head_sha(request.reviewed_head_sha)?;
-    if request.findings.is_some_and(|findings| findings.trim().is_empty()) {
+    if request
+        .findings
+        .is_some_and(|findings| findings.trim().is_empty())
+    {
         return Err(ReviewVerdictError::InvalidFindings);
     }
     let mut transaction = pool.begin().await?;
@@ -132,7 +143,8 @@ pub async fn record_review_verdict(
     let stage = granted_review_phase(&board, &card.stages, &role)?;
     let flow = board_flow(&board);
     let item = contract_work_item(&card);
-    let source_is_pr_card = scarlett_core::board_engine::factory_contract::is_pull_request_card(&item);
+    let source_is_pr_card =
+        scarlett_core::board_engine::factory_contract::is_pull_request_card(&item);
     let has_pull_request = has_pull_request(&item);
     let open_pr_number = card.metadata["openPullRequestNumber"].as_f64();
     let self_review = flow.self_review.as_deref() == Some(stage)
@@ -222,7 +234,11 @@ async fn load_card(
         project,
         board,
         stages,
-        metadata: if metadata.is_object() { metadata } else { json!({}) },
+        metadata: if metadata.is_object() {
+            metadata
+        } else {
+            json!({})
+        },
         revision,
         parent_work_item_id,
         source_metadata,
@@ -261,9 +277,8 @@ async fn load_board(
     .bind(board_key)
     .fetch_optional(&mut **connection)
     .await?;
-    let definition = definition.ok_or_else(|| {
-        ReviewVerdictError::Board(format!("board {board_key} is not installed"))
-    })?;
+    let definition = definition
+        .ok_or_else(|| ReviewVerdictError::Board(format!("board {board_key} is not installed")))?;
     let stored: StoredBoard = serde_json::from_value(definition)
         .map_err(|error| ReviewVerdictError::Board(error.to_string()))?;
     let config = stored_board_config(&stored)
@@ -317,7 +332,11 @@ async fn record_pull_request_review(
             card.stages.join(", "),
         ));
     }
-    let current_head = known_head_sha(card.metadata.get("pullRequestHeadSha").and_then(Value::as_str));
+    let current_head = known_head_sha(
+        card.metadata
+            .get("pullRequestHeadSha")
+            .and_then(Value::as_str),
+    );
     if let Some(current_head) = current_head.filter(|current| *current != head_sha) {
         return Err(ReviewVerdictError::StalePullRequestHead {
             provided: request.reviewed_head_sha.to_owned(),
@@ -334,7 +353,15 @@ async fn record_pull_request_review(
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));
     }
     write_card_metadata(transaction, request, card, Value::Object(metadata), false).await?;
-    update_parent_verdict(transaction, request, card, &recorded_at, head_sha, reviewed_number).await?;
+    update_parent_verdict(
+        transaction,
+        request,
+        card,
+        &recorded_at,
+        head_sha,
+        reviewed_number,
+    )
+    .await?;
     Ok(RecordedReviewVerdict {
         status: "recorded",
         verdict: request.verdict.as_str().to_owned(),
@@ -377,12 +404,17 @@ async fn record_self_review(
     metadata.insert("selfReviewVerdict".into(), request.verdict.as_str().into());
     metadata.insert("selfReviewedHeadSha".into(), head_sha.into());
     metadata.insert("selfReviewedAt".into(), recorded_at.as_str().into());
-    metadata.insert("selfReviewFindings".into(), findings.map_or(Value::Null, Value::from));
+    metadata.insert(
+        "selfReviewFindings".into(),
+        findings.map_or(Value::Null, Value::from),
+    );
     metadata.insert("selfReviewRounds".into(), json!(rounds));
     metadata.insert("selfReviewNeedsHuman".into(), json!(parked));
     if request.verdict == ReviewVerdict::RequestChanges {
         let reason = if parked {
-            format!("Self-review requested changes {rounds} times; parked for a person to decide how to proceed.")
+            format!(
+                "Self-review requested changes {rounds} times; parked for a person to decide how to proceed."
+            )
         } else {
             format!("Self-review requested changes on {head_sha} (round {rounds}).")
         };
@@ -450,7 +482,8 @@ async fn update_parent_verdict(
     if !has_parent_board {
         return Ok(());
     }
-    let parent_board = load_board(transaction, request.org_id, &card.project, &parent_board).await?;
+    let parent_board =
+        load_board(transaction, request.org_id, &card.project, &parent_board).await?;
     if board_flow(&parent_board).build.is_none() {
         return Ok(());
     }
@@ -650,7 +683,10 @@ fn normalize_findings(value: Option<&str>) -> Result<Option<String>, ReviewVerdi
 
 #[cfg(test)]
 mod tests {
-    use super::{CardRow, ReviewVerdictError, contract_work_item, normalize_findings, reviewed_pull_request_number};
+    use super::{
+        CardRow, ReviewVerdictError, contract_work_item, normalize_findings,
+        reviewed_pull_request_number,
+    };
     use serde_json::{Value, json};
 
     fn card(metadata: Value, sources: Vec<Value>) -> CardRow {
@@ -698,7 +734,11 @@ mod tests {
     fn pointer_selects_the_reviewed_attached_pull_request() {
         let card = card(
             json!({"openPullRequestNumber": 12}),
-            vec![issue("github"), pull_request(11, "github", "attached"), pull_request(12, "github", "attached")],
+            vec![
+                issue("github"),
+                pull_request(11, "github", "attached"),
+                pull_request(12, "github", "attached"),
+            ],
         );
         assert_eq!(reviewed_pull_request_number(&card), Some(12));
     }
@@ -707,7 +747,11 @@ mod tests {
     fn untrusted_attached_pull_request_is_not_selected_without_pointer() {
         let card = card(
             json!({"untrustedPullRequests": ["github:pull-request:11"]}),
-            vec![issue("github"), pull_request(11, "github", "attached"), pull_request(12, "github", "attached")],
+            vec![
+                issue("github"),
+                pull_request(11, "github", "attached"),
+                pull_request(12, "github", "attached"),
+            ],
         );
         assert_eq!(reviewed_pull_request_number(&card), Some(12));
     }
@@ -717,7 +761,9 @@ mod tests {
         let unchanged = normalize_findings(Some("  findings  "));
         assert!(matches!(unchanged, Ok(Some(findings)) if findings == "findings"));
         let input = format!("{}x", "😀".repeat(10_000));
-        let truncated = normalize_findings(Some(&input)).expect("valid findings").expect("present");
+        let truncated = normalize_findings(Some(&input))
+            .expect("valid findings")
+            .expect("present");
         assert_eq!(truncated.encode_utf16().count(), 20_000);
         assert!(truncated.ends_with('…'));
         assert!(matches!(
@@ -736,7 +782,10 @@ mod tests {
             vec![source, untrusted, trusted],
         );
         let item = contract_work_item(&card);
-        assert_eq!(item["workItem"]["sources"][1]["externalId"], "pull-request:11");
+        assert_eq!(
+            item["workItem"]["sources"][1]["externalId"],
+            "pull-request:11"
+        );
         assert_eq!(reviewed_pull_request_number(&card), Some(12));
         assert_eq!(item["source"], "github-issue");
     }

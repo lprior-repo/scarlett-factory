@@ -170,9 +170,17 @@ mod tests {
 
     #[tokio::test]
     async fn cycle_lease_expiry_does_not_wrap_at_integer_bounds() {
-        let pool = PgPoolOptions::new().connect_lazy("postgres://localhost/scarlett").unwrap();
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/scarlett")
+            .unwrap();
         let dispatcher = Dispatcher::new("owner", pool);
-        assert_eq!(dispatcher.cycle_lease(i64::MAX).lease_expires_at_ms, i64::MAX);
-        assert_eq!(dispatcher.cycle_lease(i64::MIN).lease_expires_at_ms, i64::MIN + LEASE_MS);
+        assert_eq!(
+            dispatcher.cycle_lease(i64::MAX).lease_expires_at_ms,
+            i64::MAX
+        );
+        assert_eq!(
+            dispatcher.cycle_lease(i64::MIN).lease_expires_at_ms,
+            i64::MIN + LEASE_MS
+        );
     }
 }

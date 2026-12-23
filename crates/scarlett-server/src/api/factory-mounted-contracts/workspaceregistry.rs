@@ -53,27 +53,43 @@ async fn workspace_registry_updates_binary_assets_and_protects_local_skills() ->
         .route("/repos/demo/wrong-repo/git/trees/{sha}", get(|| async { Json(json!({"truncated":false,"tree":[]})) }));
     let raw_calls = Arc::new(AtomicUsize::new(0));
     let raw_counter = raw_calls.clone();
-    let raw_service = Router::new().route("/{*path}", get(move |uri: axum::http::Uri| {
-        let raw_counter = raw_counter.clone();
-        async move {
-            use axum::response::IntoResponse;
-            raw_counter.fetch_add(1, Ordering::SeqCst);
-            let sha = uri.path().split('/').nth(3).unwrap_or_default();
-            let (instruction, asset) = match sha {
-                "0000000000000000000000000000000000000000" => ("Review revision 0.", vec![0,255,128]),
-                "1111111111111111111111111111111111111111" => ("Review revision 1.", vec![255,0,1]),
-                "2222222222222222222222222222222222222222" => ("Review revision 2.", vec![1,2,3]),
-                "3333333333333333333333333333333333333333" => ("Review failed revision.", vec![9,9,9]),
-                _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
-            };
-            match uri.path().rsplit('/').next() {
-                Some("SKILL.md") => format!("---\nname: audit\ndescription: Check a change\n---\n{instruction}").into_response(),
-                Some("icon.bin") if sha == "3333333333333333333333333333333333333333" => (StatusCode::NOT_FOUND, "delayed file failure").into_response(),
-                Some("icon.bin") => asset.into_response(),
-                _ => (StatusCode::NOT_FOUND,"not found").into_response(),
+    let raw_service = Router::new().route(
+        "/{*path}",
+        get(move |uri: axum::http::Uri| {
+            let raw_counter = raw_counter.clone();
+            async move {
+                use axum::response::IntoResponse;
+                raw_counter.fetch_add(1, Ordering::SeqCst);
+                let sha = uri.path().split('/').nth(3).unwrap_or_default();
+                let (instruction, asset) = match sha {
+                    "0000000000000000000000000000000000000000" => {
+                        ("Review revision 0.", vec![0, 255, 128])
+                    }
+                    "1111111111111111111111111111111111111111" => {
+                        ("Review revision 1.", vec![255, 0, 1])
+                    }
+                    "2222222222222222222222222222222222222222" => {
+                        ("Review revision 2.", vec![1, 2, 3])
+                    }
+                    "3333333333333333333333333333333333333333" => {
+                        ("Review failed revision.", vec![9, 9, 9])
+                    }
+                    _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
+                };
+                match uri.path().rsplit('/').next() {
+                    Some("SKILL.md") => {
+                        format!("---\nname: audit\ndescription: Check a change\n---\n{instruction}")
+                            .into_response()
+                    }
+                    Some("icon.bin") if sha == "3333333333333333333333333333333333333333" => {
+                        (StatusCode::NOT_FOUND, "delayed file failure").into_response()
+                    }
+                    Some("icon.bin") => asset.into_response(),
+                    _ => (StatusCode::NOT_FOUND, "not found").into_response(),
+                }
             }
-        }
-    }));
+        }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let api = format!("http://{}", listener.local_addr()?);
     let raw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -82,18 +98,22 @@ async fn workspace_registry_updates_binary_assets_and_protects_local_skills() ->
     let raw_server = tokio::spawn(async move { axum::serve(raw_listener, raw_service).await });
     let registry_api = api.clone();
     let registry_raw = raw.clone();
-    let router = native.router()
-        .layer(axum::Extension(SkillsRegistryGitHub { api: registry_api, raw: registry_raw }));
+    let router = native.router().layer(axum::Extension(SkillsRegistryGitHub {
+        api: registry_api,
+        raw: registry_raw,
+    }));
     assert_eq!(start(&router).await?.0, StatusCode::OK);
     let root = format!("{PREFIX}/{KEY}");
     let install = format!("{root}/skills-sh/install");
     let update = format!("{root}/skills-sh/update");
     let remove = format!("{root}/skills-sh/remove");
     let readonly = mapped(true, Some("yes"), false).await?;
-    let readonly_router = readonly.router().layer(axum::Extension(SkillsRegistryGitHub {
-        api: "http://127.0.0.1:1".into(),
-        raw: "http://127.0.0.1:1".into(),
-    }));
+    let readonly_router = readonly
+        .router()
+        .layer(axum::Extension(SkillsRegistryGitHub {
+            api: "http://127.0.0.1:1".into(),
+            raw: "http://127.0.0.1:1".into(),
+        }));
     assert_eq!(start(&readonly_router).await?.0, StatusCode::OK);
     for endpoint in ["skills-sh/install", "skills-sh/update", "skills-sh/remove"] {
         let (status, _) = request(
@@ -205,10 +225,19 @@ async fn workspace_registry_updates_binary_assets_and_protects_local_skills() ->
     let before_delayed_metadata_failure = fs::read(dir.join(".meta.json"))?;
     let (status, rejected) = request(&router, Method::POST, &update, Some(target.clone())).await?;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{rejected}");
-    assert_eq!(rejected["error"], "GitHub skill update failed: GitHub API error: 404");
+    assert_eq!(
+        rejected["error"],
+        "GitHub skill update failed: GitHub API error: 404"
+    );
     assert_eq!(fs::read(dir.join("SKILL.md"))?, before_delayed_failure);
-    assert_eq!(fs::read(dir.join("assets/icon.bin"))?, before_delayed_asset_failure);
-    assert_eq!(fs::read(dir.join(".meta.json"))?, before_delayed_metadata_failure);
+    assert_eq!(
+        fs::read(dir.join("assets/icon.bin"))?,
+        before_delayed_asset_failure
+    );
+    assert_eq!(
+        fs::read(dir.join(".meta.json"))?,
+        before_delayed_metadata_failure
+    );
     assert!(!native.checkout().join(".agents/outside").exists());
     assert_eq!(
         request(&router, Method::GET, &detail, None).await?.1["instructions"],

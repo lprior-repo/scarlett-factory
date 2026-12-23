@@ -269,9 +269,21 @@ async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_with
     let fx = fixture().await?;
     for (id, review_status, timestamp) in [
         ("fb-missing-status", None, "2026-02-03T04:05:06.789Z"),
-        ("fb-null-status", Some(Value::Null), "2026-02-03T05:05:06.120+01:00"),
-        ("fb-invalid-status", Some(json!("pending")), "2026-02-04T04:05:06Z"),
-        ("fb-reviewed", Some(json!("reviewed")), "2026-02-05T04:05:06.456789Z"),
+        (
+            "fb-null-status",
+            Some(Value::Null),
+            "2026-02-03T05:05:06.120+01:00",
+        ),
+        (
+            "fb-invalid-status",
+            Some(json!("pending")),
+            "2026-02-04T04:05:06Z",
+        ),
+        (
+            "fb-reviewed",
+            Some(json!("reviewed")),
+            "2026-02-05T04:05:06.456789Z",
+        ),
     ] {
         let mut payload = json!({
             "id": id,
@@ -283,8 +295,8 @@ async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_with
         if let Some(review_status) = review_status {
             payload["reviewStatus"] = review_status;
         }
-        let persisted_timestamp = chrono::DateTime::parse_from_rfc3339(timestamp)?
-            .with_timezone(&chrono::Utc);
+        let persisted_timestamp =
+            chrono::DateTime::parse_from_rfc3339(timestamp)?.with_timezone(&chrono::Utc);
         sqlx::query(
             "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,$3)",
         )
@@ -306,9 +318,17 @@ async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_with
     let items = list["feedback"].as_array().ok_or("missing feedback list")?;
     assert_eq!(items.len(), 4);
     for (id, expected_status, expected_timestamp) in [
-        ("fb-missing-status", "needs-review", "2026-02-03T04:05:06.789Z"),
+        (
+            "fb-missing-status",
+            "needs-review",
+            "2026-02-03T04:05:06.789Z",
+        ),
         ("fb-null-status", "needs-review", "2026-02-03T04:05:06.120Z"),
-        ("fb-invalid-status", "needs-review", "2026-02-04T04:05:06.000Z"),
+        (
+            "fb-invalid-status",
+            "needs-review",
+            "2026-02-04T04:05:06.000Z",
+        ),
         ("fb-reviewed", "reviewed", "2026-02-05T04:05:06.456Z"),
     ] {
         let listed = items
@@ -346,7 +366,10 @@ async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_with
     }
     assert!(persisted["fb-missing-status"]["reviewStatus"].is_null());
     assert_eq!(persisted["fb-null-status"]["reviewStatus"], Value::Null);
-    assert_eq!(persisted["fb-invalid-status"]["reviewStatus"], json!("pending"));
+    assert_eq!(
+        persisted["fb-invalid-status"]["reviewStatus"],
+        json!("pending")
+    );
     assert_eq!(persisted["fb-reviewed"]["reviewStatus"], json!("reviewed"));
     Ok(())
 }
@@ -472,7 +495,10 @@ async fn feedback_get_review_status_filter_uses_normalized_legacy_status()
             .filter_map(|item| item["id"].as_str().map(str::to_owned))
             .collect::<Vec<_>>();
         ids.sort();
-        let mut expected = expected_ids.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let mut expected = expected_ids
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         expected.sort();
         assert_eq!(ids, expected);
     }

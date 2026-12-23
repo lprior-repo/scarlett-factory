@@ -218,9 +218,7 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         "/web/config/default-model" | "/web/config/model-packs" => {
             (method == "PUT").then_some(AuthMode::Standard)
         }
-        "/web/factory/projects/{id}/skills" => {
-            (method == "POST").then_some(AuthMode::Standard)
-        }
+        "/web/factory/projects/{id}/skills" => (method == "POST").then_some(AuthMode::Standard),
         "/web/factory/projects/{id}/skills/{name}" => {
             matches!(method, "PUT" | "DELETE").then_some(AuthMode::Standard)
         }
@@ -504,8 +502,14 @@ mod tests {
             ("DELETE", provider),
         ] {
             let (first, allowed) = matching_routes(path, method);
-            assert!(first.is_some(), "{method} {path} must match a provider route");
-            assert!(allowed.is_some(), "{method} {path} must be an allowed route");
+            assert!(
+                first.is_some(),
+                "{method} {path} must match a provider route"
+            );
+            assert!(
+                allowed.is_some(),
+                "{method} {path} must be an allowed route"
+            );
 
             let remote_host = request(method, path, "example.com", "http://localhost");
             let gated = response(&remote_host).expect("provider route must be host-gated");

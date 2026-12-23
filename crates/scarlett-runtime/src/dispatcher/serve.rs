@@ -358,29 +358,35 @@ fn spawn_settlements<DE, H>(
         let effects = decision_effects.clone();
         let ledger_for_task = ledger.clone();
         let pool = pool.clone();
-        spawn_guarded(in_flight, &ledger_for_task, slot, wake, Box::pin(async move {
-            let Some(owner_id) = claim_token.as_deref() else {
-                return false;
-            };
-            let store = PgDecisionStore { pool: &pool };
-            let attempt = DispatchAttempt {
-                owner_id,
-                cycle_now_ms,
-                clock: &SystemClock,
-                lease_ms: LEASE_MS,
-            };
+        spawn_guarded(
+            in_flight,
+            &ledger_for_task,
+            slot,
+            wake,
+            Box::pin(async move {
+                let Some(owner_id) = claim_token.as_deref() else {
+                    return false;
+                };
+                let store = PgDecisionStore { pool: &pool };
+                let attempt = DispatchAttempt {
+                    owner_id,
+                    cycle_now_ms,
+                    clock: &SystemClock,
+                    lease_ms: LEASE_MS,
+                };
 
-            match dispatch_decision(&store, &effects, &claimed.row, attempt).await {
-                Ok(Outcome::Completed | Outcome::Proposed | Outcome::Settled(_)) => {
-                    handler.changed(&claimed.row.factory_project_id);
-                    true
+                match dispatch_decision(&store, &effects, &claimed.row, attempt).await {
+                    Ok(Outcome::Completed | Outcome::Proposed | Outcome::Settled(_)) => {
+                        handler.changed(&claimed.row.factory_project_id);
+                        true
+                    }
+                    Err(_) => {
+                        eprintln!("{SETTLE_WARNING} {}", claimed.row.id);
+                        false
+                    }
                 }
-                Err(_) => {
-                    eprintln!("{SETTLE_WARNING} {}", claimed.row.id);
-                    false
-                }
-            }
-        }));
+            }),
+        );
     }
     for row in claims.pending_starts {
         let Some(lease_owner) = row.lease_owner.clone() else {
@@ -403,62 +409,15 @@ fn spawn_settlements<DE, H>(
             pool: pool.clone(),
             owner_id: lease_owner.clone(),
         };
-        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, Box::pin(async move {
-            if record.message.is_none() {
-                let completed = match pending_store.complete_claim(&record).await {
-                    Ok(completed) => completed,
-                    Err(error) => {
-                        eprintln!(
-                            "{SETTLE_WARNING}: pending completion {}: {error}",
-                            record.id
-                        );
-                        false
-                    }
-                };
-                if completed {
-                    handler.changed(&record.factory_project_id);
-                }
-                return completed;
-            }
-            let Some(expires) = expires else {
-                return false;
-            };
-            let outcome = while_pending(
-                Box::pin(handler.run(record.clone(), &lease_owner)),
-                Duration::from_millis((LEASE_MS / 3) as u64),
-                expires,
-                || Box::pin(async {
-                    let Some(until_ms) = SystemClock::now_ms().checked_add(LEASE_MS) else {
-                        return Renewal::Lost;
-                    };
-                    let deadline = pending_lease_deadline(until_ms);
-                    match pending_store.renew(&record, until_ms).await {
-                        Ok(true) => match deadline {
-                            Some(deadline) => Renewal::Extended(deadline),
-                            None => Renewal::Lost,
-                        },
-                        Ok(false) => Renewal::Lost,
-                        Err(error) => {
-                            eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
-                            Renewal::Transient
-                        }
-                    }
-                }),
-            )
-            .await;
-
-            match outcome {
-                Some(Ok(PendingStartDisposition::Settled)) => {
-                    handler.changed(&record.factory_project_id);
-                    true
-                }
-                Some(Ok(PendingStartDisposition::Complete)) => {
-                    match pending_store.complete_claim(&record).await {
-                        Ok(true) => {
-                            handler.changed(&record.factory_project_id);
-                            true
-                        }
-                        Ok(false) => false,
+        spawn_guarded(
+            in_flight,
+            &ledger,
+            Slot::Run,
+            &wake,
+            Box::pin(async move {
+                if record.message.is_none() {
+                    let completed = match pending_store.complete_claim(&record).await {
+                        Ok(completed) => completed,
                         Err(error) => {
                             eprintln!(
                                 "{SETTLE_WARNING}: pending completion {}: {error}",
@@ -466,41 +425,96 @@ fn spawn_settlements<DE, H>(
                             );
                             false
                         }
+                    };
+                    if completed {
+                        handler.changed(&record.factory_project_id);
                     }
+                    return completed;
                 }
-                Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
-                    match pending_store.defer(&record, available_at_ms).await {
+                let Some(expires) = expires else {
+                    return false;
+                };
+                let outcome = while_pending(
+                    Box::pin(handler.run(record.clone(), &lease_owner)),
+                    Duration::from_millis((LEASE_MS / 3) as u64),
+                    expires,
+                    || {
+                        Box::pin(async {
+                            let Some(until_ms) = SystemClock::now_ms().checked_add(LEASE_MS) else {
+                                return Renewal::Lost;
+                            };
+                            let deadline = pending_lease_deadline(until_ms);
+                            match pending_store.renew(&record, until_ms).await {
+                                Ok(true) => match deadline {
+                                    Some(deadline) => Renewal::Extended(deadline),
+                                    None => Renewal::Lost,
+                                },
+                                Ok(false) => Renewal::Lost,
+                                Err(error) => {
+                                    eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
+                                    Renewal::Transient
+                                }
+                            }
+                        })
+                    },
+                )
+                .await;
+
+                match outcome {
+                    Some(Ok(PendingStartDisposition::Settled)) => {
+                        handler.changed(&record.factory_project_id);
+                        true
+                    }
+                    Some(Ok(PendingStartDisposition::Complete)) => {
+                        match pending_store.complete_claim(&record).await {
+                            Ok(true) => {
+                                handler.changed(&record.factory_project_id);
+                                true
+                            }
+                            Ok(false) => false,
+                            Err(error) => {
+                                eprintln!(
+                                    "{SETTLE_WARNING}: pending completion {}: {error}",
+                                    record.id
+                                );
+                                false
+                            }
+                        }
+                    }
+                    Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
+                        match pending_store.defer(&record, available_at_ms).await {
+                            Ok(true) => {
+                                handler.changed(&record.factory_project_id);
+                                true
+                            }
+                            Ok(false) => false,
+                            Err(error) => {
+                                eprintln!(
+                                    "{SETTLE_WARNING}: pending deferral {}: {error}",
+                                    record.id
+                                );
+                                false
+                            }
+                        }
+                    }
+                    Some(Err(error)) => match pending_store
+                        .settle_failure(&record, &error, SystemClock::now_ms())
+                        .await
+                    {
                         Ok(true) => {
                             handler.changed(&record.factory_project_id);
                             true
                         }
                         Ok(false) => false,
                         Err(error) => {
-                            eprintln!(
-                                "{SETTLE_WARNING}: pending deferral {}: {error}",
-                                record.id
-                            );
+                            eprintln!("{SETTLE_WARNING}: pending failure {}: {error:?}", record.id);
                             false
                         }
-                    }
+                    },
+                    None => false,
                 }
-                Some(Err(error)) => match pending_store
-                    .settle_failure(&record, &error, SystemClock::now_ms())
-                    .await
-                {
-                    Ok(true) => {
-                        handler.changed(&record.factory_project_id);
-                        true
-                    }
-                    Ok(false) => false,
-                    Err(error) => {
-                        eprintln!("{SETTLE_WARNING}: pending failure {}: {error:?}", record.id);
-                        false
-                    }
-                },
-                None => false,
-            }
-        }));
+            }),
+        );
     }
 }
 

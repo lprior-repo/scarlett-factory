@@ -94,8 +94,6 @@ mod tests {
     use serde_json::Value;
     use serde_json::json;
 
-    
-
     #[derive(serde::Deserialize)]
     struct Recorded<'a> {
         name: &'a str,

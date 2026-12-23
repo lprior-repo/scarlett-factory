@@ -129,8 +129,8 @@ mod tests {
 
     #[tokio::test]
     async fn lease_loss_cancels_an_effect_when_renewal_outlives_the_lease() {
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let effect_completed = Arc::new(AtomicBool::new(false));
         let completed = Arc::clone(&effect_completed);

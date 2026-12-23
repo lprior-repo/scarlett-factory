@@ -21,16 +21,19 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::super::{RigHttp, observer_commit, observer_provider};
 use super::super::super::factory_agent_lifecycle_runtime::Claim;
+use super::super::{RigHttp, observer_commit, observer_provider};
 use super::Run;
 use scarlett_runtime::observation::observe::request::text_request_for_messages;
 use scarlett_runtime::turn::provider::WireRequest;
 use serde_json::json;
 
-static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
-    LazyLock::new(|| serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/memory-observer-config.json"))));
-
+static CONFIG: LazyLock<Result<Value, serde_json::Error>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/memory-observer-config.json"
+    )))
+});
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum Error {
@@ -318,13 +321,14 @@ pub(in crate::units) async fn notification_pending_tokens(
             "observational memory record does not belong to the thread resource".to_owned(),
         );
     }
-    let messages = scarlett_runtime::pg::scarlett_memory::unobserved_messages(pool, thread, resource)
-        .await
-        .map_err(|error| error.to_string())?
-        .iter()
-        .map(history_message)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
+    let messages =
+        scarlett_runtime::pg::scarlett_memory::unobserved_messages(pool, thread, resource)
+            .await
+            .map_err(|error| error.to_string())?
+            .iter()
+            .map(history_message)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
     let pending_tokens =
         pending_tokens_for_record(&messages, &record).map_err(|error| error.to_string())?;
     set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64)
@@ -494,6 +498,4 @@ mod tests {
         assert!(scoped_config(&fx.pool, &auth, project).await?.is_none());
         Ok(())
     }
-
-    
 }

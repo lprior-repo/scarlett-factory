@@ -42,7 +42,10 @@ fn catalog(value: &Value, optional_fields: &[&str]) -> Result<Value, ()> {
     result.insert("data".into(), Value::Array(data));
     if let Some(pagination) = object.get("pagination") {
         let pagination = pagination.as_object().ok_or(())?;
-        let has_more = pagination.get("hasMore").and_then(Value::as_bool).ok_or(())?;
+        let has_more = pagination
+            .get("hasMore")
+            .and_then(Value::as_bool)
+            .ok_or(())?;
         let mut normalized = Map::new();
         normalized.insert("hasMore".into(), Value::Bool(has_more));
         for field in ["total", "page", "perPage"] {
@@ -89,11 +92,13 @@ fn provider(value: &Value) -> Result<Value, ()> {
     if let Some(description) = optional_string(info, "description")? {
         result.insert("description".into(), Value::String(description));
     }
-    let display_name = optional_string(object, "displayName")?
-        .unwrap_or_else(|| name.clone());
+    let display_name = optional_string(object, "displayName")?.unwrap_or_else(|| name.clone());
     result.insert("displayName".into(), Value::String(display_name));
     result.insert("name".into(), Value::String(name));
-    result.insert("capabilities".into(), capabilities_value(object.get("capabilities"))?);
+    result.insert(
+        "capabilities".into(),
+        capabilities_value(object.get("capabilities"))?,
+    );
     Ok(Value::Object(result))
 }
 

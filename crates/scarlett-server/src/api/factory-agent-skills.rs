@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use crate::original::Original;
 
-use super::factory_scarlett_api_agent_controller::{Registry, TurnRuntime, submit_message};
 use super::factory_request_auth::{LOCAL_USER_ID, RequestAuth, resolve_request_auth};
+use super::factory_scarlett_api_agent_controller::{Registry, TurnRuntime, submit_message};
 use super::{ProjectReads, native_json};
 
 const CONTROLLER_ID: &str = "code";
@@ -226,7 +226,9 @@ async fn handle(
         if name == BUILD_SKILL {
             if let Some((project, false, repository)) = &scope {
                 return match check_build_repository(&auth.org_id, project, Some(repository)).await {
-                    Err(reason) => denied(StatusCode::CONFLICT, "repository_setup_required", &reason),
+                    Err(reason) => {
+                        denied(StatusCode::CONFLICT, "repository_setup_required", &reason)
+                    }
                     Ok(()) => denied(
                         StatusCode::CONFLICT,
                         "work_item_run_required",

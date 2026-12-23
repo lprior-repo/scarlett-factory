@@ -31,15 +31,18 @@ mod schedule_pattern;
 mod schedule_run;
 #[path = "factory-scarlett-api-schedules-worker.rs"]
 mod schedule_worker;
-use super::factory_scarlett_api_background_tasks::{BackgroundTaskReads, get_task, list_tasks};
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
+use super::factory_scarlett_api_background_tasks::{BackgroundTaskReads, get_task, list_tasks};
 use super::{ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json};
 pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run_schedules};
 #[cfg(test)]
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
 
-const API_SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-schema.json"));
+const API_SCHEMA: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/factory-scarlett-api-schema.json"
+));
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,

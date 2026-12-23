@@ -309,12 +309,14 @@ async fn read_scoped(
     };
     let result = if workflow == "agent-builder-template" {
         match owner {
-            Some(owner) => list_public_v2_workflow_runs_with_header_owner(
-                pool,
-                filter,
-                Some((super::actions::TEMPLATE_OWNER, owner)),
-            )
-            .await,
+            Some(owner) => {
+                list_public_v2_workflow_runs_with_header_owner(
+                    pool,
+                    filter,
+                    Some((super::actions::TEMPLATE_OWNER, owner)),
+                )
+                .await
+            }
             None => return error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
         }
     } else {

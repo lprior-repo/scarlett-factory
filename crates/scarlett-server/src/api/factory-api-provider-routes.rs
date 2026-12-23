@@ -6,8 +6,14 @@ pub(super) fn router(
     provider_registry: factory_scarlett_api_providers::ProviderRegistryConfig,
 ) -> Router<Original> {
     Router::new()
-        .route("/api/embedders", any(factory_scarlett_api_providers::handle))
-        .route("/api/processors", any(factory_scarlett_api_providers::handle))
+        .route(
+            "/api/embedders",
+            any(factory_scarlett_api_providers::handle),
+        )
+        .route(
+            "/api/processors",
+            any(factory_scarlett_api_providers::handle),
+        )
         .route(
             "/api/processors/{processor_id}/execute",
             any(factory_scarlett_api_providers::handle),

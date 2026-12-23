@@ -3,13 +3,13 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::io::Read;
 
-use clap::{Parser, Subcommand};
-use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceCharge};
 use crate::pg::fleet::{
-    intake_pause, policy, reconcile, set_intake_paused, set_policy, ObservedWorker,
-    ReconcileRequest,
+    ObservedWorker, ReconcileRequest, intake_pause, policy, reconcile, set_intake_paused,
+    set_policy,
 };
 use crate::pg::work_item_funding::{overruns, reconcile_ticket, unsettled_tickets};
+use clap::{Parser, Subcommand};
+use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceCharge};
 use sqlx::postgres::PgPoolOptions;
 
 const SCOPE: &str = "fleet400-global";
@@ -18,11 +18,18 @@ const UNSETTLED_LIST_LIMIT: u16 = 1000;
 const CENSUS_MAX_BYTES: usize = 1_048_576;
 
 #[derive(Parser)]
-#[command(name = "dev fleet-control", about = "Operator control for Fleet400 intake")]
+#[command(
+    name = "dev fleet-control",
+    about = "Operator control for Fleet400 intake"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    #[arg(long, global = true, help = "PostgreSQL schema containing Fleet400 ledger state")]
+    #[arg(
+        long,
+        global = true,
+        help = "PostgreSQL schema containing Fleet400 ledger state"
+    )]
     schema: Option<String>,
     #[arg(long, global = true, env = "DATABASE_URL", hide_env_values = true)]
     database_url: Option<String>,
@@ -40,7 +47,9 @@ enum Command {
     SetPolicy(SetPolicyArgs),
     #[command(about = "Ingest a bounded provider census from stdin")]
     Reconcile(ReconcileArgs),
-    #[command(about = "List provider calls whose charge is not settled, and settled ones that overran")]
+    #[command(
+        about = "List provider calls whose charge is not settled, and settled ones that overran"
+    )]
     FundingUnsettled,
     #[command(about = "Settle one provider call at an exact charge")]
     FundingSettle(FundingSettleArgs),
@@ -77,7 +86,10 @@ struct SetPolicyArgs {
     sol_low_auto_ratio: u16,
     #[arg(long, help = "Audited operator reason")]
     reason: String,
-    #[arg(long, help = "Confirmation binds scope, ratio, expected generation and exact reason")]
+    #[arg(
+        long,
+        help = "Confirmation binds scope, ratio, expected generation and exact reason"
+    )]
     confirm: String,
 }
 
@@ -89,7 +101,10 @@ struct ReconcileArgs {
     observation_id: String,
     #[arg(long, value_enum)]
     completeness: CensusCompleteness,
-    #[arg(long, help = "Exact confirmation: RECONCILE FLEET400 GLOBAL <observation-id> <complete|incomplete>")]
+    #[arg(
+        long,
+        help = "Exact confirmation: RECONCILE FLEET400 GLOBAL <observation-id> <complete|incomplete>"
+    )]
     confirm: String,
 }
 
@@ -176,7 +191,10 @@ struct ControlArgs {
     scope: String,
     #[arg(long, help = "Audited operator reason")]
     reason: String,
-    #[arg(long, help = "Exact confirmation: PAUSE FLEET400 GLOBAL or RESUME FLEET400 GLOBAL")]
+    #[arg(
+        long,
+        help = "Exact confirmation: PAUSE FLEET400 GLOBAL or RESUME FLEET400 GLOBAL"
+    )]
     confirm: String,
 }
 
@@ -277,19 +295,23 @@ fn parse_census(input: &[u8]) -> Result<CensusInput, Box<dyn Error + Send + Sync
 }
 
 fn workers_from_census(parsed: CensusInput) -> Vec<ObservedWorker> {
-    parsed.workers.into_iter().map(|worker| ObservedWorker {
-                worker_id: worker.worker_id,
-                provider_run_id: worker.provider_run_id,
-                work_id: worker.work_id,
-                owner_id: worker.owner_id,
-                repo_id: worker.repo_id,
-                role: worker.role,
-                model_tier: match worker.model_tier {
-                    CensusModelTier::Auto => ModelTier::Auto,
-                    CensusModelTier::SolLow => ModelTier::SolLow,
-                },
-                resources: worker.resources.into(),
-            }).collect()
+    parsed
+        .workers
+        .into_iter()
+        .map(|worker| ObservedWorker {
+            worker_id: worker.worker_id,
+            provider_run_id: worker.provider_run_id,
+            work_id: worker.work_id,
+            owner_id: worker.owner_id,
+            repo_id: worker.repo_id,
+            role: worker.role,
+            model_tier: match worker.model_tier {
+                CensusModelTier::Auto => ModelTier::Auto,
+                CensusModelTier::SolLow => ModelTier::SolLow,
+            },
+            resources: worker.resources.into(),
+        })
+        .collect()
 }
 
 fn read_census_stdin() -> Result<CensusInput, Box<dyn Error + Send + Sync>> {
@@ -321,7 +343,9 @@ fn validate_policy_args(args: &SetPolicyArgs) -> Result<(), &'static str> {
         args.sol_low_auto_ratio, args.expected_generation, args.reason
     );
     if args.confirm != confirmation {
-        return Err("confirmation must match scope, requested ratio, expected generation and reason");
+        return Err(
+            "confirmation must match scope, requested ratio, expected generation and reason",
+        );
     }
     Ok(())
 }
@@ -361,7 +385,9 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
         }
     };
     let schema = cli.schema.ok_or("--schema is required")?;
-    let database_url = cli.database_url.ok_or("--database-url or DATABASE_URL is required")?;
+    let database_url = cli
+        .database_url
+        .ok_or("--database-url or DATABASE_URL is required")?;
     validate_schema(&schema)?;
     let search_path = schema.clone();
     let pool = PgPoolOptions::new()
@@ -415,15 +441,17 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
             return Ok(());
         }
         Operation::Reconcile(args, census) => {
-            let db_now_ms: i64 = sqlx::query_scalar(
-                "SELECT (date_part('epoch', clock_timestamp())*1000)::bigint",
-            )
-            .fetch_one(&pool)
-            .await?;
+            let db_now_ms: i64 =
+                sqlx::query_scalar("SELECT (date_part('epoch', clock_timestamp())*1000)::bigint")
+                    .fetch_one(&pool)
+                    .await?;
             if census.observed_at_ms < db_now_ms.saturating_sub(30_000)
                 || census.observed_at_ms > db_now_ms
             {
-                return Err("provider census timestamp must be fresh and no later than database time".into());
+                return Err(
+                    "provider census timestamp must be fresh and no later than database time"
+                        .into(),
+                );
             }
             let observed_at_ms = census.observed_at_ms;
             let workers = workers_from_census(census);
@@ -440,7 +468,11 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
             .await?;
             println!(
                 "Fleet400 census {}: observationId={} complete={} workersSeen={} accepted={} stale={}",
-                if result.accepted { "accepted" } else { "not accepted" },
+                if result.accepted {
+                    "accepted"
+                } else {
+                    "not accepted"
+                },
                 args.observation_id,
                 args.completeness.is_complete(),
                 result.workers_seen,
@@ -484,7 +516,10 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
                     overrun.reason
                 );
             }
-            println!("Settled calls that cost more than was charged: {}", overruns.len());
+            println!(
+                "Settled calls that cost more than was charged: {}",
+                overruns.len()
+            );
             println!(
                 "Unsettled provider calls: {}{}",
                 tickets.len(),
@@ -510,7 +545,11 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
             println!(
                 "Funding ticket {} {}: chargedMicrousd={} releasedMicrousd={} actor={}",
                 args.ticket,
-                if result.already_settled { "was already settled" } else { "settled" },
+                if result.already_settled {
+                    "was already settled"
+                } else {
+                    "settled"
+                },
                 result.settlement.actual_microusd,
                 result.settlement.refunded_microusd,
                 actor
@@ -573,8 +612,8 @@ fn validate_schema(schema: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CensusCompleteness, ReconcileArgs, ControlArgs, SetPolicyArgs, parse_census, validate,
-        validate_policy_args, validate_reconcile_args, validate_schema, CENSUS_MAX_BYTES,
+        CENSUS_MAX_BYTES, CensusCompleteness, ControlArgs, ReconcileArgs, SetPolicyArgs,
+        parse_census, validate, validate_policy_args, validate_reconcile_args, validate_schema,
     };
 
     fn args(scope: &str, reason: &str, confirm: &str) -> ControlArgs {
@@ -587,26 +626,42 @@ mod tests {
 
     #[test]
     fn accepts_only_explicit_scope_reason_and_matching_confirmation() {
-        assert!(validate(
-            &args("fleet400-global", "incident response", "PAUSE FLEET400 GLOBAL"),
-            "PAUSE FLEET400 GLOBAL"
-        )
-        .is_ok());
-        assert!(validate(
-            &args("project-1", "incident response", "PAUSE FLEET400 GLOBAL"),
-            "PAUSE FLEET400 GLOBAL"
-        )
-        .is_err());
-        assert!(validate(
-            &args("fleet400-global", " ", "PAUSE FLEET400 GLOBAL"),
-            "PAUSE FLEET400 GLOBAL"
-        )
-        .is_err());
-        assert!(validate(
-            &args("fleet400-global", "incident response", "RESUME FLEET400 GLOBAL"),
-            "PAUSE FLEET400 GLOBAL"
-        )
-        .is_err());
+        assert!(
+            validate(
+                &args(
+                    "fleet400-global",
+                    "incident response",
+                    "PAUSE FLEET400 GLOBAL"
+                ),
+                "PAUSE FLEET400 GLOBAL"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(
+                &args("project-1", "incident response", "PAUSE FLEET400 GLOBAL"),
+                "PAUSE FLEET400 GLOBAL"
+            )
+            .is_err()
+        );
+        assert!(
+            validate(
+                &args("fleet400-global", " ", "PAUSE FLEET400 GLOBAL"),
+                "PAUSE FLEET400 GLOBAL"
+            )
+            .is_err()
+        );
+        assert!(
+            validate(
+                &args(
+                    "fleet400-global",
+                    "incident response",
+                    "RESUME FLEET400 GLOBAL"
+                ),
+                "PAUSE FLEET400 GLOBAL"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -616,13 +671,15 @@ mod tests {
             expected_generation: 4,
             sol_low_auto_ratio: 20,
             reason: "capacity trial".to_owned(),
-            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 20 AT GENERATION 4 FOR capacity trial".to_owned(),
+            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 20 AT GENERATION 4 FOR capacity trial"
+                .to_owned(),
         };
         assert!(validate_policy_args(&args).is_ok());
         let standard_ratio = SetPolicyArgs {
             expected_generation: 5,
             sol_low_auto_ratio: 99,
-            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 99 AT GENERATION 5 FOR capacity trial".to_owned(),
+            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 99 AT GENERATION 5 FOR capacity trial"
+                .to_owned(),
             ..args.clone()
         };
         assert!(validate_policy_args(&standard_ratio).is_ok());
@@ -631,7 +688,8 @@ mod tests {
             expected_generation: args.expected_generation,
             sol_low_auto_ratio: args.sol_low_auto_ratio,
             reason: args.reason.clone(),
-            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 20 AT GENERATION 3 FOR capacity trial".to_owned(),
+            confirm: "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO 20 AT GENERATION 3 FOR capacity trial"
+                .to_owned(),
         };
         assert!(validate_policy_args(&stale).is_err());
         let wrong_reason = SetPolicyArgs {
@@ -669,11 +727,15 @@ mod tests {
 
     #[test]
     fn census_parser_rejects_unknown_malformed_and_oversized_input() {
-        let unknown = br#"{"observation_id":"census-1","observed_at_ms":42,"workers":[],"complete":true}"#;
+        let unknown =
+            br#"{"observation_id":"census-1","observed_at_ms":42,"workers":[],"complete":true}"#;
         assert!(parse_census(unknown).is_err());
         let unknown_worker = br#"{"observation_id":"census-1","observed_at_ms":42,"workers":[{"worker_id":"w","owner_id":"o","repo_id":"r","role":"builder","model_tier":"auto","resources":{"builds":0,"gpu_slots":0,"memory_bytes":0,"disk_bytes":0},"running":true}]}"#;
         assert!(parse_census(unknown_worker).is_err());
-        let too_many = format!("{{\"observation_id\":\"census-1\",\"observed_at_ms\":42,\"workers\":[{}]}}", vec!["null"; 401].join(","));
+        let too_many = format!(
+            "{{\"observation_id\":\"census-1\",\"observed_at_ms\":42,\"workers\":[{}]}}",
+            vec!["null"; 401].join(",")
+        );
         assert!(parse_census(too_many.as_bytes()).is_err());
         assert!(parse_census(b"{not-json").is_err());
         assert!(parse_census(&vec![b' '; CENSUS_MAX_BYTES + 1]).is_err());
@@ -686,5 +748,4 @@ mod tests {
         assert!(validate_schema("public; DROP SCHEMA public").is_err());
         assert!(validate_schema(&"x".repeat(64)).is_err());
     }
-
 }

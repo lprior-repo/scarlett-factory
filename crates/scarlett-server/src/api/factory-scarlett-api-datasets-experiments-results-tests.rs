@@ -1,7 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn experiment_start_admits_validations_without_claiming_execution() -> Result<(), Box<dyn Error>> {
+async fn experiment_start_admits_validations_without_claiming_execution()
+-> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     let pool = &pool;
@@ -25,8 +26,12 @@ async fn experiment_start_admits_validations_without_claiming_execution() -> Res
             Method::POST,
             path,
             json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET}),
-        ).await?,
-        (StatusCode::NOT_IMPLEMENTED, json!({"error":"native_route_unavailable"}))
+        )
+        .await?,
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"})
+        )
     );
     let persisted: (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM scarlett_experiments),(SELECT count(*) FROM scarlett_experiment_results)",
@@ -826,10 +831,11 @@ async fn purging_waits_for_dataset_parent_before_scrubbing_results() -> Result<(
     )
     .await?;
     let mut guard = pool.begin().await?;
-    let blocker: i32 =
-        sqlx::query_scalar("SELECT pg_backend_pid() FROM scarlett_datasets WHERE id='ds' FOR UPDATE")
-            .fetch_one(&mut *guard)
-            .await?;
+    let blocker: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM scarlett_datasets WHERE id='ds' FOR UPDATE",
+    )
+    .fetch_one(&mut *guard)
+    .await?;
     let purge_router = router.clone();
     let purge = tokio::spawn(async move {
         empty_body_request(

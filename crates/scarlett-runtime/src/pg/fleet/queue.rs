@@ -1,7 +1,10 @@
 use scarlett_core::fleet::{ModelTier, WorkItem, WorkState};
 use sqlx::{Postgres, Row, Transaction};
 
-use super::{ledger::work_item_from_row, model::{AdmissionQueuePosition, FleetError, parse_model_tier}};
+use super::{
+    ledger::work_item_from_row,
+    model::{AdmissionQueuePosition, FleetError, parse_model_tier},
+};
 
 pub(super) async fn backlog(
     tx: &mut Transaction<'_, Postgres>,
@@ -18,7 +21,8 @@ pub(super) async fn backlog(
     .await?;
     rows.iter()
         .map(|row| {
-            let tier: ModelTier = parse_model_tier(row.try_get::<String, _>("model_tier")?.as_str())?;
+            let tier: ModelTier =
+                parse_model_tier(row.try_get::<String, _>("model_tier")?.as_str())?;
             let state: String = row.try_get("work_state")?;
             let item = work_item_from_row(row, tier)?;
             Ok(if state == "ready" {

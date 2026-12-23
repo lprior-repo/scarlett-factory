@@ -1,12 +1,21 @@
-use std::{sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{Json, Router, routing::post};
-use scarlett_runtime::{sandbox::AllowedRoots, turn::approval_park::{ApprovalHub, ParkWait, Response}};
+use scarlett_runtime::{
+    sandbox::AllowedRoots,
+    turn::approval_park::{ApprovalHub, ParkWait, Response},
+};
 use serde_json::{Value, json};
 
-use super::{fixture_runtime, ensure_thread, storage_at, Session};
-use super::super::TurnDisposition;
 use super::super::super::lifecycle::Registry;
+use super::super::TurnDisposition;
+use super::{Session, ensure_thread, fixture_runtime, storage_at};
 
 const PROJECT: &str = "c9100000-0000-4000-8000-000000000001";
 const LINK: &str = "c9100000-0000-4000-8000-000000000003";
@@ -23,7 +32,12 @@ impl Drop for LoopbackServer {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScopeChange { Live, Restart, Unchanged, Plan }
+enum ScopeChange {
+    Live,
+    Restart,
+    Unchanged,
+    Plan,
+}
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
@@ -64,7 +78,9 @@ async fn approved_write(change: ScopeChange) -> TestResult {
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
-    let _server = LoopbackServer(tokio::spawn(async move { axum::serve(listener, router).await }));
+    let _server = LoopbackServer(tokio::spawn(
+        async move { axum::serve(listener, router).await },
+    ));
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let mut storage = storage_at(&db.url());
     storage.integrations = &["github"];
@@ -94,19 +110,41 @@ async fn approved_write(change: ScopeChange) -> TestResult {
     let workspace = tempfile::tempdir()?;
     let scratch = tempfile::tempdir()?;
     let mut runtime = fixture_runtime(&storage, false);
-    runtime.sandbox = Some(AllowedRoots { worktree: workspace.path().to_owned(), temp: scratch.path().to_owned() });
+    runtime.sandbox = Some(AllowedRoots {
+        worktree: workspace.path().to_owned(),
+        temp: scratch.path().to_owned(),
+    });
     if change == ScopeChange::Plan {
         return refused_plan_exit(storage, runtime).await;
     }
     let (_shutdown, rx) = tokio::sync::watch::channel(false);
     let registry = Registry::new(rx);
     let hub = Arc::new(ApprovalHub::default());
-    registry.shard(SESSION).lock().await.insert(SESSION.to_owned(), Session {
-        resource: PROJECT.to_owned(), thread: SESSION.to_owned(), tags: Default::default(), stream: None, hub: Arc::clone(&hub),
-    });
-    let turn = runtime.start(&registry, &storage, SESSION, Some(SESSION), None, RUN, "Write a plan").await?;
+    registry.shard(SESSION).lock().await.insert(
+        SESSION.to_owned(),
+        Session {
+            resource: PROJECT.to_owned(),
+            thread: SESSION.to_owned(),
+            tags: Default::default(),
+            stream: None,
+            hub: Arc::clone(&hub),
+        },
+    );
+    let turn = runtime
+        .start(
+            &registry,
+            &storage,
+            SESSION,
+            Some(SESSION),
+            None,
+            RUN,
+            "Write a plan",
+        )
+        .await?;
     let waiter = Arc::clone(&hub);
-    let parked = tokio::task::spawn_blocking(move || waiter.wait_for_parked_within(1, Duration::from_secs(30)));
+    let parked = tokio::task::spawn_blocking(move || {
+        waiter.wait_for_parked_within(1, Duration::from_secs(30))
+    });
     let mut turn = Box::pin(turn);
     tokio::select! {
         result = &mut turn => panic!("turn finished before approval: {result:?}"),
@@ -118,7 +156,11 @@ async fn approved_write(change: ScopeChange) -> TestResult {
     assert_eq!(gates[0].1, "factory_write_plan");
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     if change == ScopeChange::Restart {
-        assert!(super::super::super::pending::Wait::load(&storage.pool, PROJECT, SESSION).await?.is_some());
+        assert!(
+            super::super::super::pending::Wait::load(&storage.pool, PROJECT, SESSION)
+                .await?
+                .is_some()
+        );
         drop(turn);
         drop(runtime);
         drop(registry);
@@ -127,44 +169,103 @@ async fn approved_write(change: ScopeChange) -> TestResult {
         let (_shutdown, rx) = tokio::sync::watch::channel(false);
         let registry = Registry::new(rx);
         let mut runtime = fixture_runtime(&storage, false);
-        runtime.sandbox = Some(AllowedRoots { worktree: workspace.path().to_owned(), temp: scratch.path().to_owned() });
+        runtime.sandbox = Some(AllowedRoots {
+            worktree: workspace.path().to_owned(),
+            temp: scratch.path().to_owned(),
+        });
         let mut headers = axum::http::HeaderMap::new();
-        headers.insert(axum::http::header::CONTENT_TYPE, "application/json".parse()?);
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            "application/json".parse()?,
+        );
         let answer = serde_json::to_vec(&json!({"toolCallId":CALL,"runId":RUN,"approved":true}))?;
-        let response = super::super::super::approval::handle(Some(&runtime), &registry, &storage, "code", SESSION,
-            "tool-approval", Some(&answer), &headers).await;
+        let response = super::super::super::approval::handle(
+            Some(&runtime),
+            &registry,
+            &storage,
+            "code",
+            SESSION,
+            "tool-approval",
+            Some(&answer),
+            &headers,
+        )
+        .await;
         assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
-        let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await?)?;
+        let body: Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await?)?;
         assert_eq!(body["reason"], "resume_unavailable");
         assert_eq!(requests.load(Ordering::SeqCst), 1);
-        assert!(!workspace.path().join(".artifacts/plans/rotation.md").try_exists()?);
+        assert!(
+            !workspace
+                .path()
+                .join(".artifacts/plans/rotation.md")
+                .try_exists()?
+        );
         return Ok(());
     }
     if change == ScopeChange::Live {
         assert_eq!(sqlx::query("UPDATE factory_projects SET model_scope='factory', updated_at=now() WHERE id=$1::uuid AND org_id='local'")
             .bind(PROJECT).execute(&storage.pool).await?.rows_affected(), 1);
     }
-    assert_eq!(hub.respond_to_approval(Response {
-        decision: Some("approve"), call: Some(CALL), thread: Some(SESSION), run: Some(RUN), decline_reason: None,
-    })?["accepted"], true);
+    assert_eq!(
+        hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            call: Some(CALL),
+            thread: Some(SESSION),
+            run: Some(RUN),
+            decline_reason: None,
+        })?["accepted"],
+        true
+    );
     let result = tokio::time::timeout(Duration::from_secs(30), &mut turn).await?;
     if change == ScopeChange::Unchanged {
         assert_eq!(requests.load(Ordering::SeqCst), 2);
-        assert!(matches!(result, TurnDisposition::Complete), "unexpected result: {result:?}");
-        assert_eq!(std::fs::read_to_string(workspace.path().join(".artifacts/plans/rotation.md"))?, "# Unauthorized plan");
+        assert!(
+            matches!(result, TurnDisposition::Complete),
+            "unexpected result: {result:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join(".artifacts/plans/rotation.md"))?,
+            "# Unauthorized plan"
+        );
         return Ok(());
     }
-    assert_eq!(requests.load(Ordering::SeqCst), 1, "old provider client was called after revocation");
-    assert!(matches!(&result, TurnDisposition::Unknown(error) | TurnDisposition::Failed(error)
-        if error.contains("session model authorization unavailable")), "unexpected result: {result:?}");
-    assert!(!workspace.path().join(".artifacts/plans/rotation.md").try_exists()?, "approved tool executed under revoked scope before the next inference was refused");
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "old provider client was called after revocation"
+    );
+    assert!(
+        matches!(&result, TurnDisposition::Unknown(error) | TurnDisposition::Failed(error)
+        if error.contains("session model authorization unavailable")),
+        "unexpected result: {result:?}"
+    );
+    assert!(
+        !workspace
+            .path()
+            .join(".artifacts/plans/rotation.md")
+            .try_exists()?,
+        "approved tool executed under revoked scope before the next inference was refused"
+    );
     Ok(())
 }
 
-async fn refused_plan_exit(storage: super::ProjectReads, runtime: super::TurnRuntime) -> TestResult {
-    use scarlett_runtime::{run_start::{pending_start::PendingStart, session::RunBinding}, turn::controller_turn::AsyncToolRunner};
-    use super::super::{Address, AuthorizedTools, ReportOutcome, ReauthorizingProvider, TurnTools, interactive, tool_permissions};
-    use crate::units::{Feed, factory_run_outcome::{self, Finished, OutcomeClaim}};
+async fn refused_plan_exit(
+    storage: super::ProjectReads,
+    runtime: super::TurnRuntime,
+) -> TestResult {
+    use super::super::{
+        Address, AuthorizedTools, ReauthorizingProvider, ReportOutcome, TurnTools, interactive,
+        tool_permissions,
+    };
+    use crate::units::{
+        Feed,
+        factory_run_outcome::{self, Finished, OutcomeClaim},
+    };
+    use scarlett_runtime::{
+        run_start::{pending_start::PendingStart, session::RunBinding},
+        turn::controller_turn::AsyncToolRunner,
+    };
 
     const WORK: &str = "c9100000-0000-4000-8000-000000000010";
     const CARD: &str = "c9100000-0000-4000-8000-000000000011";
@@ -185,45 +286,119 @@ async fn refused_plan_exit(storage: super::ProjectReads, runtime: super::TurnRun
         VALUES ('{PENDING}','local','{PROJECT}','{BINDING}','rotation','Plan scope test','leased',1,1,now(),'{OWNER}',now()+interval '2 minutes',now(),now());
     "#)).execute(pool).await?;
     let pending = PendingStart {
-        id: PENDING.into(), org_id: "local".into(), factory_project_id: PROJECT.into(), binding_id: BINDING.into(),
-        message: Some("Plan scope test".into()), kickoff_key: "rotation".into(), attempts: 1,
+        id: PENDING.into(),
+        org_id: "local".into(),
+        factory_project_id: PROJECT.into(),
+        binding_id: BINDING.into(),
+        message: Some("Plan scope test".into()),
+        kickoff_key: "rotation".into(),
+        attempts: 1,
     };
     let claim = OutcomeClaim::new(&pending, OWNER);
-    let binding = RunBinding { id: BINDING.into(), session_id: SESSION.into(), thread_id: SESSION.into(), resource_id: PROJECT.into() };
+    let binding = RunBinding {
+        id: BINDING.into(),
+        session_id: SESSION.into(),
+        thread_id: SESSION.into(),
+        resource_id: PROJECT.into(),
+    };
     let run_id = claim.run_id();
-    let tool = factory_run_outcome::prepare(&storage, &binding, &run_id).await?.ok_or("missing planning outcome")?;
+    let tool = factory_run_outcome::prepare(&storage, &binding, &run_id)
+        .await?
+        .ok_or("missing planning outcome")?;
     assert!(tool.plan_exit());
-    let address = || Address { resource: PROJECT, thread: SESSION, session: SESSION };
+    let address = || Address {
+        resource: PROJECT,
+        thread: SESSION,
+        session: SESSION,
+    };
     let expected = runtime.turn_model(&storage, address(), None, true).await?.5;
     let resolver_storage = storage.clone();
     let runtime = Arc::new(runtime);
-    let guarded = ReauthorizingProvider::new(expected, Box::new(move |expected| {
-        let storage = resolver_storage.clone();
-        let runtime = Arc::clone(&runtime);
-        Box::pin(async move { runtime.reauthorize_route(&storage, Address { resource: PROJECT, thread: SESSION, session: SESSION }, expected, None, true).await })
-    }), None, pool.clone());
+    let guarded = ReauthorizingProvider::new(
+        expected,
+        Box::new(move |expected| {
+            let storage = resolver_storage.clone();
+            let runtime = Arc::clone(&runtime);
+            Box::pin(async move {
+                runtime
+                    .reauthorize_route(
+                        &storage,
+                        Address {
+                            resource: PROJECT,
+                            thread: SESSION,
+                            session: SESSION,
+                        },
+                        expected,
+                        None,
+                        true,
+                    )
+                    .await
+            })
+        }),
+        None,
+        pool.clone(),
+    );
     let feed = Arc::new(Feed::default());
     let live = TurnTools {
         interactive: interactive::InteractiveTools::new(None, None),
         policies: tool_permissions::Scoped {
-            pool: pool.clone(), hub: Arc::new(ApprovalHub::default()), thread: SESSION.into(),
-            resource: PROJECT.into(), session: None, dispatched: true,
+            pool: pool.clone(),
+            hub: Arc::new(ApprovalHub::default()),
+            thread: SESSION.into(),
+            resource: PROJECT.into(),
+            session: None,
+            dispatched: true,
         },
-        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)), sandbox: None, repository: None,
-        outcome: Some(ReportOutcome { tool, storage: storage.clone(), feed: Arc::clone(&feed), claim }),
+        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        sandbox: None,
+        repository: None,
+        outcome: Some(ReportOutcome {
+            tool,
+            storage: storage.clone(),
+            feed: Arc::clone(&feed),
+            claim,
+        }),
     };
-    let mut tools = AuthorizedTools { tools: live, provider: &guarded };
+    let mut tools = AuthorizedTools {
+        tools: live,
+        provider: &guarded,
+    };
     let payload = json!({"path":".artifacts/plans/rotation.md","plan":"# Reviewed plan"});
     let approved = json!({"action":"approved"});
-    sqlx::query("UPDATE factory_projects SET model_scope='factory' WHERE id=$1::uuid").bind(PROJECT).execute(pool).await?;
-    let refused = tools.resume_interactive("submit_plan", payload.clone(), approved.clone()).await.expect_err("rotated scope approved a phase exit");
-    assert!(refused.to_string().contains("session model authorization unavailable"));
-    assert!(matches!(factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await, Ok(Finished::NoReport)));
-    let stage: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid").bind(CARD).fetch_one(pool).await?;
+    sqlx::query("UPDATE factory_projects SET model_scope='factory' WHERE id=$1::uuid")
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+    let refused = tools
+        .resume_interactive("submit_plan", payload.clone(), approved.clone())
+        .await
+        .expect_err("rotated scope approved a phase exit");
+    assert!(
+        refused
+            .to_string()
+            .contains("session model authorization unavailable")
+    );
+    assert!(matches!(
+        factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await,
+        Ok(Finished::NoReport)
+    ));
+    let stage: Value =
+        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+            .bind(CARD)
+            .fetch_one(pool)
+            .await?;
     assert_eq!(stage, json!(["planning"]));
-    sqlx::query("UPDATE factory_projects SET model_scope='user' WHERE id=$1::uuid").bind(PROJECT).execute(pool).await?;
-    let accepted = tools.resume_interactive("submit_plan", payload, approved).await?;
+    sqlx::query("UPDATE factory_projects SET model_scope='user' WHERE id=$1::uuid")
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+    let accepted = tools
+        .resume_interactive("submit_plan", payload, approved)
+        .await?;
     assert_eq!(accepted["planApproved"], true);
-    assert!(matches!(factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await, Ok(Finished::Accepted)));
+    assert!(matches!(
+        factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await,
+        Ok(Finished::Accepted)
+    ));
     Ok(())
 }

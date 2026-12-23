@@ -69,9 +69,11 @@ async fn gitlab_notification_delivery_is_not_replayed_after_completion()
     dispatch(&storage, &first).await?;
     assert_eq!(delivered(&storage.pool).await?, ["first-delivery"]);
 
-    sqlx::query("DELETE FROM public.gitlab_notification_deliveries WHERE delivery_id='first-delivery'")
-        .execute(&storage.pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM public.gitlab_notification_deliveries WHERE delivery_id='first-delivery'",
+    )
+    .execute(&storage.pool)
+    .await?;
     let restarted = storage_at(&db.url());
     dispatch(&restarted, &first).await?;
     assert_eq!(delivered(&restarted.pool).await?, ["first-delivery"]);
@@ -101,10 +103,8 @@ async fn concurrent_gitlab_duplicate_delivery_is_claimed_once()
     let left = storage_at(&db.url());
     let right = storage_at(&db.url());
     let duplicate = event("concurrent-delivery");
-    let (left_result, right_result) = tokio::join!(
-        dispatch(&left, &duplicate),
-        dispatch(&right, &duplicate),
-    );
+    let (left_result, right_result) =
+        tokio::join!(dispatch(&left, &duplicate), dispatch(&right, &duplicate),);
     left_result?;
     right_result?;
 
@@ -151,8 +151,19 @@ async fn coalesced_gitlab_events_retain_each_delivery_identity()
     )
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(identities, ["coalesced-first", "coalesced-last", "coalesced-middle"]);
-    assert_eq!(notification, ("coalesced-first".to_owned(), "coalesced-last".to_owned(), 3, 1));
+    assert_eq!(
+        identities,
+        ["coalesced-first", "coalesced-last", "coalesced-middle"]
+    );
+    assert_eq!(
+        notification,
+        (
+            "coalesced-first".to_owned(),
+            "coalesced-last".to_owned(),
+            3,
+            1
+        )
+    );
     dispatch(&storage, &pending_event("coalesced-middle")).await?;
     let after_replay: (i64, i32) = sqlx::query_as(
         r#"SELECT count(*), max("coalescedCount") FROM scarlett_notifications
@@ -165,8 +176,8 @@ async fn coalesced_gitlab_events_retain_each_delivery_identity()
 }
 
 #[tokio::test]
-async fn populated_legacy_gitlab_receipts_backfill_once()
--> Result<(), Box<dyn std::error::Error>> {
+async fn populated_legacy_gitlab_receipts_backfill_once() -> Result<(), Box<dyn std::error::Error>>
+{
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
@@ -185,9 +196,11 @@ async fn populated_legacy_gitlab_receipts_backfill_once()
     sqlx::query("DELETE FROM public.gitlab_notification_delivery_backfill")
         .execute(&storage.pool)
         .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
-        .execute(&storage.pool)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/gitlab-notification-deliveries.sql"
+    ))
+    .execute(&storage.pool)
+    .await?;
 
     let recovered: Vec<String> = sqlx::query_scalar(
         "SELECT delivery_id FROM public.gitlab_notification_deliveries ORDER BY delivery_id",
@@ -202,9 +215,11 @@ async fn populated_legacy_gitlab_receipts_backfill_once()
     )
     .execute(&storage.pool)
     .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
-        .execute(&storage.pool)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/gitlab-notification-deliveries.sql"
+    ))
+    .execute(&storage.pool)
+    .await?;
     let after_restart: Vec<String> = sqlx::query_scalar(
         "SELECT delivery_id FROM public.gitlab_notification_deliveries ORDER BY delivery_id",
     )
@@ -262,12 +277,23 @@ async fn paused_gitlab_notification_waits_and_is_delivered_after_the_pause()
         Ok(())
     };
     run_worker(0).await?;
-    assert_eq!(answers(&storage.pool).await?, 0, "a paused notification woke the agent");
+    assert_eq!(
+        answers(&storage.pool).await?,
+        0,
+        "a paused notification woke the agent"
+    );
 
     std::fs::remove_file(&pause_file)?;
     run_worker(2).await?;
-    assert_eq!(delivered(&storage.pool).await?, ["held-delivery", "held-later"]);
-    assert_eq!(answers(&storage.pool).await?, 4, "each signal and its answer");
+    assert_eq!(
+        delivered(&storage.pool).await?,
+        ["held-delivery", "held-later"]
+    );
+    assert_eq!(
+        answers(&storage.pool).await?,
+        4,
+        "each signal and its answer"
+    );
     // A redelivery by GitLab is still recognised.
     dispatch(&storage, &event("held-later")).await?;
     assert_eq!(answers(&storage.pool).await?, 4);

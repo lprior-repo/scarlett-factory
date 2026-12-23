@@ -39,14 +39,25 @@ fn resolve_refs(
     depth: usize,
 ) {
     if let Value::Object(object) = value {
-        if let Some(reference) = object.get("$ref").and_then(Value::as_str).map(str::to_owned) {
-            resolve_reference(value, &reference, root_snapshot, definitions, visiting, depth);
+        if let Some(reference) = object
+            .get("$ref")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        {
+            resolve_reference(
+                value,
+                &reference,
+                root_snapshot,
+                definitions,
+                visiting,
+                depth,
+            );
             resolve_refs(value, root_snapshot, definitions, visiting, depth);
             return;
         }
-        object.values_mut().for_each(|child| {
-            resolve_refs(child, root_snapshot, definitions, visiting, depth)
-        });
+        object
+            .values_mut()
+            .for_each(|child| resolve_refs(child, root_snapshot, definitions, visiting, depth));
     } else if let Value::Array(values) = value {
         values
             .iter_mut()
@@ -84,7 +95,13 @@ fn resolve_reference(
     };
     visiting.insert(reference.to_owned());
     let mut expanded = resolved.clone();
-    resolve_refs(&mut expanded, root_snapshot, definitions, visiting, depth + 1);
+    resolve_refs(
+        &mut expanded,
+        root_snapshot,
+        definitions,
+        visiting,
+        depth + 1,
+    );
     visiting.remove(reference);
     match expanded {
         Value::Object(mut expanded_object) => {

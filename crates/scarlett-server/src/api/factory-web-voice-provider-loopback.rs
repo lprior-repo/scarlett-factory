@@ -132,8 +132,6 @@ async fn upload(base: &str, client: &reqwest::Client, audio: &[u8]) -> Result<St
     transcribe_openai(client, base, KEY, "whisper-1", audio, "webm", None).await
 }
 
-
-
 fn reply(media_type: &'static str, body: Body) -> Response {
     Response::builder()
         .status(StatusCode::OK)

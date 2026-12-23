@@ -351,7 +351,11 @@ async fn failed_sweep_is_reported_and_the_lease_is_still_released() -> Result<()
 #[tokio::test]
 async fn renewal_failures_cancel_in_flight_sweep() -> Result<(), String> {
     for (renew_fails, renew_rejects, expected_error) in [
-        (true, false, "lease renewal failed; sweep cancelled: renew down"),
+        (
+            true,
+            false,
+            "lease renewal failed; sweep cancelled: renew down",
+        ),
         (false, true, "lease renewal was rejected; sweep cancelled"),
     ] {
         let clock = VirtualClock::default();
@@ -371,8 +375,17 @@ async fn renewal_failures_cancel_in_flight_sweep() -> Result<(), String> {
         );
         assert_eq!(*lock(&clock.sweep_finishes), 0);
         let calls = lock(&leases.calls).clone();
-        assert_eq!(calls.iter().filter(|call| call.starts_with("renew ")).count(), 1);
-        assert_eq!(calls.last().map(String::as_str), Some("release jira:issue-reconcile owner"));
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.starts_with("renew "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls.last().map(String::as_str),
+            Some("release jira:issue-reconcile owner")
+        );
     }
     Ok(())
 }

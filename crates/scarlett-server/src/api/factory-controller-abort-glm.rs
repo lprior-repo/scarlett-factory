@@ -44,36 +44,59 @@ pub(super) async fn handle(
         Ok(true) => {
             let target = {
                 let mut sessions = registry.shard(&session_id).lock().await;
-                if let Err(error) = super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+                if let Err(error) =
+                    super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
                 {
                     return error.stream_response(headers);
                 }
                 let session = sessions.get(&*session_id);
-                if super::thread_header_mismatch(headers, session.map(|session| session.thread.as_str())) {
+                if super::thread_header_mismatch(
+                    headers,
+                    session.map(|session| session.thread.as_str()),
+                ) {
                     return super::thread_conflict(headers);
                 }
-                session.filter(|session| !session.thread.is_empty()).map(|session| {
-                    if let Some(runtime) = runtime {
-                        runtime.abort_session_thread(&session_id, &session.thread);
-                    }
-                    (session.thread.clone(), session.resource.clone())
-                })
+                session
+                    .filter(|session| !session.thread.is_empty())
+                    .map(|session| {
+                        if let Some(runtime) = runtime {
+                            runtime.abort_session_thread(&session_id, &session.thread);
+                        }
+                        (session.thread.clone(), session.resource.clone())
+                    })
             };
             if let Some((thread_id, resource)) = target {
-                    if let Err(error) = super::pending::close(&storage.pool, &session_id, &thread_id, None).await {
-                        tracing::error!(%error, "controller durable abort failed");
-                        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"error aborting controller session"}), headers);
-                    }
-                    if let Some(events) = registry.stream_for(&session_id).await {
-                        super::stream::clear_wait(&events, &thread_id);
-                    }
-                    use crate::units::factory_scarlett_api_agent_subscribe as runs;
-                    if let Err(error) = runs::abort_thread(
-                        runs::storage_instance_id(storage), "code", Some(&resource), &thread_id, None, true
-                    ).await {
-                        tracing::error!(?error, "controller inbox abort failed");
-                        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"error aborting controller session"}), headers);
-                    }
+                if let Err(error) =
+                    super::pending::close(&storage.pool, &session_id, &thread_id, None).await
+                {
+                    tracing::error!(%error, "controller durable abort failed");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error aborting controller session"}),
+                        headers,
+                    );
+                }
+                if let Some(events) = registry.stream_for(&session_id).await {
+                    super::stream::clear_wait(&events, &thread_id);
+                }
+                use crate::units::factory_scarlett_api_agent_subscribe as runs;
+                if let Err(error) = runs::abort_thread(
+                    runs::storage_instance_id(storage),
+                    "code",
+                    Some(&resource),
+                    &thread_id,
+                    None,
+                    true,
+                )
+                .await
+                {
+                    tracing::error!(?error, "controller inbox abort failed");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error aborting controller session"}),
+                        headers,
+                    );
+                }
             }
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }
@@ -124,10 +147,6 @@ mod tests {
     use axum::http::{Method, Request};
     use serde_json::Value;
 
-    
-
-    
-
     async fn replay(controller_id: &str, session_id: &str, body: &'static str) -> (u64, Value) {
         let request = Request::builder()
             .method(Method::POST)
@@ -157,15 +176,19 @@ mod tests {
     #[tokio::test]
     async fn abort_cancels_live_turn_for_resumable_session() {
         use scarlett_runtime::turn::controller_turn::ApprovalDecision;
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let tools = replay_db_rs::ToolPaths::from_path().expect("PostgreSQL tools available");
         let db = replay_db_rs::ReplayDb::start(tools)
             .await
             .expect("test database started");
         let storage = storage_at(&db.url());
-        let mut conn = storage.pool.acquire().await.expect("test database connected");
+        let mut conn = storage
+            .pool
+            .acquire()
+            .await
+            .expect("test database connected");
         crate::fresh_schema::ensure_public_schema(&mut conn)
             .await
             .expect("test schema installed");
@@ -183,10 +206,19 @@ mod tests {
             stream: None,
             hub: Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default()),
         };
-        registry.shard(&session_id).lock().await.insert(session_id.clone(), live_session);
-        let live_runs = Arc::new(scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default());
-        let runtime =
-            super::super::TurnRuntime::from_env(storage.pool.clone(), Arc::clone(&live_runs), None, None);
+        registry
+            .shard(&session_id)
+            .lock()
+            .await
+            .insert(session_id.clone(), live_session);
+        let live_runs =
+            Arc::new(scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default());
+        let runtime = super::super::TurnRuntime::from_env(
+            storage.pool.clone(),
+            Arc::clone(&live_runs),
+            None,
+            None,
+        );
         let cancel = Arc::new(AtomicBool::new(false));
         let hub = Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default());
         let call_id = "controller-abort-approval";
@@ -243,6 +275,4 @@ mod tests {
         assert!(!sibling_cancel.load(Ordering::Relaxed));
         assert!(!runtime.abort_session_thread(&session_id, "missing-controller-abort-thread"));
     }
-
-    
 }

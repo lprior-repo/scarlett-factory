@@ -37,12 +37,37 @@ mod tests {
     #[test]
     fn turn_body_includes_builtin_tools() {
         let body = turn_body("test").expect("embedded built-in tools are valid JSON");
-        let tools = body["tools"].as_array().expect("built-in tools are an array");
-        let names = tools.iter().filter_map(|tool| tool["name"].as_str()).collect::<Vec<_>>();
-        assert_eq!(names, ["ask_user", "submit_plan", "task_write", "task_update", "task_complete", "task_check"]);
-        assert!(tools.iter().all(|tool| tool["parameters"]["type"] == "object"));
-        let submit_plan = tools.iter().find(|tool| tool["name"] == "submit_plan").expect("submit_plan tool exists");
+        let tools = body["tools"]
+            .as_array()
+            .expect("built-in tools are an array");
+        let names = tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "ask_user",
+                "submit_plan",
+                "task_write",
+                "task_update",
+                "task_complete",
+                "task_check"
+            ]
+        );
+        assert!(
+            tools
+                .iter()
+                .all(|tool| tool["parameters"]["type"] == "object")
+        );
+        let submit_plan = tools
+            .iter()
+            .find(|tool| tool["name"] == "submit_plan")
+            .expect("submit_plan tool exists");
         assert_eq!(submit_plan["parameters"]["required"][0], "path");
-        assert_eq!(submit_plan["parameters"]["properties"]["path"]["type"], "string");
+        assert_eq!(
+            submit_plan["parameters"]["properties"]["path"]["type"],
+            "string"
+        );
     }
 }

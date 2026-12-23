@@ -79,7 +79,10 @@ pub enum ReservationState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub enum ReserveOutcome {
     Granted(FleetReservation),
     Waiting(AdmissionQueuePosition),
@@ -87,7 +90,10 @@ pub enum ReserveOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub enum PromotionOutcome {
     Promoted(FleetReservation),
     Rejected(BlockReason),
@@ -114,10 +120,19 @@ pub struct FleetReceipt {
 impl FleetReceipt {
     pub fn identity_value(&self) -> serde_json::Value {
         let mut identity = serde_json::Map::new();
-        identity.insert("provider".to_owned(), serde_json::Value::String(self.provider.clone()));
-        identity.insert("model".to_owned(), serde_json::Value::String(self.model.clone()));
+        identity.insert(
+            "provider".to_owned(),
+            serde_json::Value::String(self.provider.clone()),
+        );
+        identity.insert(
+            "model".to_owned(),
+            serde_json::Value::String(self.model.clone()),
+        );
         if let Some(effort) = &self.effort {
-            identity.insert("effort".to_owned(), serde_json::Value::String(effort.clone()));
+            identity.insert(
+                "effort".to_owned(),
+                serde_json::Value::String(effort.clone()),
+            );
         }
         serde_json::Value::Object(identity)
     }

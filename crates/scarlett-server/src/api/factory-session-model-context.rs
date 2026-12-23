@@ -276,6 +276,4 @@ mod tests {
         input: Input,
         expected: Value,
     }
-
-    
 }

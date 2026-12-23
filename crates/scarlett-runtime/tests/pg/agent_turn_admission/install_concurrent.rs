@@ -26,8 +26,12 @@ async fn schema_install_runs_alongside_live_queue_traffic_without_deadlock()
             let queue_pool = pool.clone();
             queue_tasks.push(tokio::spawn(async move {
                 let thread = format!("concurrent-{index}");
-                scarlett_runtime::pg::scarlett_memory::ensure_thread(&queue_pool, &thread, RESOURCE)
-                    .await?;
+                scarlett_runtime::pg::scarlett_memory::ensure_thread(
+                    &queue_pool,
+                    &thread,
+                    RESOURCE,
+                )
+                .await?;
                 for turn in 1..=3i64 {
                     let admitted =
                         admit(&queue_pool, &thread, RESOURCE, json!({"turn": turn})).await?;

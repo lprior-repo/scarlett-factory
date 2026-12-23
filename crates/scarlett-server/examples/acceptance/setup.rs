@@ -299,7 +299,10 @@ pub(super) fn write_funding_policy(
             }
         }]
     });
-    fs::write(lab.file("funding-policy.json"), serde_json::to_vec(&policy)?)?;
+    fs::write(
+        lab.file("funding-policy.json"),
+        serde_json::to_vec(&policy)?,
+    )?;
     Ok(())
 }
 

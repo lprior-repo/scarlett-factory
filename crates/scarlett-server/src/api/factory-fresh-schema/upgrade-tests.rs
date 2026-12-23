@@ -150,8 +150,11 @@ async fn assert_old_rows_work(connection: &mut PgConnection) -> TestResult {
     )
     .fetch_all(&mut *connection)
     .await?;
-    let expected = [("First", "answer", "hi there"), ("First", "question", "hello")]
-        .map(|(title, id, content)| (title.to_owned(), id.to_owned(), content.to_owned()));
+    let expected = [
+        ("First", "answer", "hi there"),
+        ("First", "question", "hello"),
+    ]
+    .map(|(title, id, content)| (title.to_owned(), id.to_owned(), content.to_owned()));
     assert_eq!(messages, expected);
     let counts: (i64, i64, i64, String) = sqlx::query_as(
         r#"SELECT (SELECT count(*) FROM scarlett_threads),
@@ -200,13 +203,22 @@ async fn assert_new_rows_work(connection: &mut PgConnection) -> TestResult {
     .fetch_one(&mut *connection)
     .await?;
     let models = serde_json::json!(["openai/gpt"]);
-    assert_eq!(rows, (100, 130, "invoice".to_owned(), "invoice".to_owned(), models));
-    for table in ["factory_work_item_funding_reconciliations", "scarlett_schema_upgrades"] {
+    assert_eq!(
+        rows,
+        (100, 130, "invoice".to_owned(), "invoice".to_owned(), models)
+    );
+    for table in [
+        "factory_work_item_funding_reconciliations",
+        "scarlett_schema_upgrades",
+    ] {
         let error = run(connection, &format!("DELETE FROM {table}"))
             .await
             .err()
             .ok_or_else(|| format!("{table} let its rows be deleted"))?;
-        assert!(error.to_string().contains("append-only"), "{table}: {error}");
+        assert!(
+            error.to_string().contains("append-only"),
+            "{table}: {error}"
+        );
     }
     Ok(())
 }
@@ -220,8 +232,14 @@ async fn assert_same_schema_as_fresh(
     let wanted = catalog(&mut fresh).await?;
     let actual = catalog(upgraded).await?;
     let missing: Vec<_> = wanted.difference(&actual).collect();
-    assert!(missing.is_empty(), "missing after the upgrade: {missing:#?}");
-    let old: Vec<_> = actual.iter().filter(|fact| fact.contains("mastra")).collect();
+    assert!(
+        missing.is_empty(),
+        "missing after the upgrade: {missing:#?}"
+    );
+    let old: Vec<_> = actual
+        .iter()
+        .filter(|fact| fact.contains("mastra"))
+        .collect();
     assert!(old.is_empty(), "old names left after the upgrade: {old:#?}");
     Ok(())
 }
@@ -235,7 +253,10 @@ async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestRes
 
     assert_eq!(
         ensure_public_schema(&mut db).await?,
-        StartupSchemaOutcome::Completed { missing: 1, altered: 0 }
+        StartupSchemaOutcome::Completed {
+            missing: 1,
+            altered: 0
+        }
     );
     assert_old_rows_work(&mut db).await?;
     assert_same_schema_as_fresh(&mut server, &mut db).await?;
@@ -265,11 +286,17 @@ async fn upgrades_a_populated_database_from_before_the_upgrade_ledger() -> TestR
     run(&mut db, RECENT_ROWS).await?;
     assert_eq!(
         ensure_public_schema(&mut db).await?,
-        StartupSchemaOutcome::Completed { missing: 1, altered: 0 }
+        StartupSchemaOutcome::Completed {
+            missing: 1,
+            altered: 0
+        }
     );
     assert_same_schema_as_fresh(&mut server, &mut db).await?;
     let steps = ledger(&mut db).await?;
-    assert_eq!(steps.iter().map(|step| step.1.as_str()).collect::<Vec<_>>(), STEPS);
+    assert_eq!(
+        steps.iter().map(|step| step.1.as_str()).collect::<Vec<_>>(),
+        STEPS
+    );
 
     let read = "SELECT m.content::jsonb #>> '{parts,0,text}', p.status, p.observed_parent,
                        r.remaining_microusd, r.next_call_number,
@@ -279,7 +306,14 @@ async fn upgrades_a_populated_database_from_before_the_upgrade_ledger() -> TestR
                 JOIN factory_work_item_funding_reservations r ON r.pending_start_id = p.id";
     let kept: (String, String, String, i64, i64, String) =
         sqlx::query_as(read).fetch_one(&mut db).await?;
-    let wanted = ("hello".into(), "retry".into(), "a".repeat(40), 190, 4, "settled,held,unknown".into());
+    let wanted = (
+        "hello".into(),
+        "retry".into(),
+        "a".repeat(40),
+        190,
+        4,
+        "settled,held,unknown".into(),
+    );
     assert_eq!(kept, wanted);
 
     // The old calls can be recovered and settled with the columns and the table that are new.
@@ -386,8 +420,9 @@ async fn rewrites_only_rows_with_old_values_and_keeps_newer_ones() -> TestResult
                 'user', 'v2', now())"#,
     )
     .await?;
-    let before: Vec<(String, String)> =
-        sqlx::query_as(&VERSIONS.replace("scarlett_", "mastra_")).fetch_all(&mut db).await?;
+    let before: Vec<(String, String)> = sqlx::query_as(&VERSIONS.replace("scarlett_", "mastra_"))
+        .fetch_all(&mut db)
+        .await?;
     ensure_public_schema(&mut db).await?;
     let after: Vec<(String, String)> = sqlx::query_as(VERSIONS).fetch_all(&mut db).await?;
     let changed: Vec<_> = before
@@ -396,12 +431,18 @@ async fn rewrites_only_rows_with_old_values_and_keeps_newer_ones() -> TestResult
         .filter(|(old, new)| old != new)
         .map(|(old, _)| old.0.as_str())
         .collect();
-    assert_eq!(changed, ["answer", "both", "nul", "thread-2", "typed", "worked"]);
+    assert_eq!(
+        changed,
+        ["answer", "both", "nul", "thread-2", "typed", "worked"]
+    );
     let both: serde_json::Value =
         sqlx::query_scalar("SELECT metadata->'scarlett' FROM scarlett_threads WHERE id = 'both'")
             .fetch_one(&mut db)
             .await?;
-    assert_eq!(both, serde_json::json!({"om":{"currentTask":"new"},"stateSignals":{"a":1}}));
+    assert_eq!(
+        both,
+        serde_json::json!({"om":{"currentTask":"new"},"stateSignals":{"a":1}})
+    );
     let nul: String = sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id = 'nul'")
         .fetch_one(&mut db)
         .await?;
@@ -468,7 +509,10 @@ async fn renames_reserved_context_keys_only_where_the_server_wrote_them() -> Tes
         ])
     };
     let path = |prefix: &str| {
-        json!(["processor:task-state", format!("processor:{prefix}code-account-start-notice")])
+        json!([
+            "processor:task-state",
+            format!("processor:{prefix}code-account-start-notice")
+        ])
     };
     let processors = |prefix: &str| {
         json!([{"type":"step","step":{"id":format!("processor:{prefix}code-account-start-notice"),
@@ -541,9 +585,10 @@ async fn renames_reserved_context_keys_only_where_the_server_wrote_them() -> Tes
     for (name, value) in wanted.as_object().ok_or("rows")? {
         assert_eq!(&upgraded[name], value, "{name}");
     }
-    let input: Value = sqlx::query_scalar("SELECT input FROM scarlett_dataset_items WHERE id = 'item'")
-        .fetch_one(&mut db)
-        .await?;
+    let input: Value =
+        sqlx::query_scalar("SELECT input FROM scarlett_dataset_items WHERE id = 'item'")
+            .fetch_one(&mut db)
+            .await?;
     assert_eq!(input, old["target"]);
     db.close().await?;
     server.db.stop().await?;
@@ -574,7 +619,11 @@ async fn refuses_when_old_and_new_tables_both_hold_rows() -> TestResult {
             if tables == "mastra_threads and scarlett_threads"),
         "{error}"
     );
-    assert!(error.to_string().contains("mastra_threads and scarlett_threads"));
+    assert!(
+        error
+            .to_string()
+            .contains("mastra_threads and scarlett_threads")
+    );
     assert_eq!(catalog(&mut db).await?, before);
     let titles: (String, String) = sqlx::query_as(
         "SELECT o.title, n.title FROM mastra_threads o JOIN scarlett_threads n USING (id)",
@@ -597,7 +646,10 @@ async fn refuses_a_database_with_an_unknown_or_changed_upgrade() -> TestResult {
         "UPDATE scarlett_schema_upgrades SET checksum = ''",
         "TRUNCATE scarlett_schema_upgrades",
     ] {
-        let error = run(&mut db, change).await.err().ok_or("must be append-only")?;
+        let error = run(&mut db, change)
+            .await
+            .err()
+            .ok_or("must be append-only")?;
         assert!(error.to_string().contains("append-only"), "{error}");
     }
     run(
@@ -613,7 +665,10 @@ async fn refuses_a_database_with_an_unknown_or_changed_upgrade() -> TestResult {
         .ok_or("a newer database must be refused")?;
     assert!(matches!(&error, StartupSchemaError::NewerDatabase { .. }));
     let message = error.to_string();
-    assert!(message.contains("9999-future") && message.contains("99.0.0"), "{message}");
+    assert!(
+        message.contains("9999-future") && message.contains("99.0.0"),
+        "{message}"
+    );
     let recreated: bool =
         sqlx::query_scalar("SELECT to_regclass('factory_manual_run_consents') IS NOT NULL")
             .fetch_one(&mut db)
@@ -633,7 +688,9 @@ async fn refuses_a_database_with_an_unknown_or_changed_upgrade() -> TestResult {
         .await
         .err()
         .ok_or("a changed upgrade must be refused")?;
-    assert!(matches!(&error, StartupSchemaError::ChangedUpgrade { step, .. } if step == "0001-baseline"));
+    assert!(
+        matches!(&error, StartupSchemaError::ChangedUpgrade { step, .. } if step == "0001-baseline")
+    );
     db.close().await?;
     server.db.stop().await?;
     Ok(())
@@ -661,7 +718,10 @@ async fn an_up_to_date_database_adopts_the_ledger_without_other_changes() -> Tes
     );
     let adopted = catalog(&mut db).await?;
     let added: Vec<_> = adopted.symmetric_difference(&fresh).cloned().collect();
-    assert_eq!(added, ["column mastra_reports id text f ", "table mastra_reports"]);
+    assert_eq!(
+        added,
+        ["column mastra_reports id text f ", "table mastra_reports"]
+    );
     assert_eq!(ledger(&mut db).await?.len(), STEPS.len());
     db.close().await?;
     server.db.stop().await?;
@@ -697,12 +757,16 @@ async fn a_blocked_upgrade_fails_with_a_message_and_changes_nothing() -> TestRes
     ensure_public_schema(&mut db).await?;
     assert_old_rows_work(&mut db).await?;
     // The timeout belongs to the upgrade and must not follow the connection into the pool.
-    let timeout: String = sqlx::query_scalar("SHOW lock_timeout").fetch_one(&mut db).await?;
+    let timeout: String = sqlx::query_scalar("SHOW lock_timeout")
+        .fetch_one(&mut db)
+        .await?;
     assert_eq!(timeout, "0");
 
     let pool = sqlx::PgPool::connect(&server.url("factory", "blocked")).await?;
     let ddl = super::startup_ddl_pool(&pool).await?;
-    let timeout: String = sqlx::query_scalar("SHOW lock_timeout").fetch_one(&ddl).await?;
+    let timeout: String = sqlx::query_scalar("SHOW lock_timeout")
+        .fetch_one(&ddl)
+        .await?;
     assert_eq!(timeout, "30s");
     ddl.close().await;
     pool.close().await;
@@ -734,11 +798,18 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     let mut server = Server::start().await?;
     run(&mut server.admin, ROLE).await?;
     for name in ["source", "target"] {
-        run(&mut server.admin, &format!("CREATE DATABASE {name} OWNER operator")).await?;
+        run(
+            &mut server.admin,
+            &format!("CREATE DATABASE {name} OWNER operator"),
+        )
+        .await?;
     }
     let hba = server.db.data_dir().join("pg_hba.conf");
     let rules = std::fs::read_to_string(&hba)?;
-    std::fs::write(&hba, format!("host all operator 127.0.0.1/32 scram-sha-256\n{rules}"))?;
+    std::fs::write(
+        &hba,
+        format!("host all operator 127.0.0.1/32 scram-sha-256\n{rules}"),
+    )?;
     run(&mut server.admin, "SELECT pg_reload_conf()").await?;
 
     let mut source = PgConnection::connect(&server.url(USERINFO, "source")).await?;
@@ -806,7 +877,10 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
         "SCARLETT_VERIFIER_PUBLIC_KEY",
         "SCARLETT_VERIFIER_POLICY",
     ] {
-        assert!(backup_text.contains(kept), "{kept} is not named: {backup_text}");
+        assert!(
+            backup_text.contains(kept),
+            "{kept} is not named: {backup_text}"
+        );
     }
     assert!(!backup_text.contains("never-print-this"));
     assert!(!executed.exists());
@@ -817,7 +891,10 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     let [dump, checksum] = files.as_slice() else {
         return Err(format!("expected a dump and its checksum, got {files:?}").into());
     };
-    assert_eq!(std::fs::metadata(&work)?.permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        std::fs::metadata(&work)?.permissions().mode() & 0o777,
+        0o700
+    );
     for file in [dump, checksum] {
         assert_eq!(std::fs::metadata(file)?.permissions().mode() & 0o777, 0o600);
     }
@@ -848,15 +925,27 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     assert_old_rows_work(&mut target).await?;
     assert_new_rows_work(&mut target).await?;
     ensure_public_schema(&mut target).await?;
-    run(&mut target, "UPDATE scarlett_threads SET title = 'Changed'; CREATE TABLE later (id text)").await?;
+    run(
+        &mut target,
+        "UPDATE scarlett_threads SET title = 'Changed'; CREATE TABLE later (id text)",
+    )
+    .await?;
 
     let busy = restore(true, dump)?;
     assert!(!busy.status.success());
-    assert!(output_text(&busy).contains("in use by 1 other session"), "{}", output_text(&busy));
+    assert!(
+        output_text(&busy).contains("in use by 1 other session"),
+        "{}",
+        output_text(&busy)
+    );
     target.close().await?;
     let occupied = restore(false, dump)?;
     assert!(!occupied.status.success());
-    assert!(output_text(&occupied).contains("is not empty"), "{}", output_text(&occupied));
+    assert!(
+        output_text(&occupied).contains("is not empty"),
+        "{}",
+        output_text(&occupied)
+    );
     let mut target = PgConnection::connect(&server.url(USERINFO, "target")).await?;
     let title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads LIMIT 1")
         .fetch_one(&mut target)
@@ -876,7 +965,10 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
         + &[&backup, &refused, &restored, &busy, &occupied, &replaced]
             .map(output_text)
             .concat();
-    assert!(seen.contains("pg_dump") && seen.contains("operator@127.0.0.1"), "{seen}");
+    assert!(
+        seen.contains("pg_dump") && seen.contains("operator@127.0.0.1"),
+        "{seen}"
+    );
     assert!(!seen.contains("s3cret"), "the password was exposed");
     server.db.stop().await?;
     Ok(())
@@ -904,7 +996,11 @@ async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
     run(&mut server.admin, "CREATE ROLE operator LOGIN").await?;
     let path = std::env::var_os("PATH").ok_or("PATH")?;
     for name in ["source", "target", "bare"] {
-        run(&mut server.admin, &format!("CREATE DATABASE {name} OWNER operator")).await?;
+        run(
+            &mut server.admin,
+            &format!("CREATE DATABASE {name} OWNER operator"),
+        )
+        .await?;
         // Only an administrator may create it: pgvector 0.6 is not a trusted extension.
         if name != "bare" {
             let mut admin = server.connect(name).await?;
@@ -917,7 +1013,9 @@ async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
         path: path.clone(),
     };
     let mut source = PgConnection::connect(&on("source").url).await?;
-    let superuser: String = sqlx::query_scalar("SHOW is_superuser").fetch_one(&mut source).await?;
+    let superuser: String = sqlx::query_scalar("SHOW is_superuser")
+        .fetch_one(&mut source)
+        .await?;
     assert_eq!(superuser, "off");
     ensure_public_schema(&mut source).await?;
     run(
@@ -937,7 +1035,10 @@ async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
     assert!(backup.status.success(), "{}", output_text(&backup));
     let dump = std::fs::read_dir(directory.path())?
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .find(|path| path.extension().is_some_and(|extension| extension == "dump"))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "dump")
+        })
         .ok_or("no dump was written")?;
     let replace = std::ffi::OsStr::new("--replace-existing-data");
 
@@ -973,7 +1074,11 @@ async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
         .await?;
         target.close().await?;
         let occupied = on("target").run("restore-native.sh", &[dump.as_os_str()])?;
-        assert!(output_text(&occupied).contains("is not empty"), "{}", output_text(&occupied));
+        assert!(
+            output_text(&occupied).contains("is not empty"),
+            "{}",
+            output_text(&occupied)
+        );
     }
 
     let missing = on("bare").run("restore-native.sh", &[dump.as_os_str()])?;
@@ -1004,7 +1109,10 @@ async fn newer_tools_are_refused_and_cdpath_is_ignored() -> TestResult {
     let backups = directory.path().join("backups");
     for tool in ["pg_dump", "pg_restore"] {
         let shim = tools.join(tool);
-        std::fs::write(&shim, format!("#!/bin/sh\necho '{tool} (PostgreSQL) 99.1 (Test)'\n"))?;
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\necho '{tool} (PostgreSQL) 99.1 (Test)'\n"),
+        )?;
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
         let refused = scripts.run("backup-native.sh", &[backups.as_os_str()])?;
         let text = output_text(&refused);
@@ -1021,7 +1129,10 @@ async fn newer_tools_are_refused_and_cdpath_is_ignored() -> TestResult {
     let shim = tools.join("sync");
     std::fs::write(
         &shim,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec /usr/bin/sync \"$@\"\n", synced.display()),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec /usr/bin/sync \"$@\"\n",
+            synced.display()
+        ),
     )?;
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
     let run = |name: &str, argument: &std::ffi::OsStr| {
@@ -1036,7 +1147,10 @@ async fn newer_tools_are_refused_and_cdpath_is_ignored() -> TestResult {
     let backup = run("backup-native.sh", "backups".as_ref())?;
     assert!(backup.status.success(), "{}", output_text(&backup));
     let synced = std::fs::read_to_string(synced)?;
-    assert!(synced.contains(".dump.sha256") && synced.lines().count() == 2, "{synced}");
+    assert!(
+        synced.contains(".dump.sha256") && synced.lines().count() == 2,
+        "{synced}"
+    );
     let dump = std::fs::read_dir(&backups)?
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .find(|name| name.ends_with(".dump"))
@@ -1044,10 +1158,20 @@ async fn newer_tools_are_refused_and_cdpath_is_ignored() -> TestResult {
     let restored = run("restore-native.sh", format!("backups/{dump}").as_ref())?;
     assert!(restored.status.success(), "{}", output_text(&restored));
 
-    std::fs::write(tools.join("pg_restore"), "#!/bin/sh\necho 'pg_restore (PostgreSQL) 99.1'\n")?;
-    std::fs::set_permissions(tools.join("pg_restore"), std::fs::Permissions::from_mode(0o700))?;
+    std::fs::write(
+        tools.join("pg_restore"),
+        "#!/bin/sh\necho 'pg_restore (PostgreSQL) 99.1'\n",
+    )?;
+    std::fs::set_permissions(
+        tools.join("pg_restore"),
+        std::fs::Permissions::from_mode(0o700),
+    )?;
     let refused = run("restore-native.sh", format!("backups/{dump}").as_ref())?;
-    assert!(output_text(&refused).contains("pg_restore is version 99"), "{}", output_text(&refused));
+    assert!(
+        output_text(&refused).contains("pg_restore is version 99"),
+        "{}",
+        output_text(&refused)
+    );
     server.db.stop().await?;
     Ok(())
 }

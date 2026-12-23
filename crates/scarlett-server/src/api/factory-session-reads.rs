@@ -81,7 +81,8 @@ async fn thread_row_on(
         .await
 }
 
-const OWN_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
+const OWN_THREAD_SQL: &str =
+    r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
 
 const LATEST_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
@@ -172,10 +173,7 @@ async fn guarded_session_resource_with_policy(
             (thread, resource)
         }
     };
-    if require_existing_session
-        && session.is_none()
-        && live_resource.is_none()
-        && thread.is_none()
+    if require_existing_session && session.is_none() && live_resource.is_none() && thread.is_none()
     {
         return Ok(None);
     }

@@ -19,9 +19,7 @@ use crate::sandbox::compiler_image::{
     CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
 };
 use crate::sandbox::paths::Scope;
-use crate::sandbox::{
-    JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain,
-};
+use crate::sandbox::{JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain};
 
 // Bound concurrent staging and processes across all runner threads in this service.
 static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -138,10 +136,7 @@ fn spawn_if_active(
         })
 }
 
-pub async fn run(
-    spec: JobSpec,
-    cancel: watch::Receiver<bool>,
-) -> Result<JobOutcome, SandboxError> {
+pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutcome, SandboxError> {
     run_with_toolchain_store(
         spec,
         cancel,
@@ -244,8 +239,7 @@ async fn run_with_toolchain_store(
             ) => cache?,
         },
         JobToolchain::Legacy(_) => {
-            fs::create_dir_all(&target_dir)
-                .map_err(|error| staging_error(&target_dir, error))?;
+            fs::create_dir_all(&target_dir).map_err(|error| staging_error(&target_dir, error))?;
             None
         }
     };
@@ -390,7 +384,9 @@ async fn run_with_toolchain_store(
     if let JobToolchain::Cached { store, pinned } = toolchain {
         tokio::task::spawn_blocking(move || store.verify_completed_toolchain(&pinned))
             .await
-            .map_err(|error| SandboxError::Staging { message: error.to_string() })??;
+            .map_err(|error| SandboxError::Staging {
+                message: error.to_string(),
+            })??;
     }
     let (status, exit_code, stdout, mut stderr) = finished?;
     let (status, note) = match status {
@@ -933,9 +929,13 @@ fn was_sigkilled(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
         || [stdout, stderr].into_iter().any(|output| {
             let output = String::from_utf8_lossy(output);
             // Cargo, the standard library and gcc each word it differently.
-            ["signal: 9, SIGKILL", "signal: 9 (SIGKILL)", "signal 9 [Killed]"]
-                .into_iter()
-                .any(|message| output.contains(message))
+            [
+                "signal: 9, SIGKILL",
+                "signal: 9 (SIGKILL)",
+                "signal 9 [Killed]",
+            ]
+            .into_iter()
+            .any(|message| output.contains(message))
         })
 }
 
@@ -1066,7 +1066,10 @@ struct ProcessStat {
 fn process_table() -> HashMap<u32, Vec<ProcessStat>> {
     let mut children: HashMap<u32, Vec<ProcessStat>> = HashMap::new();
     if let Ok(entries) = fs::read_dir("/proc") {
-        for stat in entries.flatten().filter_map(|entry| parse_stat(&entry.path())) {
+        for stat in entries
+            .flatten()
+            .filter_map(|entry| parse_stat(&entry.path()))
+        {
             children.entry(stat.parent).or_default().push(stat);
         }
     }
@@ -1099,8 +1102,8 @@ fn parse_stat(process: &Path) -> Option<ProcessStat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        group_has_live_member, lock_packages, parse_legacy_staging_selection,
-        select_job_toolchain, stage_vendor_from, terminate_process_tree,
+        group_has_live_member, lock_packages, parse_legacy_staging_selection, select_job_toolchain,
+        stage_vendor_from, terminate_process_tree,
     };
     use crate::sandbox::compiler_image::{make_removable, toolchain_root};
     use crate::sandbox::{JobSpec, SandboxError, Toolchain};
@@ -1169,20 +1172,26 @@ mod tests {
             fs::create_dir_all(destination.join("bin")).map_err(|error| SandboxError::Staging {
                 message: error.to_string(),
             })?;
-            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| SandboxError::Staging {
-                message: error.to_string(),
+            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
+                SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             for name in ["cargo", "rustc", "rustdoc"] {
                 let executable = destination.join("bin").join(name);
                 fs::write(&executable, b"verified").map_err(|error| SandboxError::Staging {
                     message: error.to_string(),
                 })?;
-                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
-                    SandboxError::Staging { message: error.to_string() }
-                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(
+                    |error| SandboxError::Staging {
+                        message: error.to_string(),
+                    },
+                )?;
             }
             fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
-                SandboxError::Staging { message: error.to_string() }
+                SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             Ok(())
         })?;
@@ -1195,7 +1204,9 @@ mod tests {
                 temp: job.path().to_path_buf(),
             },
             toolchain,
-            request: crate::sandbox::JobRequest::CargoCheck { package: String::from("fixture") },
+            request: crate::sandbox::JobRequest::CargoCheck {
+                package: String::from("fixture"),
+            },
             directory: None,
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
@@ -1204,14 +1215,15 @@ mod tests {
             resources: crate::sandbox::ResourceLimits::default(),
         };
         let spawned = AtomicUsize::new(0);
-        let result = select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
-            Ok(store.clone())
-        })
-        .and_then(|verified| {
-            let _verified = verified;
-            spawned.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        });
+        let result =
+            select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
+                Ok(store.clone())
+            })
+            .and_then(|verified| {
+                let _verified = verified;
+                spawned.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            });
         assert!(matches!(result, Err(SandboxError::Staging { .. })));
         assert_eq!(spawned.load(Ordering::SeqCst), 0);
         Ok(())
@@ -1224,7 +1236,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compiler_image_mutated_in_place_during_job_rejects_result() -> Result<(), Box<dyn Error>> {
+    async fn compiler_image_mutated_in_place_during_job_rejects_result()
+    -> Result<(), Box<dyn Error>> {
         check_live_image_mutation(ImageMutation::PreservePath).await
     }
 
@@ -1247,7 +1260,10 @@ mod tests {
         let images = lab.path().join("cache");
         let toolchain = lab.path().join("source");
         fs::create_dir(&worktree)?;
-        fs::write(worktree.join("Cargo.toml"), "[package]\nname = \"fixture\"\n")?;
+        fs::write(
+            worktree.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\n",
+        )?;
         fs::write(worktree.join("Cargo.lock"), "version = 4\n")?;
         fs::create_dir(&jobs)?;
         fs::create_dir_all(toolchain.join("bin"))?;
@@ -1255,7 +1271,10 @@ mod tests {
         fs::write(toolchain.join("lib/librustc_driver-fixture.so"), b"driver")?;
         fs::write(toolchain.join("lib/libLLVM-fixture.so"), b"llvm")?;
         for (name, contents) in [
-            ("cargo", "#!/bin/sh\nset -eu\n: > /target/started\nwhile [ ! -f /target/release ]; do sleep 0.01; done\n"),
+            (
+                "cargo",
+                "#!/bin/sh\nset -eu\n: > /target/started\nwhile [ ! -f /target/release ]; do sleep 0.01; done\n",
+            ),
             ("rustc", "#!/bin/sh\nexit 0\n"),
             ("rustdoc", "#!/bin/sh\nexit 0\n"),
         ] {
@@ -1264,12 +1283,17 @@ mod tests {
             fs::set_permissions(file, fs::Permissions::from_mode(0o755))?;
         }
         let spec = JobSpec {
-            roots: crate::sandbox::AllowedRoots { worktree, temp: jobs.clone() },
+            roots: crate::sandbox::AllowedRoots {
+                worktree,
+                temp: jobs.clone(),
+            },
             toolchain: Toolchain {
                 cargo: toolchain.join("bin/cargo"),
                 rustc: toolchain.join("bin/rustc"),
             },
-            request: crate::sandbox::JobRequest::CargoCheck { package: "fixture".into() },
+            request: crate::sandbox::JobRequest::CargoCheck {
+                package: "fixture".into(),
+            },
             directory: None,
             timeout: Duration::from_secs(5),
             output_limit_bytes: 1024,
@@ -1326,21 +1350,37 @@ mod tests {
             "modified compiler image was accepted: {result:?}"
         );
         if replaced {
-            assert_eq!(fs::read(image.path().join("toolchain/bin/rustc"))?, b"replacement");
+            assert_eq!(
+                fs::read(image.path().join("toolchain/bin/rustc"))?,
+                b"replacement"
+            );
         } else {
             assert!(!image.path().exists());
             let quarantine = fs::read_dir(images.join("images"))?
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
-                .find(|entry| entry.file_name().as_encoded_bytes().starts_with(b"quarantine-"))
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .as_encoded_bytes()
+                        .starts_with(b"quarantine-")
+                })
                 .ok_or("invalid image not quarantined")?;
             assert_eq!(
-                fs::read(quarantine.path().join(image.file_name()).join("toolchain/bin/rustc"))?,
+                fs::read(
+                    quarantine
+                        .path()
+                        .join(image.file_name())
+                        .join("toolchain/bin/rustc")
+                )?,
                 b"changed after pin"
             );
         }
         for entry in fs::read_dir(images.join("targets"))? {
-            assert!(!entry?.path().join("integrity").exists(), "invalid result was cached");
+            assert!(
+                !entry?.path().join("integrity").exists(),
+                "invalid result was cached"
+            );
         }
         Ok(())
     }
@@ -1356,7 +1396,10 @@ mod tests {
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
-        fs::write(source.path().join("lib/librustc_driver-fixture.so"), b"driver")?;
+        fs::write(
+            source.path().join("lib/librustc_driver-fixture.so"),
+            b"driver",
+        )?;
         fs::write(source.path().join("lib/libLLVM-fixture.so"), b"llvm")?;
         for name in ["cargo", "rustc", "rustdoc"] {
             let executable = bindir.join(name);
@@ -1376,7 +1419,9 @@ mod tests {
                     temp: first_job.path().to_path_buf(),
                 },
                 toolchain: toolchain.clone(),
-                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                request: crate::sandbox::JobRequest::CargoCheck {
+                    package: String::new(),
+                },
                 directory: None,
                 timeout: Duration::from_secs(1),
                 output_limit_bytes: 1024,
@@ -1386,9 +1431,11 @@ mod tests {
             },
             first_job.path(),
             Some(std::ffi::OsStr::new("1")),
-            || Err(SandboxError::Staging {
-                message: "image store must not be consulted".into(),
-            }),
+            || {
+                Err(SandboxError::Staging {
+                    message: "image store must not be consulted".into(),
+                })
+            },
         )?;
         let second = select_job_toolchain(
             &JobSpec {
@@ -1397,7 +1444,9 @@ mod tests {
                     temp: second_job.path().to_path_buf(),
                 },
                 toolchain: toolchain.clone(),
-                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                request: crate::sandbox::JobRequest::CargoCheck {
+                    package: String::new(),
+                },
                 directory: None,
                 timeout: Duration::from_secs(1),
                 output_limit_bytes: 1024,
@@ -1407,9 +1456,11 @@ mod tests {
             },
             second_job.path(),
             Some(std::ffi::OsStr::new("1")),
-            || Err(SandboxError::Staging {
-                message: "image store must not be consulted".into(),
-            }),
+            || {
+                Err(SandboxError::Staging {
+                    message: "image store must not be consulted".into(),
+                })
+            },
         )?;
         let JobToolchain::Legacy(first_path) = first else {
             return Err("legacy selector unexpectedly used the compiler image".into());
@@ -1419,9 +1470,18 @@ mod tests {
         };
         assert_ne!(first_path, second_path);
         assert_eq!(fs::read(first_path.join("bin/cargo"))?, b"source cargo");
-        assert_eq!(fs::read(second_path.join("lib/rustlib/marker"))?, b"toolchain data");
-        assert_eq!(fs::read(first_path.join("lib/librustc_driver-fixture.so"))?, b"driver");
-        assert_eq!(fs::read(second_path.join("lib/libLLVM-fixture.so"))?, b"llvm");
+        assert_eq!(
+            fs::read(second_path.join("lib/rustlib/marker"))?,
+            b"toolchain data"
+        );
+        assert_eq!(
+            fs::read(first_path.join("lib/librustc_driver-fixture.so"))?,
+            b"driver"
+        );
+        assert_eq!(
+            fs::read(second_path.join("lib/libLLVM-fixture.so"))?,
+            b"llvm"
+        );
         assert_ne!(
             fs::canonicalize(first_path.join("bin/rustc"))?,
             fs::canonicalize(bindir.join("rustc"))?
@@ -1703,7 +1763,14 @@ mod tests {
             let mut child = tokio::process::Command::new("/usr/bin/bwrap")
                 .args(["--unshare-all", "--die-with-parent", "--new-session"])
                 .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib"])
-                .args(["--symlink", "usr/lib64", "/lib64", "--", "/usr/bin/sleep", "10"])
+                .args([
+                    "--symlink",
+                    "usr/lib64",
+                    "/lib64",
+                    "--",
+                    "/usr/bin/sleep",
+                    "10",
+                ])
                 .process_group(0)
                 .kill_on_drop(true)
                 .stdin(Stdio::null())
@@ -1729,10 +1796,19 @@ mod tests {
             "Resource temporarily unavailable (os error 11)",
             "No space left on device (os error 28)",
         ] {
-            assert!(super::limit_note(&limits, b"", output.as_bytes()).is_some(), "{output}");
-            assert!(super::limit_note(&limits, output.as_bytes(), b"").is_some(), "{output}");
+            assert!(
+                super::limit_note(&limits, b"", output.as_bytes()).is_some(),
+                "{output}"
+            );
+            assert!(
+                super::limit_note(&limits, output.as_bytes(), b"").is_some(),
+                "{output}"
+            );
         }
-        assert_eq!(super::limit_note(&limits, b"assertion failed", b"error[E0308]"), None);
+        assert_eq!(
+            super::limit_note(&limits, b"assertion failed", b"error[E0308]"),
+            None
+        );
     }
 
     #[test]
@@ -1741,11 +1817,23 @@ mod tests {
         let failed = || JobStatus::Failed { code: Some(101) };
         let cargo = b"process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)";
         assert!(super::was_sigkilled(Some(101), b"", cargo));
-        assert!(super::was_sigkilled(Some(101), b"exit status: signal: 9 (SIGKILL)", b""));
-        assert!(super::was_sigkilled(Some(101), b"", b"ld terminated with signal 9 [Killed]"));
+        assert!(super::was_sigkilled(
+            Some(101),
+            b"exit status: signal: 9 (SIGKILL)",
+            b""
+        ));
+        assert!(super::was_sigkilled(
+            Some(101),
+            b"",
+            b"ld terminated with signal 9 [Killed]"
+        ));
         assert!(super::was_sigkilled(Some(137), b"", b""));
         assert!(super::was_sigkilled(None, b"", b""));
-        assert!(!super::was_sigkilled(Some(101), b"test result: FAILED", b"error[E0308]"));
+        assert!(!super::was_sigkilled(
+            Some(101),
+            b"test result: FAILED",
+            b"error[E0308]"
+        ));
 
         let (status, note) = super::sigkill_verdict(failed(), Some(4), Some(5));
         assert_eq!(status, JobStatus::ResourceLimit);
@@ -1761,7 +1849,10 @@ mod tests {
     async fn job_tasks_count_every_descendant() -> Result<(), Box<dyn Error>> {
         use tokio::io::{AsyncBufReadExt, BufReader};
         let mut child = tokio::process::Command::new("/usr/bin/sh")
-            .args(["-c", "sleep 10 & setsid sh -c 'sleep 10 & echo ready; wait' & wait"])
+            .args([
+                "-c",
+                "sleep 10 & setsid sh -c 'sleep 10 & echo ready; wait' & wait",
+            ])
             .process_group(0)
             .kill_on_drop(true)
             .stdout(Stdio::piped())

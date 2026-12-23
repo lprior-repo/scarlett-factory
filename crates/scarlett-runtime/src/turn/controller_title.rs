@@ -179,6 +179,4 @@ fn reject_error_envelope(body: &Value) -> Result<(), FactoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    
 }

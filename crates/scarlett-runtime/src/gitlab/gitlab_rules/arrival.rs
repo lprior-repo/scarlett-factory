@@ -105,8 +105,6 @@ pub fn untrusted_arrival(
     }))
 }
 
-
-
 #[test]
 fn rejects_invalid_project_ids_and_iids() {
     let base = json!({

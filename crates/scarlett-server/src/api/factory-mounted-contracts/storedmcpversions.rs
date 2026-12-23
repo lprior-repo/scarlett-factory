@@ -40,11 +40,23 @@ async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult
     assert_eq!(listed["total"], 2);
     assert!(listed["versions"][0]["createdAt"].as_str().is_some());
     assert!(listed["versions"][0].get("createdAtZ").is_none());
-    let versions = listed["versions"].as_array().ok_or("versions must be an array")?;
-    let first = versions.iter().find(|version| version["versionNumber"] == 1).ok_or("initial version is missing")?;
-    let second = versions.iter().find(|version| version["versionNumber"] == 2).ok_or("updated version is missing")?;
-    let first_id = first["id"].as_str().ok_or("initial version id is missing")?;
-    let second_id = second["id"].as_str().ok_or("updated version id is missing")?;
+    let versions = listed["versions"]
+        .as_array()
+        .ok_or("versions must be an array")?;
+    let first = versions
+        .iter()
+        .find(|version| version["versionNumber"] == 1)
+        .ok_or("initial version is missing")?;
+    let second = versions
+        .iter()
+        .find(|version| version["versionNumber"] == 2)
+        .ok_or("updated version is missing")?;
+    let first_id = first["id"]
+        .as_str()
+        .ok_or("initial version id is missing")?;
+    let second_id = second["id"]
+        .as_str()
+        .ok_or("updated version id is missing")?;
     assert_eq!(first["name"], "First config");
     assert_eq!(second["servers"]["local"]["url"], "http://127.0.0.1:43122");
 
@@ -115,11 +127,14 @@ async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult
     assert_eq!(status, StatusCode::OK, "{compared}");
     assert_eq!(compared["fromVersion"]["id"], first_id);
     assert_eq!(compared["toVersion"]["id"], second_id);
-    assert_eq!(compared["diffs"], json!([
-        {"field":"name","previousValue":"First config","currentValue":"Second config"},
-        {"field":"description","previousValue":"Initial snapshot","currentValue":"Updated snapshot"},
-        {"field":"servers","previousValue":{"local":{"type":"http","url":"http://127.0.0.1:43121"}},"currentValue":{"local":{"type":"http","url":"http://127.0.0.1:43122"}}}
-    ]));
+    assert_eq!(
+        compared["diffs"],
+        json!([
+            {"field":"name","previousValue":"First config","currentValue":"Second config"},
+            {"field":"description","previousValue":"Initial snapshot","currentValue":"Updated snapshot"},
+            {"field":"servers","previousValue":{"local":{"type":"http","url":"http://127.0.0.1:43121"}},"currentValue":{"local":{"type":"http","url":"http://127.0.0.1:43122"}}}
+        ])
+    );
 
     let (status, activated) = send(
         &router,
@@ -203,11 +218,10 @@ async fn mounted_mcp_create_and_patch_roll_back_parent_and_version_together() ->
     )
     .await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{create_error}");
-    let parent_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM scarlett_mcp_clients WHERE id='rolled-back-mcp'",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let parent_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_mcp_clients WHERE id='rolled-back-mcp'")
+            .fetch_one(&fx.pool)
+            .await?;
     let version_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"='rolled-back-mcp'",
     )
@@ -237,7 +251,8 @@ async fn mounted_mcp_create_and_patch_roll_back_parent_and_version_together() ->
     )
     .await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{patch_error}");
-    let (status, unchanged) = send(&router, Method::GET, &format!("{base}?status=draft"), None).await?;
+    let (status, unchanged) =
+        send(&router, Method::GET, &format!("{base}?status=draft"), None).await?;
     assert_eq!(status, StatusCode::OK, "{unchanged}");
     assert_eq!(unchanged["name"], "Original name");
     assert_eq!(unchanged["metadata"]["revision"], 1);
@@ -294,8 +309,8 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
             let bytes = to_bytes(response.into_body(), 65_536)
                 .await
                 .map_err(|error| error.to_string())?;
-            let body = serde_json::from_slice::<Value>(&bytes)
-                .map_err(|error| error.to_string())?;
+            let body =
+                serde_json::from_slice::<Value>(&bytes).map_err(|error| error.to_string())?;
             Ok::<_, String>((status, body))
         }
     });
@@ -411,11 +426,23 @@ async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResu
 
     let (status, listed) = send(&router, Method::GET, &format!("{base}/versions"), None).await?;
     assert_eq!(status, StatusCode::OK, "{listed}");
-    let versions = listed["versions"].as_array().ok_or("versions must be an array")?;
-    let original = versions.iter().find(|version| version["versionNumber"] == 1).ok_or("original version is missing")?;
-    let current = versions.iter().find(|version| version["versionNumber"] == 2).ok_or("current version is missing")?;
-    let original_id = original["id"].as_str().ok_or("original version id is missing")?;
-    let current_id = current["id"].as_str().ok_or("current version id is missing")?;
+    let versions = listed["versions"]
+        .as_array()
+        .ok_or("versions must be an array")?;
+    let original = versions
+        .iter()
+        .find(|version| version["versionNumber"] == 1)
+        .ok_or("original version is missing")?;
+    let current = versions
+        .iter()
+        .find(|version| version["versionNumber"] == 2)
+        .ok_or("current version is missing")?;
+    let original_id = original["id"]
+        .as_str()
+        .ok_or("original version id is missing")?;
+    let current_id = current["id"]
+        .as_str()
+        .ok_or("current version id is missing")?;
 
     let (status, activated) = send(
         &router,
@@ -434,16 +461,22 @@ async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResu
     .await?;
     assert_eq!(status, StatusCode::OK, "{restored}");
     assert_eq!(restored["versionNumber"], 3);
-    let (status, retained_versions) = send(&router, Method::GET, &format!("{base}/versions"), None).await?;
+    let (status, retained_versions) =
+        send(&router, Method::GET, &format!("{base}/versions"), None).await?;
     assert_eq!(status, StatusCode::OK, "{retained_versions}");
     assert_eq!(retained_versions["total"], 3);
     assert_eq!(restored["name"], "Restorable config");
     assert_eq!(restored["description"], "Original snapshot");
-    assert_eq!(restored["servers"]["local"]["url"], "http://127.0.0.1:43123");
+    assert_eq!(
+        restored["servers"]["local"]["url"],
+        "http://127.0.0.1:43123"
+    );
     assert_eq!(restored["changeMessage"], "Restored from version 1");
     assert!(restored["createdAt"].as_str().is_some());
     assert!(restored.get("createdAtZ").is_none());
-    let restored_id = restored["id"].as_str().ok_or("restored version id is missing")?;
+    let restored_id = restored["id"]
+        .as_str()
+        .ok_or("restored version id is missing")?;
 
     let (status, client) = send(&router, Method::GET, base, None).await?;
     assert_eq!(status, StatusCode::OK, "{client}");
@@ -460,7 +493,11 @@ async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResu
     assert!(draft.get("resolvedVersionId").is_none());
     let restored_id = retained_versions["versions"]
         .as_array()
-        .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 3))
+        .and_then(|versions| {
+            versions
+                .iter()
+                .find(|version| version["versionNumber"] == 3)
+        })
         .and_then(|version| version["id"].as_str())
         .ok_or("restored draft version is missing from the version list")?;
     assert_eq!(draft["name"], restored["name"]);

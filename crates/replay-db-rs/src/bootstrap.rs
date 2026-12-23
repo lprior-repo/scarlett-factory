@@ -58,7 +58,10 @@ pub(crate) async fn run_pg_ctl_start(
         .arg("-l")
         .arg(log_path)
         .arg("-o")
-        .arg(format!("-h {HOST} -p {port} -k {} -c fsync=off", socket_dir.display()))
+        .arg(format!(
+            "-h {HOST} -p {port} -k {} -c fsync=off",
+            socket_dir.display()
+        ))
         .arg("start");
     check_output("pg_ctl", command.kill_on_drop(true).output())
         .await

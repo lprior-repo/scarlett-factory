@@ -489,9 +489,10 @@ pub(super) async fn abort_thread(
                 let _ = work.sender.send(Err(ThreadRunError::ReservationCanceled));
             }
         }
-        let active = channel.active_run.as_ref().map(|active| {
-            (active.cancel.clone(), active.acknowledged.clone())
-        });
+        let active = channel
+            .active_run
+            .as_ref()
+            .map(|active| (active.cancel.clone(), active.acknowledged.clone()));
         if active.is_none() {
             prune_if_idle(&mut channels, &key);
         }

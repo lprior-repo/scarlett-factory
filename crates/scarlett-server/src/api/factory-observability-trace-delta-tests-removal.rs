@@ -105,7 +105,14 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
     assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
     assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
     assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
-    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+    for key in [
+        "input",
+        "output",
+        "attributes",
+        "tags",
+        "links",
+        "requestContext",
+    ] {
         assert!(
             legacy_light_span.get(key).is_none(),
             "light projection must drop {key}"
@@ -126,8 +133,7 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
         );
     }
 
-    let (full_page_status, full_page) =
-        get_json(&router, &format!("{TRACES}?perPage=10")).await?;
+    let (full_page_status, full_page) = get_json(&router, &format!("{TRACES}?perPage=10")).await?;
     assert_eq!(full_page_status, StatusCode::OK);
     let full_page_span = full_page["spans"]
         .as_array()
@@ -158,7 +164,14 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
     assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
     assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
     assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
-    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+    for key in [
+        "input",
+        "output",
+        "attributes",
+        "tags",
+        "links",
+        "requestContext",
+    ] {
         assert!(
             light_page_span.get(key).is_none(),
             "light page projection must drop {key}"
@@ -674,9 +687,11 @@ async fn stale_irrelevant_removal_never_replays_or_suppresses_the_newer_root()
     )
     .execute(&fx.pool)
     .await?;
-    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TSOL' AND "spanId" = 'sol-old'"#)
-        .execute(&mut *tx_a)
-        .await?;
+    sqlx::query(
+        r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TSOL' AND "spanId" = 'sol-old'"#,
+    )
+    .execute(&mut *tx_a)
+    .await?;
     tx_a.commit().await?;
 
     let held = get_delta(&router, &format!("mode=delta&after={baseline}")).await?;
@@ -761,9 +776,11 @@ async fn relevant_removal_exposes_survivor_only_after_both_markers_clear_the_hor
     )
     .execute(&fx.pool)
     .await?;
-    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TREL' AND "spanId" = 'rel-old'"#)
-        .execute(&fx.pool)
-        .await?;
+    sqlx::query(
+        r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TREL' AND "spanId" = 'rel-old'"#,
+    )
+    .execute(&fx.pool)
+    .await?;
 
     let held = get_delta(&router, &format!("mode=delta&after={baseline}")).await?;
     assert_eq!(

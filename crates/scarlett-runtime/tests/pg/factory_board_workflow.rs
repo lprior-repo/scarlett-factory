@@ -74,8 +74,6 @@ async fn capture(
     }))
 }
 
-
-
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
 async fn board_input_does_not_apply_to_a_missing_run_or_while_another_driver_is_live()

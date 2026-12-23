@@ -10,7 +10,8 @@ pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
 pub(super) use inbox::{
-    ControllerAdmission, FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal,
+    ControllerAdmission, FollowUp, active_thread_run, deliver_active_signal,
+    queue_controller_signal,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -101,9 +102,9 @@ fn active_run_id_for(key: &ThreadKey) -> Option<String> {
 }
 
 fn prune_if_idle(map: &mut HashMap<ThreadKey, ThreadChannel>, key: &ThreadKey) {
-    let is_idle = map
-        .get(key)
-        .is_some_and(|channel| !channel.deleting && channel.active_run.is_none() && channel.deferred.is_empty());
+    let is_idle = map.get(key).is_some_and(|channel| {
+        !channel.deleting && channel.active_run.is_none() && channel.deferred.is_empty()
+    });
     if is_idle {
         map.remove(key);
     }
@@ -171,8 +172,11 @@ pub(super) async fn abort_run(
 
 pub(super) fn thread_is_deleting(storage: &ProjectReads, resource: &str, thread: &str) -> bool {
     let key = ThreadKey::new(storage_instance_id(storage), "code", Some(resource), thread);
-    hub().lock().unwrap_or_else(|error| error.into_inner())
-        .get(&key).is_some_and(|channel| channel.deleting)
+    hub()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        .is_some_and(|channel| channel.deleting)
 }
 
 pub(super) struct ThreadDeleteGuard(ThreadKey);
@@ -181,7 +185,9 @@ impl ThreadDeleteGuard {
     pub(super) fn acquire(storage: &ProjectReads, resource: &str, thread: &str) -> Option<Self> {
         let key = ThreadKey::new(storage_instance_id(storage), "code", Some(resource), thread);
         let mut channels = hub().lock().unwrap_or_else(|error| error.into_inner());
-        let channel = channels.entry(key.clone()).or_insert_with(ThreadChannel::new);
+        let channel = channels
+            .entry(key.clone())
+            .or_insert_with(ThreadChannel::new);
         if channel.deleting {
             return None;
         }
@@ -190,8 +196,11 @@ impl ThreadDeleteGuard {
     }
 
     pub(super) async fn wait_for_release(&self) {
-        let cancellation = hub().lock().unwrap_or_else(|error| error.into_inner())
-            .get(&self.0).and_then(|channel| channel.active_run.as_ref())
+        let cancellation = hub()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&self.0)
+            .and_then(|channel| channel.active_run.as_ref())
             .map(|active| active.cancel.subscribe());
         if let Some(mut cancellation) = cancellation {
             while cancellation.changed().await.is_ok() {}
@@ -276,7 +285,14 @@ pub(super) fn begin_controller_signal_run(
     model: &str,
 ) -> Result<ThreadRunGuard, ThreadRunError> {
     handoff::begin_thread_run(
-        storage_instance, "code", Some(resource_id), thread_id, run_id, model, false, true,
+        storage_instance,
+        "code",
+        Some(resource_id),
+        thread_id,
+        run_id,
+        model,
+        false,
+        true,
     )
 }
 

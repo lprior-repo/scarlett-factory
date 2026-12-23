@@ -91,13 +91,27 @@ async fn template_run_list_filters_foreign_owner_before_count_and_pagination() -
             '{"status":"running","timestamp":101,"__scarlettTemplateOwner":"someone-else"}',
             0, 0, true, 0, 0, 0, 'fixture', '2023-11-14 22:17:00', '2023-11-14 22:17:00', NULL, NULL);
     "#).execute(&pool).await?;
-    let page = get(&router, &format!("{TEMPLATE_PATH}?summary=true&perPage=2&page=0&resourceId=selected&status=running")).await?;
+    let page = get(
+        &router,
+        &format!(
+            "{TEMPLATE_PATH}?summary=true&perPage=2&page=0&resourceId=selected&status=running"
+        ),
+    )
+    .await?;
     assert_eq!(page["total"], 2);
     assert_eq!(run_ids(&page)?, ["shared", "base-time"]);
-    let all = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=selected&status=running")).await?;
+    let all = get(
+        &router,
+        &format!("{TEMPLATE_PATH}?summary=true&resourceId=selected&status=running"),
+    )
+    .await?;
     assert_eq!(all["total"], 2);
     assert_eq!(run_ids(&all)?, ["shared", "base-time"]);
-    let foreign_only = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=only-foreign&status=running")).await?;
+    let foreign_only = get(
+        &router,
+        &format!("{TEMPLATE_PATH}?summary=true&resourceId=only-foreign&status=running"),
+    )
+    .await?;
     assert_eq!(foreign_only, json!({"runs": [], "total": 0}));
     Ok(())
 }

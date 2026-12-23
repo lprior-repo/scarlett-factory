@@ -154,8 +154,6 @@ fn managed_body() -> Value {
     })
 }
 
-
-
 #[tokio::test]
 async fn pending_managed_job_blocks_deleting_its_pinned_current_revision() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

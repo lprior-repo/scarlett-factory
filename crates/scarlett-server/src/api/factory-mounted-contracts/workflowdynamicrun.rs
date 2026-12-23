@@ -161,7 +161,10 @@ async fn prepared_workflow_reads_array_paths_context_and_real_failure_steps() ->
 
 #[tokio::test]
 async fn repeated_agent_steps_of_one_workflow_run_each_reach_the_model() -> TestResult {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     let fx = fixture().await?;
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
@@ -195,8 +198,10 @@ async fn repeated_agent_steps_of_one_workflow_run_each_reach_the_model() -> Test
         &router,
         Method::POST,
         "/api/stored/agents",
-        Some(json!({"id":"loop-agent","name":"Loop agent","instructions":"Answer.",
-            "model":{"provider":"openai","name":"gpt-4o-mini"}})),
+        Some(
+            json!({"id":"loop-agent","name":"Loop agent","instructions":"Answer.",
+            "model":{"provider":"openai","name":"gpt-4o-mini"}}),
+        ),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{agent}");

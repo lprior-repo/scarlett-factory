@@ -26,8 +26,6 @@ mod tests {
         default_model_pack_id: Value,
     }
 
-    
-
     #[test]
     fn stored_selection_parser_matches_contract_shape() {
         assert_eq!(

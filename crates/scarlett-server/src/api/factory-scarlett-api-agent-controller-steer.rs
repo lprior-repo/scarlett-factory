@@ -1,12 +1,17 @@
+use super::{
+    ProjectReads,
+    lifecycle::Registry,
+    turn::{self, TurnRuntime},
+};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
-use super::{ProjectReads, lifecycle::Registry, turn::{self, TurnRuntime}};
 
 use super::approval::{json_body_error, json_body_source, root_issue, type_issue};
 use super::controller_not_found;
 use crate::units::{
-    hono_decode_component, native_json, factory_scarlett_api_agent_subscribe::{self as runs, FollowUp},
+    factory_scarlett_api_agent_subscribe::{self as runs, FollowUp},
+    hono_decode_component, native_json,
 };
 
 pub const BODY_LIMIT: usize = 4_718_592;
@@ -77,17 +82,44 @@ pub(super) async fn handle(
         );
     }
     let Body::Value(Value::Object(mut fields)) = body else {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": operation}), headers);
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": operation}),
+            headers,
+        );
     };
-    let Some(text) = fields.get("message").and_then(Value::as_str).map(str::to_owned) else {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": operation}), headers);
+    let Some(text) = fields
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": operation}),
+            headers,
+        );
     };
     let Some(runtime) = runtime else {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": operation}), headers);
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": operation}),
+            headers,
+        );
     };
     fields.retain(|name, _| matches!(name.as_str(), "message" | "requestContext" | "files"));
-    let message = FollowUp { signal: Value::Object(fields), text };
-    Box::pin(turn::submit_signal(runtime, registry, storage, &session_id, message, (operation, headers))).await
+    let message = FollowUp {
+        signal: Value::Object(fields),
+        text,
+    };
+    Box::pin(turn::submit_signal(
+        runtime,
+        registry,
+        storage,
+        &session_id,
+        message,
+        (operation, headers),
+    ))
+    .await
 }
 
 enum Body {
@@ -214,10 +246,18 @@ pub(super) fn rejected_steer(error: runs::ThreadRunError, headers: &HeaderMap) -
     let (status, message) = match error {
         runs::ThreadRunError::QueueFull => (StatusCode::TOO_MANY_REQUESTS, "Agent queue is full"),
         runs::ThreadRunError::NoActiveRun => (StatusCode::NOT_FOUND, "Active run not found"),
-        runs::ThreadRunError::AlreadyActive { .. } => (StatusCode::CONFLICT, "Thread already has an active run"),
-        runs::ThreadRunError::TargetRunMismatch { .. } | runs::ThreadRunError::AmbiguousRunTarget =>
-            (StatusCode::CONFLICT, "Run does not uniquely match the target thread"),
-        _ => (StatusCode::CONFLICT, "Controller signal could not be queued"),
+        runs::ThreadRunError::AlreadyActive { .. } => {
+            (StatusCode::CONFLICT, "Thread already has an active run")
+        }
+        runs::ThreadRunError::TargetRunMismatch { .. }
+        | runs::ThreadRunError::AmbiguousRunTarget => (
+            StatusCode::CONFLICT,
+            "Run does not uniquely match the target thread",
+        ),
+        _ => (
+            StatusCode::CONFLICT,
+            "Controller signal could not be queued",
+        ),
     };
     native_json(status, json!({"error":message}), headers)
 }

@@ -39,9 +39,15 @@ async fn mock_provider_response(
         .is_some_and(|input| input.iter().any(is_result));
     let streaming = request["stream"] == true;
     let held = request["input"].as_array().is_some_and(|input| {
-        input.iter().any(|item| item.to_string().contains("Hold thread admission"))
+        input
+            .iter()
+            .any(|item| item.to_string().contains("Hold thread admission"))
     });
-    state.requests.lock().expect("request capture lock").push(request);
+    state
+        .requests
+        .lock()
+        .expect("request capture lock")
+        .push(request);
     if held && let Some(hold) = &state.hold {
         hold.0.notify_one();
         hold.1.notified().await;
@@ -50,24 +56,46 @@ async fn mock_provider_response(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let calls = if continued {
-        vec![json!({"type":"message","id":"message-final","role":"assistant","content":[{"type":"output_text","text":"Task persisted"}]})]
+        vec![
+            json!({"type":"message","id":"message-final","role":"assistant","content":[{"type":"output_text","text":"Task persisted"}]}),
+        ]
     } else {
-        vec![json!({"id":"item-task","type":"function_call","call_id":"call-task","name":state.tool,"arguments":state.arguments,"status":"completed"})]
+        vec![
+            json!({"id":"item-task","type":"function_call","call_id":"call-task","name":state.tool,"arguments":state.arguments,"status":"completed"}),
+        ]
     };
     if streaming {
         let mut body = String::new();
         for item in &calls {
             if item["type"] == "function_call" {
-                push_event(&mut body, json!({"type":"response.output_item.added","output_index":0,"item":{"id":item["id"],"call_id":item["call_id"],"type":"function_call","name":item["name"],"arguments":"","status":"in_progress"}}));
-                push_event(&mut body, json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":item["id"],"delta":item["arguments"]}));
-                push_event(&mut body, json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":item["id"],"arguments":item["arguments"]}));
-                push_event(&mut body, json!({"type":"response.output_item.done","output_index":0,"item":item}));
+                push_event(
+                    &mut body,
+                    json!({"type":"response.output_item.added","output_index":0,"item":{"id":item["id"],"call_id":item["call_id"],"type":"function_call","name":item["name"],"arguments":"","status":"in_progress"}}),
+                );
+                push_event(
+                    &mut body,
+                    json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":item["id"],"delta":item["arguments"]}),
+                );
+                push_event(
+                    &mut body,
+                    json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":item["id"],"arguments":item["arguments"]}),
+                );
+                push_event(
+                    &mut body,
+                    json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                );
             } else {
-                push_event(&mut body, json!({"type":"response.output_text.delta","item_id":item["id"],"delta":"Task persisted"}));
+                push_event(
+                    &mut body,
+                    json!({"type":"response.output_text.delta","item_id":item["id"],"delta":"Task persisted"}),
+                );
             }
         }
         let response = json!({"id":if continued {"response-final"} else {"response-tool"},"status":"completed","output":calls,"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}});
-        push_event(&mut body, json!({"type":"response.completed","response":response}));
+        push_event(
+            &mut body,
+            json!({"type":"response.completed","response":response}),
+        );
         return axum::response::Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/event-stream")
@@ -107,7 +135,13 @@ async fn start_task_provider(
     let requests = Arc::new(Mutex::new(Vec::new()));
     let app = Router::new()
         .route("/v1/responses", post(mock_provider_response))
-        .with_state(ProviderState { requests: Arc::clone(&requests), tool, arguments, fail_continuation, hold });
+        .with_state(ProviderState {
+            requests: Arc::clone(&requests),
+            tool,
+            arguments,
+            fail_continuation,
+            hold,
+        });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
     let server = tokio::spawn(async move {
@@ -151,14 +185,27 @@ fn assert_provider_continuation(requests: &Mutex<Vec<Value>>) -> TestResult<Valu
     let requests = requests.lock().expect("request capture lock");
     assert_eq!(requests.len(), 2);
     for request in requests.iter() {
-        let names: Vec<_> = request["tools"].as_array().expect("tools").iter()
-            .map(|tool| tool["name"].as_str().expect("tool name")).collect();
+        let names: Vec<_> = request["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("tool name"))
+            .collect();
         assert_eq!(names.len(), 2, "{names:?}");
-        assert!(names.contains(&"task_write") && names.contains(&"task_check"), "{names:?}");
+        assert!(
+            names.contains(&"task_write") && names.contains(&"task_check"),
+            "{names:?}"
+        );
     }
-    let output = requests[1]["input"].as_array().expect("provider input").iter()
-        .find(|item| is_result(item)).expect("result from task tool");
-    Ok(serde_json::from_str(output["output"].as_str().expect("tool result JSON"))?)
+    let output = requests[1]["input"]
+        .as_array()
+        .expect("provider input")
+        .iter()
+        .find(|item| is_result(item))
+        .expect("result from task tool");
+    Ok(serde_json::from_str(
+        output["output"].as_str().expect("tool result JSON"),
+    )?)
 }
 
 async fn stored_tasks(fx: &Fixture) -> TestResult<Option<Value>> {
@@ -171,16 +218,20 @@ async fn stored_tasks(fx: &Fixture) -> TestResult<Option<Value>> {
 }
 
 async fn seed_legacy_task(fx: &Fixture) -> TestResult<Value> {
-    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?);
+    assert!(
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?
+    );
     let tasks = json!([{
         "id":"legacy-task","content":"Read old task","status":"pending","activeForm":"Reading old task"
     }]);
-    sqlx::query(r#"INSERT INTO scarlett_thread_state
-        ("threadId", type, value, "createdAt", "updatedAt") VALUES ($1, 'task', $2, now(), now())"#)
-        .bind(THREAD)
-        .bind(&tasks)
-        .execute(&fx.pool)
-        .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_thread_state
+        ("threadId", type, value, "createdAt", "updatedAt") VALUES ($1, 'task', $2, now(), now())"#,
+    )
+    .bind(THREAD)
+    .bind(&tasks)
+    .execute(&fx.pool)
+    .await?;
     Ok(tasks)
 }
 
@@ -190,9 +241,12 @@ async fn code_agent_generate_executes_task_write_and_persists_task_store() -> Te
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
-        &router, Method::POST, "/api/agents/code-agent/generate",
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
         Some(generate_body(Some((THREAD, RESOURCE)))),
-    ).await?;
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["text"], "Task persisted");
     let output = assert_provider_continuation(&requests)?;
@@ -235,9 +289,12 @@ async fn code_agent_task_check_reads_existing_plain_thread_key() -> TestResult {
     let (base, requests, _server) = mock_provider("task_check", "{}").await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
-        &router, Method::POST, "/api/agents/code-agent/generate",
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
         Some(generate_body(Some((THREAD, RESOURCE)))),
-    ).await?;
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(assert_provider_continuation(&requests)?["tasks"], tasks);
     Ok(())
@@ -258,8 +315,12 @@ async fn foreign_resource_cannot_read_or_write_task_state() -> TestResult {
         body["memory"]["readOnly"] = json!(read_only);
         body["activeTools"] = json!([tool]);
         let (status, response) = send(
-            &router, Method::POST, &format!("/api/agents/code-agent/{path}"), Some(body),
-        ).await?;
+            &router,
+            Method::POST,
+            &format!("/api/agents/code-agent/{path}"),
+            Some(body),
+        )
+        .await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
     }
     assert_eq!(stored_tasks(&fx).await?, Some(tasks));
@@ -273,13 +334,26 @@ async fn code_agent_task_routes_preserve_missing_memory_errors() -> TestResult {
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
-        &router, Method::POST, "/api/agents/code-agent/generate", Some(generate_body(None)),
-    ).await?;
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
+        Some(generate_body(None)),
+    )
+    .await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
-    assert!(response["error"].as_str().expect("error").contains("requires a threadId"));
+    assert!(
+        response["error"]
+            .as_str()
+            .expect("error")
+            .contains("requires a threadId")
+    );
     let (status, _, events) = raw(
-        &router, Method::POST, "/api/agents/code-agent/stream", Some(stream_body(None)),
-    ).await?;
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/stream",
+        Some(stream_body(None)),
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&events).contains("MEMORY_THREAD_ID_REQUIRED"));
     assert!(requests.lock().expect("provider capture").is_empty());
@@ -293,14 +367,23 @@ async fn task_write_with_invalid_arguments_returns_tool_error_and_final_text() -
         let (base, requests, _server) = mock_provider("task_write", "{}").await?;
         let router = routed(router_for(&fx).await?, base);
         let (status, _, bytes) = raw(
-            &router, Method::POST, &format!("/api/agents/code-agent/{path}"),
+            &router,
+            Method::POST,
+            &format!("/api/agents/code-agent/{path}"),
             Some(generate_body(Some((THREAD, RESOURCE)))),
-        ).await?;
+        )
+        .await?;
         let response = String::from_utf8_lossy(&bytes);
         assert_eq!(status, StatusCode::OK, "{response}");
         assert!(response.contains("Task persisted"), "{response}");
         let output = assert_provider_continuation(&requests)?;
-        assert!(output["error"].as_str().expect("tool error").contains("tasks"), "{output}");
+        assert!(
+            output["error"]
+                .as_str()
+                .expect("tool error")
+                .contains("tasks"),
+            "{output}"
+        );
         assert_eq!(stored_tasks(&fx).await?, None);
     }
     Ok(())
@@ -327,11 +410,18 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     body["requireToolApproval"] = json!(true);
     body["runId"] = json!("review-task-write");
     let (status, _, bytes) = raw(
-        &router, Method::POST, &format!("/api/agents/code-agent/{path}"), Some(body),
-    ).await?;
+        &router,
+        Method::POST,
+        &format!("/api/agents/code-agent/{path}"),
+        Some(body),
+    )
+    .await?;
     let response = String::from_utf8_lossy(&bytes);
     assert_eq!(status, StatusCode::OK, "{response}");
-    assert!(response.contains(r#""finishReason":"suspended""#), "{response}");
+    assert!(
+        response.contains(r#""finishReason":"suspended""#),
+        "{response}"
+    );
     assert!(response.contains("call-task"), "{response}");
     assert_eq!(stored_tasks(&fx).await?, None);
     assert_eq!(requests.lock().expect("provider capture").len(), 1);
@@ -363,8 +453,11 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     let (status, error) = send(&router, Method::POST, &route, Some(decision)).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
     assert_eq!(requests.lock().expect("provider capture").len(), 2);
-    let writes: i64 = sqlx::query_scalar("SELECT count(*) FROM task_write_audit WHERE thread_id=$1")
-        .bind(THREAD).fetch_one(&fx.pool).await?;
+    let writes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM task_write_audit WHERE thread_id=$1")
+            .bind(THREAD)
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(writes, i64::from(approved));
     Ok(())
 }
@@ -383,9 +476,12 @@ async fn stream_task_approval_executes_once_and_decline_does_not_execute() -> Te
 
 async fn reload_thread(router: &Router) -> TestResult<Value> {
     let (status, history) = send(
-        router, Method::GET,
-        &format!("/api/memory/threads/{THREAD}/messages?resourceId={RESOURCE}"), None,
-    ).await?;
+        router,
+        Method::GET,
+        &format!("/api/memory/threads/{THREAD}/messages?resourceId={RESOURCE}"),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{history}");
     Ok(history)
 }
@@ -400,10 +496,22 @@ async fn read_only_memory_does_not_change_tasks_or_transcript() -> TestResult {
         let mut body = generate_body(Some((THREAD, RESOURCE)));
         body["memory"]["options"] = json!({"readOnly":true});
         let (status, _, bytes) = raw(
-            &router, Method::POST, &format!("/api/agents/code-agent/{path}"), Some(body),
-        ).await?;
-        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
-        assert_eq!(assert_provider_continuation(&requests)?["error"], "Task memory is read-only");
+            &router,
+            Method::POST,
+            &format!("/api/agents/code-agent/{path}"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert_eq!(
+            assert_provider_continuation(&requests)?["error"],
+            "Task memory is read-only"
+        );
         assert_eq!(stored_tasks(&fx).await?, Some(tasks.clone()));
         assert_eq!(reload_thread(&router).await?["total"], 0);
     }
@@ -416,9 +524,12 @@ async fn generate_provider_failure_persists_completed_task_call_and_result_once(
     let (base, requests, _server) = task_provider("task_write", WRITE, true).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
-        &router, Method::POST, "/api/agents/code-agent/generate",
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
         Some(generate_body(Some((THREAD, RESOURCE)))),
-    ).await?;
+    )
+    .await?;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{response}");
     let output = assert_provider_continuation(&requests)?;
     assert_eq!(stored_tasks(&fx).await?, Some(output["tasks"].clone()));
@@ -429,15 +540,22 @@ async fn generate_provider_failure_persists_completed_task_call_and_result_once(
 async fn assert_saved_task_call(router: &Router, output: &Value) -> TestResult {
     let history = reload_thread(router).await?;
     assert_eq!(history["messages"][0]["role"], "user", "{history}");
-    let tools: Vec<_> = history["messages"].as_array().expect("history messages").iter()
+    let tools: Vec<_> = history["messages"]
+        .as_array()
+        .expect("history messages")
+        .iter()
         .filter(|message| message["role"] == "assistant")
         .flat_map(|message| message["content"]["parts"].as_array().into_iter().flatten())
-        .filter(|part| part["type"] == "tool-invocation").collect();
+        .filter(|part| part["type"] == "tool-invocation")
+        .collect();
     assert_eq!(tools.len(), 1, "{history}");
     let invocation = &tools[0]["toolInvocation"];
     assert_eq!(invocation["toolCallId"], "call-task", "{invocation}");
     assert_eq!(invocation["toolName"], "task_write", "{invocation}");
-    assert_eq!(invocation["result"]["tasks"], output["tasks"], "{invocation}");
+    assert_eq!(
+        invocation["result"]["tasks"], output["tasks"],
+        "{invocation}"
+    );
     Ok(())
 }
 
@@ -445,11 +563,18 @@ async fn suspend_task(router: &Router, path: &str, run: &str, mut body: Value) -
     body["runId"] = json!(run);
     body["requireToolApproval"] = json!(true);
     let (status, _, bytes) = raw(
-        router, Method::POST, &format!("/api/agents/code-agent/{path}"), Some(body),
-    ).await?;
+        router,
+        Method::POST,
+        &format!("/api/agents/code-agent/{path}"),
+        Some(body),
+    )
+    .await?;
     let response = String::from_utf8_lossy(&bytes);
     assert_eq!(status, StatusCode::OK, "{response}");
-    assert!(response.contains(r#""finishReason":"suspended""#), "{response}");
+    assert!(
+        response.contains(r#""finishReason":"suspended""#),
+        "{response}"
+    );
     Ok(())
 }
 
@@ -466,27 +591,50 @@ async fn policy_refusal_restores_the_pending_approval_without_executing() -> Tes
         let fx = fixture().await?;
         let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
         let router = routed(router_for(&fx).await?, base);
-        suspend_task(&router, path, "policy-changed", generate_body(Some((THREAD, RESOURCE)))).await?;
+        suspend_task(
+            &router,
+            path,
+            "policy-changed",
+            generate_body(Some((THREAD, RESOURCE))),
+        )
+        .await?;
         let checkpoint = "SELECT snapshot FROM scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id='policy-changed'";
         let workflow = scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_APPROVAL;
-        let before: Value = sqlx::query_scalar(checkpoint).bind(workflow).fetch_one(&fx.pool).await?;
+        let before: Value = sqlx::query_scalar(checkpoint)
+            .bind(workflow)
+            .fetch_one(&fx.pool)
+            .await?;
         let route = task_decision_route(path, true);
         let decision = json!({"runId":"policy-changed","toolCallId":"call-task"});
         let disabled = router.clone().layer(axum::Extension(ToolPolicy::Disabled));
         let (status, error) = send(&disabled, Method::POST, &route, Some(decision.clone())).await?;
         assert_eq!(status, StatusCode::CONFLICT, "{error}");
         assert_eq!(error["error"], "Tool no longer available");
-        let after: Value = sqlx::query_scalar(checkpoint).bind(workflow).fetch_one(&fx.pool).await?;
+        let after: Value = sqlx::query_scalar(checkpoint)
+            .bind(workflow)
+            .fetch_one(&fx.pool)
+            .await?;
         assert_eq!(before, after);
         assert_eq!(stored_tasks(&fx).await?, None);
         assert_eq!(requests.lock().expect("provider capture").len(), 1);
 
         let set_model = "UPDATE scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{input,model}',$2) WHERE workflow_name=$1 AND run_id='policy-changed'";
-        sqlx::query(set_model).bind(workflow).bind(json!("removed-provider/model")).execute(&fx.pool).await?;
+        sqlx::query(set_model)
+            .bind(workflow)
+            .bind(json!("removed-provider/model"))
+            .execute(&fx.pool)
+            .await?;
         let (status, error) = send(&router, Method::POST, &route, Some(decision.clone())).await?;
         assert!(!status.is_success(), "{error}");
-        sqlx::query(set_model).bind(workflow).bind(&before["input"]["model"]).execute(&fx.pool).await?;
-        let after: Value = sqlx::query_scalar(checkpoint).bind(workflow).fetch_one(&fx.pool).await?;
+        sqlx::query(set_model)
+            .bind(workflow)
+            .bind(&before["input"]["model"])
+            .execute(&fx.pool)
+            .await?;
+        let after: Value = sqlx::query_scalar(checkpoint)
+            .bind(workflow)
+            .fetch_one(&fx.pool)
+            .await?;
         assert_eq!(before, after);
         assert_eq!(stored_tasks(&fx).await?, None);
         assert_eq!(requests.lock().expect("provider capture").len(), 1);
@@ -511,7 +659,13 @@ async fn failed_approved_provider_continuation_saves_task_and_settles_claim() ->
         let fx = fixture().await?;
         let (base, requests, _server) = task_provider("task_write", WRITE, true).await?;
         let router = routed(router_for(&fx).await?, base);
-        suspend_task(&router, path, "failed-approved-write", generate_body(Some((THREAD, RESOURCE)))).await?;
+        suspend_task(
+            &router,
+            path,
+            "failed-approved-write",
+            generate_body(Some((THREAD, RESOURCE))),
+        )
+        .await?;
         let route = task_decision_route(path, true);
         let decision = json!({"runId":"failed-approved-write","toolCallId":"call-task"});
         let (status, _, bytes) = raw(&router, Method::POST, &route, Some(decision.clone())).await?;
@@ -551,15 +705,29 @@ async fn read_only_fresh_thread_allows_both_decisions_but_refuses_foreign_owner(
             assert_eq!(status, StatusCode::OK, "{response}");
             assert!(response.contains("Task persisted"), "{response}");
             let output = assert_provider_continuation(&requests)?;
-            let expected = if approved { "Task memory is read-only" } else { "Tool call was not approved by the user" };
+            let expected = if approved {
+                "Task memory is read-only"
+            } else {
+                "Tool call was not approved by the user"
+            };
             assert_eq!(output["error"], expected);
             assert_eq!(stored_tasks(&fx).await?, None);
-            let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1)")
-                .bind(THREAD).fetch_one(&fx.pool).await?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1)")
+                    .bind(THREAD)
+                    .fetch_one(&fx.pool)
+                    .await?;
             assert!(!exists);
 
             suspend_task(&router, path, "read-only-foreign", body).await?;
-            assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, "other-resource").await?);
+            assert!(
+                scarlett_runtime::pg::scarlett_memory::ensure_thread(
+                    &fx.pool,
+                    THREAD,
+                    "other-resource"
+                )
+                .await?
+            );
             let decision = json!({"runId":"read-only-foreign","toolCallId":"call-task"});
             let (status, error) = send(&router, Method::POST, &route, Some(decision)).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
@@ -574,7 +742,8 @@ async fn approval_contending_with_active_thread_keeps_its_pending_decision() -> 
     for path in ["generate", "stream"] {
         let fx = fixture().await?;
         let hold = Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
-        let (base, requests, _server) = start_task_provider("task_write", WRITE, false, Some(hold.clone())).await?;
+        let (base, requests, _server) =
+            start_task_provider("task_write", WRITE, false, Some(hold.clone())).await?;
         let router = routed(router_for(&fx).await?, base);
         let body = generate_body(Some((THREAD, RESOURCE)));
         suspend_task(&router, path, "pending-a", body.clone()).await?;
@@ -583,7 +752,9 @@ async fn approval_contending_with_active_thread_keeps_its_pending_decision() -> 
         active["memory"]["options"] = json!({"readOnly":true});
         let active_router = router.clone();
         let busy = tokio::spawn(async move {
-            suspend_task(&active_router, path, "active-b", active).await.map_err(|error| error.to_string())
+            suspend_task(&active_router, path, "active-b", active)
+                .await
+                .map_err(|error| error.to_string())
         });
         tokio::time::timeout(std::time::Duration::from_secs(5), hold.0.notified()).await?;
 
@@ -603,8 +774,12 @@ async fn approval_contending_with_active_thread_keeps_its_pending_decision() -> 
         let output: Value = {
             let requests = requests.lock().expect("provider capture");
             assert_eq!(requests.len(), 3);
-            let result = requests[2]["input"].as_array().expect("provider input").iter()
-                .find(|item| is_result(item)).expect("tool result");
+            let result = requests[2]["input"]
+                .as_array()
+                .expect("provider input")
+                .iter()
+                .find(|item| is_result(item))
+                .expect("tool result");
             serde_json::from_str(result["output"].as_str().expect("tool result JSON"))?
         };
         assert_eq!(stored_tasks(&fx).await?, Some(output["tasks"].clone()));
@@ -621,15 +796,21 @@ async fn generate_task_tools_reject_non_responses_providers_without_running_them
     let fx = fixture().await?;
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
-    for model in ["anthropic/claude-sonnet-4-6", "openrouter/openai/gpt-4o-mini"] {
+    for model in [
+        "anthropic/claude-sonnet-4-6",
+        "openrouter/openai/gpt-4o-mini",
+    ] {
         let mut body = generate_body(Some((THREAD, RESOURCE)));
         body["model"] = json!(model);
         let (status, response) = send(
-            &router, Method::POST, "/api/agents/code-agent/generate", Some(body),
-        ).await?;
+            &router,
+            Method::POST,
+            "/api/agents/code-agent/generate",
+            Some(body),
+        )
+        .await?;
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{model}: {response}");
     }
     assert!(requests.lock().expect("provider capture").is_empty());
     Ok(())
 }
-

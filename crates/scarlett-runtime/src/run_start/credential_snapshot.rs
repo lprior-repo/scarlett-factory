@@ -198,9 +198,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
             // records predate the credential change that triggered it. Reject
             // the stale result and reauthorize against the current store.
             let current = self.store(org_id, user_id, scope);
-            if Arc::ptr_eq(&current, &snapshot)
-                && !snapshot.invalidated.load(Ordering::Acquire)
-            {
+            if Arc::ptr_eq(&current, &snapshot) && !snapshot.invalidated.load(Ordering::Acquire) {
                 return Ok(());
             }
         }
@@ -663,7 +661,10 @@ mod tests {
         drop(state);
         invalidator.join().expect("invalidation thread completes");
         assert!(
-            reader.join().expect("lookup completes after snapshot unlock").is_none()
+            reader
+                .join()
+                .expect("lookup completes after snapshot unlock")
+                .is_none()
         );
         assert!(
             invalidation_completed,
@@ -682,7 +683,11 @@ mod tests {
 
         assert!(user_snapshot.invalidated.load(Ordering::Acquire));
         assert!(factory_snapshot.invalidated.load(Ordering::Acquire));
-        assert!(h.cache.get(ORG, "u1", CredentialScope::User, "anthropic").is_none());
+        assert!(
+            h.cache
+                .get(ORG, "u1", CredentialScope::User, "anthropic")
+                .is_none()
+        );
         Ok(())
     }
 

@@ -9,15 +9,18 @@ use sqlx::PgPool;
 mod support;
 
 async fn ensure_rejection_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
-        .execute(pool)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/verification-rejections.sql"
+    ))
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
-async fn receipt_rejection_records_stable_code_and_redacted_message() -> Result<(), Box<dyn Error>> {
+async fn receipt_rejection_records_stable_code_and_redacted_message() -> Result<(), Box<dyn Error>>
+{
     let pool = support::pool().await?;
     ensure_rejection_schema(&pool).await?;
     let task_id = uuid::Uuid::new_v4().to_string();

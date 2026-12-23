@@ -105,7 +105,8 @@ impl Lab {
         }
         let root = std::env::current_dir()?.canonicalize()?;
         ensure!(
-            root.join("verification/legacy-rust/verified-factory").is_dir(),
+            root.join("verification/legacy-rust/verified-factory")
+                .is_dir(),
             "run from repository root"
         );
         let cargo = output(Command::new("rustup").args(["which", "cargo"]))?;
@@ -277,7 +278,16 @@ impl Lab {
             .arg("--die-with-parent")
             .arg("--new-session")
             .arg("--unshare-pid")
-            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind"])
+            .args([
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--bind",
+            ])
             .arg(&self.dir)
             .arg(&self.dir)
             .arg("--tmpfs")
@@ -288,7 +298,10 @@ impl Lab {
     fn ensure_builder_cannot_read_verifier_key(&self) -> Result<()> {
         for name in ["verifier.pk8", "rogue-verifier.pk8"] {
             let private_key = self.file(&format!("verifier-keys/{name}"));
-            ensure!(private_key.is_file(), "verifier private key is missing: {name}");
+            ensure!(
+                private_key.is_file(),
+                "verifier private key is missing: {name}"
+            );
             let result = self
                 .builder_sandbox()
                 .arg("/usr/bin/cat")
@@ -338,7 +351,10 @@ impl Lab {
                 )
                 .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", &self.key)
                 .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("verifier.pub"))
-                .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", self.file("caller.pub"))
+                .env(
+                    "SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY",
+                    self.file("caller.pub"),
+                )
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
                 .env("SCARLETT_SKIP_DOTENV", "true")
                 .env("SCARLETT_PARITY_SOURCE_CONTROL", "github")

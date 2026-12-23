@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use super::factory_run_outcome::AttemptIdentity;
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
 use scarlett_runtime::funding_policy::FundingAuthorization;
-use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use scarlett_runtime::pg::factory_attempt_archive::{
-    AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
+    AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome,
+    retire_moved_parent_attempt,
 };
 use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
@@ -61,8 +62,16 @@ struct TrustedPublicationAuthorization {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CheckedResult {
-    Passed { package: String, tests: u64 },
-    Failed { package: String, exit_code: i64, stdout_tail: String, stderr_tail: String },
+    Passed {
+        package: String,
+        tests: u64,
+    },
+    Failed {
+        package: String,
+        exit_code: i64,
+        stdout_tail: String,
+        stderr_tail: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -125,7 +134,9 @@ impl Repository {
         self.checkout
             .await_independent_receipt(
                 tree,
-                self.checkout.publish_branch().ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
+                self.checkout
+                    .publish_branch()
+                    .ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
                 package,
                 passed,
                 self.turn_ends,
@@ -158,7 +169,9 @@ impl Repository {
             self.checkout
                 .require_receipt(
                     tree,
-                    self.checkout.publish_branch().ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
+                    self.checkout
+                        .publish_branch()
+                        .ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
                     package,
                     passed,
                 )
@@ -166,7 +179,9 @@ impl Repository {
                 .map_err(FactoryError::new)?;
             None
         };
-        let repository = self.checkout.remote_url()
+        let repository = self
+            .checkout
+            .remote_url()
             .ok_or_else(|| FactoryError::new("Missing configured repository URL"))?;
         Ok(TrustedPublicationAuthorization {
             tree: tree.to_owned(),
@@ -187,7 +202,9 @@ impl Repository {
             self.funding_identity.as_ref(),
             self.funding_authorization.as_ref(),
         ) else {
-            return Err(FactoryError::new("Moved repository target has no funded retry authorization"));
+            return Err(FactoryError::new(
+                "Moved repository target has no funded retry authorization",
+            ));
         };
         if identity.pending_start_id != self.attempt.pending_start_id
             || identity.org_id != self.attempt.org_id
@@ -202,15 +219,18 @@ impl Repository {
             || authorization.project_id() != self.attempt.factory_project_id
             || authorization.work_item_id() != self.attempt.work_item_id
         {
-            return Err(FactoryError::new("Moved repository retry identity does not match the active attempt"));
+            return Err(FactoryError::new(
+                "Moved repository retry identity does not match the active attempt",
+            ));
         }
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|duration| i64::try_from(duration.as_millis()).ok())
             .ok_or_else(|| FactoryError::new("Could not timestamp moved repository attempt"))?;
-        let mut tx = self.pool.begin().await
-            .map_err(|_| FactoryError::new("Could not begin moved repository attempt retirement"))?;
+        let mut tx = self.pool.begin().await.map_err(|_| {
+            FactoryError::new("Could not begin moved repository attempt retirement")
+        })?;
         let outcome = retire_moved_parent_attempt(
             &mut tx,
             AttemptRetirement {
@@ -235,13 +255,16 @@ impl Repository {
         .await
         .map_err(|error| {
             let (reason, sqlstate) = match &error {
-                AttemptArchiveError::Funding(FundingError::UnresolvedCalls) => {
-                    ("a provider call of this attempt has no settled charge", None)
-                }
+                AttemptArchiveError::Funding(FundingError::UnresolvedCalls) => (
+                    "a provider call of this attempt has no settled charge",
+                    None,
+                ),
                 AttemptArchiveError::Database(error)
                 | AttemptArchiveError::Funding(FundingError::Database(error)) => (
                     "database",
-                    error.as_database_error().and_then(|database| database.code()),
+                    error
+                        .as_database_error()
+                        .and_then(|database| database.code()),
                 ),
                 _ => ("the attempt or its policy no longer match", None),
             };
@@ -256,10 +279,13 @@ impl Repository {
         if outcome != RetirementOutcome::Stale {
             end_retired_run(&mut tx, &self.attempt, now_ms)
                 .await
-                .map_err(|_| FactoryError::new("Could not end the run of a moved repository attempt"))?;
+                .map_err(|_| {
+                    FactoryError::new("Could not end the run of a moved repository attempt")
+                })?;
         }
-        tx.commit().await
-            .map_err(|_| FactoryError::new("Could not commit moved repository attempt retirement"))?;
+        tx.commit().await.map_err(|_| {
+            FactoryError::new("Could not commit moved repository attempt retirement")
+        })?;
         Ok(outcome)
     }
 
@@ -276,9 +302,14 @@ impl Repository {
         {
             return Ok(false);
         }
-        active_write_binding(&self.pool, &self.run, self.checkout.repository_id(), &self.attempt.binding_id)
-            .await
-            .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
+        active_write_binding(
+            &self.pool,
+            &self.run,
+            self.checkout.repository_id(),
+            &self.attempt.binding_id,
+        )
+        .await
+        .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
     }
 
     pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
@@ -298,7 +329,11 @@ impl Repository {
         ));
         if self.writable().await? {
             tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
-            if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
+            if self
+                .checkout
+                .publish_branch()
+                .is_some_and(is_candidate_branch)
+            {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
                     "branch":{"type":"string","description":"Configured candidate branch, or main/master/develop/trunk/release/* only with a matching trusted release-owner signature"},
@@ -330,8 +365,12 @@ impl Repository {
             args,
             result,
         );
-        if name == RUN_CARGO_TEST && self.build_rejection.is_some()
-            && self.checked_tree.as_ref().is_some_and(|tree| tree.publish_evidence().is_some())
+        if name == RUN_CARGO_TEST
+            && self.build_rejection.is_some()
+            && self
+                .checked_tree
+                .as_ref()
+                .is_some_and(|tree| tree.publish_evidence().is_some())
         {
             self.checked_tree = None;
         }
@@ -347,20 +386,41 @@ impl Repository {
         if !matches!(command, CargoVerificationCommand::UnfilteredTest) {
             return command.count("");
         }
-        let stdout = output["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?;
-        let package = args["package"].as_str().ok_or(RejectionCode::VerificationFailed)?;
+        let stdout = output["stdout"]
+            .as_str()
+            .ok_or(RejectionCode::VerificationFailed)?;
+        let package = args["package"]
+            .as_str()
+            .ok_or(RejectionCode::VerificationFailed)?;
         let required = self.checkout.required_verification_tests(package)?;
         command.count_with_required(stdout, &required)
     }
 
     pub(super) fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
         let checked = self.checked_tree.take()?;
-        let CheckedResult::Failed { package, exit_code, stdout_tail, stderr_tail } = checked.result else { return None; };
-        Some(FailedRepairEvidence { tree: checked.tree, package, exit_code, stdout_tail, stderr_tail })
+        let CheckedResult::Failed {
+            package,
+            exit_code,
+            stdout_tail,
+            stderr_tail,
+        } = checked.result
+        else {
+            return None;
+        };
+        Some(FailedRepairEvidence {
+            tree: checked.tree,
+            package,
+            exit_code,
+            stdout_tail,
+            stderr_tail,
+        })
     }
 
     pub(super) async fn run(
-        &mut self, name: &str, args: &Value, remaining_rounds: usize,
+        &mut self,
+        name: &str,
+        args: &Value,
+        remaining_rounds: usize,
     ) -> Result<Value, FactoryError> {
         let argument = |key: &str| {
             args[key]
@@ -447,13 +507,18 @@ impl Repository {
                             },
                         )
                         .await
-                        .map_err(|_| FactoryError::new(format!(
-                            "{}: {}; could not persist verification rejection",
-                            rejection.code(), rejection.message()
-                        )))?;
+                        .map_err(|_| {
+                            FactoryError::new(format!(
+                                "{}: {}; could not persist verification rejection",
+                                rejection.code(),
+                                rejection.message()
+                            ))
+                        })?;
                 }
                 return Err(FactoryError::new(format!(
-                    "{}: {}", rejection.code(), rejection.message()
+                    "{}: {}",
+                    rejection.code(),
+                    rejection.message()
                 )));
             }
             let message = self
@@ -466,13 +531,13 @@ impl Repository {
             return Err(FactoryError::new(message));
         };
         if name != PUBLISH || tree != input.tree {
-            return Err(FactoryError::new(
-                "Only the verified tree may be published",
-            ));
+            return Err(FactoryError::new("Only the verified tree may be published"));
         }
         let protected_target = if is_candidate_branch(input.branch) {
             if self.checkout.publish_branch() != Some(input.branch) {
-                return Err(FactoryError::new("Only the configured candidate branch may be published"));
+                return Err(FactoryError::new(
+                    "Only the configured candidate branch may be published",
+                ));
             }
             None
         } else if is_protected_branch(input.branch) {
@@ -491,7 +556,14 @@ impl Repository {
             ));
         }
         let authorization = self
-            .authorize_publication(tree, input.branch, package, passed, protected_target, input.message)
+            .authorize_publication(
+                tree,
+                input.branch,
+                package,
+                passed,
+                protected_target,
+                input.message,
+            )
             .await?;
         let lease_fence = Arc::new(tokio::sync::Mutex::new(
             self.checkout
@@ -500,35 +572,33 @@ impl Repository {
                 .map_err(FactoryError::new)?,
         ));
         let repository = &*self;
-        let commit = match self.checkout
+        let commit = match self
+            .checkout
             .publish(
-                    &authorization.tree,
-                    &authorization.branch,
-                    input.message,
-                    &authorization.repository,
-                    authorization.protected.as_ref(),
-                    || {
-                        let lease_fence = Arc::clone(&lease_fence);
-                        async move {
-                            let binding =
-                                tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, repository.writable()).await;
-                            let lease_current = tokio::time::timeout(
-                                ACTIVE_CHECK_TIMEOUT,
-                                async {
-                                    let mut lease_fence = lease_fence.lock().await;
-                                    repository
-                                        .checkout
-                                        .refresh_publication_lease(&mut lease_fence)
-                                        .await
-                                },
-                            )
-                            .await;
-                            matches!(binding, Ok(Ok(true)))
-                                && matches!(lease_current, Ok(Ok(true)))
-                                && !repository.cancel.load(Ordering::Relaxed)
-                        }
+                &authorization.tree,
+                &authorization.branch,
+                input.message,
+                &authorization.repository,
+                authorization.protected.as_ref(),
+                || {
+                    let lease_fence = Arc::clone(&lease_fence);
+                    async move {
+                        let binding =
+                            tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, repository.writable()).await;
+                        let lease_current = tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, async {
+                            let mut lease_fence = lease_fence.lock().await;
+                            repository
+                                .checkout
+                                .refresh_publication_lease(&mut lease_fence)
+                                .await
+                        })
+                        .await;
+                        matches!(binding, Ok(Ok(true)))
+                            && matches!(lease_current, Ok(Ok(true)))
+                            && !repository.cancel.load(Ordering::Relaxed)
                     }
-                )
+                },
+            )
             .await
         {
             Ok(commit) => commit,
@@ -559,7 +629,9 @@ impl Repository {
             .protected
             .as_ref()
             .map(|authorization| authorization.approver_id());
-        Ok(json!({"status":"published","publication_kind":publication_kind,"repository":authorization.repository,"branch":authorization.branch,"commit":commit,"tree":authorization.tree,"release_owner":release_owner}))
+        Ok(
+            json!({"status":"published","publication_kind":publication_kind,"repository":authorization.repository,"branch":authorization.branch,"commit":commit,"tree":authorization.tree,"release_owner":release_owner}),
+        )
     }
 }
 
@@ -568,9 +640,11 @@ fn refused(reason: &dyn std::fmt::Display) -> Value {
 }
 
 impl CheckedTree {
-
     fn publish_rejection(&self) -> Option<String> {
-        let CheckedResult::Failed { package, exit_code, .. } = &self.result else {
+        let CheckedResult::Failed {
+            package, exit_code, ..
+        } = &self.result
+        else {
             return None;
         };
         Some(format!(
@@ -601,7 +675,9 @@ fn next_checked_tree(
     }
     let current = tree.and_then(|tree| checked_tree(tree, name, args, result));
     match previous {
-        Some(prior) if matches!(prior.result, CheckedResult::Passed { .. }) => current.map(|_| prior),
+        Some(prior) if matches!(prior.result, CheckedResult::Passed { .. }) => {
+            current.map(|_| prior)
+        }
         other => current.or(other),
     }
 }
@@ -622,8 +698,10 @@ fn checked_tree(
     } else if result["status"] == "failed" {
         let exit_code = result["exit_code"].as_i64().filter(|code| *code != 0)?;
         CheckedResult::Failed {
-            package, exit_code,
-            stdout_tail: diagnostic_tail(&result["stdout"]), stderr_tail: diagnostic_tail(&result["stderr"]),
+            package,
+            exit_code,
+            stdout_tail: diagnostic_tail(&result["stdout"]),
+            stderr_tail: diagnostic_tail(&result["stderr"]),
         }
     } else {
         return None;
@@ -637,7 +715,8 @@ fn checked_tree(
 fn diagnostic_tail(output: &Value) -> String {
     const DIAGNOSTIC_BYTES: usize = 4096;
     output.as_str().map_or_else(String::new, |output| {
-        output[output.ceil_char_boundary(output.len().saturating_sub(DIAGNOSTIC_BYTES))..].to_owned()
+        output[output.ceil_char_boundary(output.len().saturating_sub(DIAGNOSTIC_BYTES))..]
+            .to_owned()
     })
 }
 
@@ -648,7 +727,11 @@ fn test_count(name: &str, args: &Value, result: &Value) -> Option<u64> {
 
 fn build_evidence(name: &str, args: &Value, result: &Value) -> Result<u64, RejectionCode> {
     let command = evidence_command(name, args, result)?;
-    command.count(result["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?)
+    command.count(
+        result["stdout"]
+            .as_str()
+            .ok_or(RejectionCode::VerificationFailed)?,
+    )
 }
 
 fn evidence_command(
@@ -674,7 +757,10 @@ fn publication_requires_real_test_counts() {
     let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"});
     assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &ok), Some(1));
     assert_eq!(test_count("run_cargo_check", &json!({}), &ok), None);
-    assert_eq!(build_evidence(RUN_CARGO_CHECK, &json!({}), &ok), Err(RejectionCode::CompileOnly));
+    assert_eq!(
+        build_evidence(RUN_CARGO_CHECK, &json!({}), &ok),
+        Err(RejectionCode::CompileOnly)
+    );
     assert_eq!(
         build_evidence(RUN_CARGO_TEST, &json!({"filter":"x"}), &ok),
         Err(RejectionCode::TestsFiltered)
@@ -684,14 +770,26 @@ fn publication_requires_real_test_counts() {
         None
     );
     for (summary, code) in [
-        ("0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsEmpty),
-        ("1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsIgnored),
-        ("1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s", RejectionCode::TestsFiltered),
+        (
+            "0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+            RejectionCode::TestsEmpty,
+        ),
+        (
+            "1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+            RejectionCode::TestsIgnored,
+        ),
+        (
+            "1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s",
+            RejectionCode::TestsFiltered,
+        ),
     ] {
         let mut result = ok.clone();
         result["stdout"] = json!(format!("test result: ok. {summary}"));
         assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &result), None);
-        assert_eq!(build_evidence(RUN_CARGO_TEST, &json!({}), &result), Err(code));
+        assert_eq!(
+            build_evidence(RUN_CARGO_TEST, &json!({}), &result),
+            Err(code)
+        );
     }
 }
 
@@ -721,7 +819,8 @@ mod moved_parent_delivery_tests {
         assert_eq!(result["available_at_ms"], 42);
 
         let exhausted = moved_parent_delivery(RetirementOutcome::Exhausted {
-            reason: scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::BudgetExhausted,
+            reason:
+                scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::BudgetExhausted,
         })
         .expect("funding exhaustion is a delivered terminal result");
         assert_eq!(exhausted["status"], "attempt_retired");
@@ -738,9 +837,9 @@ fn is_protected_branch(branch: &str) -> bool {
     matches!(branch, "main" | "master" | "develop" | "trunk")
         || branch.strip_prefix("release/").is_some_and(|name| {
             !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
+                })
                 && !name.starts_with('/')
                 && !name.ends_with('/')
                 && !name.contains("..")
@@ -749,24 +848,41 @@ fn is_protected_branch(branch: &str) -> bool {
 }
 
 fn is_candidate_branch(branch: &str) -> bool {
-    branch.strip_prefix(CANDIDATE_BRANCH_PREFIX).is_some_and(|name| {
-        !name.is_empty()
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
-            && !name.starts_with('/')
-            && !name.ends_with('/')
-            && !name.contains("..")
-            && !name.contains("//")
-    })
+    branch
+        .strip_prefix(CANDIDATE_BRANCH_PREFIX)
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
+                })
+                && !name.starts_with('/')
+                && !name.ends_with('/')
+                && !name.contains("..")
+                && !name.contains("//")
+        })
 }
 
 #[test]
 fn protected_branch_validator_rejects_unprotected_and_malformed_targets() {
-    for branch in ["main", "master", "develop", "trunk", "release/1.0", "release/stable/1"] {
+    for branch in [
+        "main",
+        "master",
+        "develop",
+        "trunk",
+        "release/1.0",
+        "release/stable/1",
+    ] {
         assert!(is_protected_branch(branch), "{branch}");
     }
-    for branch in ["", "feature/main", "refs/heads/main", "release/", "release/../main", "release//stable", "scarlett/topic"] {
+    for branch in [
+        "",
+        "feature/main",
+        "refs/heads/main",
+        "release/",
+        "release/../main",
+        "release//stable",
+        "scarlett/topic",
+    ] {
         assert!(!is_protected_branch(branch), "{branch}");
     }
 }
@@ -805,7 +921,9 @@ fn rejected_publication(error: &PublishError, branch: &str) -> Result<Value, Fac
 
 fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryError> {
     match outcome {
-        RetirementOutcome::Queued { available_at_ms, .. } => Ok(json!({
+        RetirementOutcome::Queued {
+            available_at_ms, ..
+        } => Ok(json!({
             "status": "attempt_retired",
             "outcome": "queued",
             "available_at_ms": available_at_ms,
@@ -818,7 +936,9 @@ fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryErr
                 scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::BudgetExhausted => "budget-exhausted",
             },
         })),
-        RetirementOutcome::Stale => Err(FactoryError::new("Moved repository attempt is no longer current")),
+        RetirementOutcome::Stale => Err(FactoryError::new(
+            "Moved repository attempt is no longer current",
+        )),
     }
 }
 
@@ -838,30 +958,41 @@ mod checked_tree_tests {
             PublishError::RemoteProbeFailed,
             PublishError::InactiveBinding,
         ] {
-            assert!(rejected_publication(&error, "scarlett/work").is_err(), "{error:?}");
+            assert!(
+                rejected_publication(&error, "scarlett/work").is_err(),
+                "{error:?}"
+            );
         }
         Ok(())
     }
 
     #[test]
     fn completed_cargo_failures_are_repairable_but_interrupted_runs_are_not() {
-        let build_failure = Ok(json!({"status":"failed","exit_code":101,"stdout":"error: could not compile `workspace`","stderr":""}));
-        assert!(checked_tree(
-            "tree",
-            RUN_CARGO_TEST,
-            &json!({"package":"workspace"}),
-            &build_failure
-        )
-        .is_some());
-        for status in ["timed_out", "cancelled", "output_limit"] {
-            let interrupted = Ok(json!({"status":status,"exit_code":null,"stdout":"error: could not compile `workspace`","stderr":""}));
-            assert!(checked_tree(
+        let build_failure = Ok(
+            json!({"status":"failed","exit_code":101,"stdout":"error: could not compile `workspace`","stderr":""}),
+        );
+        assert!(
+            checked_tree(
                 "tree",
                 RUN_CARGO_TEST,
                 &json!({"package":"workspace"}),
-                &interrupted
+                &build_failure
             )
-            .is_none());
+            .is_some()
+        );
+        for status in ["timed_out", "cancelled", "output_limit"] {
+            let interrupted = Ok(
+                json!({"status":status,"exit_code":null,"stdout":"error: could not compile `workspace`","stderr":""}),
+            );
+            assert!(
+                checked_tree(
+                    "tree",
+                    RUN_CARGO_TEST,
+                    &json!({"package":"workspace"}),
+                    &interrupted
+                )
+                .is_none()
+            );
         }
     }
 
@@ -983,7 +1114,10 @@ mod checked_tree_tests {
             &failed,
         )
         .expect("successful evidence remains terminal");
-        assert!(matches!(&later_failure.result, CheckedResult::Passed { .. }));
+        assert!(matches!(
+            &later_failure.result,
+            CheckedResult::Passed { .. }
+        ));
     }
 
     #[test]
@@ -1100,9 +1234,9 @@ async fn active_write_binding(
 fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
     use scarlett_runtime::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
     let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
-    if Path::new(path).components().any(|part| {
-        !matches!(part, Component::Normal(segment) if !segment.eq_ignore_ascii_case(".git"))
-    }) {
+    if Path::new(path).components().any(
+        |part| !matches!(part, Component::Normal(segment) if !segment.eq_ignore_ascii_case(".git")),
+    ) {
         return Err(invalid());
     }
     let path_in_checkout = WorkspacePath::parse(path).map_err(|_| invalid())?;
@@ -1151,26 +1285,36 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database"]
-    async fn automatic_repository_write_authority_follows_only_the_active_work_binding() -> Result<(), Box<dyn std::error::Error>> {
-        let lab = crate::fresh_schema::tests::Lab::open("repository_write_scope").await?
+    async fn automatic_repository_write_authority_follows_only_the_active_work_binding()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = crate::fresh_schema::tests::Lab::open("repository_write_scope")
+            .await?
             .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
         let binding = "7e210000-0000-4000-8000-000000000001";
         sqlx::query(
             "INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
              VALUES ('thread', 'project', 'Work', now(), now())",
-        ).execute(&lab.pool).await?;
+        )
+        .execute(&lab.pool)
+        .await?;
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
              VALUES ($1::uuid, 'local', 'project', 'card', 'work', 'thread', 'project',
                      'session', 'branch', 'active', now())",
-        ).bind(binding).execute(&lab.pool).await?;
+        )
+        .bind(binding)
+        .execute(&lab.pool)
+        .await?;
         sqlx::query(
             "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
                  factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
              VALUES ('run', $1, 'work', 'factory-rule-dispatcher', 'local', 'project', 'card',
                      'session', 'thread', 'branch', now())",
-        ).bind(binding).execute(&lab.pool).await?;
+        )
+        .bind(binding)
+        .execute(&lab.pool)
+        .await?;
         assert!(active_write_binding(&lab.pool, "run", None, binding).await?);
         assert!(!active_write_binding(&lab.pool, "run", None, "another-binding").await?);
         sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
@@ -1221,15 +1365,19 @@ mod publication_wait_tests {
     const NAME: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
     const REMOTE: &str = "https://example.invalid/fixture.git";
     const BRANCH: &str = "scarlett/fixture";
-    const PATCH: &str =
-        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
+    const PATCH: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
 
     fn git(directory: &Path, args: &[&str]) -> TestResult<String> {
         let output = Command::new("/usr/bin/git")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .current_dir(directory)
-            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
             .args(args)
             .output()?;
         assert!(output.status.success(), "git {args:?}");
@@ -1240,7 +1388,15 @@ mod publication_wait_tests {
     fn run_as_server() -> TestResult {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
-        for name in ["requests", "receipts", "artifacts", "sandbox", "seed", "seed/src", "seed/tests"] {
+        for name in [
+            "requests",
+            "receipts",
+            "artifacts",
+            "sandbox",
+            "seed",
+            "seed/src",
+            "seed/tests",
+        ] {
             fs::create_dir(dir.join(name))?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700))?;
@@ -1288,7 +1444,10 @@ mod publication_wait_tests {
         let status = Command::new(std::env::current_exe()?)
             .args([test, "--exact", "--nocapture"])
             .env(CHILD, &dir)
-            .env("SCARLETT_LOCAL_REPOSITORY_MAP", dir.join("repositories.json"))
+            .env(
+                "SCARLETT_LOCAL_REPOSITORY_MAP",
+                dir.join("repositories.json"),
+            )
             .env("SCARLETT_VERIFICATION_REQUESTS", dir.join("requests"))
             .env("SCARLETT_VERIFICATION_WAIT_SECONDS", "60")
             .env("SCARLETT_VERIFIED_RECEIPTS", dir.join("receipts"))
@@ -1297,7 +1456,10 @@ mod publication_wait_tests {
             .env("SCARLETT_VERIFIED_TOOLCHAIN", "fixture toolchain")
             .env("SCARLETT_VERIFIER_POLICY", dir.join("policy.json"))
             .env("SCARLETT_CARGO", env!("CARGO"))
-            .env("SCARLETT_RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
+            .env(
+                "SCARLETT_RUSTC",
+                Path::new(env!("CARGO")).with_file_name("rustc"),
+            )
             .status()?;
         assert!(status.success(), "publication failed as the server");
         Ok(())
@@ -1307,7 +1469,10 @@ mod publication_wait_tests {
         let url = std::env::var("SCARLETT_PG_TEST_URL")
             .map_err(|_| "SCARLETT_PG_TEST_URL must name a disposable loopback database")?;
         let options: sqlx::postgres::PgConnectOptions = url.parse()?;
-        assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
+        assert!(matches!(
+            options.get_host(),
+            "127.0.0.1" | "localhost" | "::1"
+        ));
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(4)
             .connect_with(options.options([("search_path", schema)]))
@@ -1346,7 +1511,11 @@ mod publication_wait_tests {
     }
 
     /// Plays the verifier: waits for one request, checks it and answers it.
-    async fn answer(requests: &Path, tree: &str, reply: exchange::VerificationAnswer) -> TestResult {
+    async fn answer(
+        requests: &Path,
+        tree: &str,
+        reply: exchange::VerificationAnswer,
+    ) -> TestResult {
         let id = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let found = fs::read_dir(requests)?.find_map(|entry| {
@@ -1364,10 +1533,18 @@ mod publication_wait_tests {
         let request = exchange::read_request(requests, &id, chrono::Utc::now().timestamp())
             .map_err(|code| format!("the server wrote an invalid request: {code:?}"))?;
         assert_eq!(
-            (request.tree.as_str(), request.package.as_str(), request.passed, request.generation),
+            (
+                request.tree.as_str(),
+                request.package.as_str(),
+                request.passed,
+                request.generation
+            ),
             (tree, "fixture", 1, 3)
         );
-        assert_eq!((request.repository.as_str(), request.branch.as_str()), (REMOTE, BRANCH));
+        assert_eq!(
+            (request.repository.as_str(), request.branch.as_str()),
+            (REMOTE, BRANCH)
+        );
         Ok(exchange::finish_request(requests, &id, &reply)?)
     }
 
@@ -1388,7 +1565,10 @@ mod publication_wait_tests {
                 resource_id: "project".into(),
                 thread_id: "thread".into(),
             },
-            &AllowedRoots { worktree: dir.join("sandbox"), temp: dir.join("sandbox") },
+            &AllowedRoots {
+                worktree: dir.join("sandbox"),
+                temp: dir.join("sandbox"),
+            },
             Some(PublicationLease {
                 task_id: task.clone(),
                 generation: 3,
@@ -1427,9 +1607,10 @@ mod publication_wait_tests {
             tokio::time::Instant::now() + Duration::from_secs(600),
         );
         // With the policy at hand, the server gives the verifier's reasons early.
-        for (path, authority) in
-            [("tests/lib.rs", "Only the operator"), ("build.rs", "no verifier policy")]
-        {
+        for (path, authority) in [
+            ("tests/lib.rs", "Only the operator"),
+            ("build.rs", "no verifier policy"),
+        ] {
             let patch = if path == "build.rs" {
                 "--- /dev/null\n+++ b/build.rs\n@@ -0,0 +1 @@\n+fn main() {}\n".to_owned()
             } else {
@@ -1438,17 +1619,37 @@ mod publication_wait_tests {
             let refusal = repository.run(APPLY, &json!({"patch": patch}), 1).await?;
             assert_eq!(refusal["isError"], true, "a protected file was changed");
             let reason = refusal["content"].as_str().ok_or("no reason")?;
-            assert!(reason.contains(path) && reason.contains(authority), "{reason}");
+            assert!(
+                reason.contains(path) && reason.contains(authority),
+                "{reason}"
+            );
         }
         for (tool, args, reason) in [
-            (READ, json!({"path": "src/missing.rs"}), "regular repository file"),
+            (
+                READ,
+                json!({"path": "src/missing.rs"}),
+                "regular repository file",
+            ),
             (READ, json!({"file": "src/lib.rs"}), "Expected only path"),
-            (APPLY, json!({"patch": PATCH, "path": "x"}), "Expected only patch"),
-            (APPLY, json!({"patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-absent line\n+x\n*** End Patch"}), "not in the file"),
+            (
+                APPLY,
+                json!({"patch": PATCH, "path": "x"}),
+                "Expected only patch",
+            ),
+            (
+                APPLY,
+                json!({"patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-absent line\n+x\n*** End Patch"}),
+                "not in the file",
+            ),
         ] {
             let refusal = repository.run(tool, &args, 1).await?;
             assert_eq!(refusal["isError"], true, "{refusal}");
-            assert!(refusal["content"].as_str().is_some_and(|text| text.contains(reason)), "{refusal}");
+            assert!(
+                refusal["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{refusal}"
+            );
         }
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
@@ -1458,7 +1659,8 @@ mod publication_wait_tests {
             &json!({"package": "fixture"}),
             &Ok(json!({"status": "succeeded", "exit_code": 0, "stdout": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"})),
         );
-        let publish = json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
+        let publish =
+            json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
         let requests = dir.join("requests");
 
         let rejected = exchange::VerificationAnswer::Rejected {
@@ -1470,8 +1672,13 @@ mod publication_wait_tests {
             answer(&requests, &tree, rejected)
         );
         answered?;
-        let error = published.err().ok_or("a rejected candidate was published")?;
-        assert!(error.0.contains("required_test_missing") && error.0.contains("fixture detail"), "{error}");
+        let error = published
+            .err()
+            .ok_or("a rejected candidate was published")?;
+        assert!(
+            error.0.contains("required_test_missing") && error.0.contains("fixture detail"),
+            "{error}"
+        );
 
         // An answer without a receipt ends the wait and grants nothing.
         let (published, answered) = tokio::join!(
@@ -1481,15 +1688,23 @@ mod publication_wait_tests {
         answered?;
         assert_eq!(
             published,
-            Err(FactoryError::new("invalid_receipt: Missing independent tree receipt"))
+            Err(FactoryError::new(
+                "invalid_receipt: Missing independent tree receipt"
+            ))
         );
 
         repository.turn_ends = tokio::time::Instant::now();
-        let error = repository.run(PUBLISH, &publish, 1).await.err().ok_or("published late")?;
+        let error = repository
+            .run(PUBLISH, &publish, 1)
+            .await
+            .err()
+            .ok_or("published late")?;
         assert!(error.0.contains("Too little time"), "{error}");
         assert_eq!(fs::read_dir(&requests)?.count(), 0);
 
-        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await?;
+        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&pool)
+            .await?;
         pool.close().await;
         Ok(())
     }

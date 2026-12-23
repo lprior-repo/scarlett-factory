@@ -2,8 +2,8 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     AdmissionReceipt, AdmissionRequest, QueueAdmissionError, admit_turn,
 };
-use scarlett_runtime::pg::scarlett_memory::{self, MemoryError, NewMessage};
 use scarlett_runtime::pg::protected_incarnation::check_protected_incarnation_scope;
+use scarlett_runtime::pg::scarlett_memory::{self, MemoryError, NewMessage};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 
@@ -207,10 +207,11 @@ async fn assert_old_child_scope(pool: &PgPool) -> TestResult {
             GuardRefusal::ChildScopeReserved,
         );
     }
-    let remaining: (String, String) =
-        sqlx::query_as("SELECT thread_id, content FROM public.scarlett_messages WHERE id = 'dirty'")
-            .fetch_one(pool)
-            .await?;
+    let remaining: (String, String) = sqlx::query_as(
+        "SELECT thread_id, content FROM public.scarlett_messages WHERE id = 'dirty'",
+    )
+    .fetch_one(pool)
+    .await?;
     assert_eq!(
         remaining,
         ("scarlett-queue:orphan".to_owned(), "previous".to_owned())

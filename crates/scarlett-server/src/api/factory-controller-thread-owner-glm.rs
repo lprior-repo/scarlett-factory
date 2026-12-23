@@ -138,13 +138,9 @@ mod tests {
     use super::super::BODY_LIMIT;
     use super::super::test_support::{registry, storage, storage_at};
     use super::*;
-    use replay_db_rs::{ReplayDb, ToolPaths};
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, Method, Request};
-
-    
-
-    
+    use replay_db_rs::{ReplayDb, ToolPaths};
 
     async fn replay(
         controller_id: &str,
@@ -177,13 +173,21 @@ mod tests {
         (status, value)
     }
 
-    
-
     #[tokio::test]
     async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {
-        let _db = ReplayDb::start(ToolPaths::from_path().expect("tool paths")).await.expect("isolated controller database");
+        let _db = ReplayDb::start(ToolPaths::from_path().expect("tool paths"))
+            .await
+            .expect("isolated controller database");
         let toctou_storage = storage_at(&_db.url());
-        crate::fresh_schema::ensure_public_schema(&mut *toctou_storage.pool.acquire().await.expect("controller schema connection")).await.expect("controller schema");
+        crate::fresh_schema::ensure_public_schema(
+            &mut *toctou_storage
+                .pool
+                .acquire()
+                .await
+                .expect("controller schema connection"),
+        )
+        .await
+        .expect("controller schema");
         let pool = &toctou_storage.pool;
         sqlx::query(
             r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")

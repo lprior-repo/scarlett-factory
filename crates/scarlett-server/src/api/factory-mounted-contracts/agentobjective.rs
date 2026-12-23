@@ -86,10 +86,14 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(status, StatusCode::BAD_REQUEST, "{extra_update_field}");
     assert_eq!(extra_update_field["error"], "Invalid request body");
     assert_eq!(extra_update_field["issues"][0]["field"], "unexpected");
-    let (status, unchanged_after_extra_fields) = send(&router, Method::GET, &get_path, None).await?;
+    let (status, unchanged_after_extra_fields) =
+        send(&router, Method::GET, &get_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{unchanged_after_extra_fields}");
     assert_eq!(unchanged_after_extra_fields["goal"]["id"], goal_id);
-    assert_eq!(unchanged_after_extra_fields["goal"]["objective"], "Ship the release notes");
+    assert_eq!(
+        unchanged_after_extra_fields["goal"]["objective"],
+        "Ship the release notes"
+    );
     assert_eq!(unchanged_after_extra_fields["goal"]["status"], "active");
     assert_objective_response_fields(&unchanged_after_extra_fields["goal"]);
 
@@ -242,7 +246,10 @@ async fn repeating_an_objective_keeps_its_id_and_usage() -> TestResult<()> {
     assert_eq!((first.0, second.0), (StatusCode::OK, StatusCode::OK));
     let id = first.1["goal"]["id"].clone();
     assert!(id.is_string());
-    assert_eq!(second.1["goal"]["id"], id, "a simultaneous repeat is the same goal");
+    assert_eq!(
+        second.1["goal"]["id"], id,
+        "a simultaneous repeat is the same goal"
+    );
     sqlx::query(
         r#"UPDATE scarlett_thread_state
            SET value = value || '{"runsUsed":3,"activeDurationMs":4500,"startedAt":7,"status":"paused","pausedReason":"waiting"}'
@@ -291,16 +298,28 @@ fn assert_objective_response_fields(goal: &Value) {
     assert!(
         fields.keys().all(|field| matches!(
             field.as_str(),
-            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
-                | "startedAt" | "updatedAt" | "pausedReason"
+            "id" | "objective"
+                | "status"
+                | "runsUsed"
+                | "maxRuns"
+                | "judgeModelId"
+                | "startedAt"
+                | "updatedAt"
+                | "pausedReason"
         )),
         "undeclared objective response field: {fields:?}"
     );
     for field in ["objective", "status"] {
-        assert!(fields.get(field).is_some_and(Value::is_string), "{field} must be a string: {fields:?}");
+        assert!(
+            fields.get(field).is_some_and(Value::is_string),
+            "{field} must be a string: {fields:?}"
+        );
     }
     for field in ["runsUsed", "startedAt", "updatedAt"] {
-        assert!(fields.get(field).is_some_and(Value::is_number), "{field} must be a number: {fields:?}");
+        assert!(
+            fields.get(field).is_some_and(Value::is_number),
+            "{field} must be a number: {fields:?}"
+        );
     }
     for field in ["id", "maxRuns", "judgeModelId", "pausedReason"] {
         assert!(
@@ -313,7 +332,10 @@ fn assert_objective_response_fields(goal: &Value) {
         );
     }
     assert!(
-        matches!(fields.get("status").and_then(Value::as_str), Some("active" | "paused" | "done")),
+        matches!(
+            fields.get("status").and_then(Value::as_str),
+            Some("active" | "paused" | "done")
+        ),
         "status is outside the OpenAPI enum: {fields:?}"
     );
 }

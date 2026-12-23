@@ -97,7 +97,9 @@ pub(super) fn normalize_date_time(value: &mut Value, field: &str, zoned_field: &
     if let Some(timestamp @ Value::String(_)) = object.remove(zoned_field) {
         object.insert(field.to_owned(), timestamp);
     } else if let Some(Value::String(timestamp)) = object.get_mut(field)
-        && timestamp.split_once('T').is_some_and(|(_, time)| !time.contains(['Z', '+', '-']))
+        && timestamp
+            .split_once('T')
+            .is_some_and(|(_, time)| !time.contains(['Z', '+', '-']))
     {
         timestamp.push('Z');
     }
@@ -310,10 +312,7 @@ mod spaces;
 mod workflow_write;
 pub(super) use workflow_write::{save_workflow_definition, save_workflow_definition_if_unchanged};
 
-pub(super) async fn delete_workflow_definition(
-    pool: &PgPool,
-    id: &str,
-) -> Result<(), sqlx::Error> {
+pub(super) async fn delete_workflow_definition(pool: &PgPool, id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM scarlett_workflow_definitions WHERE id=$1")
         .bind(id)
         .execute(pool)
@@ -321,11 +320,7 @@ pub(super) async fn delete_workflow_definition(
     Ok(())
 }
 
-async fn workflows(
-    pool: &PgPool,
-    request: Request,
-    headers: &HeaderMap,
-) -> Response {
+async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
     let tail = path.strip_prefix("/api/stored/workflows").unwrap_or("");
@@ -419,10 +414,7 @@ async fn workflows(
             ),
         },
         Method::DELETE => {
-            if delete_workflow_definition(pool, id)
-                .await
-                .is_err()
-            {
+            if delete_workflow_definition(pool, id).await.is_err() {
                 return err(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Internal Server Error",

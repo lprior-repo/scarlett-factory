@@ -2,8 +2,8 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use scarlett_runtime::pg::memory_threads::delete_thread;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 fn settlement<'a>(
@@ -84,7 +84,10 @@ async fn delete_rejected_while_admission_nonterminal() -> Result<(), Box<dyn Err
             message.contains("nonterminal"),
             "the guard rejection must name the nonterminal admission, got {message}"
         );
-        assert_eq!(count_rows(&pool, "scarlett_threads", "id", THREAD).await?, 1);
+        assert_eq!(
+            count_rows(&pool, "scarlett_threads", "id", THREAD).await?,
+            1
+        );
 
         let settled = settle_admission_turn(
             &pool,

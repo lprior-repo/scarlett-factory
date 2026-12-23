@@ -214,18 +214,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
     fn expected_ttl(encoded: &Value) -> Result<ActivationTtl, Box<dyn std::error::Error>> {
         match encoded {
             Value::String(text) if text == "undefined" || text == "false" => {
@@ -242,8 +230,6 @@ mod tests {
             other => Err(format!("unexpected ttl encoding {other}").into()),
         }
     }
-
-    
 
     #[test]
     fn fractional_millisecond_ttl_is_kept_not_truncated() -> TestResult {

@@ -210,6 +210,8 @@ mod workflowpreflight;
 #[path = "factory-mounted-contracts/workflowremote.rs"]
 mod workflowremote;
 
+#[path = "factory-mounted-contracts/agentreads.rs"]
+mod agentreads;
 #[path = "factory-mounted-contracts/agentresource.rs"]
 mod agentresource;
 #[path = "factory-mounted-contracts/apishapes.rs"]
@@ -222,8 +224,6 @@ mod builderactions;
 mod builderdiscover;
 #[path = "factory-mounted-contracts/controllerrun.rs"]
 mod controllerrun;
-#[path = "factory-mounted-contracts/agentreads.rs"]
-mod agentreads;
 #[path = "factory-mounted-contracts/controllerstate.rs"]
 mod controllerstate;
 #[path = "factory-mounted-contracts/datasetgenerate.rs"]

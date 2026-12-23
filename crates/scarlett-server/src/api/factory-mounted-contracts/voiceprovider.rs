@@ -172,10 +172,7 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
             json!({"speaker":"nova","speed":1.2}),
             json!(base64::engine::general_purpose::STANDARD.encode(AUDIO)),
         ),
-        (
-            json!({"speed":1.2}),
-            json!({"type":"Buffer","data":AUDIO}),
-        ),
+        (json!({"speed":1.2}), json!({"type":"Buffer","data":AUDIO})),
     ] {
         let (status, h, bytes) = raw(
             &router,

@@ -34,13 +34,16 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
 
     let (status, unqueried) = get(&router, "/api/tool-providers/sample-tools/tools").await;
     assert_eq!(status, StatusCode::OK, "{unqueried}");
-    assert_eq!(unqueried, json!({
-        "data": [
-            {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
-            {"slug":"two","name":"Beta","description":"Needle detail","toolkit":"other"},
-            {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
-        ]
-    }));
+    assert_eq!(
+        unqueried,
+        json!({
+            "data": [
+                {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
+                {"slug":"two","name":"Beta","description":"Needle detail","toolkit":"other"},
+                {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
+            ]
+        })
+    );
     assert!(unqueried["data"][0].get("id").is_none());
     assert!(unqueried["data"][0].get("extra").is_none());
 
@@ -50,7 +53,10 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{filtered}");
-    assert_eq!(filtered["data"], json!([{"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}]));
+    assert_eq!(
+        filtered["data"],
+        json!([{"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}])
+    );
     assert_eq!(
         filtered["pagination"],
         json!({"total":1,"page":1,"perPage":1,"hasMore":false})
@@ -63,7 +69,10 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{name_search}");
-    assert_eq!(name_search["data"], json!([{"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"}]));
+    assert_eq!(
+        name_search["data"],
+        json!([{"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"}])
+    );
 
     let (status, second_page) = get(
         &router,
@@ -71,7 +80,10 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{second_page}");
-    assert_eq!(second_page["data"], json!([{"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}]));
+    assert_eq!(
+        second_page["data"],
+        json!([{"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}])
+    );
     assert_eq!(second_page["pagination"]["page"], 2);
 
     let (status, first_page) = get(
@@ -80,7 +92,10 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{first_page}");
-    assert_eq!(first_page["data"], json!([{"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"}]));
+    assert_eq!(
+        first_page["data"],
+        json!([{"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"}])
+    );
     assert_eq!(first_page["pagination"]["hasMore"], true);
 
     let (status, beyond_final) = get(
@@ -107,7 +122,10 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     .await;
     assert_eq!(status, StatusCode::OK, "{exact_large_page}");
     assert_eq!(exact_large_page["data"], json!([]));
-    assert_eq!(exact_large_page["pagination"]["page"], json!(9007199254740993_u64));
+    assert_eq!(
+        exact_large_page["pagination"]["page"],
+        json!(9007199254740993_u64)
+    );
 
     let (status, exact_radix_per_page) = get(
         &router,
@@ -115,28 +133,25 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{exact_radix_per_page}");
-    assert_eq!(exact_radix_per_page["data"], json!([
-        {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
-        {"slug":"two","name":"Beta","description":"Needle detail","toolkit":"other"},
-        {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
-    ]));
+    assert_eq!(
+        exact_radix_per_page["data"],
+        json!([
+            {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
+            {"slug":"two","name":"Beta","description":"Needle detail","toolkit":"other"},
+            {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
+        ])
+    );
     assert_eq!(
         exact_radix_per_page["pagination"]["perPage"],
         json!(9007199254740993_u64)
     );
 
-    let (status, malformed_query) = get(
-        &router,
-        "/api/tool-providers/sample-tools/tools?page=%ZZ",
-    )
-    .await;
+    let (status, malformed_query) =
+        get(&router, "/api/tool-providers/sample-tools/tools?page=%ZZ").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed_query}");
 
-    let (status, unknown_invalid) = get(
-        &router,
-        "/api/tool-providers/unknown-provider/tools?page=0",
-    )
-    .await;
+    let (status, unknown_invalid) =
+        get(&router, "/api/tool-providers/unknown-provider/tools?page=0").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{unknown_invalid}");
 
     let (status, both_invalid) = get(
@@ -168,10 +183,13 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{radix_per_page}");
-    assert_eq!(radix_per_page["data"], json!([
-        {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
-        {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
-    ]));
+    assert_eq!(
+        radix_per_page["data"],
+        json!([
+            {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit"},
+            {"slug":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit"}
+        ])
+    );
     assert_eq!(radix_per_page["pagination"]["perPage"], 2);
 
     for query in ["page=0", "page=1.5", "perPage=0"] {
@@ -195,11 +213,14 @@ async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
 
     let (status, listed) = get(&router, "/api/tool-providers").await;
     assert_eq!(status, StatusCode::OK, "{listed}");
-    assert_eq!(listed["providers"][0]["capabilities"], json!({
-        "multipleConnectionsPerToolkit":false,
-        "batchConnectionStatus":false,
-        "reauthorizeReusesConnectionId":false
-    }));
+    assert_eq!(
+        listed["providers"][0]["capabilities"],
+        json!({
+            "multipleConnectionsPerToolkit":false,
+            "batchConnectionStatus":false,
+            "reauthorizeReusesConnectionId":false
+        })
+    );
 
     let (status, tools) = get(
         &router,
@@ -311,7 +332,8 @@ async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResul
 }
 
 #[tokio::test]
-async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_legacy_toolkit_id() -> TestResult {
+async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_legacy_toolkit_id()
+-> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0] =
@@ -331,16 +353,22 @@ async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_norm
 
     let (status, listed) = get(&router, "/api/tool-providers").await;
     assert_eq!(status, StatusCode::OK, "{listed}");
-    assert_eq!(listed["providers"][0]["capabilities"], json!({
-        "multipleConnectionsPerToolkit": false,
-        "batchConnectionStatus": false,
-        "reauthorizeReusesConnectionId": false,
-        "supportsRevoke": false
-    }));
+    assert_eq!(
+        listed["providers"][0]["capabilities"],
+        json!({
+            "multipleConnectionsPerToolkit": false,
+            "batchConnectionStatus": false,
+            "reauthorizeReusesConnectionId": false,
+            "supportsRevoke": false
+        })
+    );
 
     let (status, toolkits) = get(&router, "/api/tool-providers/sample-tools/toolkits").await;
     assert_eq!(status, StatusCode::OK, "{toolkits}");
-    assert_eq!(toolkits["data"], json!([{"slug":"legacy-sample","name":"Legacy sample"}]));
+    assert_eq!(
+        toolkits["data"],
+        json!([{"slug":"legacy-sample","name":"Legacy sample"}])
+    );
 
     let (status, tools) = get(
         &router,
@@ -348,6 +376,9 @@ async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_norm
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{tools}");
-    assert_eq!(tools["data"], json!([{"slug":"legacy-echo","name":"Legacy echo"}]));
+    assert_eq!(
+        tools["data"],
+        json!([{"slug":"legacy-echo","name":"Legacy echo"}])
+    );
     Ok(())
 }

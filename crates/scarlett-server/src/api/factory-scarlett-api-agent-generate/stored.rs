@@ -60,7 +60,9 @@ pub(super) fn error_response(
         match error {
             StoredAgentError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             StoredAgentError::NotFound => StatusCode::NOT_FOUND,
-            StoredAgentError::Unsupported(_) | StoredAgentError::SemanticRecall => StatusCode::NOT_IMPLEMENTED,
+            StoredAgentError::Unsupported(_) | StoredAgentError::SemanticRecall => {
+                StatusCode::NOT_IMPLEMENTED
+            }
             StoredAgentError::Prompt(_) => StatusCode::BAD_REQUEST,
         },
         body,

@@ -1,5 +1,6 @@
 use std::{
-    convert::Infallible, future,
+    convert::Infallible,
+    future,
     sync::{Arc, LazyLock},
     time::Instant,
 };
@@ -56,24 +57,36 @@ impl LiveTurn {
             }
             Some("message_start") if message["role"] == "assistant" => {
                 if let Some(id) = message["id"].as_str() {
-                    let text = message["content"]["parts"].as_array().into_iter().flatten()
+                    let text = message["content"]["parts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
                         .filter(|part| part["type"] == "text")
-                        .filter_map(|part| part["text"].as_str()).collect::<String>();
-                    self.messages.push(LiveMessage::Assistant { id: id.to_owned(), text });
+                        .filter_map(|part| part["text"].as_str())
+                        .collect::<String>();
+                    self.messages.push(LiveMessage::Assistant {
+                        id: id.to_owned(),
+                        text,
+                    });
                 }
             }
-            Some("message_start") if message["role"] == "signal"
-                && message["content"]["metadata"]["signal"]["type"] == "user" =>
+            Some("message_start")
+                if message["role"] == "signal"
+                    && message["content"]["metadata"]["signal"]["type"] == "user" =>
             {
                 self.messages.push(LiveMessage::User(event.clone()));
             }
             Some("message_update") if event["event"]["type"] == "text-delta" => {
                 if let Some(target) = event["id"].as_str()
                     && let Some(delta) = event["event"]["delta"].as_str()
-                    && let Some(text) = self.messages.iter_mut().rev().find_map(|message| match message {
-                        LiveMessage::Assistant { id, text } if id == target => Some(text),
-                        _ => None,
-                    })
+                    && let Some(text) =
+                        self.messages
+                            .iter_mut()
+                            .rev()
+                            .find_map(|message| match message {
+                                LiveMessage::Assistant { id, text } if id == target => Some(text),
+                                _ => None,
+                            })
                 {
                     text.push_str(delta);
                 }
@@ -119,20 +132,31 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
     restored_events(snapshot, None, "")
 }
 
-pub(super) fn restored_events(snapshot: Snapshot, wait: Option<super::pending::Wait>, owner: &str) -> Arc<Events> {
+pub(super) fn restored_events(
+    snapshot: Snapshot,
+    wait: Option<super::pending::Wait>,
+    owner: &str,
+) -> Arc<Events> {
     let mut approval = None;
     let mut live = None;
     if let Some(wait) = wait {
-        if wait.phase == "interrupted" || wait.owner_id != owner && (wait.dispatched || wait.phase == "executing") {
+        if wait.phase == "interrupted"
+            || wait.owner_id != owner && (wait.dispatched || wait.phase == "executing")
+        {
             let event = json!({"type":"error","threadId":wait.thread_id,"error":{
                 "name":"ControllerTurnInterrupted","message":"The previous controller turn was interrupted and cannot be resumed."}});
             approval = Some(PendingApproval {
-                thread_id: Some(wait.thread_id), tool_call_id: wait.call_id,
+                thread_id: Some(wait.thread_id),
+                tool_call_id: wait.call_id,
                 frame: SseFrame::new(format!("data: {event}\n\n")),
             });
         } else if wait.phase == "waiting" || (wait.phase == "answered" && wait.owner_id != owner) {
             apply_approval(&mut approval, &wait.event());
-            live = Some(LiveTurn { id: Arc::from(wait.run_id), messages: Vec::new(), running: true });
+            live = Some(LiveTurn {
+                id: Arc::from(wait.run_id),
+                messages: Vec::new(),
+                running: true,
+            });
         }
     }
     Arc::new(Events::new(
@@ -151,7 +175,11 @@ pub(super) fn restored_events(snapshot: Snapshot, wait: Option<super::pending::W
             Update::Refresh(_) => {}
             Update::Start(scope) if scope.matches(&current.0) => {
                 current.1 = None;
-                current.2 = Some(LiveTurn { id: scope.id.clone(), messages: Vec::new(), running: false });
+                current.2 = Some(LiveTurn {
+                    id: scope.id.clone(),
+                    messages: Vec::new(),
+                    running: false,
+                });
             }
             Update::Turn(scope, event) if scope.active(current) => {
                 if let Some(turn) = &mut current.2 {
@@ -159,7 +187,12 @@ pub(super) fn restored_events(snapshot: Snapshot, wait: Option<super::pending::W
                 }
                 apply_approval(&mut current.1, event);
             }
-            Update::End(run) if current.2.as_ref().is_some_and(|turn| Arc::ptr_eq(&turn.id, run)) => {
+            Update::End(run)
+                if current
+                    .2
+                    .as_ref()
+                    .is_some_and(|turn| Arc::ptr_eq(&turn.id, run)) =>
+            {
                 current.1 = None;
                 current.2 = None;
             }
@@ -168,13 +201,17 @@ pub(super) fn restored_events(snapshot: Snapshot, wait: Option<super::pending::W
                 if current.1.as_ref().is_some_and(|approval| {
                     approval.tool_call_id == *tool_call_id
                         && (thread_id.is_none() || approval.thread_id == *thread_id)
-                })
-                {
+                }) {
                     current.1 = None;
                 }
             }
             Update::WaitAborted(thread) => {
-                if current.0.binding.as_ref().is_some_and(|(_, bound)| bound == thread) {
+                if current
+                    .0
+                    .binding
+                    .as_ref()
+                    .is_some_and(|(_, bound)| bound == thread)
+                {
                     current.1 = None;
                     current.2 = None;
                 }
@@ -211,13 +248,25 @@ fn apply_approval(current: &mut Option<PendingApproval>, event: &Value) {
                 frame: SseFrame::new(format!("data: {event}\n\n")),
             });
         }
-        (Some("tool_end"), Some(id)) if current.as_ref().is_some_and(|approval| {
-            approval.tool_call_id == id && event["threadId"].as_str()
-                .is_none_or(|thread| approval.thread_id.as_deref() == Some(thread))
-        }) => *current = None,
-        (Some("agent_end" | "error"), _) if current.as_ref().is_some_and(|approval| {
-            event["threadId"].as_str().is_none_or(|thread| approval.thread_id.as_deref() == Some(thread))
-        }) => *current = None,
+        (Some("tool_end"), Some(id))
+            if current.as_ref().is_some_and(|approval| {
+                approval.tool_call_id == id
+                    && event["threadId"]
+                        .as_str()
+                        .is_none_or(|thread| approval.thread_id.as_deref() == Some(thread))
+            }) =>
+        {
+            *current = None
+        }
+        (Some("agent_end" | "error"), _)
+            if current.as_ref().is_some_and(|approval| {
+                event["threadId"]
+                    .as_str()
+                    .is_none_or(|thread| approval.thread_id.as_deref() == Some(thread))
+            }) =>
+        {
+            *current = None
+        }
         _ => {}
     }
 }
@@ -235,7 +284,11 @@ impl TurnScope {
     }
 
     fn active(&self, state: &Bootstrap) -> bool {
-        self.matches(&state.0) && state.2.as_ref().is_some_and(|turn| Arc::ptr_eq(&turn.id, &self.id))
+        self.matches(&state.0)
+            && state
+                .2
+                .as_ref()
+                .is_some_and(|turn| Arc::ptr_eq(&turn.id, &self.id))
     }
 }
 
@@ -246,60 +299,94 @@ pub(super) struct RunEvents {
 
 impl RunEvents {
     pub(super) fn new(events: Arc<Events>, resource: &str, thread: &str, run: &str) -> Self {
-        let scope = TurnScope { id: run.into(), resource: resource.into(), thread: thread.into() };
+        let scope = TurnScope {
+            id: run.into(),
+            resource: resource.into(),
+            thread: thread.into(),
+        };
         let _ = events.publish_with(&Update::Start(scope.clone()), |_| [], Instant::now());
         Self { events, scope }
     }
 
     pub(super) fn publish(&self, event: Value) {
-        if [&event["threadId"], &event["message"]["threadId"]].into_iter()
-            .filter_map(Value::as_str).any(|thread| thread != self.scope.thread.as_ref())
+        if [&event["threadId"], &event["message"]["threadId"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .any(|thread| thread != self.scope.thread.as_ref())
         {
             return;
         }
         let update = Update::Turn(self.scope.clone(), event);
-        let Update::Turn(_, event) = &update else { unreachable!() };
-        let _ = self.events.publish_with(&update, |state| {
-            if self.scope.active(state) {
-                vec![
-                    EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))),
-                    EventFrames::with_views(state.0.full(), None),
-                ]
-            } else {
-                Vec::new()
-            }
-        }, Instant::now());
+        let Update::Turn(_, event) = &update else {
+            unreachable!()
+        };
+        let _ = self.events.publish_with(
+            &update,
+            |state| {
+                if self.scope.active(state) {
+                    vec![
+                        EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))),
+                        EventFrames::with_views(state.0.full(), None),
+                    ]
+                } else {
+                    Vec::new()
+                }
+            },
+            Instant::now(),
+        );
     }
 
     pub(super) fn finish(&self) {
-        let _ = self.events.publish_with(&Update::End(self.scope.id.clone()), |_| [], Instant::now());
+        let _ =
+            self.events
+                .publish_with(&Update::End(self.scope.id.clone()), |_| [], Instant::now());
     }
 
     pub(super) fn refresh(&self, snapshot: Snapshot) {
         let update = Update::Refresh(Arc::new(snapshot));
-        let _ = self.events.publish_with(&update, |state| {
-            self.scope.matches(&state.0).then(|| EventFrames::with_views(state.0.full(), None))
-                .into_iter().collect::<Vec<_>>()
-        }, Instant::now());
+        let _ = self.events.publish_with(
+            &update,
+            |state| {
+                self.scope
+                    .matches(&state.0)
+                    .then(|| EventFrames::with_views(state.0.full(), None))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            },
+            Instant::now(),
+        );
     }
 
     pub(super) fn committed(&self, event: Value) {
-        publish_notice(&self.events, &self.scope.resource, &self.scope.thread, event);
+        publish_notice(
+            &self.events,
+            &self.scope.resource,
+            &self.scope.thread,
+            event,
+        );
     }
 }
 
 fn matches_binding(snapshot: &Snapshot, resource: &str, thread: &str) -> bool {
-    snapshot.binding.as_ref().is_some_and(|(bound_resource, bound_thread)| {
-        bound_resource == resource && bound_thread == thread
-    })
+    snapshot
+        .binding
+        .as_ref()
+        .is_some_and(|(bound_resource, bound_thread)| {
+            bound_resource == resource && bound_thread == thread
+        })
 }
 
 pub(super) fn publish_notice(events: &Events, resource: &str, thread: &str, event: Value) {
-    let _ = events.publish_with(&Update::ScopedNotice, |state| {
-        matches_binding(&state.0, resource, thread).then(|| {
-            EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")))
-        }).into_iter().collect::<Vec<_>>()
-    }, Instant::now());
+    let _ = events.publish_with(
+        &Update::ScopedNotice,
+        |state| {
+            matches_binding(&state.0, resource, thread)
+                .then(|| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))))
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
+        Instant::now(),
+    );
 }
 
 impl Drop for RunEvents {
@@ -309,7 +396,11 @@ impl Drop for RunEvents {
 }
 
 pub(super) fn clear_binding(events: &Events) {
-    let _ = events.publish_with(&Update::Rebind(Arc::new(Snapshot::new(None))), |_| [], Instant::now());
+    let _ = events.publish_with(
+        &Update::Rebind(Arc::new(Snapshot::new(None))),
+        |_| [],
+        Instant::now(),
+    );
 }
 
 pub(super) fn revoke(events: &Events) {
@@ -326,13 +417,14 @@ pub(super) fn rebind(events: &Events, snapshot: Snapshot) {
 }
 
 pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value; N]) {
-    let frames = raw.each_ref().map(|event| {
-        EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")))
-    });
+    let frames = raw
+        .each_ref()
+        .map(|event| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))));
     if let Err(error) = events.publish_with(
         &Update::ModelEvents(Vec::from(raw)),
         |(snapshot, _, _)| {
-            frames.into_iter()
+            frames
+                .into_iter()
                 .flat_map(|event| [event, EventFrames::with_views(snapshot.full(), None)])
                 .collect::<Vec<_>>()
         },
@@ -344,11 +436,19 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
 
 pub(super) fn clear_wait(events: &Events, thread: &str) {
     let event = json!({"type":"agent_end","reason":"aborted","threadId":thread});
-    let _ = events.publish_with(&Update::WaitAborted(thread.to_owned()), |state| {
-        state.1.as_ref().is_some_and(|approval| approval.thread_id.as_deref() == Some(thread))
-            .then(|| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))))
-            .into_iter().collect::<Vec<_>>()
-    }, Instant::now());
+    let _ = events.publish_with(
+        &Update::WaitAborted(thread.to_owned()),
+        |state| {
+            state
+                .1
+                .as_ref()
+                .is_some_and(|approval| approval.thread_id.as_deref() == Some(thread))
+                .then(|| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))))
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
+        Instant::now(),
+    );
 }
 
 pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &str) {
@@ -361,8 +461,14 @@ pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &st
     if let Err(error) = events.publish_with(
         &Update::ApprovalCleared(Some(thread_id.to_owned()), tool_call_id.to_owned()),
         |state| {
-            state.0.binding.as_ref().is_none_or(|(_, bound)| bound == thread_id)
-                .then_some(frames).into_iter().collect::<Vec<_>>()
+            state
+                .0
+                .binding
+                .as_ref()
+                .is_none_or(|(_, bound)| bound == thread_id)
+                .then_some(frames)
+                .into_iter()
+                .collect::<Vec<_>>()
         },
         Instant::now(),
     ) {
@@ -372,7 +478,8 @@ pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &st
 
 fn options(request: &Request) -> Result<(SseView, bool), &'static str> {
     let pairs = hono_query_pairs(request);
-    let report_instance = pairs.iter()
+    let report_instance = pairs
+        .iter()
         .any(|(key, value)| key == "approvalInstance" && value == "true");
     let mut values = pairs.iter().filter(|(key, _)| key == "displayState");
     let Some((_, value)) = values.next() else {
@@ -580,8 +687,10 @@ mod tests {
         let reconnect = || drain(&mut events.subscribe(SseView::Lean, Instant::now()).unwrap());
         let start = |run: &RunEvents, thread, id| {
             run.publish(json!({"type":"agent_start","threadId":thread}));
-            run.publish(json!({"type":"message_start","message":{"id":id,"threadId":thread,
-                "role":"assistant","content":{"parts":[]}}}));
+            run.publish(
+                json!({"type":"message_start","message":{"id":id,"threadId":thread,
+                "role":"assistant","content":{"parts":[]}}}),
+            );
         };
         let delta = |run: &RunEvents, thread, id, text| {
             run.publish(json!({"type":"message_update","threadId":thread,"id":id,
@@ -601,7 +710,10 @@ mod tests {
         delta(&first, "a", "first", "world");
         let frames = reconnect();
         assert_eq!(frames[0], json!({"type":"agent_start","threadId":"a"}));
-        assert_eq!(frames[1]["message"]["content"]["parts"][0]["text"], "hello world");
+        assert_eq!(
+            frames[1]["message"]["content"]["parts"][0]["text"],
+            "hello world"
+        );
 
         rebind(&events, snapshot("resource-a", "b"));
         let mut viewer = events.subscribe(SseView::Lean, Instant::now()).unwrap();
@@ -611,7 +723,12 @@ mod tests {
 
         rebind(&events, snapshot("resource-b", "a"));
         delta(&first, "a", "first", "wrong resource");
-        publish_notice(&events, "resource-a", "a", json!({"type":"error","error":"wrong resource"}));
+        publish_notice(
+            &events,
+            "resource-a",
+            "a",
+            json!({"type":"error","error":"wrong resource"}),
+        );
         assert!(drain(&mut viewer).is_empty());
         assert!(reconnect().is_empty());
 
@@ -619,18 +736,25 @@ mod tests {
         start(&second, "a", "second");
         delta(&second, "a", "second", "new text");
         drop(first);
-        assert_eq!(reconnect()[1]["message"]["content"]["parts"][0]["text"], "new text");
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let _second = second;
-            panic!("simulated turn panic");
-        })).is_err());
+        assert_eq!(
+            reconnect()[1]["message"]["content"]["parts"][0]["text"],
+            "new text"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _second = second;
+                panic!("simulated turn panic");
+            }))
+            .is_err()
+        );
         assert!(reconnect().is_empty());
     }
 
     #[test]
     fn reconnect_only_replays_unanswered_calls() {
         let events = events(Snapshot::new(None));
-        let request = |id| json!({"type":"tool_approval_required","threadId":"thread","toolCallId":id});
+        let request =
+            |id| json!({"type":"tool_approval_required","threadId":"thread","toolCallId":id});
         publish_model_events(&events, [request("a")]);
         assert_eq!(replay(&events), [request("a")]);
         clear_approval(&events, "old-thread", "a");

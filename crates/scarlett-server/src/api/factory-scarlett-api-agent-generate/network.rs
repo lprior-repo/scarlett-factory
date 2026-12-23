@@ -1,9 +1,10 @@
 use super::{ProjectReads, ToolPolicy, memory, queue, stored, stream};
 use crate::units::{
-    factory_health, factory_scarlett_api_agents as agents,
-    factory_scarlett_api_workflows::dynamic,
+    factory_health,
     factory_request_auth::{RequestAuth, resolve_request_auth},
-    factory_request_gate, factory_workflow_dynamic_invoke as invoke, native_json, native_raw_json,
+    factory_request_gate, factory_scarlett_api_agents as agents,
+    factory_scarlett_api_workflows::dynamic,
+    factory_workflow_dynamic_invoke as invoke, native_json, native_raw_json,
 };
 use axum::{
     body::Body,
@@ -84,32 +85,57 @@ pub(in crate::units) async fn decide(
     Path(agent): Path<String>,
     request: Request,
 ) -> Response {
-    use super::approval::{claim, ClaimError};
+    use super::approval::{ClaimError, claim};
     let Ok(auth) = resolve_request_auth(&request) else {
-        return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers());
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
-    let invalid = || native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid network approval"}), &parts.headers);
-    let Ok(bytes) = axum::body::to_bytes(body, 65536).await else { return invalid() };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return invalid() };
+    let invalid = || {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid network approval"}),
+            &parts.headers,
+        )
+    };
+    let Ok(bytes) = axum::body::to_bytes(body, 65536).await else {
+        return invalid();
+    };
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return invalid();
+    };
     let approved = match input["decision"].as_str() {
         Some("approve") => true,
         Some("decline") => false,
         _ => return invalid(),
     };
-    if ["runId","threadId","resourceId"].iter().any(|key| input[*key].as_str().is_none_or(str::is_empty)) {
+    if ["runId", "threadId", "resourceId"]
+        .iter()
+        .any(|key| input[*key].as_str().is_none_or(str::is_empty))
+    {
         return invalid();
     }
     match claim(&storage.pool, &auth.user_id, &agent, &input, approved).await {
         Ok(state) => resume(storage, auth, parts, state).await,
         Err(ClaimError::Database(error)) => super::approval::storage_error(error, &parts.headers),
-        Err(ClaimError::Conflict) => native_json(StatusCode::CONFLICT, json!({"error":"Approval no longer pending"}), &parts.headers),
+        Err(ClaimError::Conflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Approval no longer pending"}),
+            &parts.headers,
+        ),
         Err(ClaimError::NetworkResumeUncertain) => native_json(
             StatusCode::CONFLICT,
             json!({"error":super::approval::NETWORK_RESUME_UNCERTAIN}),
             &parts.headers,
         ),
-        Err(_) => native_json(StatusCode::NOT_FOUND, json!({"error":"No suspended run"}), &parts.headers),
+        Err(_) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"No suspended run"}),
+            &parts.headers,
+        ),
     }
 }
 
@@ -121,15 +147,7 @@ async fn resume(
 ) -> Response {
     let agent_id = state.agent_id.clone();
     let input = state.input.clone();
-    run(
-        storage,
-        auth,
-        parts,
-        agent_id,
-        input,
-        Some(state),
-    )
-    .await
+    run(storage, auth, parts, agent_id, input, Some(state)).await
 }
 
 async fn run(
@@ -219,9 +237,13 @@ async fn run(
                     .unwrap_or("openai");
                 Some(format!("{provider}/{requested}"))
             }
-            Some(requested) if requested.split_once('/').is_some_and(|(provider, id)| {
-                !provider.is_empty() && super::valid_model_id(id)
-            }) => Some(requested.to_owned()),
+            Some(requested)
+                if requested.split_once('/').is_some_and(|(provider, id)| {
+                    !provider.is_empty() && super::valid_model_id(id)
+                }) =>
+            {
+                Some(requested.to_owned())
+            }
             Some(_) => {
                 return_after_recovery!(native_json(
                     StatusCode::BAD_REQUEST,
@@ -258,7 +280,9 @@ async fn run(
                 headers,
             ));
         }
-        let model = input["model"].as_str().map_or(resolved.model, str::to_owned);
+        let model = input["model"]
+            .as_str()
+            .map_or(resolved.model, str::to_owned);
         (resolved.config, model, resolved.tool_policy)
     };
     if tool_policy == ToolPolicy::Disabled {
@@ -352,7 +376,9 @@ async fn run(
         if state.status != "resuming"
             || state.claim.as_deref().is_none_or(str::is_empty)
             || state.calls.len() != 1
-            || state.calls[0]["toolCallId"].as_str().is_none_or(str::is_empty)
+            || state.calls[0]["toolCallId"]
+                .as_str()
+                .is_none_or(str::is_empty)
             || !state.calls[0]["approved"].is_boolean()
             || state.calls[0]["toolName"] != saved.tool
             || state.calls[0]
@@ -361,9 +387,9 @@ async fn run(
             || state.agent_id != agent_id
             || state.owner != auth.user_id
             || state.run_id != run_id
-            || primitives
-                .get(id)
-                .is_none_or(|primitive| primitive["type"] != "tool" || primitive["id"] != saved.tool)
+            || primitives.get(id).is_none_or(|primitive| {
+                primitive["type"] != "tool" || primitive["id"] != saved.tool
+            })
         {
             return_after_recovery!(native_json(
                 StatusCode::CONFLICT,
@@ -393,11 +419,7 @@ async fn run(
         },
         None => false,
     };
-    let mut resume_cursor = if resume {
-        resume_cursor.take()
-    } else {
-        None
-    };
+    let mut resume_cursor = if resume { resume_cursor.take() } else { None };
     let resume = match resume_cursor.take() {
         Some(mut state) => match state.network.take() {
             Some(saved) => Some((state, saved)),
@@ -405,11 +427,14 @@ async fn run(
         },
         None => None,
     };
-    let approval_claim = resume
-        .as_ref()
-        .and_then(|(state, _)| state.claim.clone());
+    let approval_claim = resume.as_ref().and_then(|(state, _)| state.claim.clone());
     let approval_call_id = resume.as_ref().and_then(|(state, _)| {
-        state.calls.first()?.get("toolCallId")?.as_str().map(str::to_owned)
+        state
+            .calls
+            .first()?
+            .get("toolCallId")?
+            .as_str()
+            .map(str::to_owned)
     });
     let mut network = Network {
         storage,
@@ -441,7 +466,8 @@ async fn run(
     };
     network.input["history"] = Value::Array(context);
     network.journal = Some(journal);
-    if write_memory && resume.is_none()
+    if write_memory
+        && resume.is_none()
         && let Err(error) = memory::append_network(
             &network.storage.pool,
             &network.thread,
@@ -485,7 +511,9 @@ async fn run(
                     ))
                 } else {
                     network.approval_call_id = None;
-                    network.record(&saved.decision, executed["value"].clone()).await
+                    network
+                        .record(&saved.decision, executed["value"].clone())
+                        .await
                 }
             } else {
                 network.event(
@@ -567,9 +595,12 @@ async fn restore_claimed_cursor(
             "Claimed network approval has an invalid recovery snapshot".into(),
         ));
     }
-    let mut snapshot = serde_json::to_value(state)
-        .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-    let Some(call) = snapshot["calls"].as_array_mut().and_then(|calls| calls.first_mut()) else {
+    let mut snapshot =
+        serde_json::to_value(state).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+    let Some(call) = snapshot["calls"]
+        .as_array_mut()
+        .and_then(|calls| calls.first_mut())
+    else {
         return Err(sqlx::Error::Protocol(
             "Claimed network approval has no recoverable call".into(),
         ));
@@ -667,16 +698,12 @@ async fn persist_frame(
     let truncated = plan.is_truncated();
     let mut tx = network.storage.pool.begin().await?;
     journal.append_in(&mut tx, &plan).await?;
-    if !truncated
-        && let Some(cursor) = network.pending_cursor.as_ref()
-    {
+    if !truncated && let Some(cursor) = network.pending_cursor.as_ref() {
         cursor
             .persist(&mut *tx, network.approval_claim.as_deref())
             .await?;
     }
-    if !truncated
-        && let Some(text) = network.terminal_memory.as_deref()
-    {
+    if !truncated && let Some(text) = network.terminal_memory.as_deref() {
         memory::append_network_in(
             &mut tx,
             &network.thread,
@@ -766,9 +793,7 @@ async fn persist_frame(
     }
     Ok(saved_frame)
 }
-async fn next_event(
-    mut network: Network,
-) -> Option<(Result<String, Infallible>, Option<Network>)> {
+async fn next_event(mut network: Network) -> Option<(Result<String, Infallible>, Option<Network>)> {
     if let Some(frame) = network.prefetched.take() {
         return Some((Ok(frame), Some(network)));
     }
@@ -787,9 +812,7 @@ async fn next_event(
     for event in &network.events {
         terminal = match event["type"].as_str() {
             Some("error") => Some("failed"),
-            Some("finish") if event["payload"]["finishReason"] == "suspended" => {
-                Some("suspended")
-            }
+            Some("finish") if event["payload"]["finishReason"] == "suspended" => Some("suspended"),
             Some("finish") => Some("success"),
             _ => terminal,
         };
@@ -966,9 +989,10 @@ impl Network {
         let id = decision["primitiveId"].as_str().unwrap_or_default();
         let primitive = &self.primitives[id];
         let prompt = decision["prompt"].as_str().unwrap_or_default();
-        if let (Some(claim), Some(call_id)) =
-            (self.approval_claim.as_deref(), self.approval_call_id.as_deref())
-        {
+        if let (Some(claim), Some(call_id)) = (
+            self.approval_claim.as_deref(),
+            self.approval_call_id.as_deref(),
+        ) {
             super::approval::mark_network_execution_started(
                 &self.storage.pool,
                 &self.run_id,
@@ -978,8 +1002,12 @@ impl Network {
             .map_err(|error| failure(error.to_string()))?;
             self.execution_unresolved = true;
             let result = self.dispatch(primitive, prompt).await;
-            let saved = result.clone()
-                .map_err(|error| error.1["error"].as_str().unwrap_or("Tool execution failed").to_owned());
+            let saved = result.clone().map_err(|error| {
+                error.1["error"]
+                    .as_str()
+                    .unwrap_or("Tool execution failed")
+                    .to_owned()
+            });
             super::approval::persist_network_executed(
                 &self.storage.pool,
                 &self.run_id,
@@ -1074,14 +1102,9 @@ impl Network {
             }
             Some("tool") => {
                 let args = serde_json::from_str(prompt).map_err(failure)?;
-                invoke::invoke_tool(
-                    &self.storage,
-                    id,
-                    &args,
-                    services.headers,
-                )
-                .await
-                .map_err(failure)
+                invoke::invoke_tool(&self.storage, id, &args, services.headers)
+                    .await
+                    .map_err(failure)
             }
             Some("workflow") => {
                 let args: Value = serde_json::from_str(prompt).map_err(failure)?;

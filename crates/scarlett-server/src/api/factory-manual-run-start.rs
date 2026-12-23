@@ -9,8 +9,8 @@ use sqlx::{PgConnection, PgPool, types::Json};
 use super::ProjectReads;
 use super::factory_decision_kickoff::{DecisionRegistration, commit_registration};
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_scarlett_api_agent_generate::queue_reserved;
 use super::factory_run_start_session::{self, CreateSession};
+use super::factory_scarlett_api_agent_generate::queue_reserved;
 use super::factory_session_repository::RunCard;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
@@ -243,8 +243,8 @@ pub(super) async fn start(
         }
         None => request.session.to_owned(),
     };
-    let fingerprint = (request.deferred.is_none())
-        .then(|| request_fingerprint(request, source, &resource));
+    let fingerprint =
+        (request.deferred.is_none()).then(|| request_fingerprint(request, source, &resource));
 
     {
         let mut tx = pool.begin().await?;
@@ -252,17 +252,14 @@ pub(super) async fn start(
             tx.rollback().await?;
             return Ok(Started::Superseded);
         }
-        let replay = pending_start_replay(
-            &mut tx,
-            request,
-            source,
-            &resource,
-            fingerprint.as_deref(),
-        )
-        .await?;
+        let replay =
+            pending_start_replay(&mut tx, request, source, &resource, fingerprint.as_deref())
+                .await?;
         tx.rollback().await?;
         match replay {
-            Ok(Some(prepared)) if request.deferred.is_none() && request.expected_binding.is_none() => {
+            Ok(Some(prepared))
+                if request.deferred.is_none() && request.expected_binding.is_none() =>
+            {
                 return Ok(Started::Prepared(prepared.response));
             }
             Ok(_) => {}
@@ -407,9 +404,7 @@ fn canonical_json(value: Value) -> Value {
             fields.sort_by(|left, right| left.0.cmp(&right.0));
             Value::Object(fields.into_iter().collect())
         }
-        Value::Array(items) => {
-            Value::Array(items.into_iter().map(canonical_json).collect())
-        }
+        Value::Array(items) => Value::Array(items.into_iter().map(canonical_json).collect()),
         value => value,
     }
 }
@@ -738,10 +733,7 @@ async fn pending_start_replay(
             let Some(mut response) = prior_response else {
                 return Ok(Err(Rejection::Superseded));
             };
-            let Some(prepared) = response
-                .get_mut("prepared")
-                .and_then(Value::as_object_mut)
-            else {
+            let Some(prepared) = response.get_mut("prepared").and_then(Value::as_object_mut) else {
                 return Ok(Err(Rejection::Superseded));
             };
             prepared.insert("replayed".to_owned(), Value::Bool(true));
@@ -844,7 +836,12 @@ async fn prepare(
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
             if request.deferred.is_some() {
                 super::factory_manual_run_consent::attach_prepared_revision(
-                    tx, project, request.kickoff_key, &card.id, card.revision, revision,
+                    tx,
+                    project,
+                    request.kickoff_key,
+                    &card.id,
+                    card.revision,
+                    revision,
                 )
                 .await?;
             }
@@ -906,15 +903,7 @@ async fn prepare(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    let response = prepared_response(
-        &item,
-        &binding,
-        request,
-        source,
-        resource,
-        revision,
-        false,
-    );
+    let response = prepared_response(&item, &binding, request, source, resource, revision, false);
     sqlx::query(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
@@ -1057,8 +1046,4 @@ async fn insert_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    
-
-    
 }

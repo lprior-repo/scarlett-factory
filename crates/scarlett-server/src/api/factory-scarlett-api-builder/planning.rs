@@ -1,7 +1,6 @@
 use super::super::{
     factory_scarlett_api_stored_extra::save_workflow_definition_if_unchanged,
-    factory_scarlett_api_workflows::dynamic::Services,
-    factory_workflow_dynamic_invoke as invoke,
+    factory_scarlett_api_workflows::dynamic::Services, factory_workflow_dynamic_invoke as invoke,
     factory_workflow_live_catalog as catalog,
 };
 use axum::http::StatusCode;
@@ -112,14 +111,14 @@ impl Checkpoint {
             return data["approved"].is_boolean();
         }
         data["answers"].as_object().is_some_and(|answers| {
-                answers.len() <= MAX_QUESTIONS
-                    && self.plan.questions.iter().all(|q| {
-                        answers
-                            .get(&q.id)
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.trim().is_empty())
-                    })
-            })
+            answers.len() <= MAX_QUESTIONS
+                && self.plan.questions.iter().all(|q| {
+                    answers
+                        .get(&q.id)
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty())
+                })
+        })
     }
     pub(super) fn payload(&self) -> Value {
         let plan = &self.plan;
@@ -130,7 +129,10 @@ impl Checkpoint {
         }
     }
 }
-#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub(super) enum Transition {
     Suspended(Checkpoint),
     Completed(Value),
@@ -542,7 +544,9 @@ fn validate_research(value: &Value) -> Result<(), RuntimeError> {
 
 fn parse_plan(value: Value) -> Result<Plan, RuntimeError> {
     let Value::Object(mut object) = value else {
-        return Err(RuntimeError::InvalidPlan("root must be an object".to_owned()));
+        return Err(RuntimeError::InvalidPlan(
+            "root must be an object".to_owned(),
+        ));
     };
     let tasks = serde_json::from_value(
         object
@@ -581,10 +585,14 @@ fn parse_plan(value: Value) -> Result<Plan, RuntimeError> {
 
 fn validate_plan(plan: &Plan) -> Result<(), RuntimeError> {
     if plan.tasks.len() > MAX_PLAN_TASKS {
-        return Err(RuntimeError::InvalidPlan("tasks exceeds the maximum count".to_owned()));
+        return Err(RuntimeError::InvalidPlan(
+            "tasks exceeds the maximum count".to_owned(),
+        ));
     }
     if plan.questions.len() > MAX_QUESTIONS {
-        return Err(RuntimeError::InvalidPlan("questions exceeds the maximum count".to_owned()));
+        return Err(RuntimeError::InvalidPlan(
+            "questions exceeds the maximum count".to_owned(),
+        ));
     }
     let asks_valid_question = plan.questions.iter().any(|question| {
         !question.id.trim().is_empty()
@@ -713,7 +721,9 @@ fn plan_schema() -> Value {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Checkpoint, ProjectDiscovery, RuntimeError, canonicalize_definition_id, parse_plan};
+    use super::{
+        Checkpoint, ProjectDiscovery, RuntimeError, canonicalize_definition_id, parse_plan,
+    };
     use serde_json::{Value, json};
 
     fn plan(questions: Value, plan_complete: bool) -> Value {
@@ -842,7 +852,9 @@ mod tests {
 
         assert!(matches!(
             canonicalize_definition_id(&mut definition, Some("approved-name")),
-            Err(RuntimeError::InvalidDefinition("workflow definition fields"))
+            Err(RuntimeError::InvalidDefinition(
+                "workflow definition fields"
+            ))
         ));
     }
 }

@@ -1,9 +1,8 @@
-use super::*;
 use super::super::factory_web_voice::{
     PersistentReserveError, Scope, VOICE_REQUESTS_PER_MINUTE, ensure_schema,
     reserve_persistent_rate_limit,
 };
-
+use super::*;
 
 const VOICE_FIXTURES: &str = include_str!("voice-fixtures.sql");
 const FACTORY_ID: &str = "00000000-0000-4000-8000-000000000061";
@@ -204,7 +203,8 @@ async fn mounted_voice_settings_are_persisted_per_scope_and_drive_voice_routes()
 }
 
 #[tokio::test]
-async fn mounted_voice_live_quota_reservations_are_atomic_across_concurrent_requests() -> TestResult {
+async fn mounted_voice_live_quota_reservations_are_atomic_across_concurrent_requests() -> TestResult
+{
     let fx = fixture().await?;
     let scope_id = uuid::Uuid::new_v4();
     let scope = Scope {
@@ -281,11 +281,13 @@ async fn mounted_voice_live_quota_cancellation_releases_its_reservation() -> Tes
         drop(reservation);
     });
     reserved_rx.await?;
-    let slots: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2")
-        .bind(&scope.org_id)
-        .bind(&scope.user_id)
-        .fetch_one(&fx.pool)
-        .await?;
+    let slots: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(&scope.org_id)
+    .bind(&scope.user_id)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(slots, VOICE_REQUESTS_PER_MINUTE as i64);
 
     for _ in 1..VOICE_REQUESTS_PER_MINUTE {
@@ -329,7 +331,8 @@ async fn mounted_voice_live_quota_cancellation_releases_its_reservation() -> Tes
 }
 
 #[tokio::test]
-async fn mounted_voice_live_quota_survives_handler_restart_and_releases_failed_mints() -> TestResult {
+async fn mounted_voice_live_quota_survives_handler_restart_and_releases_failed_mints() -> TestResult
+{
     let fx = fixture().await?;
     ensure_schema(&fx.pool).await?;
     let scope = Scope {
@@ -420,21 +423,18 @@ async fn mounted_voice_setting_write_persists_selection_after_startup_migration(
     assert_eq!(status, StatusCode::OK, "{reread}");
     assert_eq!(reread["selected"], saved["selected"]);
 
-    let settings_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.voice_settings') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    let quota_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.voice_live_mint_quota') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    let slots_exist: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.voice_live_mint_quota_slots') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let settings_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.voice_settings') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
+    let quota_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.voice_live_mint_quota') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
+    let slots_exist: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.voice_live_mint_quota_slots') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
     assert!(settings_exists);
     assert!(quota_exists);
     assert!(slots_exist);

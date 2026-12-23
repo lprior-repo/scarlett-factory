@@ -242,11 +242,15 @@ async fn resolve_task(
         return Ok(TaskToolResult::from_value(error));
     }
     if memory.is_some_and(|memory| memory.read_only()) && !matches!(tool, TaskTool::Check) {
-        return Ok(TaskToolResult::ErrorText("Task memory is read-only".to_owned()));
+        return Ok(TaskToolResult::ErrorText(
+            "Task memory is read-only".to_owned(),
+        ));
     }
     let result = match memory.and_then(|memory| memory.task_scope()) {
         Some((pool, thread)) => answer(pool, thread, tool, args).await,
-        None => serde_json::from_str(&tool.http_answer(args)).map_err(|_| StreamFailure::Invalid)?,
+        None => {
+            serde_json::from_str(&tool.http_answer(args)).map_err(|_| StreamFailure::Invalid)?
+        }
     };
     Ok(TaskToolResult::from_value(result))
 }
@@ -453,14 +457,19 @@ impl Relay {
         for call in turn.calls.drain(..) {
             let mut invocation = payload(&call, provider);
             let gate = self.approval.as_ref();
-            let verdict = gate.and_then(|gate| gate.call_decision(round, call.call_id(), call.name()));
-            let result = if let Some(result) = gate.and_then(|gate| gate.executed_result(round, call.call_id(), call.name())) {
+            let verdict =
+                gate.and_then(|gate| gate.call_decision(round, call.call_id(), call.name()));
+            let result = if let Some(result) =
+                gate.and_then(|gate| gate.executed_result(round, call.call_id(), call.name()))
+            {
                 result
             } else if let Some(Err(reason)) = verdict {
                 Err(reason)
             } else {
                 let result = if let Some(tool) = TaskTool::parse(call.name()) {
-                    resolve_task(self.memory.as_ref(), tool, call.args()).await?.into_result()
+                    resolve_task(self.memory.as_ref(), tool, call.args())
+                        .await?
+                        .into_result()
                 } else {
                     let builder = self.builder.as_ref().ok_or(invalid)?;
                     builder.call(call.name(), call.args()).await

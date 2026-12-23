@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
 const CAPTURED_MAX_TOKENS: u64 = 128_000;
 const CAPTURED_KEY: &str = "test-key";
 
@@ -59,8 +58,6 @@ fn replay_case(case: &Value) -> TestResult {
     assert_eq!(actual, case["request"], "wire request {name}");
     Ok(())
 }
-
-
 
 fn tool_batch(calls: Vec<(&str, ToolOutput)>) -> [Message; 2] {
     let assistant = Message {

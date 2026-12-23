@@ -310,7 +310,11 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     .await?;
     let first_version_id = versions["versions"]
         .as_array()
-        .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 1))
+        .and_then(|versions| {
+            versions
+                .iter()
+                .find(|version| version["versionNumber"] == 1)
+        })
         .and_then(|version| version["id"].as_str())
         .ok_or("missing initial scorer version id")?;
     let first_version = ok(

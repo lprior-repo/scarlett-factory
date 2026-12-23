@@ -55,7 +55,8 @@ impl ReplayDb {
         // PostgreSQL must bind the port itself. Minimize the handoff window and
         // retry once only if another process won the bind.
         let mut port = allocate_port()?;
-        if let Err(error) = run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await {
+        if let Err(error) = run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await
+        {
             if !matches!(&error, ReplayDbError::ToolFailed { stderr, .. }
                 if stderr.contains("Address already in use"))
             {

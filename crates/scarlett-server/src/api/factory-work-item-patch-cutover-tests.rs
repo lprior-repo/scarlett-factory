@@ -39,7 +39,10 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
           NULL, 'Parent', 2, '[]', '[]', '{}', NULL, NULL, 'local', now(), now());",
     )
     .await?;
-    assert_eq!(units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?, 2);
+    assert_eq!(
+        units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?,
+        2
+    );
     db.apply(
         "INSERT INTO work_items
           SELECT '74000000-0000-4000-8000-000000000005', org_id, factory_project_id, 'review',
@@ -195,8 +198,8 @@ async fn ordinary_patch_projects_closed_review_without_consulting_legacy_placeme
 }
 
 #[tokio::test]
-async fn mounted_patch_bump_failure_returns_500_without_mutating_then_retry_succeeds()
--> TestResult {
+async fn mounted_patch_bump_failure_returns_500_without_mutating_then_retry_succeeds() -> TestResult
+{
     let (_db, router, pool) = fixture().await?;
     sqlx::query(
         "CREATE FUNCTION scarlett_fail_patch_board_bump() RETURNS trigger AS $$ \
@@ -297,8 +300,7 @@ async fn mounted_patch_bump_failure_returns_500_without_mutating_then_retry_succ
 }
 
 #[tokio::test]
-async fn mounted_patch_audit_failure_rolls_back_mutation_and_retry_records_audit()
--> TestResult {
+async fn mounted_patch_audit_failure_rolls_back_mutation_and_retry_records_audit() -> TestResult {
     let (_db, router, pool) = fixture().await?;
     sqlx::query(
         "CREATE FUNCTION scarlett_fail_patch_audit() RETURNS trigger AS $$ \
@@ -356,7 +358,10 @@ async fn mounted_patch_audit_failure_rolls_back_mutation_and_retry_records_audit
     assert_eq!(status, StatusCode::OK);
     assert_eq!(payload["workItem"]["title"], "Audited retry");
     let (board, parent, card_revision, work_revision) = state(&pool).await?;
-    assert_eq!((board, parent, card_revision, work_revision), (None, None, 4, 2));
+    assert_eq!(
+        (board, parent, card_revision, work_revision),
+        (None, None, 4, 2)
+    );
     let audit_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events WHERE org_id = 'local' AND factory_project_id = $1 \
          AND action = 'factory.work_item.updated'",

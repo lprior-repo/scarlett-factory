@@ -105,7 +105,9 @@ async fn workspace_create_and_delete_roll_back_when_second_write_fails() -> Test
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
 
-    sqlx::raw_sql(FAIL_WORKSPACE_VERSION_INSERT).execute(&pool).await?;
+    sqlx::raw_sql(FAIL_WORKSPACE_VERSION_INSERT)
+        .execute(&pool)
+        .await?;
     let (status, failure) = send(
         &router,
         Method::POST,
@@ -162,7 +164,9 @@ async fn workspace_create_and_delete_roll_back_when_second_write_fails() -> Test
         version_ids_before.last().map(String::as_str),
         second_update["resolvedVersionId"].as_str()
     );
-    sqlx::raw_sql(FAIL_WORKSPACE_PARENT_DELETE).execute(&pool).await?;
+    sqlx::raw_sql(FAIL_WORKSPACE_PARENT_DELETE)
+        .execute(&pool)
+        .await?;
     let (status, failure) = send(
         &router,
         Method::DELETE,
@@ -179,7 +183,10 @@ async fn workspace_create_and_delete_roll_back_when_second_write_fails() -> Test
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{retained}");
-    assert_eq!(retained["resolvedVersionId"], second_update["resolvedVersionId"]);
+    assert_eq!(
+        retained["resolvedVersionId"],
+        second_update["resolvedVersionId"]
+    );
     let version_ids_after: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM scarlett_workspace_versions WHERE \"workspaceId\"='atomic-workspace-delete' ORDER BY \"versionNumber\"",
     )

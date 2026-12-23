@@ -90,10 +90,7 @@ mod tests {
             }
         }
 
-        async fn round(
-            &mut self,
-            index: usize,
-        ) -> Result<RoundControl<Self::Output>, Self::Error> {
+        async fn round(&mut self, index: usize) -> Result<RoundControl<Self::Output>, Self::Error> {
             self.rounds.push(index);
             Ok(if index >= self.continue_rounds {
                 RoundControl::Break(index)

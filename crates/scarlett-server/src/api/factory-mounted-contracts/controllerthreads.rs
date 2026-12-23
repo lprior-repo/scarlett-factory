@@ -41,28 +41,31 @@ async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestR
     assert_eq!(started.status(), StatusCode::OK);
     assert!(!has_live_stream(&registry, session).await);
 
-    const PATH: &str = "/api/agent-controller/code/sessions/mounted-thread-switch-refusal-session/thread";
+    const PATH: &str =
+        "/api/agent-controller/code/sessions/mounted-thread-switch-refusal-session/thread";
     let route_registry = Arc::clone(&registry);
     let route_storage = storage.clone();
     let route_session = session.to_owned();
     let router = Router::new().route(
         PATH,
-        post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
-            let registry = Arc::clone(&route_registry);
-            let storage = route_storage.clone();
-            let session = route_session.clone();
-            async move {
-                thread_switch::handle(
-                    &registry,
-                    &storage,
-                    "code",
-                    &session,
-                    Some(&body),
-                    &headers,
-                )
-                .await
-            }
-        }),
+        post(
+            move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let registry = Arc::clone(&route_registry);
+                let storage = route_storage.clone();
+                let session = route_session.clone();
+                async move {
+                    thread_switch::handle(
+                        &registry,
+                        &storage,
+                        "code",
+                        &session,
+                        Some(&body),
+                        &headers,
+                    )
+                    .await
+                }
+            },
+        ),
     );
 
     let (status, refusal) = send(
@@ -203,7 +206,8 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
     let route_registry = Arc::clone(&registry);
     let route_storage = storage.clone();
     let route_session = session.to_owned();
-    let path = "/api/agent-controller/code/sessions/mounted-clone-copy-rollback-source/threads/clone";
+    let path =
+        "/api/agent-controller/code/sessions/mounted-clone-copy-rollback-source/threads/clone";
     let router = Router::new().route(
         path,
         post(move |headers: HeaderMap, body: Bytes| {
@@ -301,15 +305,23 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{retried}");
-    let clone_id = retried["id"].as_str().ok_or("retry response omitted clone id")?;
-    assert_eq!(registry.thread_for(session).await.as_deref(), Some(clone_id));
+    let clone_id = retried["id"]
+        .as_str()
+        .ok_or("retry response omitted clone id")?;
+    assert_eq!(
+        registry.thread_for(session).await.as_deref(),
+        Some(clone_id)
+    );
     let source_binding: Option<String> = sqlx::query_scalar(
         "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
     )
     .bind(source)
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(source_binding, None, "previous thread marker must be cleared");
+    assert_eq!(
+        source_binding, None,
+        "previous thread marker must be cleared"
+    );
     let clone_binding: Option<String> = sqlx::query_scalar(
         "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
     )
@@ -317,10 +329,11 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(clone_binding.as_deref(), Some(session));
-    let clone_title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
-        .bind(clone_id)
-        .fetch_one(&fx.pool)
-        .await?;
+    let clone_title: String =
+        sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+            .bind(clone_id)
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(clone_title, "Different retry title");
     assert_eq!(retried["title"], "Different retry title");
     let matching: i64 = sqlx::query_scalar(
@@ -617,13 +630,8 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     let missing_thread_path = format!(
         "/api/agent-controller/code/sessions/{session_id}/threads/mounted-controllerthreads-missing"
     );
-    let (status, missing_delete) = send(
-        &router,
-        Method::DELETE,
-        &missing_thread_path,
-        None,
-    )
-    .await?;
+    let (status, missing_delete) =
+        send(&router, Method::DELETE, &missing_thread_path, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing_delete}");
     assert_eq!(missing_delete, json!({"error":"Thread not found"}));
 
@@ -647,30 +655,26 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     let (status, foreign_delete) = send(
         &router,
         Method::DELETE,
-        &format!(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
-        ),
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"),
         None,
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_delete}");
     assert_eq!(foreign_delete, json!({"error":"Thread not found"}));
-    let foreign_thread: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "resourceId", title FROM scarlett_threads WHERE id = $1"#,
-    )
-    .bind(foreign_thread_id)
-    .fetch_optional(&fx.pool)
-    .await?;
+    let foreign_thread: Option<(String, String)> =
+        sqlx::query_as(r#"SELECT "resourceId", title FROM scarlett_threads WHERE id = $1"#)
+            .bind(foreign_thread_id)
+            .fetch_optional(&fx.pool)
+            .await?;
     assert_eq!(
         foreign_thread,
         Some(("other-resource".to_owned(), "Foreign thread".to_owned()))
     );
-    let foreign_message: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT thread_id, "resourceId" FROM scarlett_messages WHERE id = $1"#,
-    )
-    .bind(foreign_message_id)
-    .fetch_optional(&fx.pool)
-    .await?;
+    let foreign_message: Option<(String, String)> =
+        sqlx::query_as(r#"SELECT thread_id, "resourceId" FROM scarlett_messages WHERE id = $1"#)
+            .bind(foreign_message_id)
+            .fetch_optional(&fx.pool)
+            .await?;
     assert_eq!(
         foreign_message,
         Some((foreign_thread_id.to_owned(), "other-resource".to_owned()))

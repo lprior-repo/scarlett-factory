@@ -1,8 +1,8 @@
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
 use serde_json::{Value, json};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
@@ -148,9 +148,19 @@ impl ApprovalRegistry {
     }
 
     pub fn pending_tool_for(&self, thread: &str, run: &str) -> Option<String> {
-        let matches = |owner: &Owner| owner.thread.as_deref() == Some(thread) && owner.run.as_deref() == Some(run);
-        self.suspensions.iter().find(|pending| matches(&pending.owner)).map(|pending| pending.tool_name.clone())
-            .or_else(|| self.gates.iter().find(|gate| matches(&gate.owner)).map(|gate| gate.tool.clone()))
+        let matches = |owner: &Owner| {
+            owner.thread.as_deref() == Some(thread) && owner.run.as_deref() == Some(run)
+        };
+        self.suspensions
+            .iter()
+            .find(|pending| matches(&pending.owner))
+            .map(|pending| pending.tool_name.clone())
+            .or_else(|| {
+                self.gates
+                    .iter()
+                    .find(|gate| matches(&gate.owner))
+                    .map(|gate| gate.tool.clone())
+            })
     }
 
     pub fn has_suspensions(&self) -> bool {
@@ -248,7 +258,8 @@ impl ApprovalRegistry {
     }
 
     pub fn cancel(&mut self, scope: &GateScope<'_>) -> Vec<String> {
-        self.suspensions.retain(|pending| !pending.owner.matches(scope));
+        self.suspensions
+            .retain(|pending| !pending.owner.matches(scope));
         self.release(scope, || ApprovalDecision::Denied {
             reason: decline_reason(None),
         })
@@ -295,8 +306,13 @@ impl ApprovalRegistry {
     }
 
     pub fn grant_category(&mut self, tool: &str, thread: &str) {
-        if !self.always_allow.iter().any(|(name, scoped)| name == tool && scoped.as_deref() == Some(thread)) {
-            self.always_allow.push((tool.to_owned(), Some(thread.to_owned())));
+        if !self
+            .always_allow
+            .iter()
+            .any(|(name, scoped)| name == tool && scoped.as_deref() == Some(thread))
+        {
+            self.always_allow
+                .push((tool.to_owned(), Some(thread.to_owned())));
         }
     }
 
@@ -616,12 +632,7 @@ impl ParkingApprovalGate {
         )
     }
 
-    pub fn with_cancel(
-        hub: Arc<ApprovalHub>,
-        thread: &str,
-        run: &str,
-        cancel: CancelFlag,
-    ) -> Self {
+    pub fn with_cancel(hub: Arc<ApprovalHub>, thread: &str, run: &str, cancel: CancelFlag) -> Self {
         Self {
             hub,
             thread: thread.to_owned(),
@@ -678,16 +689,41 @@ impl Drop for ParkingApprovalGate {
 async fn interactive_answer_is_single_use_and_cancelled_waiter_refuses_answers() {
     let hub = Arc::new(ApprovalHub::default());
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut gate = ParkingApprovalGate::with_cancel(Arc::clone(&hub), "thread", "run", Arc::clone(&cancel));
+    let mut gate =
+        ParkingApprovalGate::with_cancel(Arc::clone(&hub), "thread", "run", Arc::clone(&cancel));
     gate.arm_interactive("call", "ask_user").unwrap();
-    assert!(hub.respond_to_suspension(json!("wrong"), Some("call"), Some("other"), Some("run")).unwrap().is_none());
-    assert!(hub.respond_to_suspension(json!("yes"), Some("call"), Some("thread"), Some("run")).unwrap().is_some());
-    assert!(hub.respond_to_suspension(json!("duplicate"), Some("call"), Some("thread"), Some("run")).unwrap().is_none());
-    assert_eq!(gate.await_interactive("call").await.unwrap(), Some(json!("yes")));
+    assert!(
+        hub.respond_to_suspension(json!("wrong"), Some("call"), Some("other"), Some("run"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        hub.respond_to_suspension(json!("yes"), Some("call"), Some("thread"), Some("run"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        hub.respond_to_suspension(
+            json!("duplicate"),
+            Some("call"),
+            Some("thread"),
+            Some("run")
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        gate.await_interactive("call").await.unwrap(),
+        Some(json!("yes"))
+    );
     gate.arm_interactive("next", "submit_plan").unwrap();
     cancel.store(true, Ordering::Relaxed);
     assert_eq!(gate.await_interactive("next").await.unwrap(), None);
-    assert!(hub.respond_to_suspension(json!("yes"), Some("next"), Some("thread"), Some("run")).unwrap().is_none());
+    assert!(
+        hub.respond_to_suspension(json!("yes"), Some("next"), Some("thread"), Some("run"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 impl AsyncApprovalGate for ParkingApprovalGate {
@@ -701,7 +737,10 @@ impl AsyncApprovalGate for ParkingApprovalGate {
         Ok(self.run.clone())
     }
 
-    fn await_interactive<'a>(&'a mut self, call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+    fn await_interactive<'a>(
+        &'a mut self,
+        call: &'a str,
+    ) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
         Box::pin(async move {
             loop {
                 let notified = self.hub.async_changed.notified();
@@ -759,12 +798,8 @@ impl AsyncApprovalGate for ParkingApprovalGate {
                 thread: Field::Is(&self.thread),
                 run: Field::Is(&self.run),
             };
-            let mut cleanup = CancelGateOnDrop::new(
-                Arc::clone(&self.hub),
-                call_id,
-                &self.thread,
-                &self.run,
-            );
+            let mut cleanup =
+                CancelGateOnDrop::new(Arc::clone(&self.hub), call_id, &self.thread, &self.run);
             loop {
                 let notified = self.hub.async_changed.notified();
                 tokio::pin!(notified);

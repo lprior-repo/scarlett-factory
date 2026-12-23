@@ -104,7 +104,9 @@ pub(super) async fn thread_request<T: DeserializeOwned>(
     thread: &str,
     body: Option<&serde_json::Value>,
 ) -> Result<T, ApiError> {
-    let request = request.header("accept", "application/json").header("x-scarlett-thread", thread);
+    let request = request
+        .header("accept", "application/json")
+        .header("x-scarlett-thread", thread);
     let response = match body {
         Some(body) => request.json(body)?.send().await?,
         None => request.send().await?,
@@ -300,7 +302,9 @@ pub(super) struct CardSession {
     pub thread_id: String,
 }
 
-fn deserialize_card_sessions<'de, D>(deserializer: D) -> Result<BTreeMap<String, CardSession>, D::Error>
+fn deserialize_card_sessions<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, CardSession>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -481,7 +485,11 @@ fn automation_run_request<'a>(
     arguments: &'a str,
 ) -> (String, StartAutomationRun<'a>) {
     (
-        format!("{}/work-items/{}/automation-runs", project_path(project), encode(work_item)),
+        format!(
+            "{}/work-items/{}/automation-runs",
+            project_path(project),
+            encode(work_item)
+        ),
         StartAutomationRun {
             request_id,
             expected_revision: revision,
@@ -501,7 +509,9 @@ pub(super) async fn start_automation_run(
     skill: &str,
     arguments: &str,
 ) -> Result<AutomationRunResult, ApiError> {
-    let (path, body) = automation_run_request(project, work_item, request_id, revision, role, skill, arguments);
+    let (path, body) = automation_run_request(
+        project, work_item, request_id, revision, role, skill, arguments,
+    );
     post(&path, &body).await
 }
 
@@ -537,17 +547,29 @@ pub(super) async fn latest_work_item_decision(
         let response = Request::get(&path)
             .query([("automationRequestId", request_id), ("limit", "1")])
             .header("accept", "application/json")
-            .send().await?;
-        return Ok(decode::<DecisionPage>(response).await?.decisions.into_iter().find(matches_card));
+            .send()
+            .await?;
+        return Ok(decode::<DecisionPage>(response)
+            .await?
+            .decisions
+            .into_iter()
+            .find(matches_card));
     }
     let mut cursor: Option<String> = None;
     loop {
-        let mut request = Request::get(&path)
-            .query([("statuses", "pending,proposed,retry,leased,succeeded,failed,dismissed,superseded"), ("limit", "50")]);
+        let mut request = Request::get(&path).query([
+            (
+                "statuses",
+                "pending,proposed,retry,leased,succeeded,failed,dismissed,superseded",
+            ),
+            ("limit", "50"),
+        ]);
         if let Some(value) = &cursor {
             request = request.query([("before", value.as_str())]);
         }
-        let page = decode::<DecisionPage>(request.header("accept", "application/json").send().await?).await?;
+        let page =
+            decode::<DecisionPage>(request.header("accept", "application/json").send().await?)
+                .await?;
         if let Some(decision) = page.decisions.into_iter().find(matches_card) {
             return Ok(Some(decision));
         }
@@ -630,7 +652,10 @@ mod work_item_response_tests {
         let resolved = find_work_item_card(response.work_items, "legacy-alias").unwrap();
 
         assert_eq!(resolved.id, "legacy-alias");
-        assert_eq!(resolved.work_item_id.as_deref(), Some("37000000-0000-4000-8000-000000000001"));
+        assert_eq!(
+            resolved.work_item_id.as_deref(),
+            Some("37000000-0000-4000-8000-000000000001")
+        );
     }
 }
 
@@ -796,11 +821,19 @@ mod start_automation_run_tests {
     #[test]
     fn retry_request_serializes_stable_identity_and_encodes_work_item_route() {
         let (path, body) = automation_run_request(
-            "project-id", "work/item ?", "stable-request-id".to_owned(), 12,
-            "work", "factory-implement", "--safe",
+            "project-id",
+            "work/item ?",
+            "stable-request-id".to_owned(),
+            12,
+            "work",
+            "factory-implement",
+            "--safe",
         );
 
-        assert_eq!(path, "/web/factory/projects/project-id/work-items/work%2Fitem%20%3F/automation-runs");
+        assert_eq!(
+            path,
+            "/web/factory/projects/project-id/work-items/work%2Fitem%20%3F/automation-runs"
+        );
         assert_eq!(
             serde_json::to_value(body).unwrap(),
             serde_json::json!({
@@ -816,11 +849,19 @@ mod start_automation_run_tests {
     #[test]
     fn retry_request_omits_empty_arguments_from_the_same_run_contract() {
         let (path, body) = automation_run_request(
-            "project-id", "card-id", "stable-request-id".to_owned(), 12,
-            "work", "factory-implement", "",
+            "project-id",
+            "card-id",
+            "stable-request-id".to_owned(),
+            12,
+            "work",
+            "factory-implement",
+            "",
         );
 
-        assert_eq!(path, "/web/factory/projects/project-id/work-items/card-id/automation-runs");
+        assert_eq!(
+            path,
+            "/web/factory/projects/project-id/work-items/card-id/automation-runs"
+        );
         assert_eq!(
             serde_json::to_value(body).unwrap(),
             serde_json::json!({

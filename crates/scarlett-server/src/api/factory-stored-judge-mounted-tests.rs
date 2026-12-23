@@ -330,14 +330,19 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
         score["metadata"]["judgeUsage"],
         json!({"prompt_tokens":21,"completion_tokens":11,"total_tokens":32})
     );
-    let owner: String = sqlx::query_scalar(r#"SELECT "userId" FROM scarlett_scorers WHERE id = $1"#)
-        .bind(score["id"].as_str().ok_or("missing score ID")?)
-        .fetch_one(&pool)
-        .await?;
+    let owner: String =
+        sqlx::query_scalar(r#"SELECT "userId" FROM scarlett_scorers WHERE id = $1"#)
+            .bind(score["id"].as_str().ok_or("missing score ID")?)
+            .fetch_one(&pool)
+            .await?;
     assert_eq!(owner, "local");
 
     let (status, _) = send(&on, Method::POST, GENERATE, Some(post)).await?;
-    assert_eq!(status, StatusCode::CONFLICT, "a used run id does not run again");
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a used run id does not run again"
+    );
     assert_eq!(
         model.judge_calls(),
         1,
@@ -550,10 +555,12 @@ async fn mounted_stored_judge_sends_exact_schema_and_requires_owned_published_de
     assert_eq!(baseline[0]["scorerId"], JUDGE);
     assert_eq!(baseline[0]["score"], 0.73);
 
-    sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "organizationId"='other-org' WHERE id=$1"#)
-        .bind(JUDGE)
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_scorer_definitions SET "organizationId"='other-org' WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .execute(&pool)
+    .await?;
     let (owner, status): (String, String) = sqlx::query_as(
         r#"SELECT "organizationId", status FROM scarlett_scorer_definitions WHERE id=$1"#,
     )

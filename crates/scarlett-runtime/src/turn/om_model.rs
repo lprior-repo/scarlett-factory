@@ -493,7 +493,10 @@ mod tests {
             ("openai/gpt-5-codex", "openai/gpt-5-codex"),
             ("openai/gpt-5.3-codex", "openai/gpt-5.3-codex"),
             ("scarlett/openai/gpt-5", "scarlett/openai/gpt-5"),
-            ("scarlett/openai/gpt-5.1-mini", "scarlett/openai/gpt-5.1-mini"),
+            (
+                "scarlett/openai/gpt-5.1-mini",
+                "scarlett/openai/gpt-5.1-mini",
+            ),
             ("scarlett/openai/gpt-6-luna", "scarlett/openai/gpt-6-luna"),
             ("openai-codex/gpt-5", "openai-codex/gpt-5"),
             ("anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5"),

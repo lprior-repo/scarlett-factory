@@ -219,8 +219,8 @@ mod workspace_running_tests {
 
     use crate::workspace::local_sandbox::LocalSandboxSpec;
 
-    use super::LiveSession;
     use super::super::workspace::NoStartHooks;
+    use super::LiveSession;
 
     #[test]
     fn workspace_running_waits_for_a_contended_workspace_lock() {
@@ -261,12 +261,12 @@ mod workspace_running_tests {
             .unwrap_or_else(|_| panic!("worker did not start"));
         assert!(result_rx.recv_timeout(Duration::from_millis(100)).is_err());
         drop(workspace_guard);
-        assert!(result_rx
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_else(|_| panic!("workspace status stayed blocked")));
-        worker
-            .join()
-            .unwrap_or_else(|_| panic!("worker panicked"));
+        assert!(
+            result_rx
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap_or_else(|_| panic!("workspace status stayed blocked"))
+        );
+        worker.join().unwrap_or_else(|_| panic!("worker panicked"));
     }
 }
 

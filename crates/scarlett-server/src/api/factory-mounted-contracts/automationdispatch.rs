@@ -121,7 +121,9 @@ async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatc
         None,
     ).await?;
     assert_eq!(status, StatusCode::OK, "{selected}");
-    let rows = selected["decisions"].as_array().ok_or("Expected decisions")?;
+    let rows = selected["decisions"]
+        .as_array()
+        .ok_or("Expected decisions")?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["workItemId"], AUTOMATION_CARD);
     let (status, missing) = send(

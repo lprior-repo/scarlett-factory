@@ -12,8 +12,8 @@ mod card_run_approval;
 mod card_timeline;
 mod command_palette;
 mod create_board;
-mod dates;
 mod datasets;
+mod dates;
 mod factory_switcher;
 mod feed;
 mod fleet;
@@ -149,7 +149,10 @@ enum Route {
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
     #[route("/factories/:project_id/datasets?:dataset_id")]
-    Datasets { project_id: String, dataset_id: Option<String> },
+    Datasets {
+        project_id: String,
+        dataset_id: Option<String>,
+    },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
@@ -639,7 +642,8 @@ fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
 
 #[component]
 fn Schedules(project_id: String) -> Element {
-    let child = rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child =
+        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
@@ -661,8 +665,7 @@ fn Knowledge(project_id: String) -> Element {
 
 #[component]
 fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) -> Element {
-    let child =
-        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
+    let child = rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -874,7 +877,12 @@ fn Settings(project_id: String, section: String) -> Element {
 }
 
 #[component]
-fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String, sessionId: Option<String>) -> Element {
+fn WorkspaceSession(
+    project_id: String,
+    workspace_id: String,
+    thread_id: String,
+    sessionId: Option<String>,
+) -> Element {
     let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }

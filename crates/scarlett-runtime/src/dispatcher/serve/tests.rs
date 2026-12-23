@@ -925,14 +925,15 @@ async fn guarded_settlement_release_interrupts_backlog_pacing()
     timeout(Duration::from_secs(1), started.notified()).await?;
     let (_shutdown_tx, mut shutdown) = watch::channel(false);
     let pace_wake = Arc::clone(&settlement_wake);
-    let pacing = tokio::spawn(async move {
-        super::pace_wake_backlog(&mut shutdown, &pace_wake).await
-    });
+    let pacing =
+        tokio::spawn(async move { super::pace_wake_backlog(&mut shutdown, &pace_wake).await });
     tokio::task::yield_now().await;
     release.notify_one();
-    assert!(timeout(Duration::from_millis(100), pacing)
-        .await?
-        .is_ok_and(|resumed| resumed));
+    assert!(
+        timeout(Duration::from_millis(100), pacing)
+            .await?
+            .is_ok_and(|resumed| resumed)
+    );
     assert_eq!(ledger.snapshot(), SlotsInUse::default());
     assert!(in_flight.join_next().await.is_some());
     Ok(())
@@ -1363,9 +1364,11 @@ async fn pause_file_holds_new_claims_while_renewal_continues_and_resumes_within_
         shutdown_tx.send(true).ok();
         outcome
     };
-    let (_report, outcome) = timeout(Duration::from_secs(90), async { tokio::join!(serve, script) })
-        .await
-        .map_err(|_| "the paused dispatch loop did not stop")?;
+    let (_report, outcome) = timeout(Duration::from_secs(90), async {
+        tokio::join!(serve, script)
+    })
+    .await
+    .map_err(|_| "the paused dispatch loop did not stop")?;
     outcome
 }
 
@@ -1419,8 +1422,12 @@ async fn dropped_wakes_during_sustained_arrivals_preserve_progress_and_renewal()
             if wave >= 2 {
                 assert!(completed >= i64::try_from((wave - 1) * PER_WAVE)?);
             }
-            let (current_owner, _, current_generation) = stored_pending_lease(&pool, BLOCKED_ID).await?;
-            assert_eq!((current_owner.as_str(), current_generation), (owner.as_str(), generation));
+            let (current_owner, _, current_generation) =
+                stored_pending_lease(&pool, BLOCKED_ID).await?;
+            assert_eq!(
+                (current_owner.as_str(), current_generation),
+                (owner.as_str(), generation)
+            );
             previous = completed;
         }
         while sent_pending_start_count(&pool, &ids).await? != i64::try_from(ids.len())? {

@@ -64,7 +64,8 @@ pub(crate) async fn save_turn_messages_with_updates(
     if messages.is_empty() {
         return Ok(());
     }
-    let (tx, inserted_ids) = stage_turn_messages(pool, scope, messages, fence, updateable_ids).await?;
+    let (tx, inserted_ids) =
+        stage_turn_messages(pool, scope, messages, fence, updateable_ids).await?;
     tx.commit().await?;
     updateable_ids.extend(inserted_ids);
     Ok(())

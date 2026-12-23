@@ -1,4 +1,9 @@
-use scarlett_runtime::turn::{FactoryError, approval_park::ParkingApprovalGate, controller_chat::TurnFuture, controller_turn::{ApprovalDecision, AsyncApprovalGate, TurnCheckpoint, WaitAnswer, WaitKind}};
+use scarlett_runtime::turn::{
+    FactoryError,
+    approval_park::ParkingApprovalGate,
+    controller_chat::TurnFuture,
+    controller_turn::{ApprovalDecision, AsyncApprovalGate, TurnCheckpoint, WaitAnswer, WaitKind},
+};
 use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
@@ -26,22 +31,38 @@ pub(super) struct Wait {
 }
 
 impl Wait {
-    pub(super) async fn load(pool: &PgPool, resource: &str, thread: &str) -> Result<Option<Self>, sqlx::Error> {
-        sqlx::query_as(LOOKUP).bind(resource).bind(thread).fetch_optional(pool).await
+    pub(super) async fn load(
+        pool: &PgPool,
+        resource: &str,
+        thread: &str,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as(LOOKUP)
+            .bind(resource)
+            .bind(thread)
+            .fetch_optional(pool)
+            .await
     }
 
     pub(super) fn event(&self) -> Value {
         match &self.kind.0 {
             WaitKind::Approval => json!({"type":"tool_approval_required","threadId":self.thread_id,
                 "toolCallId":self.call_id,"toolName":self.tool_name,"args":self.args}),
-            WaitKind::Interactive(payload) => json!({"type":"tool_suspended","threadId":self.thread_id,
+            WaitKind::Interactive(payload) => {
+                json!({"type":"tool_suspended","threadId":self.thread_id,
                 "runId":self.run_id,"toolCallId":self.call_id,"toolName":self.tool_name,
-                "args":self.args,"suspendPayload":payload}),
+                "args":self.args,"suspendPayload":payload})
+            }
         }
     }
 
-    pub(super) async fn answer(&self, pool: &PgPool, answer: &WaitAnswer) -> Result<bool, sqlx::Error> {
-        if self.phase != "waiting" { return Ok(false); }
+    pub(super) async fn answer(
+        &self,
+        pool: &PgPool,
+        answer: &WaitAnswer,
+    ) -> Result<bool, sqlx::Error> {
+        if self.phase != "waiting" {
+            return Ok(false);
+        }
         Ok(sqlx::query("UPDATE public.controller_pending_invocations SET phase='answered', answer=$6, updated_at=now() \
             WHERE session_id=$1 AND resource_id=$2 AND thread_id=$3 AND run_id=$4 AND call_id=$5 AND phase='waiting'")
             .bind(&self.session_id).bind(&self.resource_id).bind(&self.thread_id).bind(&self.run_id)
@@ -56,7 +77,12 @@ impl Wait {
     }
 }
 
-pub(super) async fn close(pool: &PgPool, session: &str, thread: &str, run: Option<&str>) -> Result<(), sqlx::Error> {
+pub(super) async fn close(
+    pool: &PgPool,
+    session: &str,
+    thread: &str,
+    run: Option<&str>,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM public.controller_pending_invocations WHERE session_id=$1 AND thread_id=$2 AND ($3::text IS NULL OR run_id=$3)")
         .bind(session).bind(thread).bind(run).execute(pool).await?;
     Ok(())
@@ -71,7 +97,9 @@ pub(super) struct StoredTurn {
 pub(super) struct Context {
     pub(super) session: String,
     pub(super) owner: String,
-    pub(super) binding: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, super::lifecycle::Session>>>,
+    pub(super) binding: std::sync::Arc<
+        tokio::sync::Mutex<std::collections::HashMap<String, super::lifecycle::Session>>,
+    >,
     pub(super) dispatched: bool,
     pub(super) saved: std::sync::atomic::AtomicBool,
     pub(super) authorization: Value,
@@ -89,13 +117,23 @@ pub(super) struct Gate<'a> {
     pub(super) executing: bool,
 }
 
-pub(super) async fn timeout(pool: &PgPool, thread: &str, run: &str, owner: &str) -> Result<(), sqlx::Error> {
+pub(super) async fn timeout(
+    pool: &PgPool,
+    thread: &str,
+    run: &str,
+    owner: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE public.controller_pending_invocations SET phase='interrupted', updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND owner_id=$3")
         .bind(thread).bind(run).bind(owner).execute(pool).await?;
     Ok(())
 }
 
-pub(super) async fn close_owned<'a>(pool: impl sqlx::PgExecutor<'a>, thread: &str, run: &str, ctx: &Context) -> Result<(), sqlx::Error> {
+pub(super) async fn close_owned<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
+    thread: &str,
+    run: &str,
+    ctx: &Context,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM public.controller_pending_invocations WHERE thread_id=$1 AND run_id=$2 AND owner_id=$3")
         .bind(thread).bind(run).bind(&ctx.owner).execute(pool).await?;
     Ok(())
@@ -107,26 +145,52 @@ impl Gate<'_> {
             WHERE thread_id=$1 AND run_id=$2 AND call_id=$3 AND owner_id=$4 AND phase IN ('waiting','answered')")
             .bind(self.thread).bind(self.run).bind(call).bind(&self.ctx.owner).bind(sqlx::types::Json(answer))
             .execute(self.pool).await.map_err(storage_error)?;
-        if result.rows_affected() == 1 { Ok(()) } else { Err(FactoryError::new("durable controller wait was closed")) }
+        if result.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(FactoryError::new("durable controller wait was closed"))
+        }
     }
 }
 
 impl AsyncApprovalGate for Gate<'_> {
-    fn durable(&self) -> bool { true }
+    fn durable(&self) -> bool {
+        true
+    }
 
-    fn checkpoint<'a>(&'a mut self, call: &'a str, tool: &'a str, args: &'a Value, kind: WaitKind, state: TurnCheckpoint) -> TurnFuture<'a, Result<(), FactoryError>> {
+    fn checkpoint<'a>(
+        &'a mut self,
+        call: &'a str,
+        tool: &'a str,
+        args: &'a Value,
+        kind: WaitKind,
+        state: TurnCheckpoint,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async move {
             let binding = self.ctx.binding.lock().await;
-            if self.live.cancelled() || !binding.get(&self.ctx.session).is_some_and(|session| {
-                session.thread == self.thread && session.resource == self.resource
-            }) {
-                return Err(FactoryError::new("controller thread changed before tool suspension"));
+            if self.live.cancelled()
+                || !binding.get(&self.ctx.session).is_some_and(|session| {
+                    session.thread == self.thread && session.resource == self.resource
+                })
+            {
+                return Err(FactoryError::new(
+                    "controller thread changed before tool suspension",
+                ));
             }
-            let grants = self.hub.with_state(|state| state.always_allowed().iter()
-                .filter(|(_, thread)| thread.as_deref() == Some(self.thread))
-                .map(|(name, _)| name.clone()).collect())?;
-            let mut tx = PgTurnRowSink::new(self.pool.clone(), TurnStoreScope::new(self.thread, self.resource))
-                .stage_terminal(state.rows()).await?;
+            let grants = self.hub.with_state(|state| {
+                state
+                    .always_allowed()
+                    .iter()
+                    .filter(|(_, thread)| thread.as_deref() == Some(self.thread))
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })?;
+            let mut tx = PgTurnRowSink::new(
+                self.pool.clone(),
+                TurnStoreScope::new(self.thread, self.resource),
+            )
+            .stage_terminal(state.rows())
+            .await?;
             let checkpoint = StoredTurn { state, grants };
             let affected = sqlx::query("INSERT INTO public.controller_pending_invocations AS pending \
                 (thread_id,resource_id,session_id,run_id,call_id,tool_name,args,kind,checkpoint,route_authorization,owner_id,dispatched,phase) \
@@ -138,9 +202,13 @@ impl AsyncApprovalGate for Gate<'_> {
                 .bind(self.thread).bind(self.resource).bind(&self.ctx.session).bind(self.run).bind(call).bind(tool).bind(args)
                 .bind(sqlx::types::Json(kind)).bind(sqlx::types::Json(checkpoint)).bind(&self.ctx.authorization).bind(&self.ctx.owner)
                 .bind(self.ctx.dispatched).execute(&mut *tx).await.map_err(storage_error)?.rows_affected();
-            if affected != 1 { return Err(FactoryError::new("another controller turn is waiting")); }
+            if affected != 1 {
+                return Err(FactoryError::new("another controller turn is waiting"));
+            }
             tx.commit().await.map_err(storage_error)?;
-            self.ctx.saved.store(true, std::sync::atomic::Ordering::Release);
+            self.ctx
+                .saved
+                .store(true, std::sync::atomic::Ordering::Release);
             self.armed = true;
             self.executing = false;
             Ok(())
@@ -149,12 +217,16 @@ impl AsyncApprovalGate for Gate<'_> {
 
     fn begin_effect(&mut self) -> TurnFuture<'_, Result<(), FactoryError>> {
         Box::pin(async move {
-            if !self.armed || self.executing { return Ok(()); }
+            if !self.armed || self.executing {
+                return Ok(());
+            }
             let changed = sqlx::query("UPDATE public.controller_pending_invocations SET phase='executing', owner_id=$4, updated_at=now() \
                 WHERE session_id=$1 AND thread_id=$2 AND run_id=$3 AND phase='answered'")
                 .bind(&self.ctx.session).bind(self.thread).bind(self.run).bind(&self.ctx.owner)
                 .execute(self.pool).await.map_err(storage_error)?.rows_affected();
-            if changed != 1 { return Err(FactoryError::new("controller wait already consumed")); }
+            if changed != 1 {
+                return Err(FactoryError::new("controller wait already consumed"));
+            }
             self.executing = true;
             Ok(())
         })
@@ -164,25 +236,42 @@ impl AsyncApprovalGate for Gate<'_> {
         self.live.arm_interactive(call, name)
     }
 
-    fn await_interactive<'a>(&'a mut self, call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+    fn await_interactive<'a>(
+        &'a mut self,
+        call: &'a str,
+    ) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
         Box::pin(async move {
             let answer = self.live.await_interactive(call).await?;
-            if let Some(answer) = &answer { self.record_live(call, WaitAnswer::Interactive(answer.clone())).await?; }
+            if let Some(answer) = &answer {
+                self.record_live(call, WaitAnswer::Interactive(answer.clone()))
+                    .await?;
+            }
             Ok(answer)
         })
     }
 
-    fn arm<'a>(&'a mut self, call: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>> {
+    fn arm<'a>(
+        &'a mut self,
+        call: &'a str,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
         self.live.arm(call, name, args)
     }
 
-    fn decide<'a>(&'a mut self, call: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+    fn decide<'a>(
+        &'a mut self,
+        call: &'a str,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
         Box::pin(async move {
             let decision = self.live.decide(call, name, args).await?;
             match &decision {
                 ApprovalDecision::Approved => self.record_live(call, WaitAnswer::Approved).await?,
                 ApprovalDecision::Denied { reason } if !self.live.cancelled() => {
-                    self.record_live(call, WaitAnswer::Denied(reason.clone())).await?;
+                    self.record_live(call, WaitAnswer::Denied(reason.clone()))
+                        .await?;
                 }
                 _ => {}
             }

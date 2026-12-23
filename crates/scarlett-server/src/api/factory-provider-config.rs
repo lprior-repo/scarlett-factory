@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn embedded_custom_keys_follow_storage_and_preserve_oauth() {
         use super::{
-            CatalogCandidate, CredentialDescriptor, CustomProviderDescriptor, CredentialScope,
+            CatalogCandidate, CredentialDescriptor, CredentialScope, CustomProviderDescriptor,
         };
 
         let oauth_credential_type = "oauth";
@@ -340,9 +340,12 @@ mod tests {
 
     #[test]
     fn provider_settings_match_original_receipts() {
-        let inputs = include_str!("../../../../verification/legacy-rust/parity/factory-provider-config-inputs.jsonl");
-        let receipts =
-            include_str!("../../../../verification/legacy-rust/parity/factory-provider-config-original.jsonl");
+        let inputs = include_str!(
+            "../../../../verification/legacy-rust/parity/factory-provider-config-inputs.jsonl"
+        );
+        let receipts = include_str!(
+            "../../../../verification/legacy-rust/parity/factory-provider-config-original.jsonl"
+        );
         assert_eq!(inputs.lines().count(), receipts.lines().count());
         for (input, receipt) in inputs.lines().zip(receipts.lines()) {
             let input: ProviderProjectionInput =

@@ -17,11 +17,13 @@ fn channel_session_override_wins_and_blank_override_falls_back() {
 
 #[test]
 fn only_user_signals_have_the_user_label() {
-    let signal = |kind: &str| serde_json::from_value::<Message>(json!({
+    let signal = |kind: &str| {
+        serde_json::from_value::<Message>(json!({
         "id": "message",
         "role": "signal",
         "content": {"parts": [{"type": "text", "text": "text"}], "metadata": {"signal": {"type": kind}}},
-    })).unwrap();
+    })).unwrap()
+    };
     assert_eq!(role_label(&signal("user")), "You");
     assert_eq!(role_label(&signal("system")), "signal");
 }
@@ -37,17 +39,36 @@ fn state_signals_become_labelled_rows_and_internal_signals_stay_hidden() {
     };
     let shown = |label: &str| Some(SignalRow::Shown(label.to_owned()));
     let state = |id: &str, mode: &str| json!({"type": "state", "tagName": id, "metadata": {"state": {"id": id, "mode": mode}}});
-    assert_eq!(row(state("factory-phase", "snapshot")), shown("Factory phase · snapshot"));
-    assert_eq!(row(state("factory-work-item", "delta")), shown("Factory work item · delta"));
+    assert_eq!(
+        row(state("factory-phase", "snapshot")),
+        shown("Factory phase · snapshot")
+    );
+    assert_eq!(
+        row(state("factory-work-item", "delta")),
+        shown("Factory work item · delta")
+    );
     assert_eq!(row(state("tasks", "snapshot")), Some(SignalRow::Hidden));
     assert_eq!(row(state("goal", "delta")), Some(SignalRow::Hidden));
-    assert_eq!(row(json!({"type": "reactive", "tagName": "build-status"})), shown("Build status"));
-    assert_eq!(row(json!({"type": "reactive", "tagName": "github-subscribe-pr"})), Some(SignalRow::Hidden));
     assert_eq!(
-        row(json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "dynamic-agents-md", "path": "docs/AGENTS.md"}})),
+        row(json!({"type": "reactive", "tagName": "build-status"})),
+        shown("Build status")
+    );
+    assert_eq!(
+        row(json!({"type": "reactive", "tagName": "github-subscribe-pr"})),
+        Some(SignalRow::Hidden)
+    );
+    assert_eq!(
+        row(
+            json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "dynamic-agents-md", "path": "docs/AGENTS.md"}})
+        ),
         shown("Project instructions · docs/AGENTS.md"),
     );
-    assert_eq!(row(json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "temporal-gap"}})), Some(SignalRow::Hidden));
+    assert_eq!(
+        row(
+            json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "temporal-gap"}})
+        ),
+        Some(SignalRow::Hidden)
+    );
     assert_eq!(row(json!({"type": "user"})), None);
 }
 
@@ -63,7 +84,9 @@ fn a_stored_failure_names_its_cause_instead_of_blaming_the_model() {
     let provider = text(json!({"type": "error", "error": {"name": "ProviderStreamError"}}));
     assert!(provider.contains("model provider"));
     assert_eq!(text(json!({"type": "error"})), provider);
-    assert!(text(json!({"type": "error", "error": {"name": "ToolRunError"}})).contains("tool failed"));
+    assert!(
+        text(json!({"type": "error", "error": {"name": "ToolRunError"}})).contains("tool failed")
+    );
 }
 
 #[test]
@@ -74,7 +97,11 @@ fn a_refresh_drops_saved_and_settled_live_messages_but_keeps_the_new_turn() {
         settled,
         user: false,
     };
-    let mut messages = vec![live("saved", false), live("phantom", true), live("new", false)];
+    let mut messages = vec![
+        live("saved", false),
+        live("phantom", true),
+        live("new", false),
+    ];
     reconcile_live(&mut messages, &page(&["saved"], false));
     assert_eq!(messages, [live("new", false)]);
 }
@@ -162,7 +189,11 @@ fn persisted_task_failures_are_visible_alongside_successful_results_and_the_repl
             ]}}
         ]}))
         .expect("controller thread messages response");
-        transcript_body(&Feed::snapshot(response, 1), EventHandler::new(|()| {}), false)
+        transcript_body(
+            &Feed::snapshot(response, 1),
+            EventHandler::new(|()| {}),
+            false,
+        )
     }
 
     let edits = VirtualDom::new(transcript).rebuild_to_vec().edits;

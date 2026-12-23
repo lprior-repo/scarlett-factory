@@ -398,7 +398,12 @@ fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow
                             .any(|entry| entry.id == model.model_id)
                     }),
                     chat_warning: catalog
-                        .and_then(|catalog| catalog.models.iter().find(|entry| entry.id == model.model_id))
+                        .and_then(|catalog| {
+                            catalog
+                                .models
+                                .iter()
+                                .find(|entry| entry.id == model.model_id)
+                        })
                         .filter(|entry| entry.chat_supported == Some(false))
                         .map(|entry| chat_warning(entry.chat_support_reason.as_deref())),
                 })

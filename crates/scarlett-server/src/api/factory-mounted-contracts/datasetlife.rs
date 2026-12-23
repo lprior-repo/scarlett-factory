@@ -61,7 +61,10 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     assert_eq!(status, StatusCode::OK, "{fetched_after_patch}");
     assert_eq!(fetched_after_patch["id"], dataset_id);
     assert_eq!(fetched_after_patch["name"], "Renamed Mounted Dataset");
-    assert_eq!(fetched_after_patch["description"], "created through the mounted route");
+    assert_eq!(
+        fetched_after_patch["description"],
+        "created through the mounted route"
+    );
     assert_eq!(
         fetched_after_patch["metadata"],
         json!({"origin":"patched-route-test","revision":2})
@@ -76,7 +79,8 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         "targetIds":["workflow-1","workflow-2"],
         "scorerIds":["scorer-1","scorer-2"]
     });
-    let (status, patched_attributes) = send(&router, Method::PATCH, &path, Some(attributes.clone())).await?;
+    let (status, patched_attributes) =
+        send(&router, Method::PATCH, &path, Some(attributes.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{patched_attributes}");
     for (field, expected) in attributes.as_object().ok_or("attributes object missing")? {
         assert_eq!(patched_attributes[field], *expected, "{field}");
@@ -94,7 +98,12 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         Some(json!({"inputSchema":null,"groundTruthSchema":null,"requestContextSchema":null,"scorerIds":null})),
     ).await?;
     assert_eq!(status, StatusCode::OK, "{cleared_attributes}");
-    for field in ["inputSchema", "groundTruthSchema", "requestContextSchema", "scorerIds"] {
+    for field in [
+        "inputSchema",
+        "groundTruthSchema",
+        "requestContextSchema",
+        "scorerIds",
+    ] {
         assert!(cleared_attributes.get(field).is_none(), "{field}");
     }
     let remaining_attributes = json!({
@@ -102,17 +111,31 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         "targetType":"workflow",
         "targetIds":["workflow-1","workflow-2"]
     });
-    let cleared_fields = ["inputSchema", "groundTruthSchema", "requestContextSchema", "scorerIds"];
+    let cleared_fields = [
+        "inputSchema",
+        "groundTruthSchema",
+        "requestContextSchema",
+        "scorerIds",
+    ];
     let (status, fetched_after_clear) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched_after_clear}");
     assert_eq!(fetched_after_clear["id"], dataset_id);
     assert_eq!(fetched_after_clear["name"], "Renamed Mounted Dataset");
-    assert_eq!(fetched_after_clear["description"], "created through the mounted route");
-    assert_eq!(fetched_after_clear["metadata"], json!({"origin":"patched-route-test","revision":2}));
+    assert_eq!(
+        fetched_after_clear["description"],
+        "created through the mounted route"
+    );
+    assert_eq!(
+        fetched_after_clear["metadata"],
+        json!({"origin":"patched-route-test","revision":2})
+    );
     for field in cleared_fields {
         assert!(fetched_after_clear.get(field).is_none(), "{field}");
     }
-    for (field, expected) in remaining_attributes.as_object().ok_or("remaining attributes object missing")? {
+    for (field, expected) in remaining_attributes
+        .as_object()
+        .ok_or("remaining attributes object missing")?
+    {
         assert_eq!(fetched_after_clear[field], *expected, "{field}");
     }
 
@@ -140,13 +163,28 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         assert_eq!(status, StatusCode::OK, "{after_rejection}");
         assert_eq!(after_rejection["id"], dataset_id);
         assert_eq!(after_rejection["name"], "Renamed Mounted Dataset");
-        assert_eq!(after_rejection["description"], "created through the mounted route");
-        assert_eq!(after_rejection["metadata"], json!({"origin":"patched-route-test","revision":2}));
+        assert_eq!(
+            after_rejection["description"],
+            "created through the mounted route"
+        );
+        assert_eq!(
+            after_rejection["metadata"],
+            json!({"origin":"patched-route-test","revision":2})
+        );
         for cleared_field in cleared_fields {
-            assert!(after_rejection.get(cleared_field).is_none(), "{cleared_field}");
+            assert!(
+                after_rejection.get(cleared_field).is_none(),
+                "{cleared_field}"
+            );
         }
-        for (remaining_field, expected) in remaining_attributes.as_object().ok_or("remaining attributes object missing")? {
-            assert_eq!(after_rejection[remaining_field], *expected, "{remaining_field}");
+        for (remaining_field, expected) in remaining_attributes
+            .as_object()
+            .ok_or("remaining attributes object missing")?
+        {
+            assert_eq!(
+                after_rejection[remaining_field], *expected,
+                "{remaining_field}"
+            );
         }
     }
     let (status, rejected_body) = send(&router, Method::PATCH, &path, Some(json!(null))).await?;
@@ -156,13 +194,28 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     assert_eq!(status, StatusCode::OK, "{after_rejected_body}");
     assert_eq!(after_rejected_body["id"], dataset_id);
     assert_eq!(after_rejected_body["name"], "Renamed Mounted Dataset");
-    assert_eq!(after_rejected_body["description"], "created through the mounted route");
-    assert_eq!(after_rejected_body["metadata"], json!({"origin":"patched-route-test","revision":2}));
+    assert_eq!(
+        after_rejected_body["description"],
+        "created through the mounted route"
+    );
+    assert_eq!(
+        after_rejected_body["metadata"],
+        json!({"origin":"patched-route-test","revision":2})
+    );
     for cleared_field in cleared_fields {
-        assert!(after_rejected_body.get(cleared_field).is_none(), "{cleared_field}");
+        assert!(
+            after_rejected_body.get(cleared_field).is_none(),
+            "{cleared_field}"
+        );
     }
-    for (remaining_field, expected) in remaining_attributes.as_object().ok_or("remaining attributes object missing")? {
-        assert_eq!(after_rejected_body[remaining_field], *expected, "{remaining_field}");
+    for (remaining_field, expected) in remaining_attributes
+        .as_object()
+        .ok_or("remaining attributes object missing")?
+    {
+        assert_eq!(
+            after_rejected_body[remaining_field], *expected,
+            "{remaining_field}"
+        );
     }
     Ok(())
 }

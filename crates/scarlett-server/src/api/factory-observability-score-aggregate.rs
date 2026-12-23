@@ -63,7 +63,8 @@ use super::observability_score_filters::{
 };
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 const TABLE: &str = "scarlett_observability_events";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 
@@ -78,11 +79,17 @@ pub(super) async fn handle(
     local: bool,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
-        return Ok(super::observability_analytics::AdmissionReply::Complete(root_issue(super::factory_js_text::json_type(body.as_ref()))));
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            root_issue(super::factory_js_text::json_type(body.as_ref())),
+        ));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err(response) => return Ok(super::observability_analytics::AdmissionReply::Complete(response)),
+        Err(response) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                response,
+            ));
+        }
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
@@ -91,7 +98,9 @@ pub(super) async fn handle(
             json!({"error": DOMAIN_UNAVAILABLE}),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":"Score aggregate is busy"}),

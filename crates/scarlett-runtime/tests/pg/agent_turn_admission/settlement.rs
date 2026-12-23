@@ -229,10 +229,11 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         );
         // The stored parts are exactly the strict v2 text shape the writer
         // emitted, not a drift-prone re-encoding.
-        let ok_user: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-ok-user'")
-                .fetch_one(&pool)
-                .await?;
+        let ok_user: serde_json::Value = sqlx::query_scalar(
+            "SELECT content::json FROM scarlett_messages WHERE id='msg-ok-user'",
+        )
+        .fetch_one(&pool)
+        .await?;
         assert_eq!(ok_user["format"], json!(2));
         assert_eq!(ok_user["content"], json!("prompt ok"));
         assert_eq!(ok_user["parts"][0]["text"], json!("prompt ok"));
@@ -305,8 +306,12 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
         const FOREIGN_THREAD: &str = "foreign-thread";
         const FOREIGN_RESOURCE: &str = "resource-beta";
         scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
-        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, FOREIGN_THREAD, FOREIGN_RESOURCE)
-            .await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(
+            &pool,
+            FOREIGN_THREAD,
+            FOREIGN_RESOURCE,
+        )
+        .await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {

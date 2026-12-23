@@ -1,7 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn mounted_workspace_skill_search_returns_closed_empty_body_when_unconfigured() -> TestResult {
+async fn mounted_workspace_skill_search_returns_closed_empty_body_when_unconfigured() -> TestResult
+{
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
 
@@ -318,7 +319,8 @@ async fn duplicate_workspace_skill_names_require_the_requested_path() -> TestRes
 }
 
 #[tokio::test]
-async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewriting_content() -> TestResult {
+async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewriting_content()
+-> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
     let skill_dir = fixture.checkout.join(".agents/skills/metadata-skill");
@@ -329,7 +331,9 @@ async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewri
     )?;
     fs::create_dir_all(fixture.checkout.join(".agents/skills/excluded-skill"))?;
     fs::write(
-        fixture.checkout.join(".agents/skills/excluded-skill/SKILL.md"),
+        fixture
+            .checkout
+            .join(".agents/skills/excluded-skill/SKILL.md"),
         "---\nname: excluded-skill\ndescription: quartz description marker\n---\n\nAnother body.\n",
     )?;
 
@@ -342,12 +346,22 @@ async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewri
             )
             .await?;
         assert_eq!(status, StatusCode::OK, "{response}");
-        let results = response["results"].as_array().ok_or("results is not an array")?;
+        let results = response["results"]
+            .as_array()
+            .ok_or("results is not an array")?;
         assert_eq!(results.len(), 1, "{query}: {results:?}");
         assert_eq!(results[0]["skillName"], "metadata-skill");
         assert_eq!(results[0]["source"], "SKILL.md");
-        assert_eq!(results[0]["content"], "The body contains only ordinary guidance.");
-        assert!(results[0]["score"].as_f64().is_some_and(|score| score > 0.0), "{results:?}");
+        assert_eq!(
+            results[0]["content"],
+            "The body contains only ordinary guidance."
+        );
+        assert!(
+            results[0]["score"]
+                .as_f64()
+                .is_some_and(|score| score > 0.0),
+            "{results:?}"
+        );
         assert!(results[0].get("lineRange").is_none(), "{results:?}");
         let result = results[0].as_object().ok_or("result is not an object")?;
         assert_eq!(result.len(), 6, "{results:?}");
@@ -380,16 +394,25 @@ async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewri
         ("quartz&minScore=100", 0),
     ] {
         let (status, response) = fixture
-            .send(Method::GET, &format!("/{KEY}/skills/search?query={query}"), None)
+            .send(
+                Method::GET,
+                &format!("/{KEY}/skills/search?query={query}"),
+                None,
+            )
             .await?;
         assert_eq!(status, StatusCode::OK, "{response}");
-        assert_eq!(response["results"].as_array().map(Vec::len), Some(count), "{response}");
+        assert_eq!(
+            response["results"].as_array().map(Vec::len),
+            Some(count),
+            "{response}"
+        );
     }
     Ok(())
 }
 
 #[tokio::test]
-async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_with_filters() -> TestResult {
+async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_with_filters()
+-> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
     let skill_dir = fixture.checkout.join(".agents/skills/demo-skill");
@@ -415,7 +438,9 @@ async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_wit
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{search}");
-    let response = search.as_object().ok_or("search response is not an object")?;
+    let response = search
+        .as_object()
+        .ok_or("search response is not an object")?;
     assert_eq!(response.len(), 2);
     assert!(response.contains_key("query"));
     assert!(response.contains_key("results"));
@@ -437,7 +462,9 @@ async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_wit
             .as_f64()
             .is_some_and(|score| score > 0.0)
     );
-    let result = results[0].as_object().ok_or("search result is not an object")?;
+    let result = results[0]
+        .as_object()
+        .ok_or("search result is not an object")?;
     assert!(!result.contains_key("mode"), "{search}");
     assert_eq!(result["lineRange"], json!({"start":1,"end":1}), "{search}");
     assert_eq!(result.len(), 7, "{search}");

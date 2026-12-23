@@ -9,19 +9,15 @@ use scarlett_runtime::{
         record_event_in_tx, throughput_in_schema,
     },
     pg::fleet::{
-        ensure_fleet_schema_in, promote, release, reserve, PromotionOutcome, ReserveOutcome,
-        ReserveRequest, TerminalOutcome,
+        PromotionOutcome, ReserveOutcome, ReserveRequest, TerminalOutcome, ensure_fleet_schema_in,
+        promote, release, reserve,
     },
 };
 use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-fn request<'a>(
-    reservation_id: &'a str,
-    work_id: &'a str,
-    owner_id: &'a str,
-) -> ReserveRequest<'a> {
+fn request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str) -> ReserveRequest<'a> {
     ReserveRequest {
         reservation_id,
         work_id,
@@ -61,7 +57,8 @@ fn event(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shipments() -> TestResult {
+async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shipments()
+-> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("metrics").await?;
     let result: TestResult = async {
         let initial_policy = FleetPolicy::new(4, 99, ResourceBudget::UNLIMITED)?;
@@ -96,7 +93,13 @@ async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shi
             PromotionOutcome::Promoted(reservation) => reservation,
             other => return Err(format!("success promotion was rejected: {other:?}").into()),
         };
-        release(&pool, &schema, &successful.fence, TerminalOutcome::Succeeded).await?;
+        release(
+            &pool,
+            &schema,
+            &successful.fence,
+            TerminalOutcome::Succeeded,
+        )
+        .await?;
 
         let failed = reserve(
             &pool,
@@ -122,11 +125,10 @@ async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shi
         };
         release(&pool, &schema, &failed.fence, TerminalOutcome::Failed).await?;
 
-        let now_ms: i64 = sqlx::query_scalar(
-            "SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint",
-        )
-        .fetch_one(&pool)
-        .await?;
+        let now_ms: i64 =
+            sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+                .fetch_one(&pool)
+                .await?;
         let admission_event_id = "fleet:reservation-success:1:admitted";
         let admission_time_ms: i64 = sqlx::query_scalar(&format!(
             "SELECT occurred_at_ms FROM \"{schema}\".fleet_metric_events WHERE event_id = $1"
@@ -182,16 +184,58 @@ async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shi
         )
         .await?;
         for (event_id, reservation_id, kind, occurred_at_ms, outcome, worker_id) in [
-            ("old-admission-a", "old-reservation-a", FleetMetricKind::AdmissionStarted, 1_000, None, None),
-            ("old-admission-b", "old-reservation-b", FleetMetricKind::AdmissionStarted, 2_000, None, None),
-            ("old-start", "old-reservation-a", FleetMetricKind::WorkerStarted, 3_000, None, Some("old-worker")),
-            ("old-settled", "old-reservation-a", FleetMetricKind::WorkerSettled, 4_000, Some(FleetMetricOutcome::Succeeded), Some("old-worker")),
-            ("old-shipment", "old-reservation-a", FleetMetricKind::ShipmentVerified, 5_000, None, Some("old-worker")),
+            (
+                "old-admission-a",
+                "old-reservation-a",
+                FleetMetricKind::AdmissionStarted,
+                1_000,
+                None,
+                None,
+            ),
+            (
+                "old-admission-b",
+                "old-reservation-b",
+                FleetMetricKind::AdmissionStarted,
+                2_000,
+                None,
+                None,
+            ),
+            (
+                "old-start",
+                "old-reservation-a",
+                FleetMetricKind::WorkerStarted,
+                3_000,
+                None,
+                Some("old-worker"),
+            ),
+            (
+                "old-settled",
+                "old-reservation-a",
+                FleetMetricKind::WorkerSettled,
+                4_000,
+                Some(FleetMetricOutcome::Succeeded),
+                Some("old-worker"),
+            ),
+            (
+                "old-shipment",
+                "old-reservation-a",
+                FleetMetricKind::ShipmentVerified,
+                5_000,
+                None,
+                Some("old-worker"),
+            ),
         ] {
             record_event_in_tx(
                 &mut tx,
                 &schema,
-                &event(event_id, reservation_id, kind, occurred_at_ms, outcome, worker_id),
+                &event(
+                    event_id,
+                    reservation_id,
+                    kind,
+                    occurred_at_ms,
+                    outcome,
+                    worker_id,
+                ),
             )
             .await?;
         }
@@ -233,7 +277,10 @@ async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shi
         )?;
         assert_eq!(first_batch + second_batch + third_batch, 5);
         let mut empty_batch = pool.begin().await?;
-        assert_eq!(prune_before_in_tx(&mut empty_batch, &schema, 3_600_000, 2).await?, 0);
+        assert_eq!(
+            prune_before_in_tx(&mut empty_batch, &schema, 3_600_000, 2).await?,
+            0
+        );
         assert!(!has_events_before_in_tx(&mut empty_batch, &schema, 3_600_000).await?);
         empty_batch.commit().await?;
         let rolled_up = throughput_in_schema(&pool, &schema, 3_600_000, 3_600_000).await?;

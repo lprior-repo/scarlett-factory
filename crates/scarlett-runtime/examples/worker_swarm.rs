@@ -37,10 +37,20 @@ impl Clock for WallClock {
 
 struct Approve;
 impl AsyncApprovalGate for Approve {
-    fn arm<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>> {
+    fn arm<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async { Ok(()) })
     }
-    fn decide<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+    fn decide<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
         Box::pin(async { Ok(ApprovalDecision::Approved) })
     }
 }
@@ -50,7 +60,12 @@ impl AsyncRowSink for Rows {
     fn save<'a>(&'a mut self, _: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async { Ok(()) })
     }
-    fn reserve_request<'a>(&'a mut self, _: &'a str, current: RequestBudget, tokens: usize) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+    fn reserve_request<'a>(
+        &'a mut self,
+        _: &'a str,
+        current: RequestBudget,
+        tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
         Box::pin(async move { Ok(current.after_request(tokens)) })
     }
 }
@@ -86,11 +101,17 @@ impl Checkout {
         match name {
             READ => {
                 let path = argument("path")?;
-                let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
-                if Path::new(path).components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+                let invalid =
+                    || FactoryError::new("Expected a regular repository file up to 64 KiB");
+                if Path::new(path)
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                {
                     return Err(invalid());
                 }
-                let content = tokio::fs::read_to_string(self.root.join(path)).await.map_err(|_| invalid())?;
+                let content = tokio::fs::read_to_string(self.root.join(path))
+                    .await
+                    .map_err(|_| invalid())?;
                 if content.len() > 65_536 {
                     return Err(invalid());
                 }
@@ -104,11 +125,17 @@ impl Checkout {
                     ));
                 }
                 let patch = patch_format::unified(patch, |path| {
-                    std::fs::read_to_string(self.root.join(path)).map_err(|error| format!("{path}: {error}"))
+                    std::fs::read_to_string(self.root.join(path))
+                        .map_err(|error| format!("{path}: {error}"))
                 })
                 .map_err(FactoryError::new)?;
                 let patch = format!("{}\n", patch.strip_suffix('\n').unwrap_or(&patch));
-                git(&self.root, &["apply", "--index", "--whitespace=error", "-"], patch.as_bytes()).await?;
+                git(
+                    &self.root,
+                    &["apply", "--index", "--whitespace=error", "-"],
+                    patch.as_bytes(),
+                )
+                .await?;
                 self.applied = true;
                 let tree = git(&self.root, &["write-tree"], b"").await?;
                 Ok(json!({"status":"applied","tree":tree.trim()}))
@@ -119,7 +146,11 @@ impl Checkout {
 }
 
 impl AsyncToolRunner for Checkout {
-    fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+    fn run<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
             let result = self.execute(name, args).await;
             self.calls.push(match &result {
@@ -149,7 +180,10 @@ async fn git(root: &Path, args: &[&str], input: &[u8]) -> Result<String, Factory
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        Err(FactoryError::new(format!("Git failed: {}", String::from_utf8_lossy(&output.stderr).trim())))
+        Err(FactoryError::new(format!(
+            "Git failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
     }
 }
 
@@ -166,8 +200,16 @@ fn tools() -> Vec<Value> {
     .collect()
 }
 
-async fn worker(root: PathBuf, model: String, instructions: String, provider: Arc<RigChatProvider>) -> Value {
-    let name = root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+async fn worker(
+    root: PathBuf,
+    model: String,
+    instructions: String,
+    provider: Arc<RigChatProvider>,
+) -> Value {
+    let name = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let config = TurnConfig {
         model,
         provider: "bench".to_owned(),
@@ -182,7 +224,11 @@ async fn worker(root: PathBuf, model: String, instructions: String, provider: Ar
     let text = format!(
         "Work item {name}. Read TASK.md at the repository root, add solution.py at the repository root as it describes, then finish."
     );
-    let mut checkout = Checkout { root, applied: false, calls: Vec::new() };
+    let mut checkout = Checkout {
+        root,
+        applied: false,
+        calls: Vec::new(),
+    };
     let started = Instant::now();
     let result = send_async_streaming(
         &config,
@@ -221,7 +267,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     roots.sort();
     let mut workers = tokio::task::JoinSet::new();
     for root in roots {
-        workers.spawn(worker(root, model.clone(), instructions.clone(), Arc::clone(&provider)));
+        workers.spawn(worker(
+            root,
+            model.clone(),
+            instructions.clone(),
+            Arc::clone(&provider),
+        ));
     }
     while let Some(outcome) = workers.join_next().await {
         println!("{}", outcome?);

@@ -364,7 +364,6 @@ fn absent_cursors_and_frozen_cycles_remain_deterministic_and_repairable() {
     assert_eq!(frozen_second.next_role_cursor, snapshot.role_cursor);
 }
 
-
 #[test]
 fn duplicate_owners_fail_closed_and_repo_order_is_fair() {
     let mut snapshot = FleetSnapshot::new();

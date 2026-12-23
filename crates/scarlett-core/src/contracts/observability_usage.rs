@@ -278,8 +278,6 @@ mod tests {
         }
     }
 
-    
-
     #[test]
     fn empty_details_objects_emit_no_nested_detail_metrics() {
         let usage = UsageStats {

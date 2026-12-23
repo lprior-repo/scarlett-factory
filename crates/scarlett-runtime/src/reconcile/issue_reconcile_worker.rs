@@ -2,8 +2,8 @@ use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use tokio::sync::Notify;
 use futures_util::future::{Either, select};
+use tokio::sync::Notify;
 
 use crate::reconcile::issue_reconciler::ReconcileSummary;
 

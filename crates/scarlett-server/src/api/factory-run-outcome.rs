@@ -83,10 +83,9 @@ impl OutcomeClaim {
         if self.attempt <= 0 {
             return Err(AttemptIdentityError::InvalidAttempt);
         }
-        let claim_generation = scarlett_runtime::pg::factory_dispatch_leases::claim_generation(
-            &self.owner,
-        )
-        .ok_or(AttemptIdentityError::InvalidLeaseOwner)?;
+        let claim_generation =
+            scarlett_runtime::pg::factory_dispatch_leases::claim_generation(&self.owner)
+                .ok_or(AttemptIdentityError::InvalidLeaseOwner)?;
         let claim_generation = i64::try_from(claim_generation.get())
             .map_err(|_| AttemptIdentityError::InvalidLeaseOwner)?;
         if run.kickoff_id != self.run_id()
@@ -297,10 +296,16 @@ impl OutcomeTool {
         let choice = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
             .find(|choice| choice.key == report.outcome)
             .ok_or_else(|| "Undeclared phase outcome".to_owned())?;
-        if self.plan_exit() && self.phases.get(choice.to).is_some_and(|phase| phase["kind"] == "working")
+        if self.plan_exit()
+            && self
+                .phases
+                .get(choice.to)
+                .is_some_and(|phase| phase["kind"] == "working")
             && !self.plan_approved()
         {
-            return Ok(json!({"isError":true,"content":"The Planning phase advances only after the user approves a submitted plan."}));
+            return Ok(
+                json!({"isError":true,"content":"The Planning phase advances only after the user approves a submitted plan."}),
+            );
         }
         let reason = if reason.chars().count() > 1000 {
             format!("{}…", reason.chars().take(999).collect::<String>())
@@ -310,7 +315,9 @@ impl OutcomeTool {
         let stamp = json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
             "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
             "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
-        self.card.revision = self.persist(storage, claim, json!({"phaseOutcome":stamp})).await?;
+        self.card.revision = self
+            .persist(storage, claim, json!({"phaseOutcome":stamp}))
+            .await?;
         feed.touch(&self.card.project);
         let target = self
             .phases
@@ -449,7 +456,12 @@ pub(super) async fn finish(
         (&card.metadata["phaseExit"], true)
     } else {
         let report = &card.metadata["phaseOutcome"];
-        (report, report["source"] == "reported" && report["outcome"] == pending.outcome && report["to"] == pending.to)
+        (
+            report,
+            report["source"] == "reported"
+                && report["outcome"] == pending.outcome
+                && report["to"] == pending.to,
+        )
     };
     if report["bindingId"] != binding.id || report["runId"] != run_id {
         return Ok(Finished::NoReport);

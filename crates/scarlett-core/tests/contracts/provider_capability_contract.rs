@@ -54,5 +54,3 @@ fn registry(case: &Value) -> Option<Registry<'_>> {
         models: model_lists(&case["providerModels"])?,
     })
 }
-
-

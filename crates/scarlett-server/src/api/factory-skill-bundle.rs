@@ -75,17 +75,18 @@ fn valid_sha(value: &str) -> bool {
 fn safe_path(path: &str) -> bool {
     path.len() <= 1024
         && !path.contains([':', '\0', '\\'])
-        && path
-            .split('/')
-            .enumerate()
-            .all(|(depth, segment)| !segment.is_empty() && !matches!(segment, "." | "..") && depth < 32)
+        && path.split('/').enumerate().all(|(depth, segment)| {
+            !segment.is_empty() && !matches!(segment, "." | "..") && depth < 32
+        })
 }
 
 fn valid_skill_path(path: &str) -> bool {
     safe_path(path)
-        && path
-            .split('/')
-            .all(|segment| segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+        && path.split('/').all(|segment| {
+            segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
         && path.rsplit('/').next().is_some_and(valid_name)
 }
 
@@ -103,12 +104,14 @@ pub(in crate::units) async fn download_github(
     repo: &str,
     name: &str,
 ) -> Result<Bundle, (StatusCode, String)> {
-    tokio::time::timeout(
-        GITHUB_TIMEOUT,
-        download_inner(api, raw, owner, repo, name),
-    )
-    .await
-    .map_err(|_| (StatusCode::BAD_GATEWAY, "GitHub skill download timed out".into()))?
+    tokio::time::timeout(GITHUB_TIMEOUT, download_inner(api, raw, owner, repo, name))
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "GitHub skill download timed out".into(),
+            )
+        })?
 }
 
 pub(in crate::units) async fn preview_github(
@@ -118,12 +121,14 @@ pub(in crate::units) async fn preview_github(
     repo: &str,
     name: &str,
 ) -> Result<String, (StatusCode, String)> {
-    tokio::time::timeout(
-        GITHUB_TIMEOUT,
-        preview_inner(api, raw, owner, repo, name),
-    )
-    .await
-    .map_err(|_| (StatusCode::BAD_GATEWAY, "GitHub skill preview timed out".into()))?
+    tokio::time::timeout(GITHUB_TIMEOUT, preview_inner(api, raw, owner, repo, name))
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "GitHub skill preview timed out".into(),
+            )
+        })?
 }
 
 async fn download_inner(
@@ -140,7 +145,10 @@ async fn download_inner(
     let mut total_bytes = 0usize;
     for (_, _, size) in &resolved.files {
         let Some(size) = size else {
-            return Err((StatusCode::BAD_GATEWAY, "GitHub tree omitted file size".into()));
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                "GitHub tree omitted file size".into(),
+            ));
         };
         total_bytes = total_bytes
             .checked_add(*size)
@@ -194,11 +202,18 @@ async fn preview_inner(
     name: &str,
 ) -> Result<String, (StatusCode, String)> {
     let resolved = resolve_skill(api, owner, repo, name).await?;
-    let Some((_, repository_path, size)) = resolved.files.iter().find(|(path, _, _)| path == "SKILL.md") else {
+    let Some((_, repository_path, size)) = resolved
+        .files
+        .iter()
+        .find(|(path, _, _)| path == "SKILL.md")
+    else {
         return Err(missing(owner, repo, name));
     };
     let Some(size) = size else {
-        return Err((StatusCode::BAD_GATEWAY, "GitHub tree omitted file size".into()));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "GitHub tree omitted file size".into(),
+        ));
     };
     if *size > MAX_SKILL_BYTES {
         return Err((StatusCode::BAD_GATEWAY, "GitHub skill is too large".into()));
@@ -220,8 +235,12 @@ async fn preview_inner(
     if bytes.len() > MAX_SKILL_BYTES {
         return Err((StatusCode::BAD_GATEWAY, "GitHub skill is too large".into()));
     }
-    let content = String::from_utf8(bytes)
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "GitHub skill markdown is not valid UTF-8".into()))?;
+    let content = String::from_utf8(bytes).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "GitHub skill markdown is not valid UTF-8".into(),
+        )
+    })?;
     if resolved.prefix.is_empty()
         && !skill_frontmatter_name_matches(content.as_bytes(), &resolved.skill_name)
     {
@@ -271,18 +290,27 @@ async fn resolve_skill(
             UpstreamError::Status(StatusCode::NOT_FOUND) => missing(owner, repo, name),
             failure => upstream_failure(failure),
         })?;
-    let repository: Repository = serde_json::from_slice(&repository_bytes)
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Invalid GitHub repository response".into()))?;
+    let repository: Repository = serde_json::from_slice(&repository_bytes).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid GitHub repository response".into(),
+        )
+    })?;
     let branch = repository.default_branch.as_str();
     if branch.trim() != branch
         || branch.is_empty()
         || branch.len() > 255
         || branch.starts_with('/')
         || branch.ends_with('/')
-        || branch.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || branch
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
         || branch.bytes().any(|byte| matches!(byte, b'\\' | b':' | 0))
     {
-        return Err((StatusCode::BAD_GATEWAY, "Invalid GitHub default branch".into()));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "Invalid GitHub default branch".into(),
+        ));
     }
     let branch = repository.default_branch;
     let branch_path = encode_uri_component(&branch);
@@ -290,10 +318,17 @@ async fn resolve_skill(
     let commit_bytes = registry_bytes(&commit_url, GITHUB_TIMEOUT)
         .await
         .map_err(upstream_failure)?;
-    let commit: Commit = serde_json::from_slice(&commit_bytes)
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Invalid GitHub commit response".into()))?;
+    let commit: Commit = serde_json::from_slice(&commit_bytes).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid GitHub commit response".into(),
+        )
+    })?;
     if !valid_sha(&commit.sha) {
-        return Err((StatusCode::BAD_GATEWAY, "Invalid GitHub commit response".into()));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "Invalid GitHub commit response".into(),
+        ));
     }
     let tree_url = format!(
         "{api}/repos/{owner_path}/{repo_path}/git/trees/{}?recursive=1",
@@ -303,12 +338,22 @@ async fn resolve_skill(
         .await
         .map_err(upstream_failure)?;
     if tree_bytes.len() > MAX_TREE_BYTES {
-        return Err((StatusCode::BAD_GATEWAY, "GitHub skill tree is too large".into()));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "GitHub skill tree is too large".into(),
+        ));
     }
-    let tree: Tree = serde_json::from_slice(&tree_bytes)
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Invalid GitHub tree response".into()))?;
+    let tree: Tree = serde_json::from_slice(&tree_bytes).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid GitHub tree response".into(),
+        )
+    })?;
     if tree.truncated || tree.tree.len() > MAX_TREE_ENTRIES {
-        return Err((StatusCode::BAD_GATEWAY, "GitHub skill tree is too large".into()));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "GitHub skill tree is too large".into(),
+        ));
     }
     let skill_name = name.rsplit('/').next().unwrap_or(name).to_owned();
     let prefix = find_skill_prefix(&tree.tree, name, &skill_name, owner, repo)?;
@@ -391,7 +436,10 @@ fn find_skill_prefix(
                 Err(missing(owner, repo, name))
             }
         }
-        _ => Err((StatusCode::BAD_REQUEST, "Skill path is ambiguous in repository".into())),
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "Skill path is ambiguous in repository".into(),
+        )),
     }
 }
 
@@ -422,7 +470,10 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
         UpstreamError::Timeout => (StatusCode::BAD_GATEWAY, "GitHub request timed out".into()),
         UpstreamError::Failed(message) => (
             StatusCode::BAD_GATEWAY,
-            format!("GitHub request failed: {}", String::from_utf16_lossy(&message)),
+            format!(
+                "GitHub request failed: {}",
+                String::from_utf16_lossy(&message)
+            ),
         ),
     }
 }

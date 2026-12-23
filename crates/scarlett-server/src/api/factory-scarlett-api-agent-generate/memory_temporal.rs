@@ -24,9 +24,10 @@ pub(super) fn prepare(input: &Value, history: &mut Vec<Value>) -> Input {
     let part_ms = message
         .and_then(|m| m["content"].as_array())
         .and_then(|parts| {
-            parts
-                .iter()
-                .find_map(|part| part.pointer("/providerOptions/scarlett/createdAt")?.as_i64())
+            parts.iter().find_map(|part| {
+                part.pointer("/providerOptions/scarlett/createdAt")?
+                    .as_i64()
+            })
         });
     let mut input = Input {
         recalled: history.iter().any(|m| m["id"] == id),

@@ -18,7 +18,10 @@
 
 use clap::Parser;
 use ring::signature::KeyPair;
-use scarlett_runtime::artifacts::{ArtifactStore, access::{ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload}};
+use scarlett_runtime::artifacts::{
+    ArtifactStore,
+    access::{ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload},
+};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs::{self, Metadata};
@@ -241,9 +244,7 @@ fn trial_signing_key() -> io::Result<ring::signature::Ed25519KeyPair> {
 
 fn open_trial_store(root: &Path) -> io::Result<ArtifactStore> {
     let signer = trial_signing_key()?;
-    ArtifactStore::initialize_with_trusted_caller_authority(
-        root, signer.public_key().as_ref(),
-    )
+    ArtifactStore::initialize_with_trusted_caller_authority(root, signer.public_key().as_ref())
 }
 
 fn trial_access(store: &ArtifactStore) -> io::Result<AuthorizedAccess> {
@@ -255,7 +256,7 @@ fn trial_access(store: &ArtifactStore) -> io::Result<AuthorizedAccess> {
 }
 
 fn checked_error(store: &ArtifactStore, digest: &str) -> String {
-        let access = match trial_access(store) {
+    let access = match trial_access(store) {
         Ok(access) => access,
         Err(error) => return format!("{:?}", error.kind()),
     };
@@ -404,7 +405,10 @@ fn run_warmup(
     let mut mismatches = MismatchCounts::default();
     for iteration in 0..warmup {
         let (checked_bytes, native_bytes) = if iteration % 2 == 0 {
-            (store.get_scoped(&item.digest, access)?, fs::read(&item.object_path)?)
+            (
+                store.get_scoped(&item.digest, access)?,
+                fs::read(&item.object_path)?,
+            )
         } else {
             let native_bytes = fs::read(&item.object_path)?;
             let checked_bytes = store.get_scoped(&item.digest, access)?;

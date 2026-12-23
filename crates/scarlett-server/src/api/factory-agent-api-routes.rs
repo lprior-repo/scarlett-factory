@@ -1,4 +1,7 @@
-use axum::{Router, routing::{any, get, post}};
+use axum::{
+    Router,
+    routing::{any, get, post},
+};
 
 use super::*;
 

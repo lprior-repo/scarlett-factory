@@ -54,10 +54,6 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    
-
-    
-
     #[test]
     fn resolves_local_wall_time_with_native_dst_disambiguation() {
         let gap = chrono::NaiveDate::from_ymd_opt(2024, 3, 10)

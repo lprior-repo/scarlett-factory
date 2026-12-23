@@ -8,9 +8,6 @@ use scarlett_runtime::turn::turn_registry::Registry;
 use scarlett_runtime::turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use serde_json::{Value, json};
 
-
-
-
 struct Stub;
 
 impl ToolHandler for Stub {
@@ -354,4 +351,3 @@ fn assemble_dynamic(capture: &str, schema_key: &str) -> Result<Vec<Tool>, Box<dy
     s.notification_inbox = inbox;
     Ok(assemble(s)?.tools)
 }
-

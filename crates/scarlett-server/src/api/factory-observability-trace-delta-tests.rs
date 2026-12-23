@@ -77,7 +77,8 @@ pub(in crate::units) struct Fixture {
 pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
@@ -145,7 +146,8 @@ async fn insert_root_with_stored_tags(
 }
 
 #[tokio::test]
-async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Result<(), Box<dyn Error>> {
+async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Result<(), Box<dyn Error>>
+{
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let bootstrap = get_delta(&router, "mode=delta").await?;
@@ -155,8 +157,16 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
         .to_owned();
 
     let array_tags = json!([
-        "  retained ", 7, "duplicate", "retained", null, "duplicate", "", " trimmed  ",
-        "\u{feff}bom-tag\u{feff}", "\u{0085}nel-tag\u{0085}"
+        "  retained ",
+        7,
+        "duplicate",
+        "retained",
+        null,
+        "duplicate",
+        "",
+        " trimmed  ",
+        "\u{feff}bom-tag\u{feff}",
+        "\u{0085}nel-tag\u{0085}"
     ]);
     let legacy_tags = json!({"legacy":"shape"});
     insert_root_with_stored_tags(
@@ -188,7 +198,13 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
         (
             "svg1n03-trace-array",
             "svg1n03-span-array",
-            json!(["retained", "duplicate", "trimmed", "bom-tag", "\u{0085}nel-tag\u{0085}"]),
+            json!([
+                "retained",
+                "duplicate",
+                "trimmed",
+                "bom-tag",
+                "\u{0085}nel-tag\u{0085}"
+            ]),
             json!({"fixture":"array-known-data"}),
         ),
     ];
@@ -678,9 +694,11 @@ async fn trace_list_status_treats_json_null_error_as_absent() -> Result<(), Box<
         Some("2026-01-01 11:00:05"),
     )
     .await?;
-    sqlx::query(r#"UPDATE scarlett_ai_spans SET error = 'null'::jsonb WHERE "traceId" = 'json-null-error'"#)
-        .execute(&fx.pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_ai_spans SET error = 'null'::jsonb WHERE "traceId" = 'json-null-error'"#,
+    )
+    .execute(&fx.pool)
+    .await?;
     sqlx::query(r#"UPDATE scarlett_ai_spans SET error = '{"message":"failed"}'::jsonb WHERE "traceId" = 'object-error'"#)
         .execute(&fx.pool)
         .await?;

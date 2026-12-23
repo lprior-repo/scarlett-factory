@@ -101,7 +101,6 @@ impl AppendPlan {
     pub(super) fn status(&self) -> &str {
         &self.status
     }
-
 }
 
 impl Journal {
@@ -125,17 +124,21 @@ impl Journal {
                 RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false)"#)
                 .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
             return match row {
-                Ok(Some((index, bytes, truncated))) if (0..=MAX_EVENTS).contains(&index)
-                    && (0..=MAX_RUN_BYTES as i64).contains(&bytes) => Ok(Self {
-                    pool: pool.clone(),
-                    run_id: run_id.to_owned(),
-                    owner: owner.to_owned(),
-                    agent_id: agent_id.to_owned(),
-                    index,
-                    bytes: bytes as usize,
-                    closed: truncated,
-                    truncated,
-                }),
+                Ok(Some((index, bytes, truncated)))
+                    if (0..=MAX_EVENTS).contains(&index)
+                        && (0..=MAX_RUN_BYTES as i64).contains(&bytes) =>
+                {
+                    Ok(Self {
+                        pool: pool.clone(),
+                        run_id: run_id.to_owned(),
+                        owner: owner.to_owned(),
+                        agent_id: agent_id.to_owned(),
+                        index,
+                        bytes: bytes as usize,
+                        closed: truncated,
+                        truncated,
+                    })
+                }
                 Ok(Some(_)) => Err(native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":"Invalid agent stream journal limits"}),
@@ -255,7 +258,9 @@ impl Journal {
         status: &str,
     ) -> Result<AppendPlan, sqlx::Error> {
         if self.closed {
-            return Err(sqlx::Error::Protocol("Agent event journal is closed".to_owned()));
+            return Err(sqlx::Error::Protocol(
+                "Agent event journal is closed".to_owned(),
+            ));
         }
         if chunk.is_empty() && status == "running" {
             return Ok(AppendPlan {
@@ -316,8 +321,9 @@ impl Journal {
             }
             let mut event: Value =
                 serde_json::from_str(data).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-            let event_offset = i32::try_from(events.len())
-                .map_err(|_| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
+            let event_offset = i32::try_from(events.len()).map_err(|_| {
+                sqlx::Error::Protocol("Agent event journal index overflow".to_owned())
+            })?;
             let Some(index) = self.index.checked_add(event_offset) else {
                 truncated = true;
                 break;
@@ -340,8 +346,9 @@ impl Journal {
         }
         let event_count = i32::try_from(events.len())
             .map_err(|_| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
-        let next_index = self.index.checked_add(event_count)
-            .ok_or_else(|| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
+        let next_index = self.index.checked_add(event_count).ok_or_else(|| {
+            sqlx::Error::Protocol("Agent event journal index overflow".to_owned())
+        })?;
         if saw_done {
             let done_bytes = "data: [DONE]\n\n";
             if !truncated
@@ -355,9 +362,13 @@ impl Journal {
                 truncated = true;
             }
         }
-        let next_bytes = self.bytes.checked_add(indexed.len())
+        let next_bytes = self
+            .bytes
+            .checked_add(indexed.len())
             .filter(|bytes| *bytes <= MAX_RUN_BYTES)
-            .ok_or_else(|| sqlx::Error::Protocol("Agent event journal byte limit exceeded".to_owned()))?;
+            .ok_or_else(|| {
+                sqlx::Error::Protocol("Agent event journal byte limit exceeded".to_owned())
+            })?;
         Ok(AppendPlan {
             run_id: self.run_id.clone(),
             owner: self.owner.clone(),
@@ -395,7 +406,9 @@ impl Journal {
             || plan.base_bytes != self.bytes
             || self.closed
         {
-            return Err(sqlx::Error::Protocol("Agent event journal append plan is stale".to_owned()));
+            return Err(sqlx::Error::Protocol(
+                "Agent event journal append plan is stale".to_owned(),
+            ));
         }
         let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
@@ -427,7 +440,7 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn commit_append(&mut self, plan: AppendPlan    ) -> Result<(), sqlx::Error> {
+    pub(super) fn commit_append(&mut self, plan: AppendPlan) -> Result<(), sqlx::Error> {
         if plan.run_id != self.run_id
             || plan.owner != self.owner
             || plan.agent_id != self.agent_id
@@ -435,7 +448,9 @@ impl Journal {
             || plan.base_bytes != self.bytes
             || self.closed
         {
-            return Err(sqlx::Error::Protocol("Agent event journal append plan is stale".to_owned()));
+            return Err(sqlx::Error::Protocol(
+                "Agent event journal append plan is stale".to_owned(),
+            ));
         }
         self.index = plan.next_index;
         self.bytes = plan.next_bytes;
@@ -451,7 +466,9 @@ impl Journal {
     ) -> Result<(), sqlx::Error> {
         if self.closed {
             return if self.truncated {
-                Err(sqlx::Error::Protocol("Agent event journal limit exceeded".to_owned()))
+                Err(sqlx::Error::Protocol(
+                    "Agent event journal limit exceeded".to_owned(),
+                ))
             } else {
                 Ok(())
             };
@@ -468,13 +485,14 @@ impl Journal {
         *chunk = plan.frame.clone();
         self.commit_append(plan)?;
         if truncated {
-            Err(sqlx::Error::Protocol("Agent event journal limit exceeded".to_owned()))
+            Err(sqlx::Error::Protocol(
+                "Agent event journal limit exceeded".to_owned(),
+            ))
         } else {
             Ok(())
         }
     }
 }
-
 
 fn already_exists(headers: &HeaderMap) -> Response {
     native_json(

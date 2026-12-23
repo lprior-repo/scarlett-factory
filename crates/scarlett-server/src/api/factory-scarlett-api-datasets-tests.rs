@@ -109,7 +109,8 @@ async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tab
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
-    let (status, added) = request(&router, Method::POST, "", json!({"input":{"keep":true}})).await?;
+    let (status, added) =
+        request(&router, Method::POST, "", json!({"input":{"keep":true}})).await?;
     assert_eq!(status, StatusCode::OK);
     let item_id = added["id"].as_str().ok_or("dataset item ID is missing")?;
 
@@ -142,7 +143,10 @@ async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tab
     )
     .fetch_one(&pool)
     .await?;
-    assert!(ready_tables, "startup migration reinstalls managed and scoring tables");
+    assert!(
+        ready_tables,
+        "startup migration reinstalls managed and scoring tables"
+    );
     Ok(())
 }
 
@@ -173,7 +177,9 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
     for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
         assert!(created.get(field).is_none(), "{field}");
     }
-    let dataset_id = created["id"].as_str().ok_or("generated dataset id missing")?;
+    let dataset_id = created["id"]
+        .as_str()
+        .ok_or("generated dataset id missing")?;
     let dataset_path = format!("/api/datasets/{dataset_id}");
     let schema = json!({
         "type":"object",
@@ -195,7 +201,8 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
         assert!(patched.get(field).is_none(), "{field}");
     }
 
-    let (status, fetched) = request_dataset(&router, Method::GET, &dataset_path, Value::Null).await?;
+    let (status, fetched) =
+        request_dataset(&router, Method::GET, &dataset_path, Value::Null).await?;
     assert_eq!(status, StatusCode::OK, "{fetched}");
     assert_eq!(fetched["inputSchema"], schema);
     assert_eq!(fetched["metadata"], metadata);
@@ -209,9 +216,8 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
         .body(Body::empty())?;
     let list_response = router.clone().oneshot(list_request).await?;
     let list_status = list_response.status();
-    let listed: Value = serde_json::from_slice(
-        &to_bytes(list_response.into_body(), 65_536).await?,
-    )?;
+    let listed: Value =
+        serde_json::from_slice(&to_bytes(list_response.into_body(), 65_536).await?)?;
     assert_eq!(list_status, StatusCode::OK, "{listed}");
     let listed_dataset = listed["datasets"]
         .as_array()
@@ -236,26 +242,42 @@ async fn mounted_item_operations_hide_storage_ownership() -> Result<(), Box<dyn 
     let item_path = format!("/{}", created["id"].as_str().ok_or("item ID missing")?);
     assert_wire_item(&created, &input);
     assert_eq!(created.get("externalId"), Some(&Value::Null));
-    let batch = item_request(&router, Method::POST, "/batch", json!({
-        "items":[{"input":"batched","externalId":"external"}]
-    })).await?;
+    let batch = item_request(
+        &router,
+        Method::POST,
+        "/batch",
+        json!({
+            "items":[{"input":"batched","externalId":"external"}]
+        }),
+    )
+    .await?;
     assert_wire_item(&batch["items"][0], &json!("batched"));
     assert_eq!(batch["items"][0]["externalId"], "external");
     let reread = item_request(&router, Method::GET, &item_path, Value::Null).await?;
     assert_wire_item(&reread, &input);
     let revised = json!({"answer":[null, 2]});
-    let patched = item_request(&router, Method::PATCH, &item_path, json!({"input":revised})).await?;
+    let patched =
+        item_request(&router, Method::PATCH, &item_path, json!({"input":revised})).await?;
     assert_wire_item(&patched, &revised);
     let listed = item_request(&router, Method::GET, "", Value::Null).await?;
     let listed = listed["items"].as_array().ok_or("items missing")?;
     for expected in [&patched, &batch["items"][0]] {
-        let actual = listed.iter().find(|item| item["id"] == expected["id"]).ok_or("item missing")?;
+        let actual = listed
+            .iter()
+            .find(|item| item["id"] == expected["id"])
+            .ok_or("item missing")?;
         assert_wire_item(actual, &expected["input"]);
     }
     let version = format!("{item_path}/versions/{}", created["datasetVersion"]);
     let snapshot = item_request(&router, Method::GET, &version, Value::Null).await?;
     assert_wire_item(&snapshot, &input);
-    let history = item_request(&router, Method::GET, &format!("{item_path}/history"), Value::Null).await?;
+    let history = item_request(
+        &router,
+        Method::GET,
+        &format!("{item_path}/history"),
+        Value::Null,
+    )
+    .await?;
     assert_wire_item(&history["history"][0], &revised);
     assert_wire_item(&history["history"][1], &input);
     assert!(history["history"][0].get("externalId").is_none());
@@ -268,7 +290,10 @@ async fn mounted_item_operations_hide_storage_ownership() -> Result<(), Box<dyn 
 }
 
 async fn item_request(
-    router: &Router, method: Method, path: &str, body: Value,
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Value,
 ) -> Result<Value, Box<dyn Error>> {
     let (status, response) = request(router, method, path, body).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
@@ -282,8 +307,7 @@ fn assert_wire_item(item: &Value, expected_input: &Value) {
 }
 
 #[tokio::test]
-async fn mounted_dataset_requests_do_not_create_optional_schema()
--> Result<(), Box<dyn Error>> {
+async fn mounted_dataset_requests_do_not_create_optional_schema() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     sqlx::raw_sql(
@@ -303,7 +327,10 @@ async fn mounted_dataset_requests_do_not_create_optional_schema()
     )
     .fetch_one(&pool)
     .await?;
-    assert!(!optional_schema_exists, "request must not install optional dataset schema");
+    assert!(
+        !optional_schema_exists,
+        "request must not install optional dataset schema"
+    );
     Ok(())
 }
 
@@ -443,7 +470,13 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
     );
     assert_eq!(counts(pool).await?, (3, 3, 3));
     assert_eq!(
-        request(&router, Method::DELETE, "/batch", json!({"itemIds":["unknown-item"]})).await?,
+        request(
+            &router,
+            Method::DELETE,
+            "/batch",
+            json!({"itemIds":["unknown-item"]})
+        )
+        .await?,
         (StatusCode::OK, json!({"success":true,"deletedCount":0}))
     );
     assert_eq!(counts(pool).await?, (3, 3, 3));

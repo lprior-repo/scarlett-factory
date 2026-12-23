@@ -14,7 +14,8 @@ use crate::{
     },
 };
 
-const MIGRATION: &str = include_str!("../../../../migrations/factory-work-item-attempt-archive.sql");
+const MIGRATION: &str =
+    include_str!("../../../../migrations/factory-work-item-attempt-archive.sql");
 const MAX_EFFECT_HISTORY_BYTES: usize = 1_048_576;
 const MAX_TIMESTAMP_MILLIS: i64 = 253_402_300_799_999;
 
@@ -117,19 +118,18 @@ pub async fn retire_moved_parent_attempt(
     {
         return Ok(RetirementOutcome::Stale);
     }
-    let pinned_parent = input.identity.parent.as_deref().ok_or(AttemptArchiveError::AuthorizationMismatch)?;
+    let pinned_parent = input
+        .identity
+        .parent
+        .as_deref()
+        .ok_or(AttemptArchiveError::AuthorizationMismatch)?;
     if input.observed_parent == pinned_parent {
         return Ok(RetirementOutcome::Stale);
     }
     let generation = match next_generation(input.identity.work_item_generation) {
         Ok(next) => next,
         Err(LineageError::CounterExhausted) => {
-            return terminalize(
-                tx,
-                &input,
-                ExhaustionReason::GenerationExhausted,
-            )
-            .await;
+            return terminalize(tx, &input, ExhaustionReason::GenerationExhausted).await;
         }
         Err(_) => return Err(AttemptArchiveError::Lineage),
     };
@@ -181,7 +181,10 @@ pub async fn retire_moved_parent_attempt(
     .await?;
     if !advanced {
         retry.rollback().await?;
-        return Err(sqlx::Error::Protocol("locked moved-parent lineage changed before advance".into()).into());
+        return Err(sqlx::Error::Protocol(
+            "locked moved-parent lineage changed before advance".into(),
+        )
+        .into());
     }
     match reserve_retry_in(&mut retry, &successor, reservation_amount).await {
         Ok(reservation) if reservation.identity == successor => retry.commit().await?,
@@ -226,7 +229,10 @@ pub async fn retire_moved_parent_attempt(
     .await?
     .rows_affected();
     if queued != 1 {
-        return Err(sqlx::Error::Protocol("moved-parent pending start lost its lease before queue".into()).into());
+        return Err(sqlx::Error::Protocol(
+            "moved-parent pending start lost its lease before queue".into(),
+        )
+        .into());
     }
     Ok(RetirementOutcome::Queued {
         successor,
@@ -247,7 +253,15 @@ async fn terminalize(
         ExhaustionReason::GenerationExhausted => "exhausted-generation",
         ExhaustionReason::BudgetExhausted => "exhausted-budget",
     };
-    insert_archive(tx, input, &input.effect_history, outcome, Some(reason.as_str()), None).await?;
+    insert_archive(
+        tx,
+        input,
+        &input.effect_history,
+        outcome,
+        Some(reason.as_str()),
+        None,
+    )
+    .await?;
     let failed = sqlx::query(
         "UPDATE factory_pending_starts
          SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL,
@@ -265,7 +279,10 @@ async fn terminalize(
     .await?
     .rows_affected();
     if failed != 1 {
-        return Err(sqlx::Error::Protocol("moved-parent pending start lost its lease before terminalization".into()).into());
+        return Err(sqlx::Error::Protocol(
+            "moved-parent pending start lost its lease before terminalization".into(),
+        )
+        .into());
     }
     Ok(RetirementOutcome::Exhausted { reason })
 }
@@ -313,7 +330,11 @@ fn validate_input(
     authorization: &FundingAuthorization,
 ) -> Result<(), AttemptArchiveError> {
     input.identity.validate()?;
-    if input.identity.parent.as_deref().is_none_or(|parent| !valid_git_oid(parent))
+    if input
+        .identity
+        .parent
+        .as_deref()
+        .is_none_or(|parent| !valid_git_oid(parent))
         || !valid_git_oid(&input.observed_parent)
         || !(0..=MAX_TIMESTAMP_MILLIS).contains(&input.now_ms)
         || !valid_text(&input.provider_funding_scope, 256)

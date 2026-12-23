@@ -127,7 +127,6 @@ enum Operation {
     Delete,
 }
 
-
 fn thread_not_found(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_FOUND,

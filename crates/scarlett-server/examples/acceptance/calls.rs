@@ -273,7 +273,10 @@ pub(super) fn approve(
                 "{mode} did not persist the expected typed receipt rejection {code}"
             );
         }
-        if matches!(mode, "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy") {
+        if matches!(
+            mode,
+            "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy"
+        ) {
             let key = fs::read(lab.file("verifier.pub"))?;
             let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key);
             let tree = lab.read_json("evidence.json")?["tree"]

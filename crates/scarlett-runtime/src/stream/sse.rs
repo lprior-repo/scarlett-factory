@@ -146,7 +146,13 @@ impl SseDecoder {
             value = &value[1..];
         }
         if field == b"data" {
-            if self.data.len().saturating_add(value.len()).saturating_add(1) > SSE_MAX_EVENT_BYTES {
+            if self
+                .data
+                .len()
+                .saturating_add(value.len())
+                .saturating_add(1)
+                > SSE_MAX_EVENT_BYTES
+            {
                 self.mark_oversized();
                 return;
             }
@@ -203,7 +209,8 @@ mod tests {
     #[test]
     fn joins_data_fields_and_handles_sse_line_endings_and_bom() {
         let mut decoder = SseDecoder::new();
-        let events = decoder.push(b"\xef\xbb\xbf: comment\rdata: {\r\ndata: \"value\":\rdata: 7\r\ndata: }\r\r");
+        let events = decoder
+            .push(b"\xef\xbb\xbf: comment\rdata: {\r\ndata: \"value\":\rdata: 7\r\ndata: }\r\r");
         assert_eq!(only(events), vec![json!({"value": 7})]);
     }
 
@@ -213,8 +220,16 @@ mod tests {
         let mut events = decoder.push(b"data: nope\n\ndata: ");
         events.extend(decoder.push(&vec![b'x'; SSE_MAX_EVENT_BYTES]));
         events.extend(decoder.push(b"\n\ndata: 3\n\n"));
-        assert!(matches!(events.first(), Some(Err(SseDecodeError::InvalidJson(_)))));
-        assert_eq!(events.get(1), Some(&Err(SseDecodeError::EventTooLarge { limit: SSE_MAX_EVENT_BYTES })));
+        assert!(matches!(
+            events.first(),
+            Some(Err(SseDecodeError::InvalidJson(_)))
+        ));
+        assert_eq!(
+            events.get(1),
+            Some(&Err(SseDecodeError::EventTooLarge {
+                limit: SSE_MAX_EVENT_BYTES
+            }))
+        );
         assert_eq!(events.get(2), Some(&Ok(json!(3))));
     }
 

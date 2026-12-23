@@ -811,8 +811,16 @@ async fn responses_thread_guard_sweeps_an_unreferenced_anchor_on_both_startups()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     for (thread, anchor, ordinary) in [
-        ("first-install", "msg_00000000-0000-0000-0000-000000000001", "first-user"),
-        ("repeat-install", "msg_00000000-0000-0000-0000-000000000002", "repeat-user"),
+        (
+            "first-install",
+            "msg_00000000-0000-0000-0000-000000000001",
+            "first-user",
+        ),
+        (
+            "repeat-install",
+            "msg_00000000-0000-0000-0000-000000000002",
+            "repeat-user",
+        ),
     ] {
         if thread == "repeat-install" {
             crate::fresh_schema::ensure_public_schema(&mut *fx.pool.acquire().await?).await?;
@@ -825,8 +833,16 @@ async fn responses_thread_guard_sweeps_an_unreferenced_anchor_on_both_startups()
             }}}
         });
         let created = "2025-03-10T00:00:00.000Z";
-        seed_message(&fx.pool, anchor, thread, "local", "assistant", &content.to_string(), created)
-            .await?;
+        seed_message(
+            &fx.pool,
+            anchor,
+            thread,
+            "local",
+            "assistant",
+            &content.to_string(),
+            created,
+        )
+        .await?;
         seed_message(&fx.pool, ordinary, thread, "local", "user", "{}", created).await?;
 
         let deleted = sqlx::query("DELETE FROM scarlett_threads WHERE id = $1")
@@ -858,12 +874,22 @@ async fn invalid_message_body_is_rejected_without_writing()
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(message_row(&fx.pool, "must-not-save").await?.is_none());
 
-    seed_message(&fx.pool, "must-not-delete", thread, "local", "user", r#""saved""#, "2025-01-01T00:00:00Z").await?;
+    seed_message(
+        &fx.pool,
+        "must-not-delete",
+        thread,
+        "local",
+        "user",
+        r#""saved""#,
+        "2025-01-01T00:00:00Z",
+    )
+    .await?;
     let handle = post(
         &fx.router,
         &delete_path(""),
         json!({"messageIds":[{"id":"must-not-delete"}],"extra":true}),
-    ).await;
+    )
+    .await;
     let (status, body) = join_bounded(handle).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(message_row(&fx.pool, "must-not-delete").await?.is_some());
@@ -933,7 +959,10 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
             json!({"success": true, "message": "1 message deleted successfully"})
         );
         assert!(message_row(&fx.pool, "om-message").await?.is_none());
-        assert_eq!(thread_updated_at(&fx.pool, "om-thread").await?, thread_before_delete);
+        assert_eq!(
+            thread_updated_at(&fx.pool, "om-thread").await?,
+            thread_before_delete
+        );
 
         seed_thread(&fx.pool, "mem-thread-a", "local").await?;
         seed_message(
@@ -1066,15 +1095,17 @@ async fn mounted_legacy_and_saved_message_content_is_searchable_and_readable()
             "content": "null"
         }
     ]);
-    let (status, body) = join_bounded(
-        post(&fx.router, &save_path(""), save_body(saved.clone())).await,
-    )
-    .await?;
+    let (status, body) =
+        join_bounded(post(&fx.router, &save_path(""), save_body(saved.clone())).await).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"messages": saved}));
     for expected in saved.as_array().ok_or("expected saved message array")? {
-        let id = expected["id"].as_str().ok_or("fixture requires message id")?;
-        let stored = message_row(&fx.pool, id).await?.ok_or("saved message missing")?;
+        let id = expected["id"]
+            .as_str()
+            .ok_or("fixture requires message id")?;
+        let stored = message_row(&fx.pool, id)
+            .await?
+            .ok_or("saved message missing")?;
         assert_eq!(stored["content"], expected["content"], "{id}");
     }
 
@@ -1154,12 +1185,14 @@ async fn mounted_legacy_and_saved_message_content_is_searchable_and_readable()
         "role": "user",
         "content": "must not persist"
     }]);
-    let (status, body) = join_bounded(
-        post(&fx.router, &save_path(""), save_body(missing)).await,
-    )
-    .await?;
+    let (status, body) =
+        join_bounded(post(&fx.router, &save_path(""), save_body(missing)).await).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(message_row(&fx.pool, "mounted-message-content-missing").await?.is_none());
+    assert!(
+        message_row(&fx.pool, "mounted-message-content-missing")
+            .await?
+            .is_none()
+    );
     Ok(())
 }
 

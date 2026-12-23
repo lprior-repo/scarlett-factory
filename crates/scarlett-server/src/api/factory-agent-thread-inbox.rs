@@ -56,7 +56,10 @@ pub(in crate::units) fn queue_controller_signal(
         return Ok(ControllerAdmission::Idle(follow_up));
     };
     if active.inbox.closed || *active.cancel.borrow() {
-        return Ok(ControllerAdmission::Closing(follow_up, active.cancel.subscribe()));
+        return Ok(ControllerAdmission::Closing(
+            follow_up,
+            active.cancel.subscribe(),
+        ));
     }
     if active.inbox.starting {
         return Ok(ControllerAdmission::Starting(follow_up));
@@ -86,7 +89,10 @@ pub(in crate::units) fn deliver_active_signal(
         .filter(|channel| !channel.deleting)
         .and_then(|channel| channel.active_run.as_mut())
         .filter(|active| {
-            active.run_id == run_id && !active.inbox.starting && !active.inbox.closed && !*active.cancel.borrow()
+            active.run_id == run_id
+                && !active.inbox.starting
+                && !active.inbox.closed
+                && !*active.cancel.borrow()
         })
         .ok_or(ThreadRunError::NoActiveRun)?;
     if active.inbox.admitted >= FOLLOW_UP_LIMIT {
@@ -102,7 +108,9 @@ impl ThreadRunGuard {
         let mut channels = hub()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(active) = channels.get_mut(&self.key).and_then(|channel| channel.active_run.as_mut())
+        if let Some(active) = channels
+            .get_mut(&self.key)
+            .and_then(|channel| channel.active_run.as_mut())
             && active.epoch == self.epoch
         {
             active.inbox.starting = false;

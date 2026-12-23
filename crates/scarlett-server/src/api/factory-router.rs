@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use axum::Extension;
+use axum::Router;
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
-use axum::Router;
 use scarlett_runtime::dispatcher::slots::RunSlots;
 use serde_json::json;
 use sqlx::PgPool;
@@ -15,76 +15,76 @@ use tokio::sync::Notify;
 use url::{Host, Url};
 
 use super::*;
+#[path = "factory-agent-api-routes.rs"]
+mod agent_api_routes;
 #[path = "factory-agent-objective.rs"]
 mod agent_objective;
 #[path = "factory-agent-reads.rs"]
 mod agent_reads;
+#[path = "factory-api-agent-controller-routes.rs"]
+mod api_agent_controller_routes;
+#[path = "factory-api-auth-routes.rs"]
+mod api_auth_routes;
+#[path = "factory-api-background-task-routes.rs"]
+mod api_background_task_routes;
+#[path = "factory-api-builder-routes.rs"]
+mod api_builder_routes;
+#[path = "factory-api-data-routes.rs"]
+mod api_data_routes;
+#[path = "factory-api-discovery-routes.rs"]
+mod api_discovery_routes;
+#[path = "factory-api-mcp-routes.rs"]
+mod api_mcp_routes;
+#[path = "factory-api-memory-routes.rs"]
+mod api_memory_routes;
+#[path = "factory-api-root-routes.rs"]
+mod api_root_routes;
+#[path = "factory-api-schedule-routes.rs"]
+mod api_schedule_routes;
+#[path = "factory-api-score-routes.rs"]
+mod api_score_routes;
+#[path = "factory-api-stored-routes.rs"]
+mod api_stored_routes;
 #[cfg(test)]
 #[path = "factory-channel-accounts-tests.rs"]
 mod channel_accounts_tests;
-#[cfg(test)]
-#[path = "factory-web-method-tests.rs"]
-mod web_method_tests;
+#[path = "factory-api-agent-builder-routes.rs"]
+mod factory_api_agent_builder_routes;
+#[path = "factory-api-provider-routes.rs"]
+mod factory_api_provider_routes;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
+#[path = "factory-model-config-routes.rs"]
+mod factory_model_config_routes;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
+#[path = "factory-api-vector-routes.rs"]
+mod factory_vector_routes;
+#[path = "factory-web-channel-account-routes.rs"]
+mod factory_web_channel_account_routes;
+#[path = "factory-web-health-routes.rs"]
+mod factory_web_health_routes;
+#[path = "factory-web-project-routes.rs"]
+mod factory_web_project_routes;
+#[path = "factory-web-session-intake-routes.rs"]
+mod factory_web_session_intake_routes;
+#[path = "factory-web-source-control-routes.rs"]
+mod factory_web_source_control_routes;
+#[path = "factory-web-status-routes.rs"]
+mod factory_web_status_routes;
+#[path = "factory-web-telemetry-routes.rs"]
+mod factory_web_telemetry_routes;
+#[path = "factory-webhook-routes.rs"]
+mod factory_webhook_routes;
 #[path = "factory-github-project-reads.rs"]
 mod github_project_reads;
 #[path = "factory-github-subscriptions-read.rs"]
 mod github_subscriptions;
 #[path = "factory-verification.rs"]
 mod verification;
-#[path = "factory-agent-api-routes.rs"]
-mod agent_api_routes;
-#[path = "factory-api-root-routes.rs"]
-mod api_root_routes;
-#[path = "factory-api-discovery-routes.rs"]
-mod api_discovery_routes;
-#[path = "factory-api-background-task-routes.rs"]
-mod api_background_task_routes;
-#[path = "factory-web-telemetry-routes.rs"]
-mod factory_web_telemetry_routes;
-#[path = "factory-web-channel-account-routes.rs"]
-mod factory_web_channel_account_routes;
-#[path = "factory-api-schedule-routes.rs"]
-mod api_schedule_routes;
-#[path = "factory-web-health-routes.rs"]
-mod factory_web_health_routes;
-#[path = "factory-api-auth-routes.rs"]
-mod api_auth_routes;
-#[path = "factory-api-mcp-routes.rs"]
-mod api_mcp_routes;
-#[path = "factory-api-builder-routes.rs"]
-mod api_builder_routes;
-#[path = "factory-model-config-routes.rs"]
-mod factory_model_config_routes;
-#[path = "factory-webhook-routes.rs"]
-mod factory_webhook_routes;
-#[path = "factory-api-data-routes.rs"]
-mod api_data_routes;
-#[path = "factory-api-stored-routes.rs"]
-mod api_stored_routes;
-#[path = "factory-web-status-routes.rs"]
-mod factory_web_status_routes;
-#[path = "factory-web-project-routes.rs"]
-mod factory_web_project_routes;
-#[path = "factory-api-vector-routes.rs"]
-mod factory_vector_routes;
-#[path = "factory-api-agent-builder-routes.rs"]
-mod factory_api_agent_builder_routes;
-#[path = "factory-api-provider-routes.rs"]
-mod factory_api_provider_routes;
-#[path = "factory-api-score-routes.rs"]
-mod api_score_routes;
-#[path = "factory-api-agent-controller-routes.rs"]
-mod api_agent_controller_routes;
-#[path = "factory-api-memory-routes.rs"]
-mod api_memory_routes;
-#[path = "factory-web-source-control-routes.rs"]
-mod factory_web_source_control_routes;
-#[path = "factory-web-session-intake-routes.rs"]
-mod factory_web_session_intake_routes;
+#[cfg(test)]
+#[path = "factory-web-method-tests.rs"]
+mod web_method_tests;
 
 async fn native_route_registry_guard(
     State(original): State<Original>,
@@ -199,7 +199,6 @@ fn unauthorized(headers: &HeaderMap) -> Response {
         headers,
     )
 }
-
 
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
@@ -940,7 +939,6 @@ async fn features_or_original(
     factory_features::get(request.headers(), mcp_enabled)
 }
 
-
 #[cfg(target_os = "linux")]
 pub(crate) async fn ensure_github_project_schema(
     pool: &PgPool,
@@ -1000,10 +998,14 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_health_routes::router())
         .merge(factory_web_telemetry_routes::router())
         .merge(factory_model_config_routes::router())
-        .merge(factory_webhook_routes::router(Arc::clone(&integration_readiness)))
+        .merge(factory_webhook_routes::router(Arc::clone(
+            &integration_readiness,
+        )))
         .merge(api_data_routes::router())
         .merge(api_stored_routes::router())
-        .merge(factory_web_status_routes::router(Arc::clone(&integration_readiness)))
+        .merge(factory_web_status_routes::router(Arc::clone(
+            &integration_readiness,
+        )))
         .merge(factory_web_voice::routes())
         .merge(factory_web_channel_account_routes::router())
         .merge(factory_web_jira_routes::router())
@@ -1044,8 +1046,7 @@ pub(super) fn router_with_provider_registry(
         routes.layer(Extension(
             super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
                 api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
-                raw: github_raw
-                    .unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
+                raw: github_raw.unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
             },
         ))
     } else {
@@ -1054,9 +1055,8 @@ pub(super) fn router_with_provider_registry(
 }
 
 fn configured_loopback_upstream(name: &str) -> Option<String> {
-    crate::launch_environment::var(name).map(|value| {
-        loopback_upstream(&value).unwrap_or_else(|| "http://127.0.0.1:0".to_owned())
-    })
+    crate::launch_environment::var(name)
+        .map(|value| loopback_upstream(&value).unwrap_or_else(|| "http://127.0.0.1:0".to_owned()))
 }
 
 fn loopback_upstream(value: &str) -> Option<String> {

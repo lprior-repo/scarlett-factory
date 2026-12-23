@@ -15,7 +15,10 @@ struct Started {
 
 #[component]
 pub(super) fn WakeWorkspace(session_id: String, on_started: EventHandler<()>) -> Element {
-    let status_url = format!("/web/workspace/changes?workspacePath={}", api::encode(&session_id));
+    let status_url = format!(
+        "/web/workspace/changes?workspacePath={}",
+        api::encode(&session_id)
+    );
     let session_url = format!("/web/user-sessions/{}", api::encode(&session_id));
     let start_url = format!("{session_url}/sandbox/start");
     let mut workspace = use_resource(move || {

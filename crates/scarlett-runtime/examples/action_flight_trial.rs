@@ -260,15 +260,15 @@ async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
     assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
     let [first_content, second_content, third_content] =
         distinct_contents_in_same_artifact_shard()?;
-    let first_independent_inputs = inputs
-        .clone()
-        .generator(ActionIdentity::immutable("trial-independent-publication-one"));
-    let second_independent_inputs = inputs
-        .clone()
-        .generator(ActionIdentity::immutable("trial-independent-publication-two"));
-    let third_independent_inputs = inputs
-        .clone()
-        .generator(ActionIdentity::immutable("trial-independent-publication-three"));
+    let first_independent_inputs = inputs.clone().generator(ActionIdentity::immutable(
+        "trial-independent-publication-one",
+    ));
+    let second_independent_inputs = inputs.clone().generator(ActionIdentity::immutable(
+        "trial-independent-publication-two",
+    ));
+    let third_independent_inputs = inputs.clone().generator(ActionIdentity::immutable(
+        "trial-independent-publication-three",
+    ));
     race_distinct_action_publications(
         pool,
         &store,
@@ -445,7 +445,6 @@ async fn assert_typed_stale_generation(
     }
 }
 
-
 async fn race_distinct_action_publications(
     pool: &PgPool,
     store: &Arc<ArtifactStore>,
@@ -454,12 +453,12 @@ async fn race_distinct_action_publications(
     contents: [&[u8]; 3],
 ) -> TrialResult<()> {
     let ledger = ActionFlightLedger::new(pool.clone());
-    let first_lease = claim_independent_lease(&ledger, inputs[0], "trial-independent-worker-one")
-        .await?;
-    let second_lease = claim_independent_lease(&ledger, inputs[1], "trial-independent-worker-two")
-        .await?;
-    let third_lease = claim_independent_lease(&ledger, inputs[2], "trial-independent-worker-three")
-        .await?;
+    let first_lease =
+        claim_independent_lease(&ledger, inputs[0], "trial-independent-worker-one").await?;
+    let second_lease =
+        claim_independent_lease(&ledger, inputs[1], "trial-independent-worker-two").await?;
+    let third_lease =
+        claim_independent_lease(&ledger, inputs[2], "trial-independent-worker-three").await?;
     let leases = [first_lease, second_lease, third_lease];
     let [first_key, second_key, third_key] = inputs.map(|action_inputs| {
         action_inputs
@@ -501,16 +500,24 @@ async fn race_distinct_action_publications(
         third_barrier.wait().await;
         ledger.publish(&leases[2], &digests[2], store, access).await
     };
-    let (first, second, third) = tokio::time::timeout(
-        Duration::from_secs(10),
-        async { tokio::join!(first_publish, second_publish, third_publish) },
-    )
+    let (first, second, third) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(first_publish, second_publish, third_publish)
+    })
     .await
     .map_err(|_| io::Error::other("timed out racing independent action publications"))?;
     let accepted = [first?, second?, third?];
-    assert!(accepted[0], "first independent action publication was rejected");
-    assert!(accepted[1], "second independent action publication was rejected");
-    assert!(accepted[2], "third independent action publication was rejected");
+    assert!(
+        accepted[0],
+        "first independent action publication was rejected"
+    );
+    assert!(
+        accepted[1],
+        "second independent action publication was rejected"
+    );
+    assert!(
+        accepted[2],
+        "third independent action publication was rejected"
+    );
     for index in 0..3 {
         assert_eq!(
             ledger.lookup(inputs[index], store, access).await?.as_ref(),
@@ -643,7 +650,11 @@ fn distinct_contents_in_same_artifact_shard() -> TrialResult<[Vec<u8>; 3]> {
                 )
                 .into());
             }
-            return Ok([first.into_bytes(), second.into_bytes(), content.into_bytes()]);
+            return Ok([
+                first.into_bytes(),
+                second.into_bytes(),
+                content.into_bytes(),
+            ]);
         }
         seen[shard][counts[shard]] = candidate;
         counts[shard] += 1;

@@ -48,9 +48,18 @@ mod tests {
 
     #[test]
     fn settlement_clock_truncates_submillisecond_remainders() {
-        assert_eq!(crate::runtime_time::millis_since_epoch(Duration::from_nanos(999_999)), 0);
-        assert_eq!(crate::runtime_time::millis_since_epoch(Duration::from_nanos(1_000_000)), 1);
-        assert_eq!(crate::runtime_time::millis_since_epoch(Duration::from_nanos(1_999_999)), 1);
+        assert_eq!(
+            crate::runtime_time::millis_since_epoch(Duration::from_nanos(999_999)),
+            0
+        );
+        assert_eq!(
+            crate::runtime_time::millis_since_epoch(Duration::from_nanos(1_000_000)),
+            1
+        );
+        assert_eq!(
+            crate::runtime_time::millis_since_epoch(Duration::from_nanos(1_999_999)),
+            1
+        );
     }
 }
 

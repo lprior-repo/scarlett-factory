@@ -44,7 +44,10 @@ fn attempt_identity_binds_real_run_scope_and_lease_fence() {
     assert_eq!(identity.attempt_ordinal, 1);
     assert_eq!(identity.lease_owner, OWNER);
     assert_eq!(identity.claim_generation, 1);
-    assert_eq!(identity.logical_turn_id, format!("factory-kickoff:{PENDING}"));
+    assert_eq!(
+        identity.logical_turn_id,
+        format!("factory-kickoff:{PENDING}")
+    );
 
     let mut replaced_run = run;
     replaced_run.owner_id = Some("replacement:1:1:550e8400-e29b-41d4-a716-446655440001".into());
@@ -238,24 +241,52 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         .bind(json!([{"stage":"planning","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
         .bind(CARD).execute(&storage.pool).await?;
     let run = claim.run_id();
-    let mut tool = prepare(&storage, &binding, &run).await?.ok_or("planning outcome tool missing")?;
-    let bypass = tool.execute(&storage, &feed, &claim, &json!({"outcome":"advance","reason":"Unreviewed plan"})).await?;
+    let mut tool = prepare(&storage, &binding, &run)
+        .await?
+        .ok_or("planning outcome tool missing")?;
+    let bypass = tool
+        .execute(
+            &storage,
+            &feed,
+            &claim,
+            &json!({"outcome":"advance","reason":"Unreviewed plan"}),
+        )
+        .await?;
     assert_eq!(bypass["isError"], true);
-    tool.phases["planning"]["outcomes"].as_array_mut().ok_or("planning outcomes missing")?
+    tool.phases["planning"]["outcomes"]
+        .as_array_mut()
+        .ok_or("planning outcomes missing")?
         .push(json!({"key":"custom-ready","label":"Custom ready","to":"execute"}));
-    let bypass = tool.execute(&storage, &feed, &claim, &json!({"outcome":"custom-ready","reason":"Unreviewed plan"})).await?;
+    let bypass = tool
+        .execute(
+            &storage,
+            &feed,
+            &claim,
+            &json!({"outcome":"custom-ready","reason":"Unreviewed plan"}),
+        )
+        .await?;
     assert_eq!(bypass["isError"], true);
-    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
+    assert!(matches!(
+        finish(&storage, &feed, &binding, &run).await,
+        Ok(Finished::NoReport)
+    ));
     tool.approve_plan(&storage, &feed, &claim).await?;
-    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::Accepted)));
-    let stage: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
-        .bind(CARD).fetch_one(&storage.pool).await?;
+    assert!(matches!(
+        finish(&storage, &feed, &binding, &run).await,
+        Ok(Finished::Accepted)
+    ));
+    let stage: Value =
+        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+            .bind(CARD)
+            .fetch_one(&storage.pool)
+            .await?;
     assert_eq!(stage, json!(["execute"]));
     Ok(())
 }
 
 #[tokio::test]
-async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> Result<(), TestError> {
+async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> Result<(), TestError>
+{
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
     let feed = Feed::default();
@@ -273,22 +304,67 @@ async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> R
         ]))
         .bind(PROJECT).execute(&storage.pool).await?;
     let run = claim.run_id();
-    let mut tool = prepare(&storage, &binding, &run).await?.ok_or("ambiguous board did not load")?;
+    let mut tool = prepare(&storage, &binding, &run)
+        .await?
+        .ok_or("ambiguous board did not load")?;
     for outcome in ["implement", "check"] {
-        assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":outcome,"reason":"Not approved"})).await?["isError"], true);
+        assert_eq!(
+            tool.execute(
+                &storage,
+                &feed,
+                &claim,
+                &json!({"outcome":outcome,"reason":"Not approved"})
+            )
+            .await?["isError"],
+            true
+        );
     }
-    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
+    assert!(matches!(
+        finish(&storage, &feed, &binding, &run).await,
+        Ok(Finished::NoReport)
+    ));
     for outcome in ["rest", "done", "cancel"] {
-        assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":outcome,"reason":"Non-working destination"})).await?["status"], "reported");
+        assert_eq!(
+            tool.execute(
+                &storage,
+                &feed,
+                &claim,
+                &json!({"outcome":outcome,"reason":"Non-working destination"})
+            )
+            .await?["status"],
+            "reported"
+        );
     }
-    sqlx::query("UPDATE factory_board_items SET metadata=metadata-'phaseOutcome' WHERE id=$1::uuid")
-        .bind(CARD).execute(&storage.pool).await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET metadata=metadata-'phaseOutcome' WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .execute(&storage.pool)
+    .await?;
     tool.approve_plan(&storage, &feed, &claim).await?;
-    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
-    assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":"check","reason":"Approved plan chooses review"})).await?["status"], "reported");
-    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::Accepted)));
-    let stages: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
-        .bind(CARD).fetch_one(&storage.pool).await?;
+    assert!(matches!(
+        finish(&storage, &feed, &binding, &run).await,
+        Ok(Finished::NoReport)
+    ));
+    assert_eq!(
+        tool.execute(
+            &storage,
+            &feed,
+            &claim,
+            &json!({"outcome":"check","reason":"Approved plan chooses review"})
+        )
+        .await?["status"],
+        "reported"
+    );
+    assert!(matches!(
+        finish(&storage, &feed, &binding, &run).await,
+        Ok(Finished::Accepted)
+    ));
+    let stages: Value =
+        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+            .bind(CARD)
+            .fetch_one(&storage.pool)
+            .await?;
     assert_eq!(stages, json!(["pr-review"]));
     Ok(())
 }
@@ -392,14 +468,21 @@ async fn prompt_texts(storage: &ProjectReads) -> Result<Vec<String>, TestError> 
     use scarlett_runtime::turn::thread_history::ThreadHistory;
     let history = scarlett_runtime::turn_pg::history::load_prompt_history(
         &storage.pool,
-        TurnScope { thread_id: "thread", resource_id: "resource" },
+        TurnScope {
+            thread_id: "thread",
+            resource_id: "resource",
+        },
     )
     .await?;
     Ok(history
         .prompt_messages()
         .map_err(|error| error.to_string())?
         .iter()
-        .map(|message| message["content"].as_str().map_or_else(|| message["content"].to_string(), str::to_owned))
+        .map(|message| {
+            message["content"]
+                .as_str()
+                .map_or_else(|| message["content"].to_string(), str::to_owned)
+        })
         .collect())
 }
 
@@ -414,8 +497,10 @@ async fn bound_run_reads_its_phase_and_card_until_the_card_moves_on() -> Result<
         .execute(&storage.pool).await?;
 
     append_run_state(&storage.pool, "chat", "chat", "resource").await?;
-    let unbound: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id='chat'")
-        .fetch_one(&storage.pool).await?;
+    let unbound: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id='chat'")
+            .fetch_one(&storage.pool)
+            .await?;
     assert_eq!(unbound, 0);
 
     append_run_state(&storage.pool, "session", "thread", "resource").await?;
@@ -423,24 +508,47 @@ async fn bound_run_reads_its_phase_and_card_until_the_card_moves_on() -> Result<
     let texts = prompt_texts(&storage).await?;
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(texts[0].starts_with("<factory-phase "), "{texts:?}");
-    assert!(texts[0].contains("role=\"work\"") && texts[0].contains("stage=\"execute\""), "{texts:?}");
-    assert!(texts[0].contains("Board phases by part:") && texts[0].contains("Outcomes:"), "{texts:?}");
+    assert!(
+        texts[0].contains("role=\"work\"") && texts[0].contains("stage=\"execute\""),
+        "{texts:?}"
+    );
+    assert!(
+        texts[0].contains("Board phases by part:") && texts[0].contains("Outcomes:"),
+        "{texts:?}"
+    );
     assert!(texts[1].starts_with("<factory-work-item "), "{texts:?}");
 
-    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', revision=2 WHERE id=$1::uuid")
-        .bind(CARD).execute(&storage.pool).await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET stages='[\"planning\"]', revision=2 WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .execute(&storage.pool)
+    .await?;
     append_run_state(&storage.pool, "session", "thread", "resource").await?;
     let texts = prompt_texts(&storage).await?;
     assert_eq!(texts.len(), 4, "{texts:?}");
-    assert!(texts[2].contains("stage=\"planning\"") && texts[2].contains("submit_plan"), "{texts:?}");
+    assert!(
+        texts[2].contains("stage=\"planning\"") && texts[2].contains("submit_plan"),
+        "{texts:?}"
+    );
 
-    sqlx::query("UPDATE factory_run_bindings SET status='revoked', revoked_at=now() WHERE id=$1::uuid")
-        .bind(BINDING).execute(&storage.pool).await?;
+    sqlx::query(
+        "UPDATE factory_run_bindings SET status='revoked', revoked_at=now() WHERE id=$1::uuid",
+    )
+    .bind(BINDING)
+    .execute(&storage.pool)
+    .await?;
     append_run_state(&storage.pool, "session", "thread", "resource").await?;
     append_run_state(&storage.pool, "session", "thread", "resource").await?;
     let texts = prompt_texts(&storage).await?;
     assert_eq!(texts.len(), 5, "{texts:?}");
-    assert!(texts[4].starts_with("<factory-phase status=\"none\">"), "{texts:?}");
-    assert!(texts[4].contains("no longer works its Factory card"), "{texts:?}");
+    assert!(
+        texts[4].starts_with("<factory-phase status=\"none\">"),
+        "{texts:?}"
+    );
+    assert!(
+        texts[4].contains("no longer works its Factory card"),
+        "{texts:?}"
+    );
     Ok(())
 }

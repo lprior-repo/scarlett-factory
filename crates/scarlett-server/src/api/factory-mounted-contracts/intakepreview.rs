@@ -383,7 +383,11 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
         None,
     )
     .await?;
-    assert_eq!(invalid_cursor_status, StatusCode::UNPROCESSABLE_ENTITY, "{invalid_cursor}");
+    assert_eq!(
+        invalid_cursor_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{invalid_cursor}"
+    );
     assert_eq!(invalid_cursor["error"], "invalid_intake_cursor");
 
     let (first_page_status, first_page) = send(
@@ -440,8 +444,7 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     let rejected_path = format!(
         "/web/factory/projects/{PROJECT}/intake/not-routed/c0100000-0000-4000-8000-000000000099/route-again"
     );
-    let (rejected_status, rejected) = send(&router, Method::POST, &rejected_path, None)
-    .await?;
+    let (rejected_status, rejected) = send(&router, Method::POST, &rejected_path, None).await?;
     assert_eq!(rejected_status, StatusCode::NOT_FOUND, "{rejected}");
     assert_eq!(rejected["error"], "intake_decision_not_found");
     let rejected_writes: i64 = sqlx::query_scalar(
@@ -500,14 +503,22 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
         None,
     )
     .await?;
-    assert_eq!(pending_again_status, StatusCode::ACCEPTED, "{pending_again}");
+    assert_eq!(
+        pending_again_status,
+        StatusCode::ACCEPTED,
+        "{pending_again}"
+    );
     assert_eq!(pending_again, again);
     let reconstructed_router = router_for(&fx)
         .await?
         .layer(axum::Extension(crate::units::RouteAgainWake::default()));
     let (reconstructed_pending_status, reconstructed_pending) =
         send(&reconstructed_router, Method::POST, &route_again_path, None).await?;
-    assert_eq!(reconstructed_pending_status, StatusCode::ACCEPTED, "{reconstructed_pending}");
+    assert_eq!(
+        reconstructed_pending_status,
+        StatusCode::ACCEPTED,
+        "{reconstructed_pending}"
+    );
     assert_eq!(reconstructed_pending, again);
     let concurrent_attempts: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_deferred_decisions
@@ -595,12 +606,9 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
 
     let mut restarted_scan = crate::units::factory_intake_route_again_worker::RouteScan::default();
     let feed = crate::units::Feed::default();
-    let recovered = crate::units::factory_intake_route_again_worker::step(
-        &fx.pool,
-        &feed,
-        &mut restarted_scan,
-    )
-    .await?;
+    let recovered =
+        crate::units::factory_intake_route_again_worker::step(&fx.pool, &feed, &mut restarted_scan)
+            .await?;
     assert_eq!(recovered, 1);
     let resolved: (String, bool) = sqlx::query_as(
         "SELECT outcome, resolved_at IS NOT NULL FROM factory_intake_decisions
@@ -639,7 +647,11 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     assert_eq!(post_restart["error"], "intake_decision_resolved");
     let (repeated_restart_status, repeated_restart) =
         send(&reconstructed_router, Method::POST, &route_again_path, None).await?;
-    assert_eq!(repeated_restart_status, StatusCode::CONFLICT, "{repeated_restart}");
+    assert_eq!(
+        repeated_restart_status,
+        StatusCode::CONFLICT,
+        "{repeated_restart}"
+    );
     assert_eq!(repeated_restart["error"], "intake_decision_resolved");
     let (resolved_original, placed_history): (i64, i64) = sqlx::query_as(
         "SELECT

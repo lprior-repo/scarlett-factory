@@ -460,6 +460,4 @@ mod tests {
         assert!(!read_v1.needs_reencryption);
         assert_eq!(read_v1.value, json!("wrapped"));
     }
-
-    
 }

@@ -16,10 +16,7 @@ const FIELDS: [&str; 9] = [
     "schedule",
 ];
 
-pub(super) async fn execute(
-    data: &Value,
-    pool: &PgPool,
-) -> (StatusCode, Value) {
+pub(super) async fn execute(data: &Value, pool: &PgPool) -> (StatusCode, Value) {
     let Some(definition) = data.as_object() else {
         return invalid("root", "Invalid input: expected object");
     };

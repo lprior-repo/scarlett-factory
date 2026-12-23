@@ -66,11 +66,23 @@ pub(in crate::units) async fn handle(
                 Err(error) => return failed(error, headers),
             }
         }
-        if super::thread_header_mismatch(headers, sessions.get(&*session_id).map(|s| s.thread.as_str())) {
+        if super::thread_header_mismatch(
+            headers,
+            sessions.get(&*session_id).map(|s| s.thread.as_str()),
+        ) {
             return super::thread_conflict(headers);
         }
     }
-    match create(registry, storage, &mut sessions, &session_id, &resource, &title).await {
+    match create(
+        registry,
+        storage,
+        &mut sessions,
+        &session_id,
+        &resource,
+        &title,
+    )
+    .await
+    {
         Ok(body) => native_json(StatusCode::OK, body, headers),
         Err(CreateError::Denied) => not_started(&session_id, headers),
         Err(error) => failed(error, headers),

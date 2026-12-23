@@ -221,7 +221,6 @@ where
     .await
 }
 
-
 pub async fn resume_turn_with<P, A, L, W>(
     provider: &P,
     authorizer: &A,
@@ -425,11 +424,8 @@ where
         tools,
         state,
     };
-    match round_driver::drive_local(
-        &mut rounds,
-        MAX_STEPS.saturating_mul(2).saturating_add(1),
-    )
-    .await?
+    match round_driver::drive_local(&mut rounds, MAX_STEPS.saturating_mul(2).saturating_add(1))
+        .await?
     {
         round_driver::DriveOutcome::Stopped(output) => Ok(output),
         round_driver::DriveOutcome::LimitReached => Err(TurnFailure::Other(FactoryError::new(

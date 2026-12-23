@@ -47,9 +47,7 @@ pub(super) fn resolve_chat_route(
         ChatRouteEvidence::FleetSol if provider == "openai-codex" && model == "gpt-6.2-sol" => {
             Ok(ControllerChatRoute::FleetSol)
         }
-        ChatRouteEvidence::FleetChat | ChatRouteEvidence::FleetSol => {
-            Err(UNSUPPORTED_ROUTE_REASON)
-        }
+        ChatRouteEvidence::FleetChat | ChatRouteEvidence::FleetSol => Err(UNSUPPORTED_ROUTE_REASON),
     }
 }
 

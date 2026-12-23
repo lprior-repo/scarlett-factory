@@ -132,10 +132,6 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
 
-    
-
-    
-
     async fn replay(
         controller_id: &str,
         session_id: &str,
@@ -158,6 +154,4 @@ mod tests {
         let value = serde_json::from_slice(&bytes).expect("json body");
         (status, value)
     }
-
-    
 }

@@ -843,13 +843,29 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for (kind, next, expected) in [
-            ("resting", json!(["execute", "done"]), vec!["execute", "done"]),
+            (
+                "resting",
+                json!(["execute", "done"]),
+                vec!["execute", "done"],
+            ),
             ("resting", json!([]), vec![]),
-            ("working", json!(["execute", "done"]), vec!["execute", "done"]),
-            ("working", json!(["execute"]), vec!["intake", "execute", "done"]),
+            (
+                "working",
+                json!(["execute", "done"]),
+                vec!["execute", "done"],
+            ),
+            (
+                "working",
+                json!(["execute"]),
+                vec!["intake", "execute", "done"],
+            ),
             ("working", json!([]), vec!["intake", "done"]),
             ("working", json!(null), vec!["intake", "execute", "done"]),
-            ("terminal", json!(["intake", "execute"]), vec!["intake", "execute"]),
+            (
+                "terminal",
+                json!(["intake", "execute"]),
+                vec!["intake", "execute"],
+            ),
             ("terminal", json!(null), vec![]),
         ] {
             assert_eq!(targets(kind, next.clone()), expected, "{kind} {next}");

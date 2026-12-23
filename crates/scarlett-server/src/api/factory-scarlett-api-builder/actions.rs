@@ -1,7 +1,7 @@
 use super::super::{
-    ProjectReads,
-    factory_scarlett_api_workflow_stream as stream, factory_scarlett_api_workflows::dynamic::Services,
-    factory_request_auth::resolve_request_auth, native_json,
+    ProjectReads, factory_request_auth::resolve_request_auth,
+    factory_scarlett_api_workflow_stream as stream,
+    factory_scarlett_api_workflows::dynamic::Services, native_json,
 };
 use super::{
     builder_graph, duplicate_run_id_issue, invalid_query,
@@ -41,10 +41,8 @@ const STORE_ERROR: Failure = Failure(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Error persisting workflow run",
 );
-const TEMPLATE_UNAVAILABLE: Failure = Failure(
-    StatusCode::CONFLICT,
-    "template import is not available",
-);
+const TEMPLATE_UNAVAILABLE: Failure =
+    Failure(StatusCode::CONFLICT, "template import is not available");
 #[derive(Debug, Clone, Copy)]
 struct Failure(StatusCode, &'static str);
 impl Failure {
@@ -449,11 +447,13 @@ async fn fail_template_import(
             let status: String = row.try_get("status").map_err(|_| STORE_ERROR)?;
             if status != "pending" {
                 tx.commit().await.map_err(|_| STORE_ERROR)?;
-                return Err(if status == "failed" && header["error"] == TEMPLATE_UNAVAILABLE.1 {
-                    TEMPLATE_UNAVAILABLE
-                } else {
-                    CONFLICT
-                });
+                return Err(
+                    if status == "failed" && header["error"] == TEMPLATE_UNAVAILABLE.1 {
+                        TEMPLATE_UNAVAILABLE
+                    } else {
+                        CONFLICT
+                    },
+                );
             }
             let resource: Option<String> = row.try_get("resourceId").map_err(|_| STORE_ERROR)?;
             (header, resource, Some(vec!["pending".to_owned()]))
@@ -545,8 +545,18 @@ pub(super) async fn cancel_template_run(
     }
     .await;
     match outcome {
-        Ok(None) | Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Missing)) => MISSING.response(headers),
-        Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Canceled | scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Preserved)) => native_json(StatusCode::OK, json!({"message":"Workflow run cancelled"}), headers),
+        Ok(None)
+        | Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Missing)) => {
+            MISSING.response(headers)
+        }
+        Ok(Some(
+            scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Canceled
+            | scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Preserved,
+        )) => native_json(
+            StatusCode::OK,
+            json!({"message":"Workflow run cancelled"}),
+            headers,
+        ),
         Err(()) => STORE_ERROR.response(headers),
     }
 }
@@ -570,8 +580,13 @@ async fn handle_template(
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
-        return live("agent-builder-template", id.clone(), false, headers, async move {
-            tokio::time::timeout(Duration::from_secs(160), async {
+        return live(
+            "agent-builder-template",
+            id.clone(),
+            false,
+            headers,
+            async move {
+                tokio::time::timeout(Duration::from_secs(160), async {
                 let mut backoff = Duration::from_millis(50);
                 loop {
                     tokio::time::sleep(backoff).await;
@@ -596,14 +611,23 @@ async fn handle_template(
             })
             .await
             .map_err(|_| STORE_ERROR)?
-        });
+            },
+        );
     }
     let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(bytes) else {
         return Failure(StatusCode::BAD_REQUEST, "Invalid request body").response(headers);
     };
-    let field = if route.starts_with("resume") { "resumeData" } else { "inputData" };
+    let field = if route.starts_with("resume") {
+        "resumeData"
+    } else {
+        "inputData"
+    };
     let Some(Value::Object(_)) = body.remove(field) else {
-        return native_json(StatusCode::BAD_REQUEST, super::invalid_body(&[field]), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            super::invalid_body(&[field]),
+            headers,
+        );
     };
     if route == "resume" {
         return match template_run(&storage.pool, id, owner).await {

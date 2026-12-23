@@ -55,10 +55,12 @@ async fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
             .await
             .is_err()
     );
-    let outcome = runner.run(
-        "run_cargo_check",
-        &json!({"package":"slow","directory":"rust/slow"}),
-    ).await?;
+    let outcome = runner
+        .run(
+            "run_cargo_check",
+            &json!({"package":"slow","directory":"rust/slow"}),
+        )
+        .await?;
     assert_eq!(outcome["status"], "succeeded", "{outcome}");
     assert_eq!(outcome["exit_code"], 0);
     assert!(

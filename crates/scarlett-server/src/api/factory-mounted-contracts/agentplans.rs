@@ -67,36 +67,24 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         )
     );
     assert_eq!(
-        fx.request(
-            Method::GET,
-            &format!("{FILE}?path={V4_PLAN}"),
-            None
-        )
-        .await?,
+        fx.request(Method::GET, &format!("{FILE}?path={V4_PLAN}"), None)
+            .await?,
         (
             StatusCode::OK,
             json!({"path":V4_PLAN,"content":"# V4 plan\n"})
         )
     );
     assert_eq!(
-        fx.request(
-            Method::GET,
-            &format!("{FILE}?path={COMPAT_PLAN}"),
-            None
-        )
-        .await?,
+        fx.request(Method::GET, &format!("{FILE}?path={COMPAT_PLAN}"), None)
+            .await?,
         (
             StatusCode::OK,
             json!({"path":COMPAT_PLAN,"content":"# Compatible plan\n"})
         )
     );
     assert_eq!(
-        fx.request(
-            Method::GET,
-            &format!("{FILE}?path={EARLIER_PLAN}"),
-            None
-        )
-        .await?,
+        fx.request(Method::GET, &format!("{FILE}?path={EARLIER_PLAN}"), None)
+            .await?,
         (
             StatusCode::OK,
             json!({"path":EARLIER_PLAN,"content":"# Earlier plan\n"})

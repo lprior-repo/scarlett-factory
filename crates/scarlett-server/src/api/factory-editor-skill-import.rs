@@ -15,15 +15,7 @@ pub(in crate::units) async fn import_registry_skill(
         return invalid_body(headers);
     };
     let (api, raw) = skills_registry_github(&request);
-    let bundle = match skill_bundle::download_github(
-        api,
-        raw,
-        owner,
-        repo,
-        skill,
-    )
-    .await
-    {
+    let bundle = match skill_bundle::download_github(api, raw, owner, repo, skill).await {
         Ok(bundle) => bundle,
         Err((status, message)) => return err(status, &message, headers),
     };
@@ -33,7 +25,13 @@ pub(in crate::units) async fn import_registry_skill(
     for (path, bytes) in bundle.files {
         let content = match String::from_utf8(bytes) {
             Ok(content) => content,
-            Err(_) => return err(StatusCode::BAD_REQUEST, "Registry skill contains a non-text file", headers),
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Registry skill contains a non-text file",
+                    headers,
+                );
+            }
         };
         let segments = path.split('/').collect::<Vec<_>>();
         add_skill_file_node(&mut files, &segments, &content);

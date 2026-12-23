@@ -335,7 +335,11 @@ impl BatchResponse {
             .checked_sub(prefix.len() + 2)
             .and_then(|budget| budget.checked_sub(count.saturating_sub(1)))
             .ok_or(WriteFailure::Limit)?;
-        Ok(Self { prefix, remaining, wire_bytes: count.saturating_sub(1) + 2 })
+        Ok(Self {
+            prefix,
+            remaining,
+            wire_bytes: count.saturating_sub(1) + 2,
+        })
     }
 
     fn charge(&mut self, bytes: i32, wire_bytes: usize, copies: usize) -> Result<(), WriteFailure> {

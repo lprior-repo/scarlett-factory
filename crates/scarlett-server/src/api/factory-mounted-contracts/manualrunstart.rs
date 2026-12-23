@@ -291,7 +291,11 @@ async fn private_session_keeps_its_owner_scope_when_a_run_starts() -> TestResult
             })),
         )
         .await?;
-        assert_eq!(status, StatusCode::ACCEPTED, "restarted={restarted}: {started}");
+        assert_eq!(
+            status,
+            StatusCode::ACCEPTED,
+            "restarted={restarted}: {started}"
+        );
         let resource: String =
             sqlx::query_scalar("SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1")
                 .bind(session)
@@ -670,13 +674,7 @@ async fn durable_receipt_replay(fx: &Fixture) -> TestResult {
     .await?;
 
     let replay_router = integration_router(fx, &["github"]);
-    let (status, replay) = send(
-        &replay_router,
-        Method::POST,
-        &start,
-        Some(body),
-    )
-    .await?;
+    let (status, replay) = send(&replay_router, Method::POST, &start, Some(body)).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
     assert_eq!(replay["prepared"]["replayed"], true);
     assert_eq!(replay["prepared"]["bindingId"], binding);
@@ -728,30 +726,21 @@ async fn manual_run_start_rejects_changed_payload_for_the_same_kickoff_key() -> 
 
     let mut changed_input = body.clone();
     changed_input["workItem"]["input"]["title"] = json!("Changed payload");
-    let (status, conflict) = send(
-        &router,
-        Method::POST,
-        &start,
-        Some(changed_input),
-    )
-    .await?;
+    let (status, conflict) = send(&router, Method::POST, &start, Some(changed_input)).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{conflict}");
 
     let mut changed_title = body.clone();
     changed_title["threadTitle"] = json!("Changed title");
-    let (status, conflict) = send(
-        &router,
-        Method::POST,
-        &start,
-        Some(changed_title),
-    )
-    .await?;
+    let (status, conflict) = send(&router, Method::POST, &start, Some(changed_title)).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{conflict}");
 
     let (status, replay) = send(&router, Method::POST, &start, Some(body)).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
     assert_eq!(replay["prepared"]["replayed"], true);
-    assert_eq!(replay["prepared"]["bindingId"], first["prepared"]["bindingId"]);
+    assert_eq!(
+        replay["prepared"]["bindingId"],
+        first["prepared"]["bindingId"]
+    );
     let rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_pending_starts \
          WHERE org_id='local' AND factory_project_id=$1 AND kickoff_key=$2",
@@ -779,12 +768,7 @@ async fn manual_run_start_concurrent_same_key_requests_share_one_receipt() -> Te
         "workItem": {"id": CARD, "role":"work", "input":{"title":"Concurrent payload"}}
     });
     let (first, second) = tokio::join!(
-        send(
-            &first_router,
-            Method::POST,
-            &start,
-            Some(body.clone()),
-        ),
+        send(&first_router, Method::POST, &start, Some(body.clone()),),
         send(&second_router, Method::POST, &start, Some(body)),
     );
     let (first_status, first_body) = first?;
