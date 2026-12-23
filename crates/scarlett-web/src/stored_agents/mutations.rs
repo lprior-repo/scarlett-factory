@@ -206,7 +206,7 @@ pub(super) fn CreateAgent(on_change: EventHandler<Change>) -> Element {
                 textarea { id: "stored-agent-create-instructions", name: "instructions", rows: 5, maxlength: MAX_INSTRUCTIONS_CHARS, disabled: creating(), value: "{instructions}", oninput: move |event| instructions.set(event.value()) }
                 label { r#for: "stored-agent-create-model", "OpenAI model ID" }
                 input { id: "stored-agent-create-model", name: "model", r#type: "text", maxlength: MAX_MODEL_CHARS, required: true, disabled: creating(), value: "{model}", oninput: move |event| model.set(event.value()) }
-                button { r#type: "submit", "data-testid": "stored-agent-create-submit", disabled: creating(),
+                crate::ui::Button { primary: true, submit: true, test_id: "stored-agent-create-submit", disabled: creating(),
                     if creating() { "Creating…" } else { "Create stored agent" }
                 }
                 if let Some(message) = &*error.read() {

@@ -32,7 +32,9 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                     }
                     open.toggle();
                 },
-                "Switch factory"
+                {crate::ui::Icon::Factory.draw()}
+                span { "{project_name}" }
+                {crate::ui::Icon::Switch.draw()}
             }
             div { id: "{panel_id}", class: "factory-switcher-panel", hidden: !open(),
                 if open() {

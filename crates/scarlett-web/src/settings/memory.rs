@@ -356,6 +356,11 @@ fn ScopeCardBody(
     reload: Signal<u32>,
     failure: Signal<Option<String>>,
 ) -> Element {
+    let scope = if factory_id.is_some() {
+        "factory"
+    } else {
+        "personal"
+    };
     let config = card.config.clone();
     let ready = card.editing_ready;
     let note = card.editing_note.clone();
@@ -407,9 +412,9 @@ fn ScopeCardBody(
             failure,
         }
         h3 { "Token thresholds" }
-        label { r#for: "memory-observation-threshold", "Observation threshold" }
+        label { r#for: "memory-{scope}-observation-threshold", "Observation threshold" }
         input {
-            id: "memory-observation-threshold",
+            id: "memory-{scope}-observation-threshold",
             r#type: "number",
             min: "{OBSERVATION_FLOOR + 1}",
             step: "1",
@@ -425,9 +430,9 @@ fn ScopeCardBody(
         if let Err(message) = observation_check {
             p { class: "error", role: "alert", "{message}" }
         }
-        label { r#for: "memory-reflection-threshold", "Reflection threshold" }
+        label { r#for: "memory-{scope}-reflection-threshold", "Reflection threshold" }
         input {
-            id: "memory-reflection-threshold",
+            id: "memory-{scope}-reflection-threshold",
             r#type: "number",
             min: "1",
             step: "1",
@@ -519,14 +524,19 @@ fn RoleModelField(
     reload: Signal<u32>,
     failure: Signal<Option<String>>,
 ) -> Element {
+    let scope = if factory_id.is_some() {
+        "factory"
+    } else {
+        "personal"
+    };
     let model_route = format!("{OM_CONFIG}/{route}/model");
     let choices = model_choices(&current, &models);
     let unchanged = selected() == current;
     rsx! {
         div { class: "memory-role-field",
-            label { r#for: "memory-{route}-model", "{label}" }
+            label { r#for: "memory-{scope}-{route}-model", "{label}" }
             select {
-                id: "memory-{route}-model",
+                id: "memory-{scope}-{route}-model",
                 disabled: !ready,
                 onchange: move |event| selected.set(event.value()),
                 for choice in choices {

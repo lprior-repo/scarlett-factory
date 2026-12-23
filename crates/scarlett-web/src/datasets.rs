@@ -67,7 +67,7 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
             h1 { "Datasets" }
             div { class: "dataset-layout",
                 section { class: "dataset-list", aria_label: "Datasets",
-                    h2 { "Datasets" }
+                    h2 { "Available datasets" }
                     match &*datasets.read() {
                         None => rsx! { p { role: "status", "Loading datasets…" } },
                         Some(Err(err)) => rsx! { p { class: "error", role: "alert", "Could not load datasets: {err}" } },
@@ -118,7 +118,7 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
                             },
                             label { "Name", input { name: "name", value: "{name}", required: true, oninput: move |event| name.set(event.value()) } }
                             label { "Description", textarea { name: "description", value: "{description}", oninput: move |event| description.set(event.value()) } }
-                            button { r#type: "submit", disabled: saving(), if saving() { "Saving…" } else { "Save changes" } }
+                            crate::ui::Button { primary: true, submit: true, disabled: saving(), if saving() { "Saving…" } else { "Save changes" } }
                         }
                         if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
                     } else if datasets.read().is_some() {

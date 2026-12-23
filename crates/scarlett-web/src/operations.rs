@@ -298,11 +298,11 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     h2 { id: "operations-heading", "Operations" }
                     p { class: "muted", "Live queue age, blocked work, active agents, verification status and observed Factory run usage." }
                 }
-                span { class: "connection", "data-live": "{connected()}", if connected() { "Live updates connected" } else { "Connecting to live updates…" } }
-                button { r#type: "button", onclick: refreshed, "Refresh operations" }
+                crate::ui::LiveStatus { connected: connected() }
+                crate::ui::Button { icon: crate::ui::Icon::Refresh, onclick: refreshed, "Refresh operations" }
             }
             div { class: "operations-grid",
-                section { class: "operations-card", aria_labelledby: "operations-queue-heading",
+                crate::ui::Panel { class: "operations-card", heading: "operations-queue-heading",
                     h3 { id: "operations-queue-heading", "Queue & capacity" }
                     match &*queue.read() {
                         None => rsx! { p { role: "status", "Loading queue…" } },
@@ -332,7 +332,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     }
                     Link { to: crate::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
                 }
-                section { class: "operations-card", aria_labelledby: "operations-runs-heading",
+                crate::ui::Panel { class: "operations-card", heading: "operations-runs-heading",
                     h3 { id: "operations-runs-heading", "Controller-wide running agents" }
                     match &*runs.read() {
                         None => rsx! { p { role: "status", "Loading active runs…" } },
@@ -357,7 +357,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                         },
                     }
                 }
-                section { class: "operations-card", aria_labelledby: "operations-failures-heading",
+                crate::ui::Panel { class: "operations-card", heading: "operations-failures-heading",
                     h3 { id: "operations-failures-heading", "Blocked work & failures" }
                     match &*failures.read() {
                         None => rsx! { p { role: "status", "Loading blocked work…" } },
@@ -383,7 +383,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     }
                     Link { to: Route::Attention { project_id: project_id.clone() }, "Review failures and blockers" }
                 }
-                section { class: "operations-card", aria_labelledby: "operations-verification-heading",
+                crate::ui::Panel { class: "operations-card", heading: "operations-verification-heading",
                     h3 { id: "operations-verification-heading", "Verification" }
                     match &*verification.read() {
                         None => rsx! { p { role: "status", "Loading verification status…" } },
@@ -394,7 +394,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     }
                     Link { to: Route::Settings { project_id: project_id.clone(), section: "verification".into() }, "Verification settings" }
                 }
-                section { class: "operations-card operations-economics", aria_labelledby: "operations-economics-heading",
+                crate::ui::Panel { class: "operations-card operations-economics", heading: "operations-economics-heading",
                     h3 { id: "operations-economics-heading", "Observed Factory run usage · selected period" }
                     match &*usage.read() {
                         None => rsx! { p { role: "status", "Loading observability capability status…" } },
@@ -418,7 +418,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                         },
                     }
                 }
-                section { class: "operations-card", aria_labelledby: "operations-settings-heading",
+                crate::ui::Panel { class: "operations-card", heading: "operations-settings-heading",
                     h3 { id: "operations-settings-heading", "Factory settings" }
                     ul { class: "operations-links",
                         li { Link { to: Route::Settings { project_id: project_id.clone(), section: "models".into() }, "Models and providers" } }

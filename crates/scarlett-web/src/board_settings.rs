@@ -477,7 +477,7 @@ fn BoardForm(
                         }
                     }
                 }
-                button { r#type: "submit", "data-testid": "board-save", disabled: !writable || busy(),
+                crate::ui::Button { primary: true, submit: true, test_id: "board-save", disabled: !writable || busy(),
                     "Save changes" }
             }
         }

@@ -4,7 +4,9 @@ use dioxus::prelude::*;
 
 use crate::{
     ErrorNotice, FactoryShellData, api, board_route, board_run_queue,
-    card_metadata::CardMetadataEditor, feed, form_text,
+    card_metadata::CardMetadataEditor,
+    feed, form_text,
+    ui::{Button, Icon, LiveStatus},
 };
 
 const PAGE: usize = 50;
@@ -40,9 +42,45 @@ impl Options {
     }
 }
 
+const LAYOUT_KEY: &str = "scarlett.board.layout";
+
+fn layout_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn initial_columns() -> bool {
+    layout_storage()
+        .and_then(|storage| storage.get_item(LAYOUT_KEY).ok().flatten())
+        .as_deref()
+        == Some("columns")
+}
+
+#[component]
+fn BoardLayout(mut columns: Signal<bool>) -> Element {
+    rsx! {
+        div { class: "segments", role: "group", aria_label: "Work layout",
+            for (value, icon, label) in [(false, Icon::List, "List"), (true, Icon::Work, "Board")] {
+                button {
+                    key: "{label}", r#type: "button", aria_pressed: columns() == value,
+                    onclick: move |_| {
+                        columns.set(value);
+                        if let Some(storage) = layout_storage()
+                            && storage.set_item(LAYOUT_KEY, if value { "columns" } else { "list" }).is_err()
+                        {
+                            tracing::warn!("Could not save board layout");
+                        }
+                    },
+                    {icon.draw()} "{label}"
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<String>) -> Element {
     let mut options = use_signal(Options::default);
+    let columns = use_signal(initial_columns);
     let mut create_open = use_signal(|| false);
     let feed::ProjectFeed {
         connected,
@@ -110,12 +148,10 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         _ => HashMap::new(),
     };
     rsx! {
-        main { class: "board", "data-testid": "factory-board",
+        main { class: "board", "data-testid": "factory-board", "data-layout": if columns() { "columns" } else { "list" },
             header { class: "board-header",
                 h1 { "{board.name}" }
-                span { class: "connection", "data-live": connected().to_string(),
-                    if connected() { "Board feed connected" } else { "Connecting to board feed…" }
-                }
+                LiveStatus { connected: connected() }
                 match &*queue_result {
                     Some(Ok(queue)) => board_run_queue::render(&project_id, catalog, queue, queue_expanded),
                     Some(Err(_)) => rsx! {
@@ -126,13 +162,13 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
                     },
                     None => rsx! { span { role: "status", "Loading run queue…" } },
                 }
-                button { class: "board-create", aria_expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
+                Button { primary: true, icon: Icon::Add, expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
             }
             if let Some(description) = &board.description { p { class: "muted", "{description}" } }
             for problem in &board.problems { p { class: "warning", "{problem}" } }
             CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(), open: create_open(), current_item: item.clone(),
                 on_done: move |_| { create_open.set(false); view.restart(); } }
-            BoardToolbar { options }
+            BoardToolbar { options, columns }
             match &*view.read() {
                 Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(), &positions,
                     ViewActions {
@@ -152,21 +188,37 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
 }
 
 #[component]
-fn BoardToolbar(mut options: Signal<Options>) -> Element {
+fn BoardToolbar(mut options: Signal<Options>, columns: Signal<bool>) -> Element {
     let sort = options.read().sort.clone();
+    let mut search = use_signal(|| options.peek().query.clone());
     rsx! {
-        form { class: "board-toolbar",
-            onsubmit: move |event| {
-                event.prevent_default();
-                let query = form_text(&event, "query").unwrap_or_default();
-                let mut state = options.write();
-                state.query = query.trim().to_string();
-                state.windows.clear();
-            },
-            label { class: "visually-hidden", r#for: "board-search", "Search work items" }
-            input { id: "board-search", name: "query", r#type: "search", placeholder: "Search work items", maxlength: 200 }
-            button { r#type: "submit", "Search" }
-            label { class: "board-sort-label", r#for: "board-sort", "Sort by" }
+        div { class: "board-toolbar",
+            form { class: "search-field", role: "search",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    let mut state = options.write();
+                    state.query = search.read().trim().to_owned();
+                    state.windows.clear();
+                },
+                label { class: "visually-hidden", r#for: "board-search", "Search work items" }
+                input { id: "board-search", name: "query", r#type: "search", placeholder: "Search work items", maxlength: 200,
+                    value: "{search}", oninput: move |event| search.set(event.value())
+                }
+                button { r#type: "submit", aria_label: "Search", title: "Search", {Icon::Search.draw()} }
+                if !options.read().query.is_empty() {
+                    button { r#type: "button", aria_label: "Clear search", title: "Clear search",
+                        onclick: move |_| {
+                            search.write().clear();
+                            let mut state = options.write();
+                            state.query.clear();
+                            state.windows.clear();
+                        },
+                        {Icon::Cancel.draw()}
+                    }
+                }
+            }
+            BoardLayout { columns }
+            label { class: "visually-hidden", r#for: "board-sort", "Sort by" }
             select { id: "board-sort", value: "{sort}", onchange: move |event| {
                 let mut state = options.write();
                 state.sort = event.value();
@@ -277,17 +329,31 @@ fn render_phase(
     show_more: EventHandler<String>,
 ) -> Element {
     let phase_id = phase.key.clone();
+    let icon = match phase.key.as_str() {
+        "intake" => Icon::Intake,
+        "planning" => Icon::Plan,
+        "execute" => Icon::Build,
+        "pr-review" | "review" => Icon::Review,
+        "done" => Icon::Done,
+        "canceled" => Icon::Cancel,
+        _ => Icon::Workflow,
+    };
     rsx! {
-        details { key: "{phase.key}", class: "phase", open: true,
+        details { key: "{phase.key}", class: "phase", open: !view.cards.is_empty(),
             "data-phase": "{phase.key}",
             "data-phase-kind": phase_kind_label(phase.kind),
-            summary { span { "{phase.name}" } span { class: "count", "{view.total}" } }
+            summary {
+                span { class: "phase-icon", {icon.draw()} }
+                span { "{phase.name}" }
+                span { class: "count", "{view.total}" }
+            }
             ul { class: "cards",
                 for stamp in &view.cards {
                     if let Some(card) = cards.get(stamp.id.as_str()) {
                         li { key: "{card.id}",
                             Link { to: board_route(project, board_id, Some(card.id.clone())),
-                                "{card.title}"
+                                {Icon::Item.draw()}
+                                span { "{card.title}" }
                                 if let Some(position) = positions.get(card.id.as_str()) {
                                     { render_queue_badge(*position) }
                                 }
@@ -407,7 +473,7 @@ fn CreateCardForm(
             label { r#for: "new-card-description", "Description" }
             textarea { id: "new-card-description", name: "description", disabled: busy(),
                 value: "{description}", oninput: move |event| description.set(event.value()) }
-            button { r#type: "submit", disabled: busy(), "Create work item" }
+            Button { primary: true, submit: true, disabled: busy(), "Create work item" }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }
@@ -540,7 +606,7 @@ fn MoveForm(
                 option { value: "", selected: true, disabled: true, "Select a stage" }
                 for target in targets.read().iter() { option { key: "{target.key}", value: "{target.key}", "{target.name}" } }
             }
-            button { r#type: "submit", disabled: submitting, "Move work item" }
+            Button { primary: true, submit: true, disabled: submitting, "Move work item" }
         }
     }
 }

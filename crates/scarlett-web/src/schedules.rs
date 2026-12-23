@@ -349,7 +349,7 @@ fn ScheduleEditor(
             }
             {field_error("schedule-input-error", issues.input.as_deref())}
             div { class: "schedule-actions",
-                button { r#type: "submit", disabled: busy || (!editing && form.workflow_id.is_empty()),
+                crate::ui::Button { primary: true, submit: true, disabled: busy || (!editing && form.workflow_id.is_empty()),
                     if busy { "Working…" } else if editing { "Save changes" } else { "Create schedule" }
                 }
                 if editing {

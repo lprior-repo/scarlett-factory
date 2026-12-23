@@ -385,7 +385,7 @@ pub(super) fn CardMetadataEditor(
                 }
             }
             div { class: "card-metadata-actions",
-                button { r#type: "submit", disabled: busy() || !dirty || stale, "Save" }
+                crate::ui::Button { primary: true, submit: true, disabled: busy() || !dirty || stale, "Save" }
                 button { r#type: "button", disabled: busy() || !dirty, onclick: reload, "Discard changes" }
                 button { r#type: "button", "data-testid": "card-delete", disabled: busy(), onclick: move |_| confirming_delete.set(true), "Delete work item" }
             }

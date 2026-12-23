@@ -162,7 +162,7 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                         disabled: state.pending(),
                         oninput: move |event| input.set(event.value()),
                     }
-                    button { r#type: "submit", disabled: state.pending(),
+                    crate::ui::Button { primary: true, submit: true, disabled: state.pending(),
                         if state.pending() { "Starting…" } else { "Start run" }
                     }
                 }

@@ -432,7 +432,7 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
         main { class: "attention", "data-testid": "factory-attention",
             header { class: "attention-header",
                 div { h1 { "Needs Attention" } p { "Decisions and blockers waiting for you" } }
-                span { class: "connection", "data-live": "{connected()}", if connected() { "Live" } else { "Connecting…" } }
+                crate::ui::LiveStatus { connected: connected() }
             }
             form { class: "attention-toolbar",
                 onsubmit: move |event| {

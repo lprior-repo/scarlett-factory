@@ -216,7 +216,7 @@ pub(crate) fn StartWork(
                 }
                 label { r#for: "run-arguments", "Arguments" }
                 textarea { id: "run-arguments", name: "run-arguments", maxlength: 4096, disabled: matches!(state(), StartState::Sending) }
-                button { r#type: "submit", disabled: matches!(state(), StartState::Sending) || !selected,
+                crate::ui::Button { primary: true, submit: true, disabled: matches!(state(), StartState::Sending) || !selected,
                     if matches!(state(), StartState::Sending) { "Queueing…" } else { "Start work" }
                 }
                 }

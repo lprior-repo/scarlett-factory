@@ -189,7 +189,9 @@ fn DraftSession(
 
 #[component]
 pub(crate) fn UserNewSession(project_id: String, draft_session_id: String) -> Element {
-    let child = rsx! { DraftSession { project_id: project_id.clone(), draft_session_id, work_item_id: None } };
+    let child = rsx! { main { class: "session-page",
+        DraftSession { project_id: project_id.clone(), draft_session_id, work_item_id: None }
+    } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -200,7 +202,9 @@ pub(crate) fn CardNewSession(
     draft_session_id: String,
 ) -> Element {
     let child = rsx! {
-        DraftSession { project_id: project_id.clone(), draft_session_id, work_item_id: Some(work_item_id) }
+        main { class: "session-page",
+            DraftSession { project_id: project_id.clone(), draft_session_id, work_item_id: Some(work_item_id) }
+        }
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
@@ -238,5 +242,6 @@ pub(crate) fn WorkspaceNewSession(
             }
         },
     };
+    let child = rsx! { main { class: "session-page", {child} } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }

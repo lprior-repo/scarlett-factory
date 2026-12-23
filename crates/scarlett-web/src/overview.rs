@@ -192,7 +192,7 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     id: "overview-to", name: "to", r#type: "date", value: "{draft().to}",
                     oninput: move |event| draft.with_mut(|range| range.to = event.value()),
                 }
-                button { r#type: "submit", disabled: reversed, "Apply range" }
+                crate::ui::Button { primary: true, submit: true, disabled: reversed, "Apply range" }
                 if reversed { p { class: "error", role: "alert", "From must be on or before To." } }
             }
             div { class: "operations-live-note", role: "status", "Stage outcomes count passes, not unique cards. Select a period for delivery and model usage; queue and agent cards show current state." }
@@ -311,8 +311,8 @@ fn MetricsBody(metrics: Metrics) -> Element {
             dl { class: "metrics-tiles",
                 div { dt { "Completed work items" } dd { "{completed}" } }
                 div { dt { "Work in progress" } dd { "{metrics.wip_total}" } }
-                div { dt { "Median lead time" } dd { {optional_duration(lead.median_ms)} } }
-                div { dt { "P90 lead time" } dd { {optional_duration(lead.p90_ms)} } }
+                div { dt { "Median lead time" } dd { class: if lead.median_ms.is_none() { "unmeasured" }, {optional_duration(lead.median_ms)} } }
+                div { dt { "P90 lead time" } dd { class: if lead.p90_ms.is_none() { "unmeasured" }, {optional_duration(lead.p90_ms)} } }
             }
             p { class: "muted metrics-sample", "{metrics.days_covered} days covered · {lead.samples} lead-time samples" }
         }

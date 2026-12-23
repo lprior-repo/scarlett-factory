@@ -269,7 +269,7 @@ pub(crate) fn FleetPage() -> Element {
                             }
                         }
                         div { class: "fleet-grid",
-                            section { class: "fleet-card", aria_labelledby: "fleet-capacity-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-capacity-heading",
                                 h2 { id: "fleet-capacity-heading", "Capacity" }
                                 p { class: "fleet-primary-stat", "{capacity_display}" }
                                 p { class: "muted", "Observed running workers plus durable reservations" }
@@ -293,7 +293,7 @@ pub(crate) fn FleetPage() -> Element {
                                     div { dt { "Parked" } dd { "{snapshot.parked}" } }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-queue-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-queue-heading",
                                 h2 { id: "fleet-queue-heading", "Queue & blockers" }
                                 p { class: "fleet-primary-stat", "{queue_age}" }
                                 p { class: "muted", "Oldest queued work age" }
@@ -310,7 +310,7 @@ pub(crate) fn FleetPage() -> Element {
                                     }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-ratio-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-ratio-heading",
                                 h2 { id: "fleet-ratio-heading", "Model tier policy" }
                                 p { class: "fleet-primary-stat", "{snapshot.sol_low_auto_ratio}:1" }
                                 p { class: "muted", "Configured policy {snapshot.policy.sol_low_auto_ratio}:1; maximum SolLow ratio to ledger running Auto" }
@@ -328,7 +328,7 @@ pub(crate) fn FleetPage() -> Element {
                                 }
                                 p { class: "muted", "{ratio_label(snapshot.sol_low_ratio_drift)}; ledger running + reserved SolLow minus target maximum." }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-reconciliation-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-reconciliation-heading",
                                 h2 { id: "fleet-reconciliation-heading", "Observation reconciliation" }
                                 if observation_complete {
                                     if let Some(drift) = snapshot.drift {
@@ -348,7 +348,7 @@ pub(crate) fn FleetPage() -> Element {
                                 p { class: "fleet-status-line", "{reconciliation_display}" }
                                 p { class: "muted", "Per-role drift is not reported by this endpoint." }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-throughput-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-throughput-heading",
                                 h2 { id: "fleet-throughput-heading", "Measured throughput" }
                                 p { class: "muted", "Event-ledger window: {snapshot.throughput.window_ms} ms" }
                                 if !snapshot.throughput.window_complete {
@@ -375,7 +375,7 @@ pub(crate) fn FleetPage() -> Element {
                                     div { dt { "Replenishment delay (average)" } dd { "{metric_ms(snapshot.throughput.replenishment_delay_avg_ms)}" } }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-intake-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-intake-heading",
                                 h2 { id: "fleet-intake-heading", "Intake" }
                                 p { class: if snapshot.intake.paused { "fleet-status-line fleet-drift-warning" } else { "fleet-status-line fleet-drift-good" }, "{paused_label}" }
                                 if let Some(actor) = snapshot.intake.actor.as_deref() {

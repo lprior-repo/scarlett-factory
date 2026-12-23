@@ -764,7 +764,9 @@ fn session_row(project_id: &str, row: &SessionRow) -> Element {
                 span { class: "session-pr", "PR #{number}" }
             }
             if let Some(updated) = row.updated_at.as_deref().and_then(non_blank) {
-                span { class: "session-updated", "{updated}" }
+                time { class: "session-updated", datetime: "{updated}", title: "{updated}",
+                    {crate::dates::updated_time(updated, &js_sys::Date::new_0())}
+                }
             }
         }
     }
@@ -938,7 +940,7 @@ pub(super) fn SessionSidebar(project_id: String) -> Element {
     };
     rsx! {
         aside { class: "session-sidebar",
-            h2 { "Sessions" }
+            h2 { class: "visually-hidden", "Sessions" }
             details { class: "session-filter-disclosure",
                 summary { "Filters" }
                 {filter_controls(filters)}

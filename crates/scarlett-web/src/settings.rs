@@ -423,19 +423,39 @@ pub(super) fn SlackSettingsPage(project_id: String) -> Element {
 
 #[component]
 fn SettingsShell(project_id: String, current: Option<Section>, children: Element) -> Element {
+    let selected = match current {
+        Some(Section::NewSkill) => Some(Section::Skills),
+        other => other,
+    };
+    let navigator = use_navigator();
+    let factory = project_id.clone();
     rsx! {
         div { class: "settings",
             nav { class: "settings-nav", aria_label: "Settings sections",
+                Link { to: Route::Home {}, class: "brand",
+                    img { src: asset!("/assets/favicon.svg"), alt: "", width: "28", height: "28" }
+                    "Scarlett"
+                }
                 Link {
                     to: Route::FactoryHome { project_id: project_id.clone() },
                     class: "settings-return",
                     "Back to factory"
                 }
+                select {
+                    aria_label: "Settings section",
+                    onchange: move |event| {
+                        navigator.push(Route::Settings { project_id: factory.clone(), section: event.value() });
+                    },
+                    if selected.is_none() { option { value: "", disabled: true, "Choose section" } }
+                    for entry in SECTIONS {
+                        option { key: "{entry.key()}", value: entry.key(), selected: selected == Some(entry), "{entry.label()}" }
+                    }
+                }
                 for entry in SECTIONS {
                     Link {
                         key: "{entry.key()}",
                         to: Route::Settings { project_id: project_id.clone(), section: entry.key().into() },
-                        class: if Some(entry) == current || (entry == Section::Skills && current == Some(Section::NewSkill)) { "active" } else { "" },
+                        aria_current: if Some(entry) == selected { "page" } else { "false" },
                         "{entry.label()}"
                     }
                 }
