@@ -35,7 +35,7 @@ fn verifier_policy() -> Value {
 
 fn review_cmd(lab: &Lab) -> std::process::Command {
     let mut cmd = lab.bin_cmd("factory-cli");
-    cmd.current_dir(lab.root.join("rust/verified-factory"))
+    cmd.current_dir(lab.root.join("verification/legacy-rust/verified-factory"))
         .env_clear();
     cmd
 }

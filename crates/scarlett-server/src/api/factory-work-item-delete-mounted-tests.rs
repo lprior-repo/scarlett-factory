@@ -38,7 +38,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
           NULL, 'Child', 2, '[]', '[]', '{}', NULL, NULL, 'local', now(), now());",
     )
     .await?;
-    assert_eq!(units::complete_legacy_split(&pool).await?, 2);
+    assert_eq!(units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?, 2);
     db.apply(
         "INSERT INTO work_items
           SELECT '74000000-0000-4000-8000-000000000005', org_id, factory_project_id, 'review',

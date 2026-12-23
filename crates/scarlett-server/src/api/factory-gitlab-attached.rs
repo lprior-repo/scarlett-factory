@@ -42,6 +42,21 @@ async fn cards(
     .bind(org).bind(project).bind(key).bind(owner).fetch_all(conn).await
 }
 
+async fn lock_merge_bindings(
+    conn: &mut PgConnection, org: &str, project: &str, key: &str,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT r.id::text FROM factory_run_bindings r JOIN factory_board_items b
+           ON b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id AND b.id::text=r.work_item_id
+         WHERE r.org_id=$1 AND r.factory_project_id=$2 AND r.status='active'
+           AND EXISTS (SELECT 1 FROM factory_work_item_sources s
+             WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+               AND s.integration_id='gitlab' AND s.source_type='pull-request'
+               AND s.external_id IN ($3,'pull-request:' || $3))
+         ORDER BY r.id FOR UPDATE OF r",
+    ).bind(org).bind(project).bind(key).fetch_all(conn).await
+}
+
 fn timestamp(value: &Value) -> Option<i64> {
     value.as_str().and_then(parse_js_date)
 }
@@ -136,6 +151,11 @@ pub(super) async fn apply(
     Source::new("gitlab-pr", &key)
         .lock(&mut tx, org, project)
         .await?;
+    let locked_bindings = if trusted_merge {
+        lock_merge_bindings(&mut tx, org, project, &key).await?
+    } else {
+        Vec::new()
+    };
     let mut rows = cards(&mut tx, scope, &key, None).await?;
     let attached = !rows.is_empty();
     if !attached {
@@ -312,6 +332,7 @@ pub(super) async fn apply(
                 username,
                 iid,
                 done: &done,
+                locked_bindings: &locked_bindings,
             };
             if !completion
                 .apply(&mut tx, row, revision, &role, branch)
@@ -366,6 +387,7 @@ struct Completion<'a> {
     username: &'a str,
     iid: i64,
     done: &'a scarlett_runtime::boards::PhaseRef,
+    locked_bindings: &'a [String],
 }
 
 impl Completion<'_> {
@@ -446,7 +468,7 @@ impl Completion<'_> {
             "SELECT id::text,coalesce(role=$4 AND branch=$5 AND session_id=$6 AND thread_id=$7
                 AND revoked_at IS NULL AND stop_requested_at IS NULL,false)
              FROM factory_run_bindings WHERE org_id=$1 AND factory_project_id=$2
-                AND work_item_id=$3 AND status='active' FOR UPDATE",
+                AND work_item_id=$3 AND status='active'",
         )
         .bind(org)
         .bind(project)
@@ -460,6 +482,9 @@ impl Completion<'_> {
         let [(binding, true)] = bindings.as_slice() else {
             return Ok(false);
         };
+        if !self.locked_bindings.contains(binding) {
+            return Ok(false);
+        }
         let old = row.board["stages"].take();
         let Some(old) = old.as_array() else {
             return Ok(false);

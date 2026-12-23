@@ -56,15 +56,28 @@ pub(super) async fn record_org<T: Serialize>(
     record_human(&mut conn, event, None, None, headers).await
 }
 
-pub(super) async fn record_human_once<T: Serialize>(
-    pool: &PgPool,
-    event: Event<'_, T>,
+pub(super) async fn record_transition(
+    conn: &mut PgConnection,
+    event: Event<'_, Value>,
     key: &str,
-    headers: &HeaderMap,
+    headers: Option<&HeaderMap>,
+    actor_type: &str,
 ) -> Result<(), Error> {
     let id = idempotent_id(&event, key)?;
-    let mut conn = pool.acquire().await?;
-    record_human(&mut conn, event, Some(id), None, headers).await
+    if actor_type == "human" {
+        return record_human(conn, event, Some(id), None, headers.unwrap_or(&HeaderMap::new())).await;
+    }
+    sqlx::query(
+        "INSERT INTO audit_events
+           (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, '{}'::jsonb,
+                 date_trunc('milliseconds', statement_timestamp()))
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id).bind(event.org).bind(event.actor).bind(actor_type).bind(event.action)
+    .bind(event.targets).bind(event.metadata).bind(event.project)
+    .execute(conn).await?;
+    Ok(())
 }
 
 pub(super) async fn record_repository<T: Serialize>(

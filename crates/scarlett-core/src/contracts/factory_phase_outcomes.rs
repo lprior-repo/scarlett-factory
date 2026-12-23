@@ -45,7 +45,8 @@ pub fn pending_phase_outcome<'a>(
     let reported = metadata
         .get("phaseOutcome")
         .and_then(|value| reported(value, stage, entered_at));
-    let exit = field(phase.get("exitTool").unwrap_or(&Value::Null), "id")
+    let exit_tool = phase.get("exitTool").unwrap_or(&Value::Null);
+    let exit = field(exit_tool, "id").or_else(|| exit_tool.as_str())
         .zip(metadata.get("phaseExit"))
         .and_then(|(tool, stamp)| {
             exit_stamp(stamp, stage, tool, entered_at).map(|(at, date)| (tool, at, date))

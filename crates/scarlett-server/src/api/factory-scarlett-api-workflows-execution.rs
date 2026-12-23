@@ -30,6 +30,7 @@ pub(in crate::units) mod dynamic;
 pub(super) mod events;
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
+const BULK_RESTART_CANDIDATE_LIMIT: i64 = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum StartError {
@@ -486,6 +487,41 @@ async fn replay_execution(
     Ok(prepared.wire)
 }
 
+pub(super) async fn bulk_restart_sweep(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+) {
+    let run_ids = match sqlx::query_scalar::<_, String>(
+        "SELECT run_id FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND status IN ('running','waiting') ORDER BY run_id LIMIT $2",
+    )
+    .bind(workflow_id)
+    .bind(BULK_RESTART_CANDIDATE_LIMIT)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(run_ids) => run_ids,
+        Err(cause) => {
+            tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+            return;
+        }
+    };
+    let headers = HeaderMap::new();
+    let mut restarted = 0_usize;
+    let mut skipped = 0_usize;
+    for run_id in run_ids {
+        let run = MountedRun { pool, workflow_id, workflow, run_id: &run_id };
+        match replay_execution(run, "restart", None, &headers).await {
+            Ok(_) => restarted += 1,
+            Err(cause) => {
+                tracing::warn!(%cause, workflow_id, %run_id, "Skipped workflow run during bulk restart");
+                skipped += 1;
+            }
+        }
+    }
+    tracing::info!(workflow_id, restarted, skipped, "Bulk restart sweep finished");
+}
+
 async fn persist_replay(
     tx: &mut Transaction<'_, Postgres>,
     run: MountedRun<'_>,
@@ -526,7 +562,7 @@ pub(super) async fn handle_replay(
         Err(_) => return invalid_body("root", "Invalid input", headers),
     };
     let body = match route {
-        "time-travel" => match time_travel_body(&bytes, is_json, headers) {
+        "time-travel" | "time-travel-stream" => match time_travel_body(&bytes, is_json, headers) {
             Ok(body) => Some(body),
             Err(response) => return response,
         },
@@ -538,6 +574,22 @@ pub(super) async fn handle_replay(
         }
         _ => None,
     };
+    // Completed-run time travel settles its own snapshot compare-and-replace, so it bypasses
+    // the replay transaction pipeline entirely (no admission claim, no checkpoint settlement).
+    if route == "time-travel" || route == "time-travel-stream" {
+        let now = Utc::now().timestamp_millis();
+        let body_value = body.as_ref().unwrap_or(&Value::Null);
+        return factory_scarlett_api_workflow_resume::completed_time_travel(
+            run.pool,
+            route,
+            run.workflow_id,
+            run.run_id,
+            body_value,
+            now,
+            headers,
+        )
+        .await;
+    }
     match replay_execution(run, route, body.as_ref(), headers).await {
         Ok(response) => response,
         Err(cause) => checkpoint_failure(cause, "Error executing workflow run", headers),

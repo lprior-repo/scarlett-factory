@@ -1,7 +1,8 @@
 use super::*;
 
+const VOICE_FIXTURES: &str = include_str!("voice-fixtures.sql");
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
-const VOICE_FIXTURES: &str = include_str!("../../../../../rust/parity/sql/web-voice-fixtures.sql");
+
 
 #[tokio::test]
 async fn mounted_voice_reads_and_speak_listen_variants_resolve_without_a_provider() -> TestResult {

@@ -45,8 +45,9 @@ fn text_row(id: &str) -> Value {
     stored_row(id, "assistant", "text", json!([{"type":"text"}]))
 }
 
-fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: Arc<SavedError>) -> super::AsyncTurnRowSink<N> {
+fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: Arc<SavedError>) -> super::AsyncTurnRowSink<'static, N> {
     super::AsyncTurnRowSink {
+        finish_wait: None,
         inner: PgTurnRowSink::new(
             storage.pool.clone(),
             TurnStoreScope::new(TEST_TURN_THREAD, TEST_TURN_RESOURCE),
@@ -65,6 +66,9 @@ use super::{
     attach_persisted_error, readiness_error, require_same_authorization,
 };
 
+#[path = "factory-controller-turn-restart-tests.rs"]
+mod restart;
+
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
 
 #[path = "factory-fleet-turn-tests.rs"]
@@ -74,6 +78,9 @@ mod fleet;
 mod model_discovery_refusal;
 #[path = "factory-controller-credential-scope-tests.rs"]
 mod credential_scope;
+#[cfg(target_os = "linux")]
+#[path = "factory-controller-approval-scope-rotation-tests.rs"]
+mod approval_scope_rotation;
 
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {
@@ -1438,6 +1445,8 @@ async fn resumed_role_child() -> RoleTestResult {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let feed = Arc::new(crate::units::Feed::default());
+    let (cancel, _registration) = runtime.turns.register_kickoff_cancellation(&runtime.registry, &storage, &run)
+        .await.map_err(|error| error.to_string())?;
     let (meter, disposition) = runtime
         .turns
         .dispatch(
@@ -1446,7 +1455,7 @@ async fn resumed_role_child() -> RoleTestResult {
             (&feed, &run),
             &binding,
             claim,
-            "Resume using the saved plan.",
+            ("Resume using the saved plan.", None, &cancel),
             super::FleetAdmission::Unconfigured,
             None,
         )

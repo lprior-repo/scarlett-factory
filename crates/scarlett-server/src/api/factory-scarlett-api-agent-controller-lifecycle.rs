@@ -48,9 +48,16 @@ pub(in crate::units) struct Registry {
     shards: [Arc<Mutex<HashMap<String, Session>>>; LOCK_STRIPES],
     transitions: [Arc<Mutex<()>>; LOCK_STRIPES],
     hash: RandomState,
+    pub(in crate::units) wait_owner: String,
     pub(in crate::units) build_model: String,
     shutdown: watch::Receiver<bool>,
     shutdown_sender: Option<watch::Sender<bool>>,
+    #[cfg(test)]
+    pub(in crate::units) signal_waiting: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(in crate::units) signal_start_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    #[cfg(test)]
+    pub(in crate::units) delete_commit_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
 }
 
 pub(super) struct Session {
@@ -116,14 +123,16 @@ impl Session {
         Ok(())
     }
 
-    pub(super) async fn events(&mut self, pool: &PgPool) -> Result<Arc<Events>, CreateError> {
+    pub(super) async fn events(&mut self, pool: &PgPool, session: &str, owner: &str) -> Result<Arc<Events>, CreateError> {
         if let Some(events) = &self.stream {
             return Ok(Arc::clone(events));
         }
         let snapshot = Snapshot::load(pool, &self.resource, &self.thread)
             .await?
             .ok_or(CreateError::Denied)?;
-        let events = stream::events(snapshot);
+        let wait = super::pending::Wait::load(pool, &self.resource, &self.thread).await?
+            .filter(|wait| wait.session_id == session);
+        let events = stream::restored_events(snapshot, wait, owner);
         self.stream = Some(Arc::clone(&events));
         Ok(events)
     }
@@ -156,9 +165,16 @@ impl Registry {
             shards: std::array::from_fn(|_| Arc::new(Mutex::new(HashMap::new()))),
             transitions: std::array::from_fn(|_| Arc::new(Mutex::new(()))),
             hash: RandomState::new(),
+            wait_owner: uuid::Uuid::new_v4().to_string(),
             build_model,
             shutdown,
             shutdown_sender,
+            #[cfg(test)]
+            signal_waiting: Default::default(),
+            #[cfg(test)]
+            signal_start_gate: Mutex::new(None),
+            #[cfg(test)]
+            delete_commit_gate: Mutex::new(None),
         }
     }
 
@@ -178,12 +194,18 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
+    pub(in crate::units) async fn pending_run_tool(&self, session_id: &str, thread: &str, run: &str) -> Option<String> {
+        let sessions = self.shard(session_id).lock().await;
+        let session = sessions.get(session_id).filter(|session| session.thread == thread)?;
+        session.hub.with_state(|state| state.pending_tool_for(thread, run)).ok().flatten()
+    }
+
     pub(in crate::units) async fn waiting_for_approval(&self, session_id: &str) -> bool {
         let sessions = self.shard(session_id).lock().await;
         sessions.get(session_id).is_some_and(|session| {
             session
                 .hub
-                .with_state(|state| state.gate_count() > 0)
+                .with_state(|state| state.gate_count() > 0 || state.has_suspensions())
                 .unwrap_or(false)
         })
     }
@@ -198,8 +220,12 @@ impl Registry {
         let mut sessions = self.shard(session_id).lock().await;
         match sessions.get_mut(session_id) {
             Some(session) => {
+                if let Some(events) = session.stream.take() {
+                    stream::revoke(&events);
+                }
                 session.resource = resource;
                 session.thread.clear();
+                session.hub = Arc::new(ApprovalHub::default());
                 true
             }
             None => false,
@@ -221,6 +247,9 @@ impl Registry {
         };
         if session.thread == thread_id {
             session.thread.clear();
+            if let Some(events) = &session.stream {
+                stream::clear_binding(events);
+            }
             true
         } else {
             false
@@ -261,7 +290,7 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(None);
         };
-        session.events(&storage.pool).await.map(Some)
+        session.events(&storage.pool, session_id, &self.wait_owner).await.map(Some)
     }
 
     pub(super) async fn session_hub(
@@ -423,9 +452,7 @@ impl Registry {
             return Err(CreateError::Denied);
         }
 
-        let (current_thread, cold_session): (String, bool) = if let Some(session) = live
-            && !session.thread.is_empty()
-        {
+        let (current_thread, cold_session): (String, bool) = if let Some(session) = live {
             (session.thread.clone(), false)
         } else {
             let scope = Map::from_iter([("factorySessionId".to_owned(), json!(session_id))]);
@@ -436,34 +463,36 @@ impl Registry {
             let Some(row) = row.filter(|row| row.resource_id == resource) else {
                 return Err(CreateError::Denied);
             };
-            (row.id, live.is_none())
+            (row.id, true)
         };
-        lookup_thread(connection, &current_thread, resource)
-            .await?
-            .filter(|row| row.resource_id == resource)
-            .filter(|row| {
-                !row.metadata
-                    .get("forkedSubagent")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    && row
-                        .metadata
-                        .get("factorySessionId")
-                        .and_then(Value::as_str)
-                        .is_none_or(|owner| owner == session_id)
-            })
-            .ok_or(CreateError::Denied)?;
-        model_context::check_authority_on(
-            connection,
-            LOCAL,
-            model_context::Address {
-                session: session_id,
-                resource,
-                thread: &current_thread,
-            },
-            storage.integrations,
-        )
-        .await??;
+        if !current_thread.is_empty() {
+            lookup_thread(connection, &current_thread, resource)
+                .await?
+                .filter(|row| row.resource_id == resource)
+                .filter(|row| {
+                    !row.metadata
+                        .get("forkedSubagent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        && row
+                            .metadata
+                            .get("factorySessionId")
+                            .and_then(Value::as_str)
+                            .is_none_or(|owner| owner == session_id)
+                })
+                .ok_or(CreateError::Denied)?;
+            model_context::check_authority_on(
+                connection,
+                LOCAL,
+                model_context::Address {
+                    session: session_id,
+                    resource,
+                    thread: &current_thread,
+                },
+                storage.integrations,
+            )
+            .await??;
+        }
         let target = lookup_thread(connection, thread_id, resource)
             .await?
             .filter(|row| row.resource_id == resource)
@@ -491,9 +520,11 @@ impl Registry {
         )
         .await??;
         let events = live.and_then(|session| session.stream.clone());
-        let snapshot = events
-            .as_ref()
-            .map(|_| Snapshot::new(Some(&Value::Object(target.metadata))));
+        let snapshot = events.as_ref().map(|_| {
+            let mut snapshot = Snapshot::new(Some(&Value::Object(target.metadata)));
+            snapshot.binding = Some((resource.to_owned(), thread_id.to_owned()));
+            snapshot
+        });
         let current_tags = live.map_or_else(Map::new, |session| session.tags.clone());
         Ok(PreparedBinding {
             sessions,
@@ -518,6 +549,10 @@ impl Registry {
         Ok(session.map(|s| (s.resource.clone(), s.thread.clone())))
     }
 
+    pub(super) fn wait_binding(&self, session_id: &str) -> Arc<Mutex<HashMap<String, Session>>> {
+        Arc::clone(&self.shards[self.shard_index(session_id)])
+    }
+
     pub(super) fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         &self.shards[self.shard_index(session_id)]
     }
@@ -535,49 +570,127 @@ impl Registry {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct SignalBinding {
+    pub(super) resource: String,
+    pub(super) thread: String,
+}
+
+impl SignalBinding {
+    fn from_session(session: &Session) -> Self {
+        Self { resource: session.resource.clone(), thread: session.thread.clone() }
+    }
+
+    pub(super) fn matches(&self, session: &Session) -> bool {
+        self.resource == session.resource && self.thread == session.thread
+    }
+}
+
+pub(super) enum SignalBindingState {
+    Ready(SignalBinding),
+    Missing,
+    Changed,
+}
+
+pub(super) async fn prepare_signal_binding(
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: &str,
+    expected: Option<&SignalBinding>,
+) -> Result<SignalBindingState, CreateError> {
+    let foreign: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM source_control_sessions
+        WHERE session_id=$1 AND (org_id IS DISTINCT FROM $2 OR user_id IS DISTINCT FROM $2))")
+        .bind(session_id).bind(LOCAL).fetch_one(&storage.pool).await?;
+    if foreign {
+        return Ok(SignalBindingState::Missing);
+    }
+    let (live, has_events) = {
+        let sessions = registry.shard(session_id).lock().await;
+        let session = sessions.get(session_id);
+        (session.map(SignalBinding::from_session), session.is_some_and(|s| s.stream.is_some()))
+    };
+    if expected.is_some_and(|expected| live.as_ref() != Some(expected)) {
+        return Ok(if live.is_some() { SignalBindingState::Changed } else { SignalBindingState::Missing });
+    }
+    let recovering = live.is_none();
+    let Some(binding) = resolve_binding(storage, session_id, live).await? else {
+        return Ok(SignalBindingState::Missing);
+    };
+    if expected.is_some_and(|expected| expected != &binding) {
+        return Ok(SignalBindingState::Changed);
+    }
+    let events = if has_events {
+        None
+    } else {
+        let snapshot = Snapshot::load(&storage.pool, &binding.resource, &binding.thread)
+            .await?.ok_or(CreateError::Denied)?;
+        let wait = super::pending::Wait::load(&storage.pool, &binding.resource, &binding.thread).await?
+            .filter(|wait| wait.session_id == session_id);
+        Some(stream::restored_events(snapshot, wait, &registry.wait_owner))
+    };
+    let mut sessions = registry.shard(session_id).lock().await;
+    if let Some(session) = sessions.get_mut(session_id) {
+        if !binding.matches(session) {
+            return Ok(SignalBindingState::Changed);
+        }
+        if session.stream.is_none() {
+            session.stream = events;
+        }
+    } else if let Some(events) = events.filter(|_| recovering) {
+        sessions.insert(session_id.to_owned(), Session {
+            resource: binding.resource.clone(),
+            thread: binding.thread.clone(),
+            tags: Map::new(),
+            stream: Some(events),
+            hub: Arc::new(ApprovalHub::default()),
+        });
+    } else {
+        return Ok(SignalBindingState::Missing);
+    }
+    Ok(SignalBindingState::Ready(binding))
+}
+
+async fn resolve_binding(
+    storage: &ProjectReads,
+    session_id: &str,
+    live: Option<SignalBinding>,
+) -> Result<Option<SignalBinding>, CreateError> {
+    let pool = &storage.pool;
+    let integrations = storage.integrations;
+    let resource = authorize(pool, integrations, Some(session_id), None, live.as_ref().map(|b| b.resource.as_str()))
+        .await?.ok_or(CreateError::Denied)?;
+    let thread = match live {
+        Some(binding) => binding.thread,
+        None => {
+            let mut connection = pool.acquire().await?;
+            let scope = Map::from_iter([("factorySessionId".to_owned(), json!(session_id))]);
+            let row = match latest_thread(&mut connection, &resource, &scope).await? {
+                Some(row) => Some(row),
+                None => lookup_thread(&mut connection, session_id, &resource).await?,
+            };
+            let Some(row) = row else { return Ok(None) };
+            if row.resource_id != resource {
+                return Err(CreateError::Denied);
+            }
+            row.id
+        }
+    };
+    model_context::check_authority(pool, LOCAL, model_context::Address {
+        session: session_id, resource: &resource, thread: &thread,
+    }, integrations).await??;
+    Ok(Some(SignalBinding { resource, thread }))
+}
+
 pub(super) async fn resume_session<'a>(
     sessions: &'a mut HashMap<String, Session>,
     storage: &ProjectReads,
     session_id: &str,
 ) -> Result<Option<&'a mut Session>, CreateError> {
-    let pool = &storage.pool;
-    let integrations = storage.integrations;
-    let live_resource = sessions.get(session_id).map(|session| session.resource.clone());
-    let resource = authorize(pool, integrations, Some(session_id), None, live_resource.as_deref())
-        .await?
-        .ok_or(CreateError::Denied)?;
-    let candidate = if sessions.contains_key(session_id) {
-        None
-    } else {
-        let mut connection = pool.acquire().await?;
-        let scope = Map::from_iter([("factorySessionId".to_owned(), json!(session_id))]);
-        let row = match latest_thread(&mut connection, &resource, &scope).await? {
-            Some(row) => Some(row),
-            None => lookup_thread(&mut connection, session_id, &resource).await?,
-        };
-        let Some(row) = row else { return Ok(None) };
-        if row.resource_id != resource {
-            return Err(CreateError::Denied);
-        }
-        Some(row.id)
+    let live = sessions.get(session_id).map(SignalBinding::from_session);
+    let Some(SignalBinding { resource, thread }) = resolve_binding(storage, session_id, live).await? else {
+        return Ok(None);
     };
-    let thread = sessions
-        .get(session_id)
-        .map(|session| session.thread.as_str())
-        .or(candidate.as_deref())
-        .ok_or(CreateError::Denied)?;
-    model_context::check_authority(
-        pool,
-        LOCAL,
-        model_context::Address {
-            session: session_id,
-            resource: &resource,
-            thread,
-        },
-        integrations,
-    )
-    .await??;
-    if let Some(thread) = candidate {
+    if !sessions.contains_key(session_id) {
         sessions.insert(
             session_id.to_owned(),
             Session {
@@ -751,13 +864,17 @@ impl PreparedBinding {
 
     pub(super) async fn commit_with<F>(
         self,
-        transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+        mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
         after_finalize: F,
     ) -> Result<(), sqlx::Error>
     where
         F: FnOnce(BindOutcome) + Send + 'static,
     {
         let task = tokio::spawn(async move {
+            if let Some(previous) = self.previous_thread.as_deref().filter(|thread| *thread != self.target_thread) {
+                sqlx::query("DELETE FROM public.controller_pending_invocations WHERE session_id=$1 AND thread_id=$2")
+                    .bind(&self.session_id).bind(previous).execute(&mut *transaction).await?;
+            }
             transaction.commit().await?;
             after_finalize(self.finalize());
             Ok::<_, sqlx::Error>(())
@@ -794,6 +911,12 @@ impl PreparedBinding {
             stream::rebind(events, snapshot);
         }
         if let Some(session) = self.sessions.get_mut(&self.session_id) {
+            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                thread: scarlett_runtime::turn::approval_park::Field::Is(&previous),
+                ..Default::default()
+            }) {
+                tracing::error!(%error, "closing switched controller wait failed");
+            }
             session.thread.clone_from(&self.target_thread);
         }
         BindOutcome::Switched {
@@ -926,6 +1049,17 @@ pub(in crate::units) async fn handle(
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {
+        if session.thread != thread {
+            if let Err(error) = super::pending::close(&storage.pool, id, &session.thread, None).await {
+                return error_response(error.into(), headers);
+            }
+            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                thread: scarlett_runtime::turn::approval_park::Field::Is(&session.thread),
+                ..Default::default()
+            }) {
+                tracing::error!(%error, "closing switched controller wait failed");
+            }
+        }
         if session.thread != thread
             && let Some(events) = &session.stream
         {

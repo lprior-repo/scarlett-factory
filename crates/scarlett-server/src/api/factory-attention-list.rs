@@ -78,6 +78,8 @@ pub(super) async fn handle(
     let scope = Scope {
         pool: &storage.pool,
         project: &project,
+        integrations: storage.integrations,
+        registry: request.extensions().get::<std::sync::Arc<super::factory_scarlett_api_agent_controller::Registry>>().map(std::sync::Arc::as_ref),
     };
     match scope.read(query).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -110,6 +112,8 @@ pub(super) async fn handle(
 struct Scope<'a> {
     pool: &'a PgPool,
     project: &'a str,
+    integrations: &'a [&'a str],
+    registry: Option<&'a super::factory_scarlett_api_agent_controller::Registry>,
 }
 
 enum Read {
@@ -137,6 +141,8 @@ enum ReadError {
 #[serde(rename_all = "camelCase")]
 struct WirePage<'a, T> {
     items: Vec<&'a T>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting_runs: Vec<Value>,
     kinds: Kinds,
     has_more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,21 +243,76 @@ impl Scope<'_> {
             }
         });
         let result = merge_attention_pages(&pages, query.limit);
+        let waiting = self.waiting_runs().await?;
+        let latest = waiting.first().and_then(|row| Some(Latest {
+            key: row["key"].as_str()?.to_owned(), at: row["occurredAt"].as_str()?.to_owned(), unread: true,
+        }));
+        let count = waiting.len() as i64;
+        let waiting_runs = if query.before.is_none() && query.view != View::Archived
+            && query.includes(AttentionKind::AgentWaiting)
+        {
+            waiting.into_iter().filter(|row| {
+                query.search.is_empty() || ["title", "detail"].into_iter().any(|field| {
+                    let units: Vec<_> = row[field].as_str().unwrap_or("").to_lowercase().encode_utf16().collect();
+                    units.windows(query.search.len()).any(|window| window == query.search)
+                })
+            }).collect()
+        } else { Vec::new() };
         let kinds = Kinds {
             automation_failed: failed,
             automation_proposed: proposed,
-            agent_waiting: Summary {
-                open: 0,
-                unread: 0,
-                latest: None,
-            },
+            agent_waiting: Summary { open: count, unread: count, latest },
         };
         Ok(Read::Found(serde_json::to_vec(&WirePage {
             items: result.items,
+            waiting_runs,
             kinds,
             has_more: result.next_cursor.is_some(),
             next_cursor: result.next_cursor,
         })?))
+    }
+
+    async fn waiting_runs(&self) -> Result<Vec<Value>, sqlx::Error> {
+        let Some(registry) = self.registry else { return Ok(Vec::new()); };
+        let runs = sqlx::query_as::<_, (String, String, String, Option<String>, i64)>(
+            "SELECT kickoff_id, session_id, thread_id, work_item_name, started_at FROM factory_open_runs \
+             WHERE org_id=$1 AND factory_project_id=$2 AND closed_at IS NULL AND started_at IS NOT NULL \
+             ORDER BY started_at DESC, kickoff_id DESC LIMIT 200",
+        ).bind(ORG).bind(self.project).fetch_all(self.pool).await?;
+        let saved = sqlx::query_as::<_, (String, String, String, Option<String>, i64, String)>(
+            "SELECT w.run_id, w.session_id, w.thread_id, s.title, (extract(epoch FROM w.updated_at)*1000)::bigint, w.tool_name
+             FROM public.controller_pending_invocations w JOIN source_control_sessions s ON s.session_id=w.session_id
+             JOIN factory_project_repositories pr ON pr.id::text=s.project_repository_id
+             JOIN factory_project_source_control_connections c ON c.id::text=pr.connection_id
+             WHERE (w.phase='waiting' OR (w.phase='answered' AND w.owner_id<>$4)) AND NOT w.dispatched AND s.org_id=$1 AND s.factory_project_id=$2
+             AND c.factory_project_id=$2 AND c.integration_id=ANY($3)
+             AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id=$1)
+             ORDER BY w.updated_at DESC, w.run_id DESC LIMIT 200",
+        ).bind(ORG).bind(self.project).bind(self.integrations).bind(&registry.wait_owner).fetch_all(self.pool).await?;
+        let mut pending = saved;
+        for (run, session, thread, title, started) in runs {
+            if let Some(tool) = registry.pending_run_tool(&session, &thread, &run).await {
+                pending.push((run, session, thread, title, started, tool));
+            }
+        }
+        pending.sort_unstable_by(|a, b| (b.4, &b.0).cmp(&(a.4, &a.0)));
+        let mut waiting = Vec::new();
+        for (run, session, thread, title, started, tool) in pending.into_iter().take(200) {
+                let detail = match tool.as_str() {
+                    "ask_user" => "Agent is waiting for an answer",
+                    "submit_plan" => "Plan waiting for review",
+                    _ => "Agent is waiting for tool approval",
+                };
+                let at = item::iso_from_millis(started).map_err(|error| sqlx::Error::Protocol(format!("Invalid open run timestamp: {error:?}")))?;
+                waiting.push(json!({
+                    "key":format!("agent-waiting:{run}"),"kind":"agent-waiting",
+                    "title":title.unwrap_or_else(|| detail.to_owned()),"detail":detail,
+                    "occurredAt":at,
+                    "read":false,"archived":false,"occurrence":0,
+                    "target":{"kind":"thread","sessionId":session,"threadId":thread},"sessionId":session,
+                }));
+        }
+        Ok(waiting)
     }
 
     async fn provider(

@@ -406,7 +406,7 @@ mod stored_values;
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 273;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

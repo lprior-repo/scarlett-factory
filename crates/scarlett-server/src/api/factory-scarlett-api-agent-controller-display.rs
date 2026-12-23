@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 pub(in super::super) struct Snapshot {
+    pub(in super::super) binding: Option<(String, String)>,
     full: SseMessage,
     usage: Option<SseMessage>,
 }
@@ -28,7 +29,11 @@ impl Snapshot {
         .bind(resource)
         .fetch_optional(pool)
         .await?;
-        Ok(row.map(|(metadata,)| Self::new(metadata.as_ref())))
+        Ok(row.map(|(metadata,)| {
+            let mut snapshot = Self::new(metadata.as_ref());
+            snapshot.binding = Some((resource.to_owned(), thread.to_owned()));
+            snapshot
+        }))
     }
 
     pub(in super::super) fn new(metadata: Option<&Value>) -> Self {
@@ -70,6 +75,7 @@ impl Snapshot {
             "previousTasks":[]
         }}));
         Self {
+            binding: None,
             full,
             usage: reconnect_usage,
         }

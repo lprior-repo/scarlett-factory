@@ -91,13 +91,13 @@ async fn create(
         .write_all(b"post\n")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     fs::File::create_new(root.join("one-post")).map_err(|_| StatusCode::CONFLICT)?;
+    fs::write(root.join("accepted-head"), &oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if !root.join("lose-response").exists() {
         return Ok(Json(
             json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
         ));
     }
     // The provider accepts the request, but its response is lost.
-    fs::write(root.join("accepted-head"), oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Err(StatusCode::BAD_GATEWAY)
 }
 
@@ -110,6 +110,12 @@ async fn existing_pulls(
         return Err(StatusCode::BAD_REQUEST);
     }
     let oid = fs::read_to_string(root.join("accepted-head")).map_err(|_| StatusCode::NOT_FOUND)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("lookup-log"))
+        .and_then(|mut log| writeln!(log, "{} {}", query["head"], query["base"]))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let pulls = [
         json!({"number":43, "state":"open",
             "html_url":"https://github.com/example/replay-repo/pull/43",
@@ -193,20 +199,33 @@ async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult
 
 #[tokio::test]
 async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
-    publish_session(false, false).await
+    publish_session(PublishFault::None).await
 }
 
 #[tokio::test]
 async fn lost_pr_response_then_failed_audit_reconciles_without_reposting() -> TestResult {
-    publish_session(true, false).await
+    publish_session(PublishFault::LostResponseAndAudit).await
 }
 
 #[tokio::test]
 async fn failed_subscription_after_pr_reconciles_without_reposting() -> TestResult {
-    publish_session(false, true).await
+    publish_session(PublishFault::Subscription).await
 }
 
-async fn publish_session(lose_response: bool, break_subscription: bool) -> TestResult {
+#[tokio::test]
+async fn accepted_pr_without_local_result_is_rediscovered_after_restart() -> TestResult {
+    publish_session(PublishFault::ResultBeforeRestart).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublishFault {
+    None,
+    LostResponseAndAudit,
+    Subscription,
+    ResultBeforeRestart,
+}
+
+async fn publish_session(fault: PublishFault) -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
     sqlx::query(
@@ -215,13 +234,13 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
     .bind(REPOSITORY)
     .execute(&native.storage.pool)
     .await?;
-    native.mapping_repo(&mirror, &pin, ROW, "example/replay-repo")?;
+    native.mapping_repo_with_write(&mirror, &pin, ROW, "example/replay-repo", fault == PublishFault::ResultBeforeRestart)?;
     let remote = native.temp.path().join("remote.git");
     git(
         native.temp.path(),
         &["init", "--bare", "--template=", "remote.git"],
     )?;
-    if lose_response {
+    if fault == PublishFault::LostResponseAndAudit {
         fs::File::create_new(remote.join("lose-response"))?;
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -265,6 +284,9 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
         (StatusCode::OK, json!({"started":true}))
     );
     let root = native.checkout();
+    if fault == PublishFault::ResultBeforeRestart {
+        assert!(native.storage.sessions.session_workspace(PUBLIC).ok_or("missing workspace registration")?.can_write("local"));
+    }
     assert_eq!(
         post("commit", commit.clone()).await?,
         (StatusCode::OK, json!({"committed":false}))
@@ -304,7 +326,7 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
     );
     assert_eq!(git(&root, &["remote"])?, "");
     // Interrupt local recording after GitHub accepts the POST, then repair by retry.
-    if lose_response {
+    if fault == PublishFault::LostResponseAndAudit {
         sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
             .execute(&native.storage.pool).await?;
         assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
@@ -317,7 +339,7 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
         sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
             .execute(&native.storage.pool)
             .await?;
-    } else if break_subscription {
+    } else if fault == PublishFault::Subscription {
         // GitHub accepted the POST and the audit recorded, but the subscription write
         // failed. Retry must repair the subscription without reposting the PR.
         sqlx::query("ALTER TABLE integration_subscriptions ADD CONSTRAINT fixture_break_subscription CHECK (data->>'source' <> 'factory-pr-create') NOT VALID")
@@ -354,6 +376,34 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
         .execute(&native.storage.pool)
         .await?;
     }
+    let audit_id = if fault == PublishFault::ResultBeforeRestart {
+        Some(interrupt_result_write(&native.storage.pool, &router, &remote, &pr).await?)
+    } else {
+        None
+    };
+    let router = if audit_id.is_some() {
+        drop(router);
+        native.storage.pool.close().await;
+        native.storage.pool = sqlx::PgPool::connect(&native._db.url()).await?;
+        native.restart_registry()?;
+        crate::units::factory_router::ensure_github_project_schema(&native.storage.pool)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        sqlx::query("ALTER TABLE scarlett_session_pull_receipts DROP CONSTRAINT fixture_break_result")
+            .execute(&native.storage.pool)
+            .await?;
+        let router = native.router();
+        assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started":true})));
+        let accepted = fs::read_to_string(remote.join("accepted-head"))?;
+        assert_eq!(git(&root, &["rev-parse", "HEAD"])?, accepted);
+        assert_eq!(fs::read_to_string(root.join("proof/new.txt"))?, "also included\n");
+        router
+    } else {
+        router
+    };
+    let post = async |op: &str, body: Value| {
+        request(&router, Method::POST, &format!("/web/github/projects/{LINK}/{op}"), Some(body)).await
+    };
     assert_eq!(
         post("pr", pr.clone()).await?,
         (
@@ -379,6 +429,23 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
         .filter(|line| !line.trim().is_empty())
         .count();
     assert_eq!(posts, 1);
+    if let Some(audit_id) = audit_id {
+        let (result, completed, receipt_audit): (Value, bool, String) = sqlx::query_as(
+            "SELECT result,completed,audit_id::text FROM scarlett_session_pull_receipts",
+        )
+        .fetch_one(&native.storage.pool)
+        .await?;
+        assert_eq!(result, json!({"number":43,"url":"https://github.com/example/replay-repo/pull/43"}));
+        assert!(completed);
+        assert_eq!(receipt_audit, audit_id);
+        let saved_audit: String = sqlx::query_scalar(
+            "SELECT id::text FROM audit_events WHERE action='factory.git.pr_opened'",
+        )
+        .fetch_one(&native.storage.pool)
+        .await?;
+        assert_eq!(saved_audit, audit_id);
+        assert_eq!(fs::read_to_string(remote.join("lookup-log"))?, "example:work main\n");
+    }
     sqlx::query(
         "UPDATE source_control_sessions SET user_id='peer',visibility='org' WHERE session_id=$1",
     )
@@ -394,4 +461,34 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
     );
     server.abort();
     Ok(())
+}
+
+async fn interrupt_result_write(
+    pool: &sqlx::PgPool,
+    router: &Router,
+    remote: &Path,
+    pr: &Value,
+) -> TestResult<String> {
+    sqlx::query("ALTER TABLE scarlett_session_pull_receipts ADD CONSTRAINT fixture_break_result CHECK (result IS NULL)")
+        .execute(pool)
+        .await?;
+    let response = request(router, Method::POST, &format!("/web/github/projects/{LINK}/pr"), Some(pr.clone())).await?;
+    assert_eq!(response.0, StatusCode::BAD_GATEWAY, "{response:?}");
+    assert_eq!(fs::read_to_string(remote.join("post-log"))?, "post\n");
+    assert_eq!(fs::read_to_string(remote.join("accepted-head"))?, git(remote, &["rev-parse", "work"])?);
+    assert!(!remote.join("lookup-log").exists());
+    let (result, completed, audit_id): (Option<Value>, bool, String) = sqlx::query_as(
+        "SELECT result,completed,audit_id::text FROM scarlett_session_pull_receipts",
+    )
+    .fetch_one(pool)
+    .await?;
+    assert_eq!((result, completed), (None, false));
+    let effects: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM audit_events WHERE action='factory.git.pr_opened'),
+                (SELECT count(*) FROM integration_subscriptions WHERE data->>'source'='factory-pr-create')",
+    )
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(effects, (0, 0));
+    Ok(audit_id)
 }

@@ -14,29 +14,38 @@ pub(super) fn Composer(
     session_id: String,
     thread_id: String,
     active: bool,
+    running: bool,
     on_sent: EventHandler<()>,
 ) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
+    let mut stopping = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let url = format!("{}/messages", super::session_url(&session_id));
+    let action = if running { "steer" } else { "messages" };
+    let url = format!("{}/{action}", super::session_url(&session_id));
+    let abort_url = format!("{}/abort", super::session_url(&session_id));
+    let stop_thread = thread_id.clone();
 
     rsx! {
         form { class: "session-composer",
             onsubmit: move |event| {
                 event.prevent_default();
-                let message = draft.peek().trim().to_owned();
-                if !active || message.is_empty() || *sending.peek() {
+                let submitted = draft.peek().clone();
+                let message = submitted.trim();
+                if (!active && !running) || message.is_empty() || *sending.peek() || *stopping.peek() {
                     return;
                 }
                 sending.set(true);
                 error.set(None);
                 let url = url.clone();
-                let body = json!({"message": message, "threadId": thread_id});
+                let body = json!({"message": message});
+                let thread_id = thread_id.clone();
                 spawn(async move {
-                    match api::post::<Accepted>(&url, &body).await {
+                    match api::thread_request::<Accepted>(gloo_net::http::Request::post(&url), &thread_id, Some(&body)).await {
                         Ok(response) if response.ok => {
-                            draft.set(String::new());
+                            if *draft.peek() == submitted {
+                                draft.set(String::new());
+                            }
                             on_sent.call(());
                         }
                         Ok(_) => error.set(Some("The session did not accept the message.".into())),
@@ -46,11 +55,36 @@ pub(super) fn Composer(
                 });
             },
             label { r#for: "session-message", "Message" }
-            textarea { id: "session-message", rows: 3, value: "{draft}", disabled: sending(),
+            textarea { id: "session-message", rows: 3, value: "{draft}",
+                placeholder: if running { "Steer the agent" } else { "Message" },
                 oninput: move |event| draft.set(event.value()),
             }
-            button { r#type: "submit", disabled: !active || sending() || draft.read().trim().is_empty(),
-                if sending() { "Sending…" } else { "Send message" }
+            div { class: "session-page-nav",
+                if running {
+                    button { r#type: "button", "data-testid": "session-stop", disabled: stopping(),
+                    onclick: move |_| {
+                        if *stopping.peek() {
+                            return;
+                        }
+                        stopping.set(true);
+                        error.set(None);
+                        let abort_url = abort_url.clone();
+                        let thread_id = stop_thread.clone();
+                        spawn(async move {
+                            match api::thread_request::<Accepted>(gloo_net::http::Request::post(&abort_url), &thread_id, None).await {
+                                Ok(response) if response.ok => on_sent.call(()),
+                                Ok(_) => error.set(Some("The turn could not be stopped.".into())),
+                                Err(failure) => error.set(Some(failure.to_string())),
+                            }
+                            stopping.set(false);
+                        });
+                    },
+                        if stopping() { "Stopping…" } else { "Stop" }
+                    }
+                }
+                button { r#type: "submit", disabled: (!active && !running) || sending() || stopping() || draft.read().trim().is_empty(),
+                    if sending() { "Sending…" } else { "Send message" }
+                }
             }
             if let Some(message) = error() {
                 ErrorNotice { message }

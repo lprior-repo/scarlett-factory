@@ -7,6 +7,7 @@ use scarlett_runtime::run_start::kickoff::kickoff_run_id;
 use serde_json::{Value, json};
 
 const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+const BINDING: &str = "3dc042b1-5d1d-4bd0-8ca1-ffdee9a38451";
 const FIRST: &str = "factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1";
 const WORKER: &str = "74a08ae6-55bf-46e7-9ae7-9368f161444a";
 const OWNER: &str =
@@ -25,7 +26,7 @@ struct Fixture {
     pool: PgPool,
     record: PendingStart,
     claim_generation: i64,
-    _database: replay_db_rs::ReplayDb,
+    _database: Option<replay_db_rs::ReplayDb>,
 }
 
 impl Fixture {
@@ -33,23 +34,37 @@ impl Fixture {
         let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&database.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        Self::seed(pool, Some(database)).await
+    }
+
+    async fn seed(pool: PgPool, database: Option<replay_db_rs::ReplayDb>) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         scarlett_runtime::events::ensure_schema(&pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+                 role, thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', 'p1', 'work1', 'build', 'thread1', 'p1',
+                     'session1', 'main', 'active', now())",
+        )
+        .bind(BINDING)
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "INSERT INTO factory_pending_starts
              (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
               attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', 'p1', 'b1', 'decision-kickoff', 'execute', 'leased',
+             VALUES ($1::uuid, 'local', 'p1', $3, 'decision-kickoff', 'execute', 'leased',
                      1, 1, now(), $2, now() + interval '1 minute', now(), now())",
         )
         .bind(ID)
         .bind(OWNER)
+        .bind(BINDING)
         .execute(&pool)
         .await?;
         let record = PendingStart {
             id: ID.into(),
             org_id: "local".into(),
             factory_project_id: "p1".into(),
-            binding_id: "b1".into(),
+            binding_id: BINDING.into(),
             message: Some("execute".into()),
             kickoff_key: "decision-kickoff".into(),
             attempts: 1,
@@ -77,7 +92,7 @@ impl Fixture {
     fn run(&self) -> FactoryOpenRun {
         FactoryOpenRun {
             kickoff_id: kickoff_run_id(ID, self.record.attempts),
-            binding_id: "b1".into(),
+            binding_id: BINDING.into(),
             role: "build".into(),
             started_by: "local".into(),
             org_id: "local".into(),
@@ -244,6 +259,90 @@ async fn kickoff_settlement_rolls_back_audit_failure_and_retries_original_comple
             .await?,
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked() -> Result<(), Box<dyn std::error::Error>> {
+    let lab = crate::fresh_schema::tests::Lab::open("admitted_kickoff").await?
+        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+    let mut fixture = Fixture::seed(lab.pool.clone(), None).await.map_err(|error| error.to_string())?;
+    let owner = fixture.claim(2).await.map_err(|error| error.to_string())?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT status = 'active' AND stop_requested_at IS NULL
+         FROM factory_run_bindings WHERE id = $1::uuid",
+    )
+    .bind(BINDING)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(active);
+    sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
+        .bind(BINDING)
+        .execute(&fixture.pool)
+        .await?;
+
+    let mut run = fixture.run();
+    run.owner_id = Some(owner.clone());
+    let result = fixture.attempt(&owner).open(&fixture.pool, &run, STARTED).await;
+    let opened: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_open_runs WHERE kickoff_id = $1)",
+    )
+    .bind(&run.kickoff_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    drop(fixture);
+    lab.finish().await?;
+    assert!(!opened, "revoked binding allowed kickoff to open");
+    assert!(matches!(result, Err(Error::OwnershipLost)), "{result:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_history_has_one_start_and_end_after_replay() -> TestResult {
+    for (outcome, reason) in [
+        (RunOutcome::Complete, "completed"),
+        (RunOutcome::Error, "error"),
+        (RunOutcome::Interrupted, "aborted"),
+    ] {
+        let fixture = Fixture::start().await?;
+        fixture.stage(bare_end(outcome)).await?;
+        sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_history CHECK(action <> 'factory.run.ended')")
+            .execute(&fixture.pool)
+            .await?;
+        assert!(matches!(
+            fixture.recover(OWNER).await,
+            Err(Error::Audit(EventError::Store(sqlx::Error::Database(db))))
+                if db.constraint() == Some("reject_history")
+        ));
+        assert_eq!(fixture.stored().await?, (json!([OWNER, null, null, null]), vec![], true));
+        sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT reject_history")
+            .execute(&fixture.pool)
+            .await?;
+        fixture.recover(OWNER).await?;
+        if outcome == RunOutcome::Complete {
+            fixture.recover(OWNER).await?;
+        }
+        let events: Vec<(String, String, String, Value, Value)> = sqlx::query_as(
+            "SELECT action, actor_type, actor_id, targets, metadata FROM audit_events
+             WHERE org_id='local' AND factory_project_id='p1' ORDER BY occurred_at",
+        )
+        .fetch_all(&fixture.pool)
+        .await?;
+        let targets = json!([{"type": "work_item", "id": "work1"}]);
+        let meta = json!({
+            "bindingId":BINDING, "role":"build", "startedBy":"local", "sessionId":"session1",
+            "threadId":"thread1", "branch":"main", "kickoffId":FIRST,
+        });
+        let mut ending = meta.clone();
+        ending["reason"] = json!(reason);
+        ending["startedAt"] = json!(STARTED);
+        ending["usage"] = json!({"status":"unreported"});
+        assert_eq!(events, vec![
+            ("factory.run.started".into(), "user".into(), "local".into(), targets.clone(), meta),
+            ("factory.run.ended".into(), "agent".into(), "agent:thread1".into(), targets, ending),
+        ]);
+    }
     Ok(())
 }
 
@@ -444,7 +543,7 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
     let effects = Effects {
         runtime: Runtime::new(fixture.pool.clone(), shutdown),
         storage: crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-            &fixture._database.url(),
+            &fixture._database.as_ref().ok_or("missing replay database")?.url(),
         ),
         feed: Default::default(),
         owner: claim.owner_id.to_owned(),
@@ -468,6 +567,164 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
             .await?
             .is_empty()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_releases_timed_out_move_without_another_move() -> TestResult {
+    stopped_move_releases_card(false).await
+}
+
+#[tokio::test]
+async fn kickoff_settlement_releases_abandoned_stopped_run_on_restart() -> TestResult {
+    stopped_move_releases_card(true).await
+}
+
+async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
+    use crate::units::factory_run_outcome::{self as outcome, Finished, OutcomeClaim};
+    use crate::units::factory_work_item_transition_store::{
+        Allowance, ManualMove, Move, Outcome, interruptible_manual,
+    };
+    use scarlett_runtime::run_start::session::RunBinding;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let pool = &storage.pool;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    scarlett_runtime::events::ensure_schema(pool).await?;
+    let project = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde80";
+    let card = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde81";
+    let work = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde82";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+                 VALUES ($1::uuid, 'local', 'local', 'Stopped moves', now(), now())")
+        .bind(project).execute(pool).await?;
+    crate::units::factory_intake_registry::seed_new_project(pool, "local", project).await?;
+    sqlx::query(
+        "WITH item AS (
+             INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+             VALUES ($3::uuid,'local',$1,'Stopped move',now(),now())
+         )
+         INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+             stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
+         VALUES ($2::uuid,'local',$1,$3,'work','[\"execute\"]',
+             '[{\"stage\":\"execute\",\"enteredAt\":\"2000-01-01T00:00:00Z\",\"by\":\"local\"}]',
+             '{}','{}',1,'local',now(),now(),now())",
+    ).bind(project).bind(card).bind(work).execute(pool).await?;
+
+    let start = |session: &'static str| async move {
+        let id = uuid::Uuid::new_v4().to_string();
+        let pending = uuid::Uuid::new_v4().to_string();
+        let bound = sqlx::query_scalar::<_, String>(
+            "INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,
+                thread_id,resource_id,session_id,branch,status,created_at)
+             SELECT $1::uuid,'local',$2,$3,'work',$4,$2,$4,'main','active',now()
+             WHERE NOT EXISTS (SELECT 1 FROM factory_run_bindings
+                 WHERE org_id='local' AND factory_project_id=$2 AND work_item_id=$3
+                   AND role='work' AND status='active')
+             RETURNING id::text",
+        ).bind(&id).bind(project).bind(card).bind(session).fetch_one(pool).await?;
+        sqlx::query("UPDATE factory_board_items SET sessions=jsonb_build_object('work',jsonb_build_object('sessionId',$2::text))
+                     WHERE id=$1::uuid")
+            .bind(card).bind(session).execute(pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_pending_starts
+                (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,
+                 claim_generation,available_at,lease_owner,lease_expires_at,created_at,updated_at)
+             VALUES ($1::uuid,'local',$2,$3,$1::text,'execute','leased',1,1,now(),$4,
+                     now()+interval '1 minute',now(),now())",
+        ).bind(&pending).bind(project).bind(&bound).bind(OWNER).execute(pool).await?;
+        let record = PendingStart {
+            id: pending.clone(), org_id: "local".into(), factory_project_id: project.into(),
+            binding_id: bound.clone(), message: Some("execute".into()), kickoff_key: pending,
+            attempts: 1,
+        };
+        let binding = RunBinding {
+            id: bound.clone(), session_id: session.into(), thread_id: session.into(), resource_id: project.into(),
+        };
+        let attempt = Attempt { record: &record, owner: OWNER };
+        let run_id = attempt.run_id();
+        attempt.open(pool, &FactoryOpenRun {
+            kickoff_id: run_id.clone(), binding_id: bound, role: "work".into(),
+            started_by: "local".into(), org_id: "local".into(), factory_project_id: project.into(),
+            work_item_id: card.into(), work_item_name: None, session_id: session.into(),
+            thread_id: session.into(), branch: "main".into(), owner_id: Some(OWNER.into()),
+            heartbeat_at: Some(STARTED), started_at: Some(STARTED),
+        }, STARTED).await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((record, binding, run_id))
+    };
+
+    let (mut old, old_binding, old_run) = start("stopped-seat").await?;
+    let old_attempt = Attempt { record: &old, owner: OWNER };
+    let (_, shutdown) = tokio::sync::watch::channel(false);
+    let runtime = Runtime::new(pool.clone(), shutdown);
+    if abandoned {
+        sqlx::query("UPDATE factory_run_bindings SET stop_requested_at=now() WHERE id=$1::uuid")
+            .bind(&old_binding.id).execute(pool).await?;
+        sqlx::query("UPDATE factory_pending_starts SET lease_expires_at=now()-interval '1 second' WHERE id=$1::uuid")
+            .bind(&old.id).execute(pool).await?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let owner = format!("factory:{WORKER}");
+        let recovered = claim_pending_starts_for_org(pool, LeaseClaim {
+            owner_id: &owner, now_ms: now, lease_expires_at_ms: now + 30_000, limit: 1,
+        }, "local").await?;
+        let recovered = recovered.first().ok_or("abandoned stop not recovered")?;
+        old.attempts = i64::from(recovered.attempts);
+        let effects = Effects { runtime, storage: storage.clone(), feed: Default::default(), owner };
+        assert_eq!(effects.run(old.clone(), recovered.lease_owner.as_deref().ok_or("missing new owner")?)
+            .await.map_err(|e| format!("{e:?}"))?, PendingStartDisposition::Settled);
+    } else {
+        let (board, board_revision): (String, i32) = sqlx::query_as(
+            "SELECT id::text, revision FROM factory_boards WHERE factory_project_id=$1 AND board_key='work'",
+        ).bind(project).fetch_one(pool).await?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let registration = runtime.turns.register_cancellation(
+            old_binding.session_id.clone(), cancel.clone(), Arc::default(),
+            old_binding.thread_id.clone(), old_run.clone(),
+        );
+        let request = Move {
+            org: "local", project, actor: "local", card, board: "work", board_id: &board,
+            board_revision, stage: "planning", expected: 1, ingress: "human:stop-timeout",
+            cause: "board_drag", reenter: false, runner: None, headers: None,
+        };
+        let transition = interruptible_manual(pool, &request, ManualMove::Working, &runtime.turns,
+            Duration::ZERO, |_| Some(Allowance::Allowed)).await?;
+        let Outcome::Evaluated { result, changed: false, .. } = transition else {
+            return Err("expected timed-out move without moving".into());
+        };
+        assert_eq!(result["code"], "card_busy");
+        assert!(cancel.load(Ordering::Relaxed));
+        drop(registration);
+        old_attempt.stage_completion(pool, &old_run, ENDED, &bare_end(RunOutcome::Interrupted))
+            .await?.commit().await?;
+        let (tx, result) = old_attempt.resume(pool, RESUMED, false).await?;
+        assert_eq!(result, Recovery::Settled);
+        tx.commit().await?;
+    }
+
+    let retired: (String, Value, Value, String) = sqlx::query_as(
+        "SELECT r.status, b.stages, b.sessions, p.status FROM factory_run_bindings r
+         JOIN factory_board_items b ON b.id::text=r.work_item_id
+         JOIN factory_pending_starts p ON p.binding_id=r.id::text WHERE r.id=$1::uuid",
+    ).bind(&old_binding.id).fetch_one(pool).await?;
+    assert_eq!(retired, ("revoked".into(), json!(["execute"]), json!({}), "failed".into()));
+
+    let (new, binding, run) = start("fresh-seat").await?;
+    let feed = Default::default();
+    let claim = OutcomeClaim::new(&new, OWNER);
+    assert_ne!(binding.id, old_binding.id);
+    outcome::prepare(&storage, &binding, &run).await?.ok_or("fresh run cannot report outcomes")?
+        .execute(&storage, &feed, &claim, &json!({"outcome":"done","reason":"Replacement completed"})).await?;
+    let attempt = Attempt { record: &new, owner: OWNER };
+    attempt.stage_completion(pool, &run, ENDED, &bare_end(RunOutcome::Complete))
+        .await?.commit().await?;
+    let (tx, result) = attempt.resume(pool, RESUMED, false).await?;
+    assert_eq!(result, Recovery::Complete(run.clone()));
+    tx.commit().await?;
+    assert!(matches!(outcome::finish(&storage, &feed, &binding, &run).await, Ok(Finished::Accepted)));
+    let stages: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+        .bind(card).fetch_one(pool).await?;
+    assert_eq!(stages, json!(["done"]));
     Ok(())
 }
 
@@ -942,6 +1199,141 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     Ok(())
 }
 
+async fn card_movable(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM factory_run_bindings rb \
+         WHERE rb.org_id='local' AND rb.factory_project_id='p1' AND rb.work_item_id='work1' \
+           AND rb.status='active' AND ( \
+             EXISTS (SELECT 1 FROM factory_open_runs r \
+                     WHERE r.binding_id=rb.id::text AND r.closed_at IS NULL) OR \
+             EXISTS (SELECT 1 FROM factory_pending_starts p \
+                     WHERE p.binding_id=rb.id::text AND p.status IN ('pending','retry','leased'))))",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    scarlett_runtime::events::ensure_schema(&pool).await?;
+    let id = "2e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let binding = "3e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let run_id = kickoff_run_id(id, 1);
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+          attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'p1', $2, 'setup-failure-kickoff', 'execute', 'leased',
+                 1, 1, now(), $3, now() + interval '1 minute', now(), now())",
+    )
+    .bind(id)
+    .bind(binding)
+    .bind(OWNER)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+             role, thread_id, resource_id, session_id, branch, status, created_at)
+         VALUES ($1::uuid, 'local', 'p1', 'work1', 'work', 'test-thread', 'test-thread',
+                 'test-thread', 'fixture', 'active', now())",
+    )
+    .bind(binding)
+    .execute(&pool)
+    .await?;
+    let record = PendingStart {
+        id: id.into(),
+        org_id: "local".into(),
+        factory_project_id: "p1".into(),
+        binding_id: binding.into(),
+        message: Some("execute".into()),
+        kickoff_key: "setup-failure-kickoff".into(),
+        attempts: 1,
+    };
+    let attempt = Attempt {
+        record: &record,
+        owner: OWNER,
+    };
+    attempt
+        .open(
+            &pool,
+            &FactoryOpenRun {
+                kickoff_id: run_id.clone(),
+                binding_id: binding.into(),
+                role: "work".into(),
+                started_by: "local".into(),
+                org_id: "local".into(),
+                factory_project_id: "p1".into(),
+                work_item_id: "work1".into(),
+                work_item_name: None,
+                session_id: "test-thread".into(),
+                thread_id: "test-thread".into(),
+                branch: "fixture".into(),
+                owner_id: Some(OWNER.into()),
+                heartbeat_at: Some(STARTED),
+                started_at: Some(STARTED),
+            },
+            STARTED,
+        )
+        .await?;
+    assert!(!card_movable(&pool).await?);
+
+    let disposition = super::super::reject_nonretryable_setup(&attempt, &pool).await;
+    assert!(matches!(disposition, Ok(PendingStartDisposition::Settled)));
+
+    let (end_reason, ended_at, closed_at) = sqlx::query_as::<
+        _,
+        (Option<String>, Option<i64>, Option<i64>),
+    >("SELECT end_reason, ended_at, closed_at FROM factory_open_runs WHERE kickoff_id=$1")
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(ended_at.is_some() && closed_at.is_some());
+    let (status, code) = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT status, failure_code FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some(FailureCode::RunConfigurationInvalid.as_str()));
+    assert!(card_movable(&pool).await?);
+    let run_ends = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
+        )
+        .bind(&run_id)
+        .fetch_one(&pool)
+        .await
+    };
+    assert_eq!(run_ends().await?, 1);
+
+    assert!(super::super::reject_nonretryable_setup(&attempt, &pool).await.is_err());
+    if let Ok((tx, _)) = attempt.resume(&pool, RESUMED, false).await {
+        tx.commit().await?;
+    }
+    assert_eq!(run_ends().await?, 1);
+    let (end_reason, closed_at) = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
+        "SELECT end_reason, closed_at FROM factory_open_runs WHERE kickoff_id=$1",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(closed_at.is_some());
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    Ok(())
+}
+
 #[tokio::test]
 async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_attempt() -> TestResult
 {
@@ -1055,7 +1447,7 @@ async fn paused_dispatcher_settles_a_deferred_run_and_starts_nothing() -> TestRe
     let pause_file = pause_dir.path().join("pause");
     std::fs::write(&pause_file, b"")?;
     let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-        &fixture._database.url(),
+        &fixture._database.as_ref().ok_or("missing replay db")?.url(),
     );
     storage.dispatch_pause =
         scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
@@ -1115,7 +1507,7 @@ async fn a_start_claimed_before_the_pause_is_deferred_without_opening_a_run() ->
     let pause_file = pause_dir.path().join("pause");
     std::fs::write(&pause_file, b"")?;
     let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-        &fixture._database.url(),
+        &fixture._database.as_ref().ok_or("missing replay db")?.url(),
     );
     storage.dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file);
     let (_stop, shutdown) = tokio::sync::watch::channel(false);

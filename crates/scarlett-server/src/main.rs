@@ -669,9 +669,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         (false, ids) => ids,
     };
     let version_control_configured = source_control_config.github.is_some() || gitlab.is_some();
-    let copied = units::complete_legacy_split(&pool).await?;
-    eprintln!("work item split copied {copied} legacy card(s)");
+    let split_dry_run = launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
+    let split_window = units::SplitWindow::default();
+    if !split_dry_run {
+        let copied = units::complete_legacy_split(&pool, &split_window).await?;
+        eprintln!("work item split copied {copied} legacy card(s)");
+    }
     units::preload_boards(&pool).await;
+    units::run_boot_source_migrations(&pool).await;
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
@@ -820,6 +825,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         dispatch_limits,
         dispatch_pause,
         vector_store,
+        split_window,
     };
     let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
         && projects.integrations.contains(&"github")

@@ -201,51 +201,16 @@ impl WorkspaceWriter<'_> {
         }
         let path = self.0.resolve_path(raw)?;
         let (dir, leaf) = self.parent(&path, recursive)?;
-        let existing = match self.0.metadata(path.name()) {
-            Ok(stat) if kind(&stat)? == EntryKind::File => Some(stat),
-            Ok(_) => return Err(FsError::Changed),
-            Err(FsError::System(Errno::NOENT)) => None,
-            Err(error) => return Err(error),
-        };
-        let temporary = format!(".scarlett-write-{}", uuid::Uuid::new_v4());
-        let stage = temporary.as_str();
-        let mut file = File::from(fs::openat2(
-            &dir,
-            stage,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-            super::CONTAINED,
-        )?);
-        let result = (|| -> Result<(), FsError> {
-            file.write_all(content)?;
-            if let Some(stat) = &existing {
-                fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o777))?;
-            }
-            file.sync_all()?;
-            if let Some(stat) = existing {
-                verify(&dir, leaf, &stat)?;
-                fs::renameat(&dir, stage, &dir, leaf)?;
-            } else {
-                fs::renameat_with(&dir, stage, &dir, leaf, RenameFlags::NOREPLACE)?;
-            }
-            self.0.invalidate_keyword_index();
-            Ok(())
-        })();
-        if let Err(error) = result {
-            if let Err(cleanup) = fs::unlinkat(&dir, stage, AtFlags::empty())
-                && cleanup != Errno::NOENT
-            {
-                tracing::warn!(%cleanup, "Could not remove workspace staging file");
-            }
-            return Err(error);
-        }
-        if let Err(error) = fs::fsync(dir) {
-            self.0.invalidate_keyword_index();
-            return Err(error.into());
-        }
-        Ok(())
+        let result = write_at(&dir, leaf, content, || false);
+        self.0.invalidate_keyword_index();
+        result
     }
 
+    pub fn write_plan(&self, raw: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+        let result = write_plan_at(self.0.directory(".")?, raw, content, stopped);
+        self.0.invalidate_keyword_index();
+        result
+    }
     pub fn mkdir(&self, raw: &str, recursive: bool) -> Result<(), FsError> {
         let path = self.0.resolve_path(raw)?;
         let (dir, leaf) = self.parent(&path, recursive)?;
@@ -339,6 +304,68 @@ impl WorkspaceWriter<'_> {
         }
         Ok((current, leaf))
     }
+}
+
+pub(super) fn write_plan_at(mut dir: OwnedFd, raw: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+    let leaf = raw.strip_prefix(".artifacts/plans/").ok_or(FsError::Unsafe)?;
+    if !leaf.ends_with(".md") || leaf.len() > 255 || leaf.contains(['/', '\\', '\0']) || leaf.starts_with(".scarlett-write-") {
+        return Err(FsError::Unsafe);
+    }
+    if content.len() > super::PLAN_LIMIT {
+        return Err(FsError::Limit);
+    }
+    if std::str::from_utf8(content).map_or(true, |value| value.trim().is_empty()) || stopped() {
+        return Err(FsError::Unsafe);
+    }
+    for segment in [".artifacts", "plans"] {
+        match fs::mkdirat(&dir, segment, Mode::RWXU) {
+            Ok(()) => fs::fsync(&dir)?,
+            Err(Errno::EXIST) => (),
+            Err(error) => return Err(error.into()),
+        }
+        dir = open_at(&dir, segment, DIRECTORY)?;
+    }
+    write_at(&dir, leaf, content, stopped)
+}
+
+fn write_at(dir: &OwnedFd, leaf: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+    let existing = match open_at(dir, leaf, OFlags::PATH | OFlags::CLOEXEC) {
+        Ok(fd) => {
+            let stat = fs::fstat(fd)?;
+            if kind(&stat)? != EntryKind::File { return Err(FsError::Changed); }
+            Some(stat)
+        }
+        Err(FsError::System(Errno::NOENT)) => None,
+        Err(error) => return Err(error),
+    };
+    let temporary = format!(".scarlett-write-{}", uuid::Uuid::new_v4());
+    let stage = temporary.as_str();
+    let mut file = File::from(fs::openat2(dir, stage,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600), super::CONTAINED)?);
+    let result = (|| {
+        file.write_all(content)?;
+        if let Some(stat) = &existing {
+            fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o777))?;
+        }
+        file.sync_all()?;
+        if stopped() { return Err(FsError::Changed); }
+        if let Some(stat) = existing {
+            verify(dir, leaf, &stat)?;
+            fs::renameat(dir, stage, dir, leaf)?;
+        } else {
+            fs::renameat_with(dir, stage, dir, leaf, RenameFlags::NOREPLACE)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        if let Err(cleanup) = fs::unlinkat(dir, stage, AtFlags::empty()) && cleanup != Errno::NOENT {
+            tracing::warn!(%cleanup, "Could not remove workspace staging file");
+        }
+        return result;
+    }
+    fs::fsync(dir)?;
+    Ok(())
 }
 
 fn cleanup_stage(writer: &WorkspaceWriter<'_>, temporary: &str) {

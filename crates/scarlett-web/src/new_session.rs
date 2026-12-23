@@ -222,7 +222,7 @@ pub(crate) fn WorkspaceNewSession(
             rsx! { p { role: "status", "Starting session…" } }
         }
         (Some(Ok(session)), _) => rsx! {
-            Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: session.session_id.clone(), thread_id: session.thread_id.clone() } }
+            Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: session.session_id.clone(), thread_id: session.thread_id.clone(), sessionId: None } }
         },
         (Some(Err(err)), _) => rsx! {
             ErrorNotice { message: err.to_string() }

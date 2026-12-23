@@ -43,6 +43,8 @@ pub enum MemoryThreadError {
     ResourceMismatch { thread_id: String },
     #[error("Access denied: thread belongs to a different resource")]
     ResourceDenied,
+    #[error("Stored Responses lineage prevents this message mutation")]
+    ResponsesLineage,
     #[error("Thread {thread_id} not found")]
     NotFound { thread_id: String },
     #[error("{0}")]
@@ -199,6 +201,8 @@ fn merge_metadata(existing: Option<&Value>, patch: &Value) -> Value {
 
 pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryThreadError> {
     let mut tx = pool.begin().await?;
+    let lock = format!("SELECT id FROM {THREADS} WHERE id = $1 FOR UPDATE");
+    sqlx::query(&lock).bind(thread_id).fetch_optional(&mut *tx).await?;
     let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");

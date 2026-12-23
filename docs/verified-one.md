@@ -19,7 +19,7 @@ export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
 cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
 cargo build --locked -p scarlett-server --example acceptance
-cargo build --locked --manifest-path rust/tools/parity-support/Cargo.toml
+cargo build --locked --manifest-path verification/legacy-rust/tools/parity-support/Cargo.toml
 bash scripts/verified-one.sh
 ```
 
@@ -64,6 +64,16 @@ Automated factory_publish requires successful, unfiltered run_cargo_test from th
 ```
 
 Use Unix seconds for expires, strictly in the future and at most one hour ahead. The fixture uses ten minutes. Use the current `claim_generation`, not the retry count. Write a detached Ed25519 signature over the exact JSON bytes to `<tree>.sig` before atomically installing `<tree>.json`. `SCARLETT_VERIFIER_PUBLIC_KEY` names the absolute file containing the raw 32-byte public key. Keep the signing key out of the worker and sandbox. Set `SCARLETT_ARTIFACT_STORE` to the shared artifact directory; use separate, trusted `SCARLETT_COMPILER_IMAGE_DIR` directories for verification and execution. Treat evidence and compiler caches as private to their respective trust domains.
+
+Before the first verification on a new artifact store, pin the raw 32-byte public key of the service that signs verifier requests. Run this once as the operator who owns the store:
+
+```bash
+scarlett-verify trust-caller \
+  --store /absolute/path/to/artifacts \
+  --public-key /absolute/path/to/caller.pub
+```
+
+Repeating the command with the same key succeeds. A store that is already pinned to another key refuses the change. Set `SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY` to the same file when running the verifier.
 
 Interactive Git commit, push and PR actions have a separate human approval boundary. Reconcile audit-pending against Git before retrying. Retry an unresolved PR with the same session, branch, base and HEAD. If the first create failed before a remote PR existed, inspect the intent and remote manually before issuing a new operation.
 

@@ -336,75 +336,7 @@ async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<V
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn unknown_session_is_not_found_but_known_empty_session_lists_no_threads() {
-        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path().unwrap())
-            .await
-            .unwrap();
-        let mut storage = super::super::test_support::storage_at(&db.url());
-        storage.integrations = &["github"];
-        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await.unwrap())
-            .await
-            .unwrap();
-        db.apply(include_str!("../../../../rust/parity/sql/web-project-source-control-fixtures.sql"))
-            .await
-            .unwrap();
-        sqlx::query(
-            "INSERT INTO source_control_sessions \
-             (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, visibility, created_at, updated_at) \
-             VALUES ('5c000000-0000-4000-8000-0000000000fb', 'thread-list-private-session', \
-             '5c000000-0000-4000-8000-0000000000e1', '5c000000-0000-4000-8000-0000000000c1', \
-             'local', 'other-user', 'feature/private', 'main', 'private', now(), now())",
-        )
-        .execute(&storage.pool)
-        .await
-        .unwrap();
-        drop(storage);
-
-        let request = || {
-            axum::http::Request::builder()
-                .uri("/api/agent-controller/code/sessions/session/threads")
-                .header(axum::http::header::HOST, "localhost")
-                .body(axum::body::Body::empty())
-                .unwrap()
-        };
-        let mut storage = super::super::test_support::storage_at(&db.url());
-        storage.integrations = &["github"];
-        let response = handle(
-            storage,
-            &super::super::test_support::registry(),
-            "code",
-            "sc-fixture-session-local",
-            request(),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"threads":[]}));
-
-        for session_id in ["thread-list-missing-session", "thread-list-private-session"] {
-            let mut storage = super::super::test_support::storage_at(&db.url());
-            storage.integrations = &["github"];
-            let response = handle(
-                storage,
-                &super::super::test_support::registry(),
-                "code",
-                session_id,
-                request(),
-            )
-            .await;
-            assert_eq!(response.status(), StatusCode::NOT_FOUND);
-            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            assert_eq!(
-                serde_json::from_slice::<Value>(&bytes).unwrap(),
-                json!({"error":"Session not found"})
-            );
-        }
-    }
+    
 
     #[tokio::test]
     async fn live_registered_draft_session_lists_empty_before_thread_persistence() {

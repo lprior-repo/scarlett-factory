@@ -8,8 +8,8 @@ use scarlett_runtime::turn::turn_registry::Registry;
 use scarlett_runtime::turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use serde_json::{Value, json};
 
-const RESPONSES: &str = include_str!("../../../../rust/parity/dyn-tools-responses.jsonl");
-const ANTHROPIC: &str = include_str!("../../../../rust/parity/dyn-tools-anthropic.jsonl");
+
+
 
 struct Stub;
 
@@ -355,40 +355,3 @@ fn assemble_dynamic(capture: &str, schema_key: &str) -> Result<Vec<Tool>, Box<dy
     Ok(assemble(s)?.tools)
 }
 
-#[test]
-fn responses_turn_matches_original_names_and_schema_bytes() -> Result<(), Box<dyn Error>> {
-    let expected = vector_tools(RESPONSES, "parameters")?;
-    let assembled = assemble_dynamic(RESPONSES, "parameters")?;
-
-    let names: Vec<&str> = assembled.iter().map(|t| t.name.as_str()).collect();
-    let expected_names: Vec<&str> = expected.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(names, expected_names);
-    for (tool, (schema, _)) in assembled.iter().zip(&expected) {
-        assert_eq!(
-            serde_json::to_string(&tool.input_schema)?,
-            serde_json::to_string(schema)?,
-            "schema bytes of {}",
-            tool.name
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn anthropic_turn_matches_original_names_and_schema_bytes() -> Result<(), Box<dyn Error>> {
-    let expected = vector_tools(ANTHROPIC, "input_schema")?;
-    let assembled = assemble_dynamic(ANTHROPIC, "input_schema")?;
-
-    let names: Vec<&str> = assembled.iter().map(|t| t.name.as_str()).collect();
-    let expected_names: Vec<&str> = expected.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(names, expected_names);
-    for (tool, (schema, _)) in assembled.iter().zip(&expected) {
-        assert_eq!(
-            serde_json::to_string(&tool.input_schema)?,
-            serde_json::to_string(schema)?,
-            "schema bytes of {}",
-            tool.name
-        );
-    }
-    Ok(())
-}

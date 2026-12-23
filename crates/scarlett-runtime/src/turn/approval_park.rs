@@ -147,6 +147,16 @@ impl ApprovalRegistry {
         }
     }
 
+    pub fn pending_tool_for(&self, thread: &str, run: &str) -> Option<String> {
+        let matches = |owner: &Owner| owner.thread.as_deref() == Some(thread) && owner.run.as_deref() == Some(run);
+        self.suspensions.iter().find(|pending| matches(&pending.owner)).map(|pending| pending.tool_name.clone())
+            .or_else(|| self.gates.iter().find(|gate| matches(&gate.owner)).map(|gate| gate.tool.clone()))
+    }
+
+    pub fn has_suspensions(&self) -> bool {
+        !self.suspensions.is_empty()
+    }
+
     pub fn gate_count(&self) -> usize {
         self.gates.len()
     }
@@ -238,6 +248,7 @@ impl ApprovalRegistry {
     }
 
     pub fn cancel(&mut self, scope: &GateScope<'_>) -> Vec<String> {
+        self.suspensions.retain(|pending| !pending.owner.matches(scope));
         self.release(scope, || ApprovalDecision::Denied {
             reason: decline_reason(None),
         })
@@ -281,6 +292,12 @@ impl ApprovalRegistry {
             gate.owner == *owner && gate.tool == tool && gate.args == *args
         })?;
         Some(self.resolved.remove(index).1)
+    }
+
+    pub fn grant_category(&mut self, tool: &str, thread: &str) {
+        if !self.always_allow.iter().any(|(name, scoped)| name == tool && scoped.as_deref() == Some(thread)) {
+            self.always_allow.push((tool.to_owned(), Some(thread.to_owned())));
+        }
     }
 
     pub fn always_allowed(&self) -> &[(String, Option<String>)] {
@@ -586,6 +603,7 @@ pub struct ParkingApprovalGate {
     thread: String,
     run: String,
     cancel: CancelFlag,
+    interactive: Option<String>,
 }
 
 impl ParkingApprovalGate {
@@ -609,11 +627,16 @@ impl ParkingApprovalGate {
             thread: thread.to_owned(),
             run: run.to_owned(),
             cancel,
+            interactive: None,
         }
     }
 }
 
 impl ParkingApprovalGate {
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
     fn register_gate(&self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
         let mut state = self.hub.lock()?;
         if state.closed {
@@ -638,7 +661,81 @@ impl ParkingApprovalGate {
     }
 }
 
+impl Drop for ParkingApprovalGate {
+    fn drop(&mut self) {
+        if let Some(call) = self.interactive.take() {
+            let _ = self.hub.with_state(|state| {
+                let key = owner(&call, Some(&self.thread), Some(&self.run));
+                state.suspensions.retain(|pending| pending.owner != key);
+                state.take_resume(&call, &self.run);
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn interactive_answer_is_single_use_and_cancelled_waiter_refuses_answers() {
+    let hub = Arc::new(ApprovalHub::default());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut gate = ParkingApprovalGate::with_cancel(Arc::clone(&hub), "thread", "run", Arc::clone(&cancel));
+    gate.arm_interactive("call", "ask_user").unwrap();
+    assert!(hub.respond_to_suspension(json!("wrong"), Some("call"), Some("other"), Some("run")).unwrap().is_none());
+    assert!(hub.respond_to_suspension(json!("yes"), Some("call"), Some("thread"), Some("run")).unwrap().is_some());
+    assert!(hub.respond_to_suspension(json!("duplicate"), Some("call"), Some("thread"), Some("run")).unwrap().is_none());
+    assert_eq!(gate.await_interactive("call").await.unwrap(), Some(json!("yes")));
+    gate.arm_interactive("next", "submit_plan").unwrap();
+    cancel.store(true, Ordering::Relaxed);
+    assert_eq!(gate.await_interactive("next").await.unwrap(), None);
+    assert!(hub.respond_to_suspension(json!("yes"), Some("next"), Some("thread"), Some("run")).unwrap().is_none());
+}
+
 impl AsyncApprovalGate for ParkingApprovalGate {
+    fn arm_interactive(&mut self, call: &str, name: &str) -> Result<String, FactoryError> {
+        self.hub.with_state(|state| {
+            if !state.closed && !self.cancel.load(Ordering::Relaxed) {
+                state.register_suspension_named(call, &self.thread, &self.run, name);
+            }
+        })?;
+        self.interactive = Some(call.to_owned());
+        Ok(self.run.clone())
+    }
+
+    fn await_interactive<'a>(&'a mut self, call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+        Box::pin(async move {
+            loop {
+                let notified = self.hub.async_changed.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let mut state = self.hub.lock()?;
+                    if self.cancel.load(Ordering::Relaxed) {
+                        let key = owner(call, Some(&self.thread), Some(&self.run));
+                        state.suspensions.retain(|pending| pending.owner != key);
+                        state.take_resume(call, &self.run);
+                        self.interactive = None;
+                        return Ok(None);
+                    }
+                    if state.closed {
+                        return Err(FactoryError::new("interactive gate closed"));
+                    }
+                    if let Some(answer) = state.take_resume(call, &self.run) {
+                        self.interactive = None;
+                        return Ok(Some(answer.data));
+                    }
+                    let key = owner(call, Some(&self.thread), Some(&self.run));
+                    if !state.suspensions.iter().any(|pending| pending.owner == key) {
+                        return Err(FactoryError::new("interactive gate was closed"));
+                    }
+                }
+                tokio::select! {
+                    _ = notified => {},
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {},
+                }
+            }
+        })
+    }
+
     fn arm<'a>(
         &'a mut self,
         call_id: &'a str,

@@ -130,6 +130,29 @@ pub(super) fn permit_start(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) async fn restore_workspace(
+    storage: &ProjectReads, session_id: &str, resource: &str, session: &Session,
+    mapping: &factory_session_workspace::Mapping,
+) -> Result<(), scarlett_runtime::turn::FactoryError> {
+    use scarlett_runtime::turn::FactoryError;
+    storage.sessions.check_materializer_root(session_id).await
+        .map_err(|error| FactoryError::new(error.to_string()))?;
+    let identity = StartSession {
+        session_id: session_id.to_owned(),
+        org_id: session.org_id.clone(),
+        user_id: session.user_id.clone(),
+        factory_project_id: session.factory_project_id.clone(),
+        project_repository_id: session.value["projectRepositoryId"].as_str().map(str::to_owned),
+        sandbox_available: true,
+    };
+    let start = start_session_sandbox(storage.sessions.clone(), storage.pool.clone(), Some(Ok(resource.to_owned())), identity).await;
+    if start != StartOutcome::Started {
+        return Err(FactoryError::new("could not reopen the authorized session sandbox"));
+    }
+    mapping.materialize(storage, session_id).await.map_err(|error| FactoryError::new(error.to_string()))
+}
+
 pub(super) async fn launch(
     storage: &ProjectReads,
     session_id: &str,

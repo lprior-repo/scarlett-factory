@@ -19,6 +19,7 @@ struct ApprovalState {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Frame {
+    #[serde(alias = "tool_suspended")]
     ToolApprovalRequired {
         #[serde(rename = "threadId")]
         thread_id: String,
@@ -149,7 +150,12 @@ pub(super) fn CardRunApproval(
     let destination = if session_id == thread_id {
         Route::UserSession { project_id, thread_id }
     } else {
-        Route::WorkspaceSession { project_id, workspace_id: session_id, thread_id }
+        Route::WorkspaceSession {
+            project_id,
+            workspace_id: session_id,
+            thread_id,
+            sessionId: None,
+        }
     };
 
     rsx! {
@@ -158,7 +164,13 @@ pub(super) fn CardRunApproval(
             "data-tool-approval": "pending",
             "data-tool-call-id": "{pending.tool_call_id}",
             "data-tool-name": "{pending.tool_name}",
-            h2 { "Waiting for your approval" }
+            h2 {
+                match pending.tool_name.as_str() {
+                    "ask_user" => "Waiting for your answer",
+                    "submit_plan" => "Waiting for plan review",
+                    _ => "Waiting for your approval",
+                }
+            }
             p { "Tool: " strong { "{pending.tool_name}" } }
             Link { to: destination, "Open session" }
         }
@@ -316,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn suspension_events_never_create_approval_state() {
+    fn question_suspension_creates_pending_run_state() {
         let mut state = ApprovalState::default();
         apply(
             &mut state,
@@ -327,6 +339,6 @@ mod tests {
                 "toolName": "ask_user"
             }),
         );
-        assert!(state.pending.is_none());
+        assert_eq!(state.pending.unwrap().tool_name, "ask_user");
     }
 }

@@ -13,6 +13,7 @@ use scarlett_runtime::pg::workflow_lifecycle::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use std::sync::LazyLock;
 
 async fn run_status(
     pool: &PgPool,
@@ -251,6 +252,53 @@ pub(super) fn run_state_conflict(
     }
 }
 
+const BULK_RESTART_MESSAGE: &str = "All active workflow runs restarted";
+const BULK_RESTART_SWEEP_SLOTS: usize = 4;
+const BULK_RESTART_SWEEP_QUEUE_CAP: usize = 8;
+
+struct BulkRestartSweeps {
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
+}
+
+static BULK_RESTART_SWEEPS: LazyLock<BulkRestartSweeps> = LazyLock::new(|| BulkRestartSweeps {
+    permits: std::sync::Arc::new(tokio::sync::Semaphore::new(BULK_RESTART_SWEEP_SLOTS)),
+    tasks: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
+});
+
+async fn bulk_restart(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+    background: bool,
+    headers: &HeaderMap,
+) -> Response {
+    if background && spawn_bulk_restart_sweep(pool, workflow_id, workflow).await {
+        return native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers);
+    }
+    execution::bulk_restart_sweep(pool, workflow_id, workflow).await;
+    native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers)
+}
+
+async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &Value) -> bool {
+    let Ok(permit) = BULK_RESTART_SWEEPS.permits.clone().try_acquire_owned() else {
+        return false;
+    };
+    let mut tasks = BULK_RESTART_SWEEPS.tasks.lock().await;
+    while tasks.try_join_next().is_some() {}
+    if tasks.len() >= BULK_RESTART_SWEEP_QUEUE_CAP {
+        return false;
+    }
+    let pool = pool.clone();
+    let workflow_id = workflow_id.to_owned();
+    let workflow = workflow.clone();
+    tasks.spawn(async move {
+        let _permit = permit;
+        execution::bulk_restart_sweep(&pool, &workflow_id, &workflow).await;
+    });
+    true
+}
+
 async fn create_run(
     pool: &PgPool,
     workflow_id: &str,
@@ -326,6 +374,13 @@ pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
 
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
+}
+
+pub(super) fn processor_step_ids(workflow_id: &str) -> Option<&'static [&'static str]> {
+    PROCESSORS
+        .iter()
+        .find(|(id, _)| *id == workflow_id)
+        .map(|(_, steps)| *steps)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {
@@ -632,6 +687,10 @@ pub(super) async fn handle(
                         .await;
                     }
                     (&Method::POST, [_, "create-run" | "observe"])
+                    | (&Method::POST, [
+                        _,
+                        "restart-all-active-workflow-runs" | "restart-all-active-workflow-runs-async",
+                    ])
                     | (&Method::POST, [_, "runs", _, "steps", "execute"])
                     | (&Method::POST, [_, "runs", _, "cancel"])
                     | (&Method::DELETE, [_, "runs", _]) => &definition,
@@ -665,6 +724,23 @@ pub(super) async fn handle(
             }
             if request.method() == Method::POST
                 && segments.len() == 2
+                && matches!(
+                    segments.get(1),
+                    Some(&"restart-all-active-workflow-runs")
+                        | Some(&"restart-all-active-workflow-runs-async")
+                )
+            {
+                return bulk_restart(
+                    &storage.pool,
+                    workflow_id,
+                    workflow,
+                    segments.get(1) == Some(&"restart-all-active-workflow-runs"),
+                    headers,
+                )
+                .await;
+            }
+            if request.method() == Method::POST
+                && segments.len() == 2
                 && segments.get(1) == Some(&"create-run")
             {
                 let bytes = match to_bytes(request.into_body(), 1_048_576).await {
@@ -692,7 +768,7 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [
                     _,
-                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"),
+                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel" | "time-travel-stream"),
                 ] = segments.as_slice()
             {
                 let run_id = match params.run_id.as_deref() {
@@ -828,6 +904,12 @@ pub(super) async fn handle(
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
 mod cancel_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
+mod timetravel_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
+mod bulk_restart_tests;
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-start-tests.rs"]
 mod start_tests;

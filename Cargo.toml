@@ -5,8 +5,10 @@ members = [
     "crates/scarlett-runtime",
     "crates/scarlett-server",
     "crates/scarlett-web",
+    "crates/replay-db-rs",
+    "crates/scarlett-types",
 ]
-exclude = ["rust", "verification", "crates/scarlett-web/proofs"]
+exclude = ["verification", "crates/scarlett-web/proofs"]
 
 [workspace.package]
 version = "0.1.0"

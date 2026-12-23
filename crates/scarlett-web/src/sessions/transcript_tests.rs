@@ -2,6 +2,42 @@ use super::*;
 use dioxus::core::{AttributeValue, Mutation};
 use serde_json::json;
 
+#[test]
+fn channel_session_override_wins_and_blank_override_falls_back() {
+    assert_eq!(
+        transcript_session(Some("channel"), Some("session-1"), "thread-1"),
+        "session-1"
+    );
+    assert_eq!(
+        transcript_session(Some("channel"), Some(" "), "thread-1"),
+        "channel"
+    );
+    assert_eq!(transcript_session(None, None, "thread-1"), "thread-1");
+}
+
+#[test]
+fn only_user_signals_have_the_user_label() {
+    let signal = |kind: &str| serde_json::from_value::<Message>(json!({
+        "id": "message",
+        "role": "signal",
+        "content": {"parts": [{"type": "text", "text": "text"}], "metadata": {"signal": {"type": kind}}},
+    })).unwrap();
+    assert_eq!(role_label(&signal("user")), "You");
+    assert_eq!(role_label(&signal("system")), "signal");
+}
+
+#[test]
+fn a_refresh_drops_saved_and_settled_live_messages_but_keeps_the_new_turn() {
+    let live = |id: &str, settled| approvals::LiveMessage {
+        id: id.to_owned(),
+        text: "partial text".to_owned(),
+        settled,
+    };
+    let mut messages = vec![live("saved", false), live("phantom", true), live("new", false)];
+    reconcile_live(&mut messages, &page(&["saved"], false));
+    assert_eq!(messages, [live("new", false)]);
+}
+
 fn page(ids: &[&str], has_more: bool) -> MessagesResponse {
     MessagesResponse {
         messages: ids
@@ -85,7 +121,7 @@ fn persisted_task_failures_are_visible_alongside_successful_results_and_the_repl
             ]}}
         ]}))
         .expect("controller thread messages response");
-        transcript_body(&Feed::snapshot(response, 1), EventHandler::new(|()| {}))
+        transcript_body(&Feed::snapshot(response, 1), EventHandler::new(|()| {}), false)
     }
 
     let edits = VirtualDom::new(transcript).rebuild_to_vec().edits;

@@ -99,6 +99,19 @@ pub(super) async fn post<T: DeserializeOwned>(
     .await
 }
 
+pub(super) async fn thread_request<T: DeserializeOwned>(
+    request: gloo_net::http::RequestBuilder,
+    thread: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<T, ApiError> {
+    let request = request.header("accept", "application/json").header("x-scarlett-thread", thread);
+    let response = match body {
+        Some(body) => request.json(body)?.send().await?,
+        None => request.send().await?,
+    };
+    decode(response).await
+}
+
 pub(super) async fn post_bare<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     decode(
         Request::post(url)
@@ -115,6 +128,20 @@ pub(super) async fn put<T: DeserializeOwned>(
 ) -> Result<T, ApiError> {
     decode(
         Request::put(url)
+            .header("accept", "application/json")
+            .json(data)?
+            .send()
+            .await?,
+    )
+    .await
+}
+
+pub(super) async fn patch<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+) -> Result<T, ApiError> {
+    decode(
+        Request::patch(url)
             .header("accept", "application/json")
             .json(data)?
             .send()

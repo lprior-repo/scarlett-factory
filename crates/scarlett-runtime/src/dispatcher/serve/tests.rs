@@ -991,6 +991,34 @@ async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycl
     );
 }
 
+fn spawn_progress_dispatcher(
+    pool: PgPool,
+    broker: impl Broker + 'static,
+    handler: PollProgressHandler,
+    mut shutdown: watch::Receiver<bool>,
+    drain_budget: Duration,
+) -> JoinSet<super::ServeReport> {
+    let mut task = JoinSet::new();
+    task.spawn(async move {
+        let mut dispatcher = Dispatcher::new("owner-a:pool", pool);
+        super::serve_with_drain_budget(
+            super::Serve {
+                dispatcher: &mut dispatcher,
+                broker: &broker,
+                origin: "replica-a",
+                wake: Arc::new(Notify::new()),
+                shutdown: &mut shutdown,
+                decision_effects: &Effects,
+                pending_handler: &handler,
+                maintenance: NeverMaintenance,
+            },
+            drain_budget,
+        )
+        .await
+    });
+    task
+}
+
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
 async fn ready_batch_does_not_starve_pending_lease_renewal()
@@ -1011,28 +1039,18 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
         completion_delay: Duration::from_secs(1),
         changed: Arc::new(AtomicUsize::new(0)),
     };
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    let mut dispatcher = Dispatcher::new("owner-a:pool", pool.clone());
-    let effects = Effects;
-    let broker = MemoryBroker::new();
-    let serve = Box::pin(super::serve_with_drain_budget(
-        super::Serve {
-            dispatcher: &mut dispatcher,
-            broker: &broker,
-            origin: "replica-a",
-            wake: Arc::new(Notify::new()),
-            shutdown: &mut shutdown_rx,
-            decision_effects: &effects,
-            pending_handler: &handler,
-            maintenance: NeverMaintenance,
-        },
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let mut serve = spawn_progress_dispatcher(
+        pool.clone(),
+        MemoryBroker::new(),
+        handler.clone(),
+        shutdown_rx,
         Duration::from_millis(100),
-    ));
-    tokio::pin!(serve);
+    );
 
     timeout(Duration::from_secs(5), async {
         tokio::select! {
-            report = &mut serve => panic!("serve exited before handling work: {report:?}"),
+            report = serve.join_next() => panic!("serve exited before handling work: {report:?}"),
             _ = handler.blocked_started.notified() => {}
         }
     })
@@ -1048,7 +1066,7 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     let sent_at_renewal = timeout(Duration::from_millis(LEASE_MS as u64), async {
         loop {
             tokio::select! {
-                report = &mut serve => {
+                report = serve.join_next() => {
                     return Err(
                         format!("serve exited before the blocked lease renewed: {report:?}")
                             .into(),
@@ -1076,7 +1094,7 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     let progress = timeout(Duration::from_millis(LEASE_MS.unsigned_abs() * 2), async {
         loop {
             tokio::select! {
-                report = &mut serve => {
+                report = serve.join_next() => {
                     return Err(
                         format!("serve exited before the ready batch completed: {report:?}")
                             .into(),
@@ -1098,7 +1116,9 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     .await??;
 
     shutdown_tx.send(true)?;
-    let report = timeout(Duration::from_secs(2), &mut serve).await?;
+    let report = timeout(Duration::from_secs(2), serve.join_next())
+        .await?
+        .ok_or("dispatcher task missing")??;
     assert_eq!(progress, i64::try_from(READY_COUNT)?);
     assert_eq!(report.settled, u64::try_from(READY_COUNT)?);
     assert!(handler.blocked_dropped.load(Ordering::SeqCst));
@@ -1347,4 +1367,84 @@ async fn pause_file_holds_new_claims_while_renewal_continues_and_resumes_within_
         .await
         .map_err(|_| "the paused dispatch loop did not stop")?;
     outcome
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
+async fn dropped_wakes_during_sustained_arrivals_preserve_progress_and_renewal()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const BLOCKED_ID: &str = "00000000-0000-4000-8000-000000000031";
+    const WAVES: usize = 13;
+    const PER_WAVE: usize = 8;
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let pool = pending_start_fixture(&url, BLOCKED_ID).await?;
+    let broker = DroppingBroker::default();
+    broker.drop_all.store(true, Ordering::SeqCst);
+    let handler = PollProgressHandler {
+        blocked_id: BLOCKED_ID.to_owned(),
+        blocked_started: Arc::new(Notify::new()),
+        blocked_dropped: Arc::new(AtomicBool::new(false)),
+        completion_delay: Duration::from_millis(100),
+        changed: Arc::new(AtomicUsize::new(0)),
+    };
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let mut serve = spawn_progress_dispatcher(
+        pool.clone(),
+        broker.clone(),
+        handler.clone(),
+        shutdown_rx,
+        Duration::from_millis(250),
+    );
+    tokio::select! {
+        result = serve.join_next() => return Err(format!("dispatcher stopped at startup: {result:?}").into()),
+        result = timeout(Duration::from_secs(5), handler.blocked_started.notified()) => result?,
+    }
+    let (owner, original_expiry, generation) = stored_pending_lease(&pool, BLOCKED_ID).await?;
+    let ids: Vec<_> = (0..WAVES * PER_WAVE)
+        .map(|index| format!("00000000-0000-4000-8000-{:012x}", index + 0x200))
+        .collect();
+    let poll_interval = Duration::from_millis(u64::try_from(POLL_MS)?);
+    let arrivals = async {
+        let mut previous = 0;
+        for (wave, batch) in ids.chunks_exact(PER_WAVE).enumerate() {
+            insert_pending_starts(&pool, batch).await?;
+            publish_dispatch_wake(&broker, "replica-b").map_err(|error| format!("{error:?}"))?;
+            tokio::time::sleep(poll_interval).await;
+            assert!(
+                !handler.blocked_dropped.load(Ordering::SeqCst),
+                "pending handler lost its lease during arrivals"
+            );
+            let completed = sent_pending_start_count(&pool, &ids).await?;
+            assert!(completed >= previous);
+            if wave >= 2 {
+                assert!(completed >= i64::try_from((wave - 1) * PER_WAVE)?);
+            }
+            let (current_owner, _, current_generation) = stored_pending_lease(&pool, BLOCKED_ID).await?;
+            assert_eq!((current_owner.as_str(), current_generation), (owner.as_str(), generation));
+            previous = completed;
+        }
+        while sent_pending_start_count(&pool, &ids).await? != i64::try_from(ids.len())? {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (current_owner, renewed_expiry, current_generation) =
+            stored_pending_lease(&pool, BLOCKED_ID).await?;
+        assert_eq!((current_owner, current_generation), (owner, generation));
+        assert!(renewed_expiry > original_expiry);
+        assert!(!handler.blocked_dropped.load(Ordering::SeqCst));
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    tokio::select! {
+        result = serve.join_next() => return Err(format!("dispatcher stopped during arrivals: {result:?}").into()),
+        result = timeout(poll_interval * (u32::try_from(WAVES)? + 5), arrivals) => result??,
+    }
+    shutdown_tx.send(true)?;
+    let report = timeout(Duration::from_secs(2), serve.join_next())
+        .await?
+        .ok_or("dispatcher task missing")??;
+    assert_eq!(report.settled, u64::try_from(ids.len())?);
+    assert_eq!(handler.changed.load(Ordering::SeqCst), ids.len());
+    assert_eq!(broker.dropped.load(Ordering::SeqCst), WAVES);
+    assert_eq!(broker.forwarded.load(Ordering::SeqCst), 0);
+    assert!(handler.blocked_dropped.load(Ordering::SeqCst));
+    Ok(())
 }

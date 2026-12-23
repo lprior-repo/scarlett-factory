@@ -728,6 +728,7 @@ model_checks:
   http:
     module: ScarlettHTTP.tla
     module_sha256: f1aac3f3d112423b14cc1aba895573c94c2c1d225ba41fc4f26fbbd2fde2f2a9
+    module_revision: 484ac54f2949eff5ef8d2d14311fdc401cbe180a
     families: 177
     contract_passed: 177
     contract_distinct: 14206

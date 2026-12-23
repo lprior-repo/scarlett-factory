@@ -53,7 +53,7 @@ impl Action {
         match self {
             Self::Approve => Some("factory.run.approved"),
             Self::Dismiss => Some("factory.run.dismissed"),
-            Self::Retry => None,
+            Self::Retry => Some("factory.run.retry"),
         }
     }
 }
@@ -356,7 +356,7 @@ async fn approval_gate(
                  SELECT 1 FROM factory_open_runs r WHERE r.org_id = d.org_id \
                    AND r.factory_project_id = d.factory_project_id \
                    AND r.work_item_id = d.work_item_id AND r.end_reason IS NULL \
-                   AND r.closed_at IS NULL\
+                   AND r.ended_at IS NULL AND r.closed_at IS NULL\
              )\
          )",
     )

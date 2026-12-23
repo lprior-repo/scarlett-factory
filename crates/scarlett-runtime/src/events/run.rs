@@ -1,6 +1,10 @@
 use chrono::{DateTime, Utc};
 use scarlett_core::failure::FailureClass;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
+
+use crate::pg::factory_open_runs::FactoryOpenRun;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EventError {
@@ -91,6 +95,65 @@ impl RunEnd<'_> {
             _ => Ok(()),
         }
     }
+}
+
+pub async fn record_run_history(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: &FactoryOpenRun,
+    at_ms: i64,
+    end: Option<(&str, serde_json::Value)>,
+) -> Result<(), EventError> {
+    let mut target = json!({"type": "work_item", "id": run.work_item_id});
+    if let Some(name) = run.work_item_name.as_deref().filter(|name| !name.is_empty()) {
+        target["name"] = json!(name);
+    }
+    let mut metadata = json!({
+        "kickoffId": run.kickoff_id, "bindingId": run.binding_id, "role": run.role,
+        "startedBy": run.started_by, "sessionId": run.session_id, "threadId": run.thread_id,
+        "branch": run.branch,
+    });
+    let agent;
+    let (action, actor, actor_type) = match end {
+        Some((reason, usage)) => {
+            metadata["reason"] = json!(reason);
+            if let Some(started_at) = run.started_at {
+                metadata["startedAt"] = json!(started_at);
+            }
+            metadata["usage"] = usage;
+            agent = format!("agent:{}", run.thread_id);
+            ("factory.run.ended", agent.as_str(), "agent")
+        }
+        None if run.started_by == "factory-rule-dispatcher" => {
+            ("factory.run.started", run.started_by.as_str(), "system")
+        }
+        None => ("factory.run.started", run.started_by.as_str(), "user"),
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"scarlett.factory.run-history\0");
+    hash.update(action);
+    hash.update(run.kickoff_id.as_bytes());
+    let digest = hash.finalize();
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest[..16]);
+    let id = uuid::Builder::from_custom_bytes(id).into_uuid().to_string();
+    sqlx::query(
+        "INSERT INTO audit_events
+         (id, org_id, factory_project_id, actor_id, actor_type, action, targets, metadata, context, occurred_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, '{}'::jsonb, $9)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(&run.org_id)
+    .bind(&run.factory_project_id)
+    .bind(actor)
+    .bind(actor_type)
+    .bind(action)
+    .bind(json!([target]))
+    .bind(metadata)
+    .bind(timestamp(at_ms)?)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 pub fn start_key(run_id: &str) -> String {

@@ -700,6 +700,111 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
 }
 
 #[tokio::test]
+#[ignore = "subprocess fixture for committed_dispatch_claim_recovers_after_process_death_before_worker_ack"]
+async fn dispatch_claim_child_before_worker_ack() -> TestResult {
+    let Ok(schema) = std::env::var("SCARLETT_DISPATCH_TEST_CHILD_SCHEMA") else {
+        return Ok(());
+    };
+    assert!(schema.starts_with("dispatcher_process_death_"));
+    assert!(schema.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
+    let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect(move |connection, _| {
+            let statement = format!("SET search_path TO {schema}");
+            Box::pin(async move {
+                sqlx::query(&statement).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await?;
+    let claims = Dispatcher::new("first-process-epoch", pool).run_cycle(T0).await?;
+    assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
+    let owner = claims.decisions[0].row.lease_owner.as_deref().ok_or("missing claim")?;
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "\ncommitted-claim:{owner}")?;
+    stdout.flush()?;
+    drop(stdout);
+    std::future::pending::<()>().await;
+    Ok(())
+}
+
+async fn kill_after_committed_claim(pool: &PgPool, schema: &str) -> Result<String, Box<dyn Error>> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::time::{Duration, timeout};
+    let mut child = tokio::process::Command::new(std::env::current_exe()?)
+        .args(["dispatcher_runtime::dispatch_claim_child_before_worker_ack", "--exact", "--ignored", "--nocapture"])
+        .env("SCARLETT_DISPATCH_TEST_CHILD_SCHEMA", schema)
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("missing child stdout")?).lines();
+    let owner = timeout(Duration::from_secs(5), async {
+        while let Some(line) = lines.next_line().await? {
+            if let Some(owner) = line.strip_prefix("committed-claim:") {
+                return Ok::<_, Box<dyn Error>>(owner.to_owned());
+            }
+        }
+        Err("child exited without a committed claim".into())
+    }).await??;
+    let committed: (String, i64, bool) = sqlx::query_as(
+        "SELECT lease_owner,claim_generation,completed_at IS NULL FROM factory_deferred_decisions WHERE id=$1::uuid",
+    )
+    .bind(uuid(1)).fetch_one(pool).await?;
+    assert_eq!(committed, (owner.clone(), 1, true));
+    child.start_kill()?;
+    let status = timeout(Duration::from_secs(5), child.wait()).await??;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(9));
+    }
+    #[cfg(not(unix))]
+    assert!(!status.success());
+    Ok(owner)
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn committed_dispatch_claim_recovers_after_process_death_before_worker_ack() -> TestResult {
+    let (pool, schema, cleanup) = fresh_pool("process_death").await?;
+    seed_decision(&pool, automated_seed(1)).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE worker_effects (decision_id uuid NOT NULL, claim_generation bigint NOT NULL);
+         CREATE FUNCTION record_effect() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN INSERT INTO worker_effects VALUES (NEW.id, NEW.claim_generation); RETURN NEW; END $$;
+         CREATE TRIGGER durable_worker_effect AFTER UPDATE ON factory_deferred_decisions
+         FOR EACH ROW WHEN (NEW.status = 'succeeded') EXECUTE FUNCTION record_effect();",
+    ).execute(&pool).await?;
+    let stale = kill_after_committed_claim(&pool, &schema).await?;
+    let id = uuid(1);
+    let mut replacement = Dispatcher::new("replacement-process-epoch", pool.clone());
+    assert!(replacement.run_cycle(T0 + LEASE).await?.decisions.is_empty());
+    sqlx::query("UPDATE factory_deferred_decisions SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1::uuid")
+        .bind(&id).execute(&pool).await?;
+    let grants = replacement.run_cycle(T0 + LEASE).await?;
+    assert_eq!(claimed_ids(&grants), vec![id.clone()]);
+    let owner = grants.decisions[0].row.lease_owner.as_deref().ok_or("missing replacement claim")?;
+    assert!(owner.starts_with("replacement-process-epoch:"));
+    assert_eq!(scarlett_runtime::pg::factory_dispatch_leases::claim_generation(owner).map(|g| g.get()), Some(2));
+    assert!(complete_deferred_decision(&pool, identity(&id, &stale), T0 + LEASE).await?.is_none());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_effects").fetch_one(&pool).await?;
+    assert_eq!(count, 0);
+    assert!(complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE).await?.is_some());
+    assert!(complete_deferred_decision(&pool, identity(&id, owner), T0 + LEASE).await?.is_none());
+    replacement.release(Slot::Run);
+    assert!(replacement.run_cycle(T0 + LEASE).await?.decisions.is_empty());
+    let effects: Vec<(String, i64)> = sqlx::query_as("SELECT decision_id::text,claim_generation FROM worker_effects")
+        .fetch_all(&pool).await?;
+    assert_eq!(effects, vec![(id, 2)]);
+    drop_schema(pool, &schema, cleanup).await
+}
+
+#[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("pending-restart").await?;

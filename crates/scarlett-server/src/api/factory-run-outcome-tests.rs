@@ -229,6 +229,71 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
 }
 
 #[tokio::test]
+async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', stage_history=$1 WHERE id=$2::uuid")
+        .bind(json!([{"stage":"planning","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
+        .bind(CARD).execute(&storage.pool).await?;
+    let run = claim.run_id();
+    let mut tool = prepare(&storage, &binding, &run).await?.ok_or("planning outcome tool missing")?;
+    let bypass = tool.execute(&storage, &feed, &claim, &json!({"outcome":"advance","reason":"Unreviewed plan"})).await?;
+    assert_eq!(bypass["isError"], true);
+    tool.phases["planning"]["outcomes"].as_array_mut().ok_or("planning outcomes missing")?
+        .push(json!({"key":"custom-ready","label":"Custom ready","to":"execute"}));
+    let bypass = tool.execute(&storage, &feed, &claim, &json!({"outcome":"custom-ready","reason":"Unreviewed plan"})).await?;
+    assert_eq!(bypass["isError"], true);
+    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
+    tool.approve_plan(&storage, &feed, &claim).await?;
+    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::Accepted)));
+    let stage: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+        .bind(CARD).fetch_one(&storage.pool).await?;
+    assert_eq!(stage, json!(["execute"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', stage_history=$1 WHERE id=$2::uuid")
+        .bind(json!([{"stage":"planning","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
+        .bind(CARD).execute(&storage.pool).await?;
+    sqlx::query("UPDATE factory_board_phases SET outcomes=$1, next_phases=next_phases || '[\"pr-review\"]'::jsonb WHERE org_id='local' AND factory_project_id=$2 AND board_key='work' AND phase_key='planning'")
+        .bind(json!([
+            {"key":"implement","label":"Implement","to":"execute"},
+            {"key":"check","label":"Review","to":"pr-review"},
+            {"key":"rest","label":"Rest","to":"intake"},
+            {"key":"done","label":"Done","to":"done"},
+            {"key":"cancel","label":"Cancel","to":"canceled"}
+        ]))
+        .bind(PROJECT).execute(&storage.pool).await?;
+    let run = claim.run_id();
+    let mut tool = prepare(&storage, &binding, &run).await?.ok_or("ambiguous board did not load")?;
+    for outcome in ["implement", "check"] {
+        assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":outcome,"reason":"Not approved"})).await?["isError"], true);
+    }
+    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
+    for outcome in ["rest", "done", "cancel"] {
+        assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":outcome,"reason":"Non-working destination"})).await?["status"], "reported");
+    }
+    sqlx::query("UPDATE factory_board_items SET metadata=metadata-'phaseOutcome' WHERE id=$1::uuid")
+        .bind(CARD).execute(&storage.pool).await?;
+    tool.approve_plan(&storage, &feed, &claim).await?;
+    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::NoReport)));
+    assert_eq!(tool.execute(&storage, &feed, &claim, &json!({"outcome":"check","reason":"Approved plan chooses review"})).await?["status"], "reported");
+    assert!(matches!(finish(&storage, &feed, &binding, &run).await, Ok(Finished::Accepted)));
+    let stages: Value = sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
+        .bind(CARD).fetch_one(&storage.pool).await?;
+    assert_eq!(stages, json!(["pr-review"]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_move()
 -> Result<(), TestError> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -261,8 +326,8 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         .execute(&storage, &feed, &claim, &args)
         .await?;
     let snapshot = || {
-        sqlx::query_as::<_, (Value, String, String)>(
-        "SELECT b.stages, r.status, v.version FROM factory_board_items b
+        sqlx::query_as::<_, (Value, String, String, i32)>(
+        "SELECT b.stages, r.status, v.version, b.revision FROM factory_board_items b
          JOIN factory_run_bindings r ON r.work_item_id=b.id::text
          JOIN factory_board_versions v ON v.org_id=b.org_id AND v.factory_project_id=b.factory_project_id
          WHERE b.id=$1::uuid AND r.id=$2::uuid",
@@ -293,10 +358,28 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         finish(&storage, &feed, &binding, &run_id).await,
         Ok(Finished::Accepted)
     ));
-    let (stages, status, version) = snapshot().await?;
+    let (stages, status, version, revision) = snapshot().await?;
     assert_eq!(stages, json!(["done"]));
     assert_eq!(status, "revoked");
     assert_ne!(version, before.2);
+    let audits: Vec<(String, String, Value, Value)> = sqlx::query_as(
+        "SELECT a.actor_id, a.actor_type, a.metadata, a.targets
+         FROM audit_events a JOIN factory_rule_ingress i
+           ON i.factory_project_id=a.factory_project_id AND i.result->>'transitionId'=a.metadata->>'transitionId'
+         WHERE a.org_id='local' AND a.factory_project_id=$1
+           AND a.action='factory.work_item.stage_moved' AND i.identity=$2",
+    ).bind(PROJECT).bind(&ingress).fetch_all(pool).await?;
+    assert_eq!(audits.len(), 1);
+    let (actor, kind, metadata, targets) = &audits[0];
+    assert_eq!(actor, &format!("agent:{BINDING}"));
+    assert_eq!(kind, "agent");
+    assert_eq!(targets[0]["id"], CARD);
+    assert_eq!(metadata["ingressType"], "agent");
+    assert_eq!(metadata["cause"], "phase_outcome");
+    assert_eq!(metadata["from"], "execute");
+    assert_eq!(metadata["to"], "done");
+    assert_eq!(revision, before.3 + 1);
+    assert_eq!(metadata["revision"], revision);
     assert!(matches!(
         phase_outcome_recorded(&storage, PROJECT, &ingress).await,
         Ok(Some(Finished::Accepted))

@@ -35,7 +35,7 @@ case "${1:-all}" in
     ;;
   workers)
     require
-    for crate in rust/velvet-merge-rs rust/velvet-feeder-rs rust/velvet-fleet-config-rs rust/review-approval-rs rust/deploy-native-rs; do
+    for crate in verification/legacy-rust/velvet-merge-rs verification/legacy-rust/velvet-feeder-rs verification/legacy-rust/velvet-fleet-config-rs verification/legacy-rust/review-approval-rs verification/legacy-rust/deploy-native-rs; do
       cargo test --locked --manifest-path "$crate/Cargo.toml"
     done
     ;;

@@ -108,6 +108,24 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         let mut tx = self.begin(pool).await?;
+        let active = sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM factory_run_bindings
+             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+               AND work_item_id = $4 AND role = $5 AND session_id = $6 AND thread_id = $7
+               AND status = 'active' AND stop_requested_at IS NULL FOR SHARE",
+        )
+        .bind(&run.binding_id)
+        .bind(&run.org_id)
+        .bind(&run.factory_project_id)
+        .bind(&run.work_item_id)
+        .bind(&run.role)
+        .bind(&run.session_id)
+        .bind(&run.thread_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if active.is_none() {
+            return Err(Error::OwnershipLost);
+        }
         runs::open_kickoff_run(&mut tx, run, now).await?;
         scarlett_runtime::events::audit_run_start(
             &mut tx,
@@ -115,6 +133,7 @@ impl Attempt<'_> {
             now,
         )
         .await?;
+        scarlett_runtime::events::record_run_history(&mut tx, run, now, None).await?;
         self.verify_claim(&mut tx).await?;
         tx.commit().await?;
         Ok(())
@@ -161,20 +180,24 @@ impl Attempt<'_> {
         now: i64,
         end: &RunEnd<'_>,
         code: FailureCode,
-        message: &'static str,
+        message: &str,
     ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
-        if let Some(run) = self.latest(&mut tx).await?
-            && run.attempt == self.record.attempts
-            && is_open(&run)
-        {
+        let run = self.latest(&mut tx).await?
+            .filter(|run| run.attempt == self.record.attempts && is_open(run));
+        if let Some(run) = &run {
             if run.run.owner_id.as_deref() != Some(self.owner) {
                 return Err(Error::OwnershipLost);
             }
-            apply_end(&mut tx, &run, self.record.attempts, now, end).await?;
+            lock_settling_binding(&mut tx, run).await?;
+            record_unmetered_end(&mut tx, run, now, history_reason(end.outcome)).await?;
+            apply_end(&mut tx, run, self.record.attempts, now, end).await?;
         }
         self.acknowledge_failure(&mut tx, self.record.attempts, now, true, code, message)
             .await?;
+        if let Some(run) = &run {
+            retire_stopped_run(&mut tx, run).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -199,7 +222,7 @@ impl Attempt<'_> {
         now: i64,
         terminal: bool,
         code: FailureCode,
-        message: &'static str,
+        message: &str,
     ) -> Result<Recovery, Error> {
         let terminal = terminal || self.manual_consent_consumed(tx).await?;
         if !update_pending_claim(
@@ -252,7 +275,7 @@ impl Attempt<'_> {
                     self.settle_receipt(&mut tx, &run, &receipt, now, observability_enabled)
                         .await?
                 }
-                None => self.settle_without_receipt(&mut tx, &run, now).await?,
+                None => self.settle_without_receipt(&mut tx, &run, now, "aborted").await?,
             };
         Ok((tx, disposition))
     }
@@ -271,13 +294,23 @@ impl Attempt<'_> {
         {
             return Err(Error::OwnershipLost);
         }
-        telemetry_settlement::settle(tx, &run.run, run.attempt, receipt, observability_enabled)
-            .await?;
+        lock_settling_binding(tx, run).await?;
+        let usage = telemetry_settlement::settle(
+            tx, &run.run, run.attempt, receipt, observability_enabled,
+        )
+        .await?;
+        scarlett_runtime::events::record_run_history(
+            tx, &run.run, receipt.at_ms, Some((history_reason(receipt.end().outcome), usage)),
+        )
+        .await?;
         if !scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await? {
             return Err(Error::OwnershipLost);
         }
         let end = receipt.end();
         apply_end(tx, run, run.attempt, receipt.at_ms, &end).await?;
+        if retire_stopped_run(tx, run).await? {
+            return Ok(Recovery::Settled);
+        }
         if end.outcome == RunOutcome::Complete {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
@@ -286,15 +319,49 @@ impl Attempt<'_> {
             .await
     }
 
+    pub(super) async fn settle_unconfirmed_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        interrupted: bool,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin(pool).await?;
+        let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
+        if run.attempt != self.record.attempts || run.run.owner_id.as_deref() != Some(self.owner)
+            || !is_open(&run)
+        {
+            return Err(Error::OwnershipLost);
+        }
+        let reason = if interrupted { "aborted" } else { "error" };
+        if self.settle_without_receipt(&mut tx, &run, now, reason).await? != Recovery::Settled {
+            return Err(Error::Unsettled);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn settle_without_receipt(
         &self,
         tx: &mut Tx<'_>,
         run: &KickoffRun,
         now: i64,
+        unknown_reason: &str,
     ) -> Result<Recovery, Error> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
+        if native {
+            lock_settling_binding(tx, run).await?;
+        }
         let outcome = recover_without_receipt(tx, run, now, native).await?;
+        if native {
+            if outcome.is_none() && is_open(run) {
+                record_unmetered_end(tx, run, now, unknown_reason).await?;
+                runs::detach_unknown_kickoff(tx, run, now).await?;
+            }
+            if retire_stopped_run(tx, run).await? {
+                return Ok(Recovery::Settled);
+            }
+        }
         match outcome {
             Some(RunOutcome::Complete) if native => {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
@@ -309,12 +376,7 @@ impl Attempt<'_> {
                     .await
             }
             Some(_) => Ok(Recovery::Start),
-            None => {
-                if is_open(run) && native {
-                    runs::detach_unknown_kickoff(tx, run, now).await?;
-                }
-                self.acknowledge_run_failure(tx, attempt, now, true).await
-            }
+            None => self.acknowledge_run_failure(tx, attempt, now, true).await,
         }
     }
 }
@@ -421,6 +483,24 @@ pub(super) fn event_run(run: &FactoryOpenRun, attempt: i64) -> Run<'_> {
     }
 }
 
+async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
+           AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
+    )
+    .bind(&run.run.binding_id).bind(&run.run.org_id)
+    .bind(&run.run.factory_project_id).bind(&run.run.work_item_id)
+    .execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn retire_stopped_run(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
+    let run = &run.run;
+    super::super::factory_work_item_transition_store::retire_stopped_bindings(
+        tx, &run.org_id, &run.factory_project_id, &run.work_item_id, &[&run.binding_id],
+    ).await
+}
+
 async fn apply_end(
     tx: &mut Tx<'_>,
     run: &KickoffRun,
@@ -442,6 +522,30 @@ async fn apply_end(
     Ok(())
 }
 
+fn history_reason(outcome: RunOutcome) -> &'static str {
+    match outcome {
+        RunOutcome::Complete => "completed",
+        RunOutcome::Error => "error",
+        RunOutcome::Interrupted => "aborted",
+    }
+}
+
+async fn record_unmetered_end(
+    tx: &mut Tx<'_>,
+    run: &KickoffRun,
+    at: i64,
+    reason: &str,
+) -> Result<(), Error> {
+    scarlett_runtime::events::record_run_history(
+        tx,
+        &run.run,
+        at,
+        Some((reason, serde_json::json!({"status": "unreported"}))),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn recover_without_receipt(
     tx: &mut Tx<'_>,
     run: &KickoffRun,
@@ -455,6 +559,7 @@ async fn recover_without_receipt(
         return Ok(None);
     };
     if native {
+        record_unmetered_end(tx, run, at, history_reason(outcome)).await?;
         if run.closed_at.is_none() && !runs::close_kickoff_run(tx, run, now).await? {
             return Err(Error::OwnershipLost);
         }

@@ -319,3 +319,10 @@ async fn update_cursor(
 #[cfg(test)]
 #[path = "factory-scarlett-api-schedules-worker-tests.rs"]
 mod tests;
+
+#[derive(Default)]
+struct WakeSignals {
+    due: Notify,
+    agent: Notify,
+}
+

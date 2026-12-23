@@ -27,6 +27,8 @@ use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 #[path = "factory-agent-builtins.rs"]
 mod builtins;
+#[path = "factory-agent-serialized-read.rs"]
+mod serialized_read;
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
@@ -1190,6 +1192,9 @@ pub(super) struct BuilderResolver<'a> {
     pub registered: &'a [&'a str],
     pub builder: &'a BuilderStore,
     pub approval: Option<&'a super::factory_scarlett_api_agent_generate::approval::Gate>,
+    pub task_tools: bool,
+    pub task_thread: Option<&'a str>,
+    pub task_read_only: bool,
 }
 
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
@@ -1255,6 +1260,37 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
     ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
         if !self.registered.contains(&name) {
             return Ok(None);
+        }
+        if self.task_tools
+            && let Some(tool) = super::factory_scarlett_task_tools::TaskTool::parse(name)
+        {
+            let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+                return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
+            };
+            if let Some(error) = tool.validation_error(&args) {
+                return Ok(Some(Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Invalid tool arguments")
+                    .to_owned())));
+            }
+            if self.task_read_only && !matches!(tool, super::factory_scarlett_task_tools::TaskTool::Check) {
+                return Ok(Some(Err("Task memory is read-only".to_owned())));
+            }
+            let result = if let Some(thread) = self.task_thread {
+                super::factory_scarlett_task_store::answer(&self.builder.pool, thread, tool, &args)
+                    .await
+            } else {
+                serde_json::from_str(&tool.http_answer(&args)).map_err(|error| {
+                    scarlett_runtime::turn::FactoryError::new(format!(
+                        "Invalid task tool result: {error}"
+                    ))
+                })?
+            };
+            return Ok(Some(if result["isError"] == true {
+                Err(result["content"].as_str().unwrap_or("Task tool failed").to_owned())
+            } else {
+                Ok(result)
+            }));
         }
         if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(scarlett_runtime::turn::FactoryError::new(
@@ -1333,12 +1369,10 @@ async fn agent_detail(
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     let mut agent = super::factory_scarlett_api_stored_agents::editor_agent(
-        &storage.pool,
-        id,
-        status,
-        version,
+        &storage.pool, id, status, version,
     )
-    .await?;
+    .await?
+    .filter(|agent| agent["resolvedVersionId"].is_string());
     if let Some(agent) = agent.as_mut() {
         super::factory_scarlett_api_stored_agents::mark_editor_capabilities(agent);
     }
@@ -1371,11 +1405,23 @@ pub(super) async fn get_agent(
     match agent_detail(&storage, &agent_id, &query).await {
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
-            browser::add_tools(request.extensions(), &agent_id, &mut agent);
             if let Err(error) = models.project(&agent_id, &mut agent, pinned).await {
                 tracing::error!(%error, "agent model selection read failed");
                 return snapshot_unavailable(&request);
             }
+            if agent["source"] == "stored" {
+                let auth = resolve_request_auth(&request).ok();
+                return match serialized_read::project(
+                    &storage, &agent_id, agent, request.extensions(), request.uri(), auth.as_ref(),
+                ).await {
+                    Ok(agent) => native_json(StatusCode::OK, agent, request.headers()),
+                    Err(error) => {
+                        tracing::warn!(%error, "stored agent detail resolution failed");
+                        snapshot_unavailable(&request)
+                    }
+                };
+            }
+            browser::add_tools(request.extensions(), &agent_id, &mut agent);
             native_json(StatusCode::OK, agent, request.headers())
         }
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),

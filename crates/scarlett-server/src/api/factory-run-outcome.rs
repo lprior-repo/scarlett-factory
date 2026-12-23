@@ -203,6 +203,7 @@ pub(super) async fn prepare(
          FROM factory_run_bindings r JOIN factory_board_items b
            ON b.org_id = r.org_id AND b.factory_project_id = r.factory_project_id AND b.id::text = r.work_item_id
          WHERE r.org_id = 'local' AND r.status = 'active' AND r.id::text = $1
+           AND r.stop_requested_at IS NULL
            AND r.thread_id = $2 AND r.session_id = $3 AND r.resource_id = $4"
     )
     .bind(&binding.id)
@@ -296,6 +297,11 @@ impl OutcomeTool {
         let choice = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
             .find(|choice| choice.key == report.outcome)
             .ok_or_else(|| "Undeclared phase outcome".to_owned())?;
+        if self.plan_exit() && self.phases.get(choice.to).is_some_and(|phase| phase["kind"] == "working")
+            && !self.plan_approved()
+        {
+            return Ok(json!({"isError":true,"content":"The Planning phase advances only after the user approves a submitted plan."}));
+        }
         let reason = if reason.chars().count() > 1000 {
             format!("{}…", reason.chars().take(999).collect::<String>())
         } else {
@@ -304,7 +310,7 @@ impl OutcomeTool {
         let stamp = json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
             "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
             "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
-        self.card.revision = self.persist(storage, claim, stamp).await?;
+        self.card.revision = self.persist(storage, claim, json!({"phaseOutcome":stamp})).await?;
         feed.touch(&self.card.project);
         let target = self
             .phases
@@ -315,6 +321,40 @@ impl OutcomeTool {
             json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
             "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
         )
+    }
+
+    fn plan_approved(&self) -> bool {
+        let exit = &self.card.metadata["phaseExit"];
+        exit["tool"] == "submit_plan"
+            && exit["phase"] == self.current
+            && exit["runId"] == self.run_id
+            && exit["bindingId"] == self.binding.id
+            && exit["boardRevision"] == self.board_revision
+    }
+
+    pub(super) fn plan_exit(&self) -> bool {
+        let exit = &self.phases[&self.current]["exitTool"];
+        exit == "submit_plan" || exit["id"] == "submit_plan"
+    }
+
+    pub(super) async fn approve_plan(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+    ) -> Result<(), String> {
+        if self.plan_exit() {
+            let stamp = json!({
+                "phase":self.current,"tool":"submit_plan",
+                "at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
+                "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
+            });
+            let update = json!({"phaseExit":stamp});
+            self.card.revision = self.persist(storage, claim, update.clone()).await?;
+            self.card.metadata["phaseExit"] = update["phaseExit"].clone();
+            feed.touch(&self.card.project);
+        }
+        Ok(())
     }
 
     async fn persist(
@@ -335,11 +375,11 @@ impl OutcomeTool {
                 SELECT r.work_item_id FROM factory_run_bindings r JOIN factory_boards d
                   ON d.org_id=r.org_id AND d.factory_project_id=r.factory_project_id
                 WHERE r.org_id='local' AND r.factory_project_id=$1 AND r.work_item_id=$2
-                  AND r.id::text=$3 AND r.status='active' AND r.role=$4
+                  AND r.id::text=$3 AND r.status='active' AND r.role=$4 AND r.stop_requested_at IS NULL
                   AND r.thread_id=$5 AND r.session_id=$6 AND r.resource_id=$7
                   AND d.id::text=$8 AND d.revision=$9 FOR UPDATE OF r FOR SHARE OF d
              )
-             UPDATE factory_board_items b SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('phaseOutcome',$10::jsonb),
+             UPDATE factory_board_items b SET metadata=COALESCE(metadata,'{}'::jsonb) || $10::jsonb,
                   revision=revision+1, updated_at=date_trunc('milliseconds',clock_timestamp()),
                   changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),
                     date_trunc('milliseconds',changed_at) + interval '1 millisecond')
@@ -400,22 +440,21 @@ pub(super) async fn finish(
         return Ok(Finished::Superseded);
     };
     let card = tool.card;
-    let report = &card.metadata["phaseOutcome"];
-    if report["bindingId"] != binding.id
-        || report["runId"] != run_id
-        || report["source"] != "reported"
-    {
-        return Ok(Finished::NoReport);
-    }
     let snapshot =
         json!({"stages":card.stages,"stageHistory":card.stage_history,"metadata":card.metadata});
     let Some(pending) = pending_phase_outcome(&tool.phases, &snapshot) else {
-        return Ok(Finished::Superseded);
+        return Ok(Finished::NoReport);
     };
-    if report["boardRevision"] != tool.board_revision
-        || report["outcome"] != pending.outcome
-        || report["to"] != pending.to
-    {
+    let (report, valid) = if pending.exit_tool == Some("submit_plan") {
+        (&card.metadata["phaseExit"], true)
+    } else {
+        let report = &card.metadata["phaseOutcome"];
+        (report, report["source"] == "reported" && report["outcome"] == pending.outcome && report["to"] == pending.to)
+    };
+    if report["bindingId"] != binding.id || report["runId"] != run_id {
+        return Ok(Finished::NoReport);
+    }
+    if !valid || report["boardRevision"] != tool.board_revision {
         return Ok(Finished::Superseded);
     }
     let Some(target) = tool.phases.get(pending.to) else {
@@ -439,6 +478,7 @@ pub(super) async fn finish(
         cause: "phase_outcome",
         reenter: false,
         runner,
+        headers: None,
     };
     let result = commit_with_binding(&storage.pool, &request, Some(&binding.id), |from| {
         Some(

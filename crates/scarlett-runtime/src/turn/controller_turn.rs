@@ -1,7 +1,11 @@
+#[path = "controller_turn_batch.rs"]
+mod batch;
+
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
@@ -29,7 +33,7 @@ const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
 const CONTROLLER_RESPONSE_BYTES_LIMIT: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestBudget {
     pub remaining_tokens: usize,
     pub remaining_rounds: usize,
@@ -57,8 +61,44 @@ pub trait Clock: Sync {
     fn now(&self) -> String;
 }
 
+pub enum InteractiveTool {
+    Suspend(Value),
+    Result(Value),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolPermission {
+    Allow,
+    Ask,
+    Deny,
+    Default,
+    Unavailable,
+}
+
+impl ToolPermission {
+    fn blocked_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Deny => Some("tool is denied by saved permission rules"),
+            Self::Unavailable => Some("saved tool permissions are unavailable; tool was not executed"),
+            _ => None,
+        }
+    }
+}
+
 pub trait AsyncToolRunner: Send {
+    fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
+        Box::pin(async { ToolPermission::Default })
+    }
+
     fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>>;
+
+    fn interactive<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Option<InteractiveTool>> {
+        Box::pin(async { None })
+    }
+
+    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        Box::pin(async move { Ok(answer) })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +108,55 @@ pub enum ApprovalDecision {
     Detached,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub enum WaitKind {
+    Approval,
+    Interactive(Value),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub enum WaitAnswer {
+    Approved,
+    AlwaysApproved,
+    Denied(String),
+    Interactive(Value),
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct TurnCheckpoint {
+    pub config: TurnConfig,
+    pub allowed_tools: Option<BTreeSet<String>>,
+    chat: Vec<Value>,
+    remaining: RequestBudget,
+    rows: Vec<Value>,
+    output_bytes: usize,
+    open: Option<Open>,
+    call_ids: BTreeSet<String>,
+    batch: ToolBatch,
+}
+
 pub trait AsyncApprovalGate: Send {
+    fn durable(&self) -> bool { false }
+
+    fn checkpoint<'a>(
+        &'a mut self, _call: &'a str, _name: &'a str, _args: &'a Value,
+        _kind: WaitKind, _state: TurnCheckpoint,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn begin_effect(&mut self) -> TurnFuture<'_, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn arm_interactive(&mut self, _call: &str, _name: &str) -> Result<String, FactoryError> {
+        Err(FactoryError::new("interactive gate unavailable"))
+    }
+
+    fn await_interactive<'a>(&'a mut self, _call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+        Box::pin(async { Err(FactoryError::new("interactive gate unavailable")) })
+    }
+
     fn arm<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>>;
 
     fn decide<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>>;
@@ -105,7 +193,7 @@ pub struct TurnCompletion {
     pub terminal: TurnTerminalReason,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnConfig {
     pub model: String,
     pub provider: String,
@@ -142,9 +230,10 @@ pub async fn send_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: None,
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -163,9 +252,10 @@ pub async fn send_role_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: Some(allowed_tools),
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -184,25 +274,95 @@ pub async fn send_authenticated_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: None,
     }
-    .run(text, Some(authenticated))
+    .run(text, Some(authenticated), None)
+    .await
+}
+
+pub struct InitialSignal<'a> {
+    pub id: &'a str,
+    pub created_at: &'a str,
+    pub payload: &'a Value,
+}
+
+impl InitialSignal<'_> {
+    pub fn row(&self, text: &str, thread: &str, resource: &str) -> Value {
+        UserSignal::with_signal(self.id, text, self.created_at, self.payload).row(thread, resource)
+    }
+}
+
+pub async fn send_signal_async_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    signal: InitialSignal<'_>,
+    permitted_tools: Option<&'a BTreeSet<String>>,
+    deps: AsyncTurnDeps<'a>,
+    emit: &mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
+        config,
+        deps,
+        emit,
+        rows: Vec::new(),
+        output_bytes: 0,
+        live: None,
+        open: None,
+        call_ids: BTreeSet::new(),
+        permitted_tools,
+    }
+    .run(text, None, Some(signal))
     .await
 }
 
 
-struct AsyncTurn<'a, 'sink> {
-    config: &'a TurnConfig,
+#[derive(Clone, Serialize, Deserialize)]
+struct ToolBatch {
+    mid: String,
+    now: String,
+    response: String,
+    base: usize,
+    call_count: usize,
+    remaining_calls: std::collections::VecDeque<(CallAcc, Value)>,
+    stored: Vec<Value>,
+    wire: Vec<Value>,
+    tool_rows: Vec<Value>,
+    index: usize,
+}
+
+pub async fn resume_async_streaming<'a>(
+    state: TurnCheckpoint, kind: WaitKind, answer: WaitAnswer,
+    deps: AsyncTurnDeps<'a>, emit: &mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    let mut turn = AsyncTurn {
+        config: &state.config, deps, emit, rows: state.rows, output_bytes: state.output_bytes,
+        live: Some(state.batch.mid.clone()), open: state.open, call_ids: state.call_ids,
+        permitted_tools: state.allowed_tools.as_ref(),
+    };
+    turn.emit(json!({"type":"agent_start"})).await?;
+    let parts = turn.open.iter().flat_map(|open| open.parts.iter()).chain(&state.batch.stored).cloned()
+        .chain(state.batch.remaining_calls.iter().map(|(call, args)| call_part(&call.id, &call.name, args)))
+        .collect();
+    let message = assistant_start(&state.batch.mid, &state.config.thread_id, &state.batch.now, parts,
+        assistant_metadata(&state.config.model, &state.config.provider));
+    turn.emit(json!({"type":"message_start","message":message})).await?;
+    turn.continue_rounds(state.chat, state.remaining, false, Some((state.batch, kind, answer))).await
+}
+
+struct AsyncTurn<'config, 'a, 'sink> {
+    config: &'config TurnConfig,
     deps: AsyncTurnDeps<'a>,
     emit: &'sink mut dyn AsyncEventSink,
     rows: Vec<Value>,
     output_bytes: usize,
     live: Option<String>,
     open: Option<Open>,
-    permitted_tools: Option<&'a BTreeSet<String>>,
+    call_ids: BTreeSet<String>,
+    permitted_tools: Option<&'config BTreeSet<String>>,
 }
 
-impl AsyncTurn<'_, '_> {
+impl AsyncTurn<'_, '_, '_> {
     async fn emit(&mut self, event: Value) -> Result<(), FactoryError> {
         self.emit.emit(event).await
     }
@@ -211,6 +371,7 @@ impl AsyncTurn<'_, '_> {
         mut self,
         text: &str,
         authenticated: Option<AuthenticatedTurn<'_>>,
+        signal: Option<InitialSignal<'_>>,
     ) -> Result<TurnCompletion, FactoryError> {
         if self.config.logical_turn_id.is_empty()
             || self.config.logical_turn_id.len() > 256
@@ -218,34 +379,54 @@ impl AsyncTurn<'_, '_> {
         {
             return Err(FactoryError::new("controller logical turn id is invalid"));
         }
-        let user_id = self.deps.ids.next_id();
-        let now = self.deps.clock.now();
-        let user = UserSignal::new(&user_id, text, &now, authenticated);
+        let (id, created_at);
+        let user = match &signal {
+            Some(signal) => UserSignal::with_signal(signal.id, text, signal.created_at, signal.payload),
+            None => {
+                id = self.deps.ids.next_id();
+                created_at = self.deps.clock.now();
+                UserSignal::new(&id, text, &created_at, authenticated)
+            }
+        };
+        if signal.is_none() {
+            self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        }
         self.emit(json!({"type":"agent_start"})).await?;
         self.emit(json!({"type":"message_start","message":user.start()})).await?;
-        self.emit(json!({"type":"message_end","id":user_id})).await?;
-        self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        self.emit(json!({"type":"message_end","id":user.id()})).await?;
         let mut chat = vec![json!({"role":"system","content":self.config.instructions})];
         chat.extend(self.deps.history.prompt_messages()?);
         chat.push(json!({"role":"user","content":text}));
-        let max_steps = self.config.max_steps;
-        let request = build_chat_request(&self.config.model, &[], &self.config.tools);
-        let mut rounds = AsyncControllerRounds {
-            turn: &mut self,
-            chat,
-            remaining: RequestBudget {
-                remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET,
-                remaining_rounds: max_steps,
-            },
-            request,
+        let mut completion = self.continue_rounds(chat, RequestBudget {
+            remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET,
+            remaining_rounds: self.config.max_steps,
+        }, authenticated.is_some(), None).await?;
+        if signal.is_some() {
+            completion.rows.insert(0, user.row(&self.config.thread_id, &self.config.resource_id));
+        }
+        Ok(completion)
+    }
+
+    async fn continue_rounds(
+        &mut self, mut chat: Vec<Value>, remaining: RequestBudget, authenticated: bool,
+        resumed: Option<(ToolBatch, WaitKind, WaitAnswer)>,
+    ) -> Result<TurnCompletion, FactoryError> {
+        let max_steps = remaining.remaining_rounds;
+        let resumed = match resumed {
+            Some((batch, kind, answer)) => self.tool_batch(&mut chat, &remaining, batch, Some((kind, answer))).await,
+            None => Ok(RoundControl::Continue),
         };
-        let result = round_driver::drive(&mut rounds, max_steps).await;
+        let request = build_chat_request(&self.config.model, &[], &self.config.tools);
+        let mut rounds = AsyncControllerRounds { turn: self, chat, remaining, request };
+        let result = match resumed {
+            Ok(RoundControl::Continue) => round_driver::drive(&mut rounds, max_steps).await,
+            Ok(RoundControl::Break(end)) => Ok(round_driver::DriveOutcome::Stopped(end)),
+            Err(error) => Err(error),
+        };
         let terminal = match result {
+            Err(ControllerRoundError::Persist(failure)) if failure.name == "TurnCancelledError" => TurnTerminalReason::Aborted,
             Err(ControllerRoundError::Persist(failure)) => {
                 let turn = &mut rounds.turn;
-                if turn.cancelled() {
-                    return Err(failure.error);
-                }
                 let now = turn.deps.clock.now();
                 if let Some(open) = turn.open.take() {
                     turn.emit(json!({"type":"message_end","id":open.mid})).await?;
@@ -264,7 +445,7 @@ impl AsyncTurn<'_, '_> {
                     None,
                     Some(assistant_metadata(&turn.config.model, &turn.config.provider)),
                 ));
-                turn.persist_rows(authenticated.is_some()).await?;
+                turn.persist_rows(authenticated).await?;
                 return Err(failure.error);
             }
             Err(ControllerRoundError::Direct(error)) => return Err(error),
@@ -277,7 +458,7 @@ impl AsyncTurn<'_, '_> {
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Detached)) => TurnTerminalReason::Detached,
         };
         rounds.turn.close_open().await?;
-        rounds.turn.persist_rows(authenticated.is_some()).await?;
+        rounds.turn.persist_rows(authenticated).await?;
         rounds.turn.emit(json!({"type":"agent_end","reason":match terminal {
             TurnTerminalReason::Complete => "complete",
             TurnTerminalReason::BudgetExhausted => "budget_exhausted",
@@ -285,10 +466,7 @@ impl AsyncTurn<'_, '_> {
             TurnTerminalReason::ProviderError => "error",
             TurnTerminalReason::Detached => "detached",
         }})).await?;
-        Ok(TurnCompletion {
-            rows: std::mem::take(&mut rounds.turn.rows),
-            terminal,
-        })
+        Ok(TurnCompletion { rows: std::mem::take(&mut rounds.turn.rows), terminal })
     }
 
     async fn round(
@@ -317,6 +495,7 @@ impl AsyncTurn<'_, '_> {
             *chat = messages;
         }
         match reply {
+            Err(error) if self.provider_cancelled(&error) => Ok(RoundControl::Break(ControllerEnd::Finish("aborted"))),
             Err(error) => Err(ControllerRoundError::Persist(StepFailure::provider(error))),
             Ok(AsyncChatReply::Status { status, url, headers, body }) => {
                 self.provider_error(status, &url, request, &headers, &body).await.map_err(ControllerRoundError::Direct)?;
@@ -333,6 +512,7 @@ impl AsyncTurn<'_, '_> {
                 while let Some(item) = chunks.next().await {
                     let chunk = match item.and_then(reject_refused_completion) {
                         Ok(chunk) => chunk,
+                        Err(error) if self.provider_cancelled(&error) => break,
                         Err(error) => {
                             return Err(ControllerRoundError::Persist(StepFailure::provider(error)));
                         }
@@ -403,15 +583,14 @@ impl AsyncTurn<'_, '_> {
                 }
                 if self.cancelled() {
                     let now = self.deps.clock.now();
-                    if message.is_some() {
+                    if let Some(partial) = message {
                         if let Some(id) = self.live.take() {
                             self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
                         }
                         let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
                         if !response.is_empty() { parts.push(text_part(&response, &now)); }
                         if !parts.is_empty() {
-                            let partial = self.deps.ids.next_id();
-                            let row = stored_assistant(&partial,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),None);
+                            let row = stored_assistant(&partial,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),Some(assistant_metadata(&self.config.model,&self.config.provider)));
                             self.rows.push(row);
                         }
                     }
@@ -497,104 +676,19 @@ impl AsyncTurn<'_, '_> {
                         self.emit(json!({"type":"message_update","id":mid,"event":{"type":"part","index":base+index,"part":call_part(&call.id,&call.name,args)}})).await.map_err(ControllerRoundError::Direct)?;
                     }
                 }
-                let mut stored = Vec::new();
-                if !response.is_empty() { stored.push(text_part(&response,&now)); }
-                let mut wire = Vec::new();
-                let mut tool_rows = Vec::new();
-                for (call_index, (call, args)) in parsed_calls.into_iter().enumerate() {
-                    let denied = self.permitted_tools.as_ref().is_some_and(|allowed| !allowed.contains(&call.name));
-                    self.emit(json!({"type":"tool_start","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
-                    let decision = if denied {
-                        Some(ApprovalDecision::Denied { reason: "tool is not permitted for this role".to_owned() })
-                    } else if self.config.yolo {
-                        Some(ApprovalDecision::Approved)
-                    } else {
-                        self.deps.approval.arm(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
-                        self.emit(json!({"type":"tool_approval_required","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
-                        let decision = self.deps.approval.decide(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
-                        if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
-                        Some(decision)
-                    };
-                    let (result, is_denied) = match decision {
-                        Some(ApprovalDecision::Denied { reason }) => (Value::String(reason), true),
-                        Some(ApprovalDecision::Detached) => {
-                            if self.cancelled() {
-                                return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled"))));
-                            }
-                            return Ok(RoundControl::Break(ControllerEnd::Detached));
-                        }
-                        Some(ApprovalDecision::Approved) => {
-                            if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
-                            let result = match self.deps.tools.run(&call.name,&args).await {
-                                Ok(result) => result,
-                                Err(error) => {
-                                    let mut prefix = self.open.take().map(|open| open.parts).unwrap_or_default();
-                                    prefix.extend(std::mem::take(&mut stored));
-                                    if !prefix.is_empty() {
-                                        self.rows.push(stored_assistant(&mid,&self.config.thread_id,&self.config.resource_id,&now,prefix,(!response.is_empty()).then_some(response.as_str()),Some(assistant_metadata(&self.config.model,&self.config.provider))));
-                                    }
-                                    return Err(ControllerRoundError::Persist(StepFailure::tool(error)));
-                                }
-                            };
-                            (result, false)
-                        }
-                        None => return Err(ControllerRoundError::Direct(FactoryError::new("missing tool decision"))),
-                    };
-                    let part = if is_denied {
-                        denied_call_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"))
-                    } else {
-                        result_part(&call.id,&call.name,&args,&result)
-                    };
-                    self.emit(json!({"type":"message_update","id":mid,"event":{"type":"part","index":base+call_index,"part":part}})).await.map_err(ControllerRoundError::Direct)?;
-                    let mut tool_end = json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":false});
-                    if is_denied { tool_end["denied"] = json!(true); }
-                    self.emit(tool_end).await.map_err(ControllerRoundError::Direct)?;
-                    if is_denied {
-                        stored.push(denied_tool_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"),&now));
-                    } else {
-                        stored.push(stored_tool_part(&call.id,&call.name,&args,&result,&now,!self.config.yolo));
-                    }
-                    let wire_result = if is_denied {
-                        result.as_str().unwrap_or("tool denied").to_owned()
-                    } else {
-                        result.to_string()
-                    };
-                    tool_rows.push(json!({"role":"tool","tool_call_id":call.id,"content":wire_result}));
-                    wire.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.args}}));
-                    if self.cancelled() {
-                        let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
-                        parts.extend(stored);
-                        let row = stored_assistant(
-                            &mid,
-                            &self.config.thread_id,
-                            &self.config.resource_id,
-                            &now,
-                            parts,
-                            (!response.is_empty()).then_some(response.as_str()),
-                            Some(assistant_metadata(&self.config.model, &self.config.provider)),
-                        );
-                        self.rows.push(row);
-                        self.emit(json!({"type":"message_end","id":mid})).await.map_err(ControllerRoundError::Direct)?;
-                        self.live = None;
-                        return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
-                    }
-                }
-                if self.config.yolo {
-                    let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
-                    parts.extend(stored);
-                    self.open = Some(Open { mid: mid.clone(), parts, live: base + call_count });
-                } else {
-                    self.emit(json!({"type":"message_end","id":mid})).await.map_err(ControllerRoundError::Direct)?;
-                    self.live = None;
-                    stored.push(step_start_part(&now));
-                    self.rows.push(stored_assistant(&mid,&self.config.thread_id,&self.config.resource_id,&now,stored,(!response.is_empty()).then_some(response.as_str()),Some(json!({"modelId":self.config.model,"provider":self.config.provider,"scarlett":{"responseBoundary":true}}))));
-                }
-                chat.push(json!({"role":"assistant","content":(!response.is_empty()).then_some(response),"tool_calls":wire}));
-                chat.extend(tool_rows);
-                Ok(RoundControl::Continue)
+                let stored = if response.is_empty() { Vec::new() } else { vec![text_part(&response, &now)] };
+                self.tool_batch(chat, remaining, ToolBatch {
+                    mid, now, response, base, call_count, remaining_calls: parsed_calls.into(),
+                    stored, wire: Vec::new(), tool_rows: Vec::new(), index: 0,
+                }, None).await
             }
         }
     }
+
+    fn provider_cancelled(&self, error: &FactoryError) -> bool {
+        self.cancelled() && matches!(error.0.as_str(), "chat stream cancelled" | "transport: request cancelled")
+    }
+
     fn cancelled(&self) -> bool {
         self.deps.cancel.load(Ordering::Relaxed)
     }
@@ -667,12 +761,14 @@ fn streamed_output_bytes(current: usize, added: usize) -> Result<usize, FactoryE
         })
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Open {
     mid: String,
     parts: Vec<Value>,
     live: usize,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct CallAcc {
     id: String,
     name: String,
@@ -746,20 +842,20 @@ enum ControllerEnd {
     Detached,
 }
 
-struct AsyncControllerRounds<'turn, 'a, 'sink> {
-    turn: &'turn mut AsyncTurn<'a, 'sink>,
+struct AsyncControllerRounds<'turn, 'config, 'a, 'sink> {
+    turn: &'turn mut AsyncTurn<'config, 'a, 'sink>,
     chat: Vec<Value>,
     remaining: RequestBudget,
     request: Value,
 }
 
-impl AsyncControllerRounds<'_, '_, '_> {
+impl AsyncControllerRounds<'_, '_, '_, '_> {
     async fn transition(&mut self) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
         self.turn.round(&mut self.chat, &mut self.remaining, &mut self.request).await
     }
 }
 
-impl round_driver::RoundDriver for AsyncControllerRounds<'_, '_, '_> {
+impl round_driver::RoundDriver for AsyncControllerRounds<'_, '_, '_, '_> {
     type Output = ControllerEnd;
     type Error = ControllerRoundError;
 

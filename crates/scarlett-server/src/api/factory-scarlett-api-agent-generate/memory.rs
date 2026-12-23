@@ -77,11 +77,20 @@ pub(super) struct Run {
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
     read_only: bool,
+    owns_thread: bool,
 }
 
 impl Run {
     pub(super) fn thread_scope(&self) -> (&str, &str) {
         (&self.resource, &self.thread)
+    }
+
+    pub(super) fn task_thread(&self) -> Option<&str> {
+        self.owns_thread.then_some(&self.thread)
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.read_only
     }
 
     pub(super) fn append_follow_ups(
@@ -352,6 +361,7 @@ pub(super) async fn prepare(
             task_steps: Vec::new(),
             incoming,
             read_only: call.read_only,
+            owns_thread: exists || !call.read_only,
         }),
     }))
 }
@@ -1262,8 +1272,16 @@ impl StreamTurn {
         self.started_at
     }
 
-    pub(super) fn task_scope(&self) -> (&PgPool, &str) {
-        (&self.pool, &self.run.thread)
+    pub(super) fn task_scope(&self) -> Option<(&PgPool, &str)> {
+        self.run.task_thread().map(|thread| (&self.pool, thread))
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.run.read_only()
+    }
+
+    pub(super) fn has_recorded_tools(&self) -> bool {
+        !self.run.task_steps.is_empty()
     }
 
     pub(super) fn boundary(&self) -> Vec<Value> {
@@ -1801,6 +1819,7 @@ mod ordered_tool_tests {
             task_steps: vec![step],
             incoming: None,
             read_only: false,
+            owns_thread: true,
         }
     }
 

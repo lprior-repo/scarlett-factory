@@ -20,7 +20,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     let storage = storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     db.apply(include_str!(
-        "../../../../rust/parity/factory-work-item-split-fixture.sql"
+        "../../../../verification/legacy-rust/parity/factory-work-item-split-fixture.sql"
     ))
     .await?;
     sqlx::query(
