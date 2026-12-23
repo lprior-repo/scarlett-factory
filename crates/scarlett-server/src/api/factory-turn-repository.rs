@@ -18,12 +18,13 @@ use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
 };
 use scarlett_runtime::turn::FactoryError;
+use scarlett_runtime::turn::controller_turn::FailedRepairEvidence;
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_turn_checkout::Checkout;
+use super::factory_turn_checkout::{Checkout, PublishError};
 
 pub(super) const READ: &str = "factory_read_file";
 pub(super) const APPLY: &str = "factory_apply_patch";
@@ -61,7 +62,7 @@ struct TrustedPublicationAuthorization {
 #[derive(Debug, PartialEq, Eq)]
 enum CheckedResult {
     Passed { package: String, tests: u64 },
-    Failed { package: String, exit_code: i64 },
+    Failed { package: String, exit_code: i64, stdout_tail: String, stderr_tail: String },
 }
 
 #[derive(Deserialize)]
@@ -346,7 +347,15 @@ impl Repository {
         command.count_with_required(stdout, &required)
     }
 
-    pub(super) async fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+    pub(super) fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
+        let checked = self.checked_tree.take()?;
+        let CheckedResult::Failed { package, exit_code, stdout_tail, stderr_tail } = checked.result else { return None; };
+        Some(FailedRepairEvidence { tree: checked.tree, package, exit_code, stdout_tail, stderr_tail })
+    }
+
+    pub(super) async fn run(
+        &mut self, name: &str, args: &Value, remaining_rounds: usize,
+    ) -> Result<Value, FactoryError> {
         let argument = |key: &str| {
             args[key]
                 .as_str()
@@ -386,6 +395,10 @@ impl Repository {
                 return Err(FactoryError::new(
                     "An existing tree may be repaired only after a completed failed unfiltered test run",
                 ));
+            }
+            if remaining_rounds == 0 && self.checked_tree.is_some() {
+                return Ok(json!({"status":"failed_repair","isError":true,
+                    "content":"Repair refused: no model round remains for a full recheck."}));
             }
             let tree = self
                 .checkout
@@ -509,7 +522,10 @@ impl Repository {
             Ok(commit) => commit,
             Err(error) => {
                 let Some((observed_parent, boundary)) = error.moved_parent() else {
-                    return Err(FactoryError::new(error.message()));
+                    tracing::warn!(run = %self.run, branch = %input.branch, reason = %error.message(), "repository publication failed");
+                    let rejection = rejected_publication(&error, input.branch)?;
+                    self.checked_tree = None;
+                    return Ok(rejection);
                 };
                 drop(lease_fence);
                 let outcome = self
@@ -538,7 +554,7 @@ impl Repository {
 impl CheckedTree {
 
     fn publish_rejection(&self) -> Option<String> {
-        let CheckedResult::Failed { package, exit_code } = &self.result else {
+        let CheckedResult::Failed { package, exit_code, .. } = &self.result else {
             return None;
         };
         Some(format!(
@@ -589,13 +605,23 @@ fn checked_tree(
         CheckedResult::Passed { package, tests }
     } else if result["status"] == "failed" {
         let exit_code = result["exit_code"].as_i64().filter(|code| *code != 0)?;
-        CheckedResult::Failed { package, exit_code }
+        CheckedResult::Failed {
+            package, exit_code,
+            stdout_tail: diagnostic_tail(&result["stdout"]), stderr_tail: diagnostic_tail(&result["stderr"]),
+        }
     } else {
         return None;
     };
     Some(CheckedTree {
         tree: tree.to_owned(),
         result,
+    })
+}
+
+fn diagnostic_tail(output: &Value) -> String {
+    const DIAGNOSTIC_BYTES: usize = 4096;
+    output.as_str().map_or_else(String::new, |output| {
+        output[output.ceil_char_boundary(output.len().saturating_sub(DIAGNOSTIC_BYTES))..].to_owned()
     })
 }
 
@@ -749,6 +775,18 @@ fn automated_publication_accepts_only_candidate_branches() {
     }
 }
 
+fn rejected_publication(error: &PublishError, branch: &str) -> Result<Value, FactoryError> {
+    match error {
+        PublishError::TargetOccupied => Ok(json!({
+            "status": "publish_rejected",
+            "reason": "target-occupied",
+            "branch": branch,
+            "message": error.message(),
+        })),
+        _ => Err(FactoryError::new(error.message())),
+    }
+}
+
 fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryError> {
     match outcome {
         RetirementOutcome::Queued { available_at_ms, .. } => Ok(json!({
@@ -771,6 +809,23 @@ fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryErr
 #[cfg(test)]
 mod checked_tree_tests {
     use super::*;
+
+    #[test]
+    fn only_an_occupied_branch_is_reported_back_to_the_agent() -> Result<(), FactoryError> {
+        let rejection = rejected_publication(&PublishError::TargetOccupied, "scarlett/work")?;
+        assert_eq!(rejection["status"], "publish_rejected");
+        assert_eq!(rejection["reason"], "target-occupied");
+        assert_eq!(rejection["branch"], "scarlett/work");
+        for error in [
+            PublishError::PushFailed,
+            PublishError::Interrupted,
+            PublishError::RemoteProbeFailed,
+            PublishError::InactiveBinding,
+        ] {
+            assert!(rejected_publication(&error, "scarlett/work").is_err(), "{error:?}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn completed_cargo_failures_are_repairable_but_interrupted_runs_are_not() {
@@ -1257,6 +1312,10 @@ mod publication_wait_tests {
                  started_by text, role text, ended_at bigint, closed_at bigint);
              CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
                  lease_owner text, status text, lease_expires_at timestamptz);
+             CREATE TABLE factory_verification_rejections (
+                 id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
+                 message text NOT NULL, task_id uuid, generation bigint,
+                 worker_id text, tree text, created_at timestamptz NOT NULL);
              INSERT INTO factory_run_bindings VALUES ('{binding}', 'local', 'project', 'session',
                  'project', 'thread', 'active', 'work', 'item', NULL);
              INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
@@ -1361,14 +1420,14 @@ mod publication_wait_tests {
                 PATCH.replace("src/lib.rs", path)
             };
             let error = repository
-                .run(APPLY, &json!({"patch": patch}))
+                .run(APPLY, &json!({"patch": patch}), 1)
                 .await
                 .err()
                 .ok_or("a protected file was changed")?;
             assert!(error.0.contains(path) && error.0.contains(authority), "{error}");
         }
 
-        let applied = repository.run(APPLY, &json!({"patch": PATCH})).await?;
+        let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
         let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
         repository.record_build(
             RUN_CARGO_TEST,
@@ -1382,22 +1441,27 @@ mod publication_wait_tests {
             code: RejectionCode::RequiredTestMissing,
             detail: "fixture detail".into(),
         };
-        let (published, answered) =
-            tokio::join!(repository.run(PUBLISH, &publish), answer(&requests, &tree, rejected));
+        let (published, answered) = tokio::join!(
+            repository.run(PUBLISH, &publish, 1),
+            answer(&requests, &tree, rejected)
+        );
         answered?;
         let error = published.err().ok_or("a rejected candidate was published")?;
         assert!(error.0.contains("required_test_missing") && error.0.contains("fixture detail"), "{error}");
 
         // An answer without a receipt ends the wait and grants nothing.
         let (published, answered) = tokio::join!(
-            repository.run(PUBLISH, &publish),
+            repository.run(PUBLISH, &publish, 1),
             answer(&requests, &tree, exchange::VerificationAnswer::Issued)
         );
         answered?;
-        assert_eq!(published, Err(FactoryError::new("Missing independent tree receipt")));
+        assert_eq!(
+            published,
+            Err(FactoryError::new("invalid_receipt: Missing independent tree receipt"))
+        );
 
         repository.turn_ends = tokio::time::Instant::now();
-        let error = repository.run(PUBLISH, &publish).await.err().ok_or("published late")?;
+        let error = repository.run(PUBLISH, &publish, 1).await.err().ok_or("published late")?;
         assert!(error.0.contains("Too little time"), "{error}");
         assert_eq!(fs::read_dir(&requests)?.count(), 0);
 

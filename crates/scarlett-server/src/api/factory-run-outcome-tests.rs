@@ -386,3 +386,61 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
     ));
     Ok(())
 }
+
+async fn prompt_texts(storage: &ProjectReads) -> Result<Vec<String>, TestError> {
+    use scarlett_runtime::pg::controller_turn_messages::TurnScope;
+    use scarlett_runtime::turn::thread_history::ThreadHistory;
+    let history = scarlett_runtime::turn_pg::history::load_prompt_history(
+        &storage.pool,
+        TurnScope { thread_id: "thread", resource_id: "resource" },
+    )
+    .await?;
+    Ok(history
+        .prompt_messages()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .map(|message| message["content"].as_str().map_or_else(|| message["content"].to_string(), str::to_owned))
+        .collect())
+}
+
+#[tokio::test]
+async fn bound_run_reads_its_phase_and_card_until_the_card_moves_on() -> Result<(), TestError> {
+    use super::super::factory_webhooks::authoring::append_run_state;
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    seed(&storage).await?;
+    sqlx::query(r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+        VALUES ('thread', 'resource', 'Fixture', '{}', now(), now()), ('chat', 'resource', 'Chat', '{}', now(), now())"#)
+        .execute(&storage.pool).await?;
+
+    append_run_state(&storage.pool, "chat", "chat", "resource").await?;
+    let unbound: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id='chat'")
+        .fetch_one(&storage.pool).await?;
+    assert_eq!(unbound, 0);
+
+    append_run_state(&storage.pool, "session", "thread", "resource").await?;
+    append_run_state(&storage.pool, "session", "thread", "resource").await?;
+    let texts = prompt_texts(&storage).await?;
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[0].starts_with("<factory-phase "), "{texts:?}");
+    assert!(texts[0].contains("role=\"work\"") && texts[0].contains("stage=\"execute\""), "{texts:?}");
+    assert!(texts[0].contains("Board phases by part:") && texts[0].contains("Outcomes:"), "{texts:?}");
+    assert!(texts[1].starts_with("<factory-work-item "), "{texts:?}");
+
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', revision=2 WHERE id=$1::uuid")
+        .bind(CARD).execute(&storage.pool).await?;
+    append_run_state(&storage.pool, "session", "thread", "resource").await?;
+    let texts = prompt_texts(&storage).await?;
+    assert_eq!(texts.len(), 4, "{texts:?}");
+    assert!(texts[2].contains("stage=\"planning\"") && texts[2].contains("submit_plan"), "{texts:?}");
+
+    sqlx::query("UPDATE factory_run_bindings SET status='revoked', revoked_at=now() WHERE id=$1::uuid")
+        .bind(BINDING).execute(&storage.pool).await?;
+    append_run_state(&storage.pool, "session", "thread", "resource").await?;
+    append_run_state(&storage.pool, "session", "thread", "resource").await?;
+    let texts = prompt_texts(&storage).await?;
+    assert_eq!(texts.len(), 5, "{texts:?}");
+    assert!(texts[4].starts_with("<factory-phase status=\"none\">"), "{texts:?}");
+    assert!(texts[4].contains("no longer works its Factory card"), "{texts:?}");
+    Ok(())
+}

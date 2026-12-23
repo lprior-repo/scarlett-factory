@@ -92,6 +92,16 @@ pub trait AsyncToolRunner: Send {
 
     fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>>;
 
+    fn run_in_round<'a>(
+        &'a mut self, name: &'a str, args: &'a Value, _remaining_rounds: usize,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        self.run(name, args)
+    }
+
+    fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
+        None
+    }
+
     fn interactive<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Option<InteractiveTool>> {
         Box::pin(async { None })
     }
@@ -133,6 +143,13 @@ pub struct TurnCheckpoint {
     open: Option<Open>,
     call_ids: BTreeSet<String>,
     batch: ToolBatch,
+}
+
+impl TurnCheckpoint {
+    #[must_use]
+    pub fn rows(&self) -> &[Value] {
+        &self.rows
+    }
 }
 
 pub trait AsyncApprovalGate: Send {
@@ -182,9 +199,20 @@ pub trait AsyncEventSink: Send {
 pub enum TurnTerminalReason {
     Complete,
     BudgetExhausted,
+    FailedRepair(FailedRepairEvidence),
     Aborted,
     ProviderError,
     Detached,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("The final checked tree {tree} failed unfiltered tests for package {package} (exit code {exit_code}).")]
+pub struct FailedRepairEvidence {
+    pub tree: String,
+    pub package: String,
+    pub exit_code: i64,
+    pub stdout_tail: String,
+    pub stderr_tail: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -454,19 +482,38 @@ impl AsyncTurn<'_, '_, '_> {
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish("error"))) => TurnTerminalReason::ProviderError,
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish(_))) => TurnTerminalReason::Complete,
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::BudgetExhausted))
-            | Ok(round_driver::DriveOutcome::LimitReached) => TurnTerminalReason::BudgetExhausted,
+            | Ok(round_driver::DriveOutcome::LimitReached) => rounds.turn.deps.tools.take_failed_repair()
+                .map_or(TurnTerminalReason::BudgetExhausted, TurnTerminalReason::FailedRepair),
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Detached)) => TurnTerminalReason::Detached,
         };
         rounds.turn.close_open().await?;
-        rounds.turn.persist_rows(authenticated).await?;
-        rounds.turn.emit(json!({"type":"agent_end","reason":match terminal {
+        let mut end = json!({"type":"agent_end","reason":match &terminal {
             TurnTerminalReason::Complete => "complete",
             TurnTerminalReason::BudgetExhausted => "budget_exhausted",
+            TurnTerminalReason::FailedRepair(_) => "failed_repair",
             TurnTerminalReason::Aborted => "aborted",
             TurnTerminalReason::ProviderError => "error",
             TurnTerminalReason::Detached => "detached",
-        }})).await?;
+        }});
+        if let TurnTerminalReason::FailedRepair(failure) = &terminal {
+            end["evidence"] = rounds.turn.record_failed_repair(failure);
+        }
+        rounds.turn.persist_rows(authenticated).await?;
+        rounds.turn.emit(end).await?;
         Ok(TurnCompletion { rows: std::mem::take(&mut rounds.turn.rows), terminal })
+    }
+
+    fn record_failed_repair(&mut self, failure: &FailedRepairEvidence) -> Value {
+        let evidence = json!({"tree":failure.tree,"package":failure.package,
+            "exit_code":failure.exit_code,"diagnostic":failure.to_string(),
+            "stdout_tail":failure.stdout_tail,"stderr_tail":failure.stderr_tail});
+        let now = self.deps.clock.now();
+        self.rows.push(stored_assistant(
+            &self.deps.ids.next_id(), &self.config.thread_id, &self.config.resource_id, &now,
+            vec![error_part(json!({"name":"FailedRepairError","message":evidence["diagnostic"],"evidence":evidence}), &now)],
+            None, Some(assistant_metadata(&self.config.model, &self.config.provider)),
+        ));
+        evidence
     }
 
     async fn round(

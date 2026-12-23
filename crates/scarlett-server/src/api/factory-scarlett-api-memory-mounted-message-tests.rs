@@ -807,6 +807,40 @@ async fn raw_mutations_lock_parents_before_children() -> Result<(), Box<dyn Erro
 }
 
 #[tokio::test]
+async fn responses_thread_guard_sweeps_an_unreferenced_anchor_on_both_startups()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    for (thread, anchor, ordinary) in [
+        ("first-install", "msg_00000000-0000-0000-0000-000000000001", "first-user"),
+        ("repeat-install", "msg_00000000-0000-0000-0000-000000000002", "repeat-user"),
+    ] {
+        if thread == "repeat-install" {
+            crate::fresh_schema::ensure_public_schema(&mut *fx.pool.acquire().await?).await?;
+        }
+        seed_thread(&fx.pool, thread, "local").await?;
+        let content = json!({
+            "format": 2,
+            "metadata": {"scarlett": {"response": {
+                "store": true, "messageIds": [anchor], "outputItems": [{"id": anchor}]
+            }}}
+        });
+        let created = "2025-03-10T00:00:00.000Z";
+        seed_message(&fx.pool, anchor, thread, "local", "assistant", &content.to_string(), created)
+            .await?;
+        seed_message(&fx.pool, ordinary, thread, "local", "user", "{}", created).await?;
+
+        let deleted = sqlx::query("DELETE FROM scarlett_threads WHERE id = $1")
+            .bind(thread)
+            .execute(&fx.pool)
+            .await?;
+        assert_eq!(deleted.rows_affected(), 1);
+        assert!(message_row(&fx.pool, anchor).await?.is_none());
+        assert!(message_row(&fx.pool, ordinary).await?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn invalid_message_body_is_rejected_without_writing()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;

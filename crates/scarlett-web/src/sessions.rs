@@ -5,6 +5,7 @@ mod composer;
 mod model_picker;
 mod thread_actions;
 mod title;
+mod workspace;
 #[cfg(test)]
 mod transcript_tests;
 
@@ -121,7 +122,10 @@ enum Part {
         #[serde(rename = "toolInvocation")]
         invocation: Option<Invocation>,
     },
-    Error,
+    Error {
+        #[serde(default)]
+        error: Value,
+    },
     #[serde(other)]
     Other,
 }
@@ -140,7 +144,7 @@ struct Invocation {
 enum PartView<'a> {
     Text(&'a str),
     Reasoning(&'a str),
-    Error,
+    Error(&'static str),
     File {
         name: &'a str,
         mime: Option<&'a str>,
@@ -492,11 +496,22 @@ fn tool_view(invocation: &Invocation) -> PartView<'_> {
     }
 }
 
+fn failure_text(error: &Value) -> &'static str {
+    match error["name"].as_str() {
+        Some("ToolRunError") => "A tool failed, so the run stopped before its next step.",
+        Some("ToolArgumentsError") => "The model called a tool with invalid arguments.",
+        Some("ApprovalGateError") => "The approval could not be completed, so the run stopped.",
+        Some("RequestBudgetError") => "The run reached its model request limit.",
+        Some("TurnCancelledError") => "The run was cancelled.",
+        _ => "The model provider could not return a reply.",
+    }
+}
+
 fn part_view(part: &Part) -> Option<PartView<'_>> {
     match part {
         Part::Text { text } => non_blank(text).map(PartView::Text),
         Part::Reasoning { reasoning } => non_blank(reasoning).map(PartView::Reasoning),
-        Part::Error => Some(PartView::Error),
+        Part::Error { error } => Some(PartView::Error(failure_text(error))),
         Part::File {
             filename,
             mime_type,
@@ -514,9 +529,7 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
 fn part_element(part: PartView<'_>) -> Element {
     match part {
         PartView::Text(text) => rsx! { div { class: "message-text", "{text}" } },
-        PartView::Error => {
-            rsx! { p { class: "error", "The model provider could not return a reply." } }
-        }
+        PartView::Error(text) => rsx! { p { class: "error", "{text}" } },
         PartView::Reasoning(text) => rsx! {
             details { class: "message-reasoning",
                 summary { "Reasoning" }
@@ -550,7 +563,62 @@ fn part_element(part: PartView<'_>) -> Element {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SignalRow {
+    Hidden,
+    Shown(String),
+}
+
+fn signal_row(message: &Message) -> Option<SignalRow> {
+    if message.role != "signal" {
+        return None;
+    }
+    let signal = &message.content.metadata["signal"];
+    let tag = signal["tagName"].as_str();
+    let attribute = signal["attributes"]["type"].as_str();
+    let reminder = || {
+        let file = signal["attributes"]["path"]
+            .as_str()
+            .filter(|_| attribute == Some("dynamic-agents-md"));
+        SignalRow::Shown(file.map_or_else(
+            || "System reminder".to_owned(),
+            |path| format!("Project instructions · {path}"),
+        ))
+    };
+    match (signal["type"].as_str()?, tag) {
+        _ if attribute == Some("temporal-gap") => Some(SignalRow::Hidden),
+        ("state", _) => {
+            let state = &signal["metadata"]["state"];
+            let id = or_label(state["id"].as_str().or(tag), "state");
+            if matches!(id, "tasks" | "goal") {
+                return Some(SignalRow::Hidden);
+            }
+            let mode = if state["mode"] == "delta" { "delta" } else { "snapshot" };
+            Some(SignalRow::Shown(format!("{} · {mode}", sentence_case(id))))
+        }
+        ("system-reminder", _) | ("reactive", Some("system-reminder")) => Some(reminder()),
+        ("reactive", Some("github-subscribe-pr" | "github-unsubscribe-pr")) => {
+            Some(SignalRow::Hidden)
+        }
+        ("reactive", Some("factory-session-owner")) => None,
+        ("reactive", tag) => Some(SignalRow::Shown(sentence_case(or_label(tag, "signal")))),
+        _ => None,
+    }
+}
+
+fn sentence_case(id: &str) -> String {
+    let words = id.replace(['-', '_'], " ");
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 fn message_element(message: &Message) -> Option<Element> {
+    let signal = signal_row(message);
+    if signal == Some(SignalRow::Hidden) {
+        return None;
+    }
     let parts: Vec<Element> = message
         .content
         .parts
@@ -558,12 +626,23 @@ fn message_element(message: &Message) -> Option<Element> {
         .filter_map(part_view)
         .map(part_element)
         .collect();
-    (!parts.is_empty()).then(|| {
-        rsx! {
-            article { key: "{message.id}", class: "message message-{message.role}",
-                header { span { class: "message-role", "{role_label(message)}" } }
-                {parts.into_iter()}
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(SignalRow::Shown(label)) = signal {
+        return Some(rsx! {
+            article { key: "{message.id}", class: "message message-signal",
+                details { class: "message-reasoning", aria_label: "Signal: {label}",
+                    summary { "{label}" }
+                    {parts.into_iter()}
+                }
             }
+        });
+    }
+    Some(rsx! {
+        article { key: "{message.id}", class: "message message-{message.role}",
+            header { span { class: "message-role", "{role_label(message)}" } }
+            {parts.into_iter()}
         }
     })
 }
@@ -614,7 +693,7 @@ fn show_turn_failure(failure: Option<&approvals::TurnFailure>, feed: Option<&Fee
                         .content
                         .parts
                         .iter()
-                        .any(|part| matches!(part, Part::Error))
+                        .any(|part| matches!(part, Part::Error { .. }))
             })
         }),
     }
@@ -953,6 +1032,14 @@ pub(super) fn SessionPage(
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
+            workspace::WakeWorkspace {
+                key: "workspace-{controller}",
+                session_id: controller.clone(),
+                on_started: move |()| {
+                    models.restart();
+                    threads_revision += 1;
+                },
+            }
             model_picker::SessionModelPicker {
                 key: "{controller}-{thread_id}",
                 data: models,
@@ -981,10 +1068,10 @@ pub(super) fn SessionPage(
             }) {
                 article {
                     key: "live-{message.id}",
-                    class: "message message-assistant",
+                    class: if message.user { "message message-user" } else { "message message-assistant" },
                     "data-live-message": "true",
                     header { class: "message-header",
-                        span { class: "message-role", "Assistant" }
+                        span { class: "message-role", if message.user { "You" } else { "Assistant" } }
                     }
                     div { class: "message-text", "{message.text}" }
                 }

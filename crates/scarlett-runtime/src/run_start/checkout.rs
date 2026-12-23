@@ -633,12 +633,10 @@ impl Checkout {
         if let Err(code) = policy {
             return Err(Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await);
         }
-        if let Err(rejection) =
+        if let Err((code, message)) =
             self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)?
         {
-            let code = RejectionCode::parse(rejection.code())
-                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
-            return Err(Self::record_receipt_rejection(lease, tree, code, rejection.message()).await);
+            return Err(Self::record_receipt_rejection(lease, tree, code, message).await);
         }
         Ok(())
     }
@@ -650,7 +648,7 @@ impl Checkout {
         branch: &str,
         package: &str,
         passed: u64,
-    ) -> Result<Result<(), publication::ReceiptRejection>, String> {
+    ) -> Result<Result<(), (RejectionCode, &'static str)>, String> {
         self.inspect_receipt_with(
             tree,
             branch,
@@ -669,7 +667,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(), publication::ReceiptRejection>, String> {
+    ) -> Result<Result<(), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -685,24 +683,30 @@ impl Checkout {
             .get_scoped(artifact_id, &self.artifact_access)
             .map_err(|error| format!("applied patch artifact could not be fetched: {error}"))?;
         let receipt_path = root.join(format!("{tree}.json"));
-        let metadata =
-            fs::symlink_metadata(&receipt_path).map_err(|_| "Missing independent tree receipt")?;
-        if !metadata.is_file() || metadata.len() > 16_384 {
-            return Err("Invalid receipt file".into());
+        let unusable = match fs::symlink_metadata(&receipt_path) {
+            Err(_) => Some("Missing independent tree receipt"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() > 16_384 => Some("Invalid receipt file"),
+            Ok(_) => None,
+        };
+        if let Some(message) = unusable {
+            return Ok(Err((RejectionCode::InvalidReceipt, message)));
         }
         let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
         let public_key = self.verifier_public_key_with(&root, key)?;
         let signature_path = root.join(format!("{tree}.sig"));
-        let signature_meta = fs::symlink_metadata(&signature_path)
-            .map_err(|_| "Missing independent receipt signature")?;
-        if !signature_meta.is_file() || signature_meta.len() != 64 {
-            return Err("Invalid independent receipt signature".into());
+        let unusable = match fs::symlink_metadata(&signature_path) {
+            Err(_) => Some("Missing independent receipt signature"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() != 64 => Some("Invalid independent receipt signature"),
+            Ok(_) => None,
+        };
+        if let Some(message) = unusable {
+            return Ok(Err((RejectionCode::InvalidSignature, message)));
         }
         let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
         let toolchain = toolchain_policy()
             .filter(|value| !value.trim().is_empty())
             .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        Ok(publication::verify_receipt(
+        match publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
                 task_id: &lease.task_id,
@@ -722,7 +726,14 @@ impl Checkout {
                 signature: &signature,
                 now: chrono::Utc::now().timestamp(),
             },
-        ))
+        ) {
+            Ok(()) => Ok(Ok(())),
+            Err(rejection) => {
+                let code = RejectionCode::parse(rejection.code())
+                    .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
+                Ok(Err((code, rejection.message())))
+            }
+        }
     }
 
     fn receipt_directory(&self) -> Result<PathBuf, String> {
@@ -781,6 +792,7 @@ impl Checkout {
         code: RejectionCode,
         message: &str,
     ) -> String {
+        tracing::warn!(task_id = lease.task_id, tree, code = code.as_str(), "publication refused: {message}");
         let result = VerificationRejection::new(code)
             .record_pg(
                 &lease.pool,

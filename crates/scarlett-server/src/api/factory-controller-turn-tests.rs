@@ -58,8 +58,9 @@ fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: 
 }
 
 use super::super::ProjectReads;
-use super::super::lifecycle::{Session, ensure_thread};
-use super::super::test_support::{registry, storage_at};
+use super::super::lifecycle::Session;
+use super::super::test_support::registry;
+pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at};
 use super::{
     ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
     TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal,
@@ -1034,7 +1035,7 @@ const ROLE_LEASE_OWNER: &str = "controller-role-test:1:1:00000000-0000-4000-8000
 const ROLE_TOOL_STREAM: &str = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"denied-read\",\"type\":\"function\",\"function\":{\"name\":\"run_cargo_check\",\"arguments\":\"{\\\"package\\\":\\\"fixture\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
 const ROLE_FINAL_STREAM: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Continued after the denied tool.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 
-type RoleTestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(super) type RoleTestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
 async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> RoleTestResult {
@@ -1215,9 +1216,14 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         // Rig groups consecutive user turns into ordered text blocks.
         assert!(
             messages.iter().any(|message| {
+                let texts = message["content"].as_array().into_iter().flatten()
+                    .filter_map(|part| part["text"].as_str()).collect::<Vec<_>>();
                 message["role"] == "user"
-                    && message["content"][0]["text"] == RESUMED_ROLE_HISTORY
-                    && message["content"][1]["text"] == "Resume using the saved plan."
+                    && matches!(texts.as_slice(), [history, phase, card, request]
+                        if *history == RESUMED_ROLE_HISTORY
+                            && phase.starts_with("<factory-phase ") && phase.contains("role=\"work\"")
+                            && card.starts_with("<factory-work-item ")
+                            && *request == "Resume using the saved plan.")
             }),
             "{messages:?}"
         );
@@ -1478,7 +1484,7 @@ async fn resumed_role_child() -> RoleTestResult {
     Ok(())
 }
 
-fn role_fixture_git(
+pub(super) fn role_fixture_git(
     directory: &std::path::Path,
     args: &[&str],
 ) -> RoleTestResult<std::process::Output> {

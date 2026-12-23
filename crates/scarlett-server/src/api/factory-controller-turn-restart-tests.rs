@@ -158,6 +158,9 @@ async fn exercise(scenario: Scenario) -> RoleTestResult {
     wait_until_parked(&registry, &storage).await?;
     let wait = pending::Wait::load(&storage.pool, RESOURCE, SESSION).await?.ok_or("wait was not saved before stream event")?;
     assert_eq!((wait.run_id.as_str(), wait.call_id.as_str(), wait.tool_name.as_str()), (RUN, CALL, name));
+    let prompts = "SELECT count(*) FROM scarlett_messages WHERE thread_id=$1 AND content::jsonb#>>'{parts,0,text}'='Original user prompt'";
+    let waiting: i64 = sqlx::query_scalar(prompts).bind(SESSION).fetch_one(&storage.pool).await?;
+    assert_eq!(waiting, 1);
     if matches!(scenario, Scenario::SavedQuestion) {
         assert!(wait.answer(&storage.pool, &WaitAnswer::Interactive(json!("second option"))).await?);
     }
@@ -270,6 +273,8 @@ async fn exercise(scenario: Scenario) -> RoleTestResult {
     let results: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages m CROSS JOIN LATERAL jsonb_array_elements(m.content::jsonb->'parts') p WHERE m.thread_id=$1 AND p->'toolInvocation'->>'toolCallId'=$2")
         .bind(SESSION).bind(CALL).fetch_one(&storage.pool).await?;
     assert_eq!(results, 1);
+    let finished_prompts: i64 = sqlx::query_scalar(prompts).bind(SESSION).fetch_one(&storage.pool).await?;
+    assert_eq!(finished_prompts, 1);
     let duplicate = response(&registry, &runtime, &storage, route, &answer, None).await?;
     assert_eq!(duplicate.1["ok"], false);
     provider_task.abort();

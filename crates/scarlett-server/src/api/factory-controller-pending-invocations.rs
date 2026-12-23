@@ -1,4 +1,5 @@
 use scarlett_runtime::turn::{FactoryError, approval_park::ParkingApprovalGate, controller_chat::TurnFuture, controller_turn::{ApprovalDecision, AsyncApprovalGate, TurnCheckpoint, WaitAnswer, WaitKind}};
+use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
@@ -124,6 +125,8 @@ impl AsyncApprovalGate for Gate<'_> {
             let grants = self.hub.with_state(|state| state.always_allowed().iter()
                 .filter(|(_, thread)| thread.as_deref() == Some(self.thread))
                 .map(|(name, _)| name.clone()).collect())?;
+            let mut tx = PgTurnRowSink::new(self.pool.clone(), TurnStoreScope::new(self.thread, self.resource))
+                .stage_terminal(state.rows()).await?;
             let checkpoint = StoredTurn { state, grants };
             let affected = sqlx::query("INSERT INTO public.controller_pending_invocations AS pending \
                 (thread_id,resource_id,session_id,run_id,call_id,tool_name,args,kind,checkpoint,route_authorization,owner_id,dispatched,phase) \
@@ -134,8 +137,9 @@ impl AsyncApprovalGate for Gate<'_> {
                 WHERE (pending.run_id=EXCLUDED.run_id AND pending.owner_id=EXCLUDED.owner_id) OR (pending.dispatched AND pending.owner_id<>EXCLUDED.owner_id)")
                 .bind(self.thread).bind(self.resource).bind(&self.ctx.session).bind(self.run).bind(call).bind(tool).bind(args)
                 .bind(sqlx::types::Json(kind)).bind(sqlx::types::Json(checkpoint)).bind(&self.ctx.authorization).bind(&self.ctx.owner)
-                .bind(self.ctx.dispatched).execute(self.pool).await.map_err(storage_error)?.rows_affected();
+                .bind(self.ctx.dispatched).execute(&mut *tx).await.map_err(storage_error)?.rows_affected();
             if affected != 1 { return Err(FactoryError::new("another controller turn is waiting")); }
+            tx.commit().await.map_err(storage_error)?;
             self.ctx.saved.store(true, std::sync::atomic::Ordering::Release);
             self.armed = true;
             self.executing = false;

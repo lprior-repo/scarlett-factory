@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 use crate::pg::controller_turn_messages::{TurnScope, load_turn_messages};
 use crate::pg::memory_threads::MemoryThreadError;
 use crate::turn::FactoryError;
+use crate::turn::state_signal::{StateSignal, signal_to_xml};
 use crate::turn::thread_history::{ThreadHistory, recent_chat, serialized_size};
 use sqlx::PgPool;
 
@@ -148,6 +149,7 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
             let declared = if role == "signal" { "user" } else { "text" };
             row.as_object_mut()?
                 .insert("type".to_owned(), json!(declared));
+            let state = state_signal(&row["content"]["metadata"]["signal"]);
             let parts = row["content"]["parts"].as_array_mut()?;
             parts.retain(|part| {
                 matches!(
@@ -155,6 +157,12 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
                     Some("text" | "step-start")
                 )
             });
+            if let Some(mut signal) = state {
+                for part in parts.iter_mut().filter(|part| part["type"] == "text") {
+                    signal.contents = part["text"].as_str().unwrap_or_default().to_owned();
+                    part["text"] = json!(signal_to_xml(&signal).ok()?);
+                }
+            }
         }
         "assistant" => {
             let parts = row["content"]["parts"].as_array_mut()?;
@@ -173,6 +181,27 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
         _ => return None,
     }
     Some(row)
+}
+
+fn state_signal(signal: &Value) -> Option<StateSignal> {
+    if signal["type"] != "state" {
+        return None;
+    }
+    let attributes = signal["attributes"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(key, value)| {
+            let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            (key.clone(), text)
+        })
+        .collect();
+    Some(StateSignal {
+        tag_name: signal["tagName"].as_str()?.to_owned(),
+        attributes,
+        contents: String::new(),
+    })
 }
 
 fn tool_invocation_portable(part: &Value) -> bool {

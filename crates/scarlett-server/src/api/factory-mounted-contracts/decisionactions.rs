@@ -370,6 +370,32 @@ async fn failed_paid_retry_authorizes_only_the_new_generation_and_rejects_overta
     )
     .bind(decision).fetch_one(&fx.pool).await?;
     assert_eq!(old_proof, (6, Some(7), true, Some(old_pending.to_owned())));
+
+    for table in ["factory_open_runs", "factory_pending_starts"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE factory_project_id = $1"))
+            .bind(project).execute(&fx.pool).await?;
+    }
+    let own_start = "a9300000-0000-4000-8000-000000000040";
+    sqlx::query(
+        "INSERT INTO factory_pending_starts \
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, available_at, created_at, updated_at, prepared_response) \
+         VALUES ($1::uuid, 'local', $2, 'unapproved-binding', $3, 'execute', 'failed', 1, now(), now(), now(), $4)",
+    )
+    .bind(own_start).bind(project).bind(format!("decision:{stale_decision}:8"))
+    .bind(json!({"prepared":{"revision":6}}))
+    .execute(&fx.pool).await?;
+    let (status, edited_after_start) = send(&router, Method::POST, &stale_path, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{edited_after_start}");
+    assert_eq!(edited_after_start["error"], "decision_stale");
+    sqlx::query("UPDATE factory_pending_starts SET prepared_response = $2 WHERE id = $1::uuid")
+        .bind(own_start).bind(json!({"prepared":{"revision":7}})).execute(&fx.pool).await?;
+    let (status, approved) = send(&router, Method::POST, &stale_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let authorized: i64 = sqlx::query_scalar(
+        "SELECT authorized_revision FROM factory_manual_run_consents WHERE decision_id = $1::uuid AND delivery_generation = 9",
+    )
+    .bind(stale_decision).fetch_one(&fx.pool).await?;
+    assert_eq!(authorized, 7);
     Ok(())
 }
 

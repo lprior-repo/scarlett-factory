@@ -22,11 +22,14 @@ impl Fixture {
     async fn new() -> TestResult<Self> {
         let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
         assert_eq!(std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(), "yes");
-        assert_eq!(options.get_host(), "127.0.0.1");
+        assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
         assert_ne!(options.get_port(), 5432);
         let pool = PgPool::connect_with(options).await?;
+        static DDL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = DDL_LOCK.lock().await;
         sqlx::raw_sql(include_str!("../../../../../migrations/verification-rejections.sql"))
             .execute(&pool).await?;
+        drop(_guard);
         let root = tempfile::tempdir()?;
         let seed = root.path().join("seed");
         let remote = root.path().join("remote.git");
@@ -118,6 +121,10 @@ impl Fixture {
 
     async fn refused(&self, receipt: &Value, key: &Ed25519KeyPair, expected: &str) -> TestResult {
         let error = self.authorize(receipt, key).await?.expect_err("release gate must reject");
+        self.recorded(&error, expected).await
+    }
+
+    async fn recorded(&self, error: &str, expected: &str) -> TestResult {
         assert_eq!(error.split_once(": ").map(|(code, _)| code), Some(expected), "{error}");
         assert!(!error.contains("could not persist"), "{error}");
         let lease = self.checkout.publication_lease().ok_or("lease")?;
@@ -159,6 +166,27 @@ async fn release_refuses_wrong_receipts_before_git_and_records_reason() -> TestR
         let mut receipt = valid.clone();
         receipt[field] = value;
         fixture.refused(&receipt, &fixture.key, expected).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn release_without_receipt_files_records_reason() -> TestResult {
+    for (missing, expected) in [("json", "invalid_receipt"), ("sig", "invalid_signature")] {
+        let mut fixture = Fixture::new().await?;
+        let valid = fixture.receipt_for(Change::Ordinary)?;
+        fixture.authorize(&valid, &fixture.key).await??;
+        let receipts = fixture.checkout.receipt_root.as_ref().ok_or("receipt directory")?;
+        let tree = fixture.checkout.applied_tree().ok_or("candidate tree")?;
+        fs::remove_file(receipts.join(format!("{tree}.{missing}")))?;
+        let error = fixture.checkout.require_receipt_with(
+            tree, BRANCH, "fixture", 1,
+            || Some(fixture.root.path().join("trusted.pub")),
+            || Some(TOOLCHAIN.into()),
+        ).await.expect_err("release gate must reject");
+        assert!(error.contains("Missing independent"), "{error}");
+        fixture.recorded(&error, expected).await?;
     }
     Ok(())
 }

@@ -390,6 +390,10 @@ async fn leased_checkout(
              factory_project_id text, project_repository_id text);
          CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
              lease_owner text, status text, lease_expires_at timestamptz);
+         CREATE TABLE factory_verification_rejections (
+             id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
+             message text NOT NULL, task_id uuid, generation bigint,
+             worker_id text, tree text, created_at timestamptz NOT NULL);
          INSERT INTO factory_run_bindings VALUES
              ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active');
          INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
@@ -454,7 +458,7 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
     };
     let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
     let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
-    assert_eq!(missing, Err("Missing independent tree receipt".into()));
+    assert_eq!(missing, Err("invalid_receipt: Missing independent tree receipt".into()));
     checkout
         .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
             checkout.publication_lease_current().await == Ok(true)
@@ -510,7 +514,7 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
     assert_eq!(
         checkout.require_receipt(&tree, BRANCH, "fixture", 2).await,
-        Err("Missing independent tree receipt".into())
+        Err("invalid_receipt: Missing independent tree receipt".into())
     );
     drop_schema(pool, &schema).await
 }

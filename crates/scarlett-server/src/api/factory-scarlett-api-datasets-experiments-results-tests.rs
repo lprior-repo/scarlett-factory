@@ -1058,7 +1058,7 @@ async fn experiment_comparison_rejects_foreign_dataset_results() -> Result<(), B
         .await?,
         (
             StatusCode::NOT_FOUND,
-            json!({"error":"Experiment not found: e-foreign"})
+            json!({"error":"Experiment not found in dataset"})
         )
     );
     Ok(())

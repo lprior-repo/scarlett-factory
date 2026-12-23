@@ -125,7 +125,7 @@ impl AsyncTurn<'_, '_, '_> {
                 ApprovalDecision::Detached => return Ok(RoundControl::Break(ControllerEnd::Detached)),
                 ApprovalDecision::Approved => {
                     self.begin_effect().await?;
-                    let result = match self.deps.tools.run(&call.name,&args).await {
+                    let result = match self.deps.tools.run_in_round(&call.name, &args, remaining.remaining_rounds).await {
                         Ok(result) => result,
                         Err(error) => {
                             let mut prefix = self.open.take().map(|open| open.parts).unwrap_or_default();

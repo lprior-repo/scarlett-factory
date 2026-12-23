@@ -816,6 +816,39 @@ pub(super) async fn list_agents(
             tracing::error!(%error, "agent model selection read failed");
             return snapshot_unavailable(&request);
         }
+        let auth = resolve_request_auth(&request).ok();
+        let stored = agents
+            .iter()
+            .filter(|(_, agent)| agent["source"] == "stored")
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in stored {
+            let Some(agent) = agents.get_mut(&id).map(Value::take) else {
+                continue;
+            };
+            match serialized_read::project(
+                &storage, &id, agent, request.extensions(), request.uri(), auth.as_ref(),
+            )
+            .await
+            {
+                Ok(mut agent) => {
+                    if let Some(workflows) = agent["workflows"].as_object_mut() {
+                        workflows
+                            .values_mut()
+                            .filter_map(Value::as_object_mut)
+                            .for_each(|workflow| {
+                                workflow.remove("steps");
+                            });
+                    }
+                    agent["id"] = json!(id);
+                    agents.insert(id, agent);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, agent = %id, "stored agent could not be listed");
+                    agents.remove(&id);
+                }
+            }
+        }
     }
     native_json(StatusCode::OK, agents, request.headers())
 }
