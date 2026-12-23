@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_turn_checkout::Checkout;
+use super::factory_turn_checkout::{Checkout, PublishError};
 
 pub(super) const READ: &str = "factory_read_file";
 pub(super) const APPLY: &str = "factory_apply_patch";
@@ -470,7 +470,10 @@ impl Repository {
             Ok(commit) => commit,
             Err(error) => {
                 let Some((observed_parent, boundary)) = error.moved_parent() else {
-                    return Err(FactoryError::new(error.message()));
+                    tracing::warn!(run = %self.run, branch = %input.branch, reason = %error.message(), "repository publication failed");
+                    let rejection = rejected_publication(&error, input.branch)?;
+                    self.checked_tree = None;
+                    return Ok(rejection);
                 };
                 drop(lease_fence);
                 let outcome = self
@@ -720,6 +723,18 @@ fn automated_publication_accepts_only_candidate_branches() {
     }
 }
 
+fn rejected_publication(error: &PublishError, branch: &str) -> Result<Value, FactoryError> {
+    match error {
+        PublishError::TargetOccupied => Ok(json!({
+            "status": "publish_rejected",
+            "reason": "target-occupied",
+            "branch": branch,
+            "message": error.message(),
+        })),
+        _ => Err(FactoryError::new(error.message())),
+    }
+}
+
 fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryError> {
     match outcome {
         RetirementOutcome::Queued { available_at_ms, .. } => Ok(json!({
@@ -742,6 +757,23 @@ fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryErr
 #[cfg(test)]
 mod checked_tree_tests {
     use super::*;
+
+    #[test]
+    fn only_an_occupied_branch_is_reported_back_to_the_agent() -> Result<(), FactoryError> {
+        let rejection = rejected_publication(&PublishError::TargetOccupied, "scarlett/work")?;
+        assert_eq!(rejection["status"], "publish_rejected");
+        assert_eq!(rejection["reason"], "target-occupied");
+        assert_eq!(rejection["branch"], "scarlett/work");
+        for error in [
+            PublishError::PushFailed,
+            PublishError::Interrupted,
+            PublishError::RemoteProbeFailed,
+            PublishError::InactiveBinding,
+        ] {
+            assert!(rejected_publication(&error, "scarlett/work").is_err(), "{error:?}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn completed_cargo_failures_are_repairable_but_interrupted_runs_are_not() {

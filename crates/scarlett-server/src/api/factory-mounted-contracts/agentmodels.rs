@@ -77,6 +77,12 @@ async fn mounted_model_selection_and_reset_are_visible_to_agent_reads_and_genera
     let (status, list) = send(&router, Method::GET, "/api/agents", None).await?;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list[AGENT]["modelId"], "gpt-4.1");
+    assert_eq!(list[AGENT]["id"], AGENT);
+    assert_eq!(list[AGENT]["instructions"], "Instructions");
+    for (field, value) in detail.as_object().ok_or("agent detail is not an object")? {
+        assert_eq!(&list[AGENT][field], value, "{field}");
+    }
+    assert!(list[AGENT].get("authorId").is_none(), "{list}");
 
     let (status, generated) = send(
         &router,

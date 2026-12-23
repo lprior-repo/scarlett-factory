@@ -35,6 +35,7 @@ pub(super) trait RunStartController {
         &self,
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError>;
+    async fn opened_resource(&self, session: &str) -> Result<Option<String>, ControllerError>;
     async fn create_session(
         &self,
         request: &CreateSession<'_>,
@@ -83,6 +84,18 @@ impl RunStartController for LiveController {
                 .fetch_optional(&self.pool)
                 .await?,
         )
+    }
+
+    async fn opened_resource(&self, session: &str) -> Result<Option<String>, ControllerError> {
+        if let Some(live) = self.sessions.get_session(session) {
+            return Ok(Some(live.resource_id().to_owned()));
+        }
+        Ok(sqlx::query_scalar(
+            "SELECT user_id FROM source_control_sessions WHERE session_id = $1 AND visibility = 'private'",
+        )
+        .bind(session)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     async fn create_session(
@@ -213,6 +226,10 @@ pub(super) async fn start(
     let untrusted = accepted.untrusted_checkout || accepted.externally_authored;
     let existing = controller.thread_resource(request.session).await?;
     let missing_thread = existing.is_none();
+    let existing = match existing {
+        None => controller.opened_resource(request.session).await?.map(Some),
+        found => found,
+    };
     let resource = match existing {
         Some(Some(resource)) if resource == request.session => resource,
         existing if !untrusted => existing

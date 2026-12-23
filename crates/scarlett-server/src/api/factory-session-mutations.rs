@@ -105,6 +105,7 @@ async fn run_bound(
 enum OwnerTransfer {
     Transferred,
     Conflict,
+    BranchTaken,
 }
 
 async fn transfer_owner(
@@ -134,8 +135,14 @@ async fn transfer_owner(
     .bind(expected_owner_id)
     .bind(integrations)
     .fetch_optional(&mut *transaction)
-    .await?
-    .is_some();
+    .await;
+    let updated = match updated {
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            transaction.rollback().await?;
+            return Ok(OwnerTransfer::BranchTaken);
+        }
+        updated => updated?.is_some(),
+    };
     if !updated {
         transaction.rollback().await?;
         return Ok(OwnerTransfer::Conflict);
@@ -570,6 +577,14 @@ pub(super) async fn owner(
                         ),
                     }
                 }
+                Ok(OwnerTransfer::BranchTaken) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": "You already have a session on this branch",
+                        "reason": "branch_session_exists"
+                    }),
+                    &parts.headers,
+                ),
                 Ok(OwnerTransfer::Conflict) => {
                     match find_session(&storage.pool, integrations, &session_id).await {
                         Ok(Some(current)) if current.user_id == LOCAL => {
