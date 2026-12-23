@@ -116,6 +116,9 @@ pub(super) async fn run(options: Serve) -> Result<()> {
         if !verifier.serve_request(&id, &mut shutdown).await? {
             return Ok(());
         }
+        // Git helpers of a killed verifier can outlive the startup cleanup and
+        // create their job directory again.
+        verifier.remove_old_jobs().await?;
     }
 }
 
@@ -163,8 +166,8 @@ impl Verifier {
         })
     }
 
-    /// Clears what an earlier process left behind. A job that cannot be cleared
-    /// costs disk space, not service.
+    /// Clears what an earlier process left behind. Only call it between
+    /// requests. A job that cannot be cleared costs disk space, not service.
     async fn remove_old_jobs(&self) -> io::Result<()> {
         for entry in fs::read_dir(&self.scratch)? {
             let entry = entry?;

@@ -269,6 +269,9 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start() 
              clock_timestamp(), now(), now(), now()
          FROM factory_deferred_decisions WHERE id=$1::uuid",
     ).bind(ID).execute(pool).await?;
+    // The first decision was only postponed; on a slow host it is due again.
+    sqlx::query("UPDATE factory_deferred_decisions SET available_at = now() + interval '1 hour' WHERE id = $1::uuid")
+        .bind(ID).execute(pool).await?;
     let now = SystemClock::now_ms() + 100;
     let row = fixture.claim(now).await?;
     let outcome = fixture.dispatch(&row, now).await?;

@@ -606,10 +606,19 @@ fn a_killed_verifier_repeats_the_unfinished_request() -> TestResult {
     let _serve = lab.serve()?;
     assert_eq!(lab.answer(&request)?, VerificationAnswer::Issued);
     assert_eq!(lab.receipts()?, 2);
-    // The killed run's job directory is cleared at startup; wait it out.
+    // A Git helper of the killed run can create its job directory again after
+    // the startup cleanup. The next request must clear that too.
+    fs::create_dir_all(lab.file("scratch").join("verify-late/source/.git"))?;
+    let next = lab.candidate(&fixed())?;
+    lab.submit(&next)?;
+    assert_eq!(lab.answer(&next)?, VerificationAnswer::Issued);
     let deadline = Instant::now() + Duration::from_secs(120);
     while fs::read_dir(lab.file("scratch"))?.count() != 0 {
-        assert!(Instant::now() < deadline, "scratch was never cleared");
+        assert!(
+            Instant::now() < deadline,
+            "scratch was never cleared: {}",
+            String::from_utf8_lossy(&Command::new("find").arg(lab.file("scratch")).output()?.stdout)
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
