@@ -399,6 +399,23 @@ The first start may run a database upgrade. Read section 12 before you start a d
 
 Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Without both, no turn runs. Add `SCARLETT_TURN_PROVIDER_KEY` only if the provider needs one. The sandbox worktree and temp settings are described in the example file.
 
+### Built-in model router
+
+The server can pick a model for each turn itself. It compares the models for sale on Surplus by benchmark score, speed and price, and tries another seller when one fails. To turn it on in `native.env`:
+
+1. Set `SCARLETT_ROUTER_LISTEN=127.0.0.1:11410`. Any free loopback port works, but it must be fixed.
+2. Remove `SCARLETT_TURN_PROVIDER_URL`. The server does not start if it names another address.
+3. Set `SCARLETT_TURN_PROVIDER_KEY` to a Surplus key.
+4. Remove `SCARLETT_TURN_MODEL`. The default is `auto`. `only/MODEL` keeps turns on one model.
+5. If you use a funding policy, change the `endpoint` of each turn route to `http://127.0.0.1:11410/v1`. Other endpoints are refused.
+6. Restart the server.
+
+Sellers on Surplus are third parties. They can read every prompt and the code in it, and they can return harmful tool calls. Do not turn the router on for code that must stay private.
+
+`SCARLETT_ROUTER_LOCAL=true` also uses the model servers on `127.0.0.1:11000` and `127.0.0.1:11001`. The Sol validator keeps its own `SCARLETT_SOL_PROVIDER_URL`.
+
+`curl http://127.0.0.1:11410/status` shows the current markets and recent routes. Benchmark scores are cached in `~/.cache/scarlett/model-router`.
+
 Systemd limits:
 
 - systemd allows the server 630 seconds to become ready, so that a first upgrade can finish. If the server exits before that, the start fails at once.

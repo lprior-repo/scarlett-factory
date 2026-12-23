@@ -1,0 +1,37 @@
+[package]
+name = "ai-deals-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec = { version = "0.7", features = ["serde"] }
+bytes = "1"
+foldhash = { version = "0.2", default-features = false }
+hashlink = "0.12.3"
+indexmap = "2"
+memchr = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+sonic-rs = "0.5.12"
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1"
+rand = "0.9"
+rayon = "1"
+rand_chacha = "0.9"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+exit = "deny"
+mem_forget = "deny"

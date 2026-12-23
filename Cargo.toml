@@ -7,6 +7,8 @@ members = [
     "crates/scarlett-web",
     "crates/replay-db-rs",
     "crates/scarlett-types",
+    "crates/ai-deals-core",
+    "crates/scarlett-router",
 ]
 exclude = ["verification", "crates/scarlett-web/proofs"]
 

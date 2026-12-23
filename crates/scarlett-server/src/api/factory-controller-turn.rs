@@ -906,11 +906,11 @@ impl TurnRuntime {
         fleet_config: Option<Arc<FleetConfig>>,
         funding_policy: Option<Arc<FundingPolicy>>,
     ) -> Self {
-        let provider_url = std::env::var("SCARLETT_TURN_PROVIDER_URL")
+        let provider_url = crate::model_router::turn_provider_url()
             .map(|url| url.trim().trim_end_matches('/').to_owned())
             .unwrap_or_default();
         let api_key = std::env::var("SCARLETT_TURN_PROVIDER_KEY").unwrap_or_default();
-        let model = std::env::var("SCARLETT_TURN_MODEL").unwrap_or_default();
+        let model = crate::model_router::turn_model().unwrap_or_default();
         let instructions = std::env::var("SCARLETT_TURN_INSTRUCTIONS").unwrap_or_default();
         let sandbox = match (
             std::env::var("SCARLETT_SANDBOX_WORKTREE"),
@@ -1522,15 +1522,20 @@ impl TurnRuntime {
                 super::super::factory_model_chat_route::ControllerChatRoute::FleetCustom
             );
             let (client, redactor, endpoint, scope) = if routed_chat {
-                let (url_var, key_var) = if dedicated {
-                    ("SCARLETT_SOL_PROVIDER_URL", "SCARLETT_SOL_PROVIDER_KEY")
+                let (endpoint, key_var) = if dedicated {
+                    (
+                        std::env::var("SCARLETT_SOL_PROVIDER_URL")
+                            .ok()
+                            .filter(|value| !value.trim().is_empty()),
+                        "SCARLETT_SOL_PROVIDER_KEY",
+                    )
                 } else {
-                    ("SCARLETT_TURN_PROVIDER_URL", "SCARLETT_TURN_PROVIDER_KEY")
+                    (
+                        crate::model_router::turn_provider_url(),
+                        "SCARLETT_TURN_PROVIDER_KEY",
+                    )
                 };
-                let endpoint = std::env::var(url_var)
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or(TurnStartError::ModelUnavailable)?;
+                let endpoint = endpoint.ok_or(TurnStartError::ModelUnavailable)?;
                 let key = std::env::var(key_var)
                     .ok()
                     .filter(|value| !value.trim().is_empty())

@@ -57,6 +57,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .gzip(true)
         .deflate(true)
+        .pool_idle_timeout(Duration::from_secs(45))
         .pool_max_idle_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
 }
 

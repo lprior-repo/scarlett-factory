@@ -1,0 +1,39 @@
+[package]
+name = "scarlett-router"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ai-deals-core = { path = "../ai-deals-core" }
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+backon = { version = "1.7", default-features = false, features = ["std"] }
+bytes = "1"
+chrono = "0.4"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http-body = "1"
+httpdate = "1"
+parking_lot = "0.12"
+prometheus-client = "0.26"
+# rustls only: enabling native-tls anywhere in the workspace would switch every
+# reqwest client in the server to OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "server", "tokio"] }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+turmoil = "0.7.2"
+
+[lints]
+workspace = true
