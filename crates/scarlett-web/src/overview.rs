@@ -185,15 +185,19 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                 label { r#for: "overview-from", "From" }
                 input {
                     id: "overview-from", name: "from", r#type: "date", value: "{draft().from}",
+                    "aria-invalid": if reversed { "true" } else { "false" },
+                    aria_describedby: reversed.then_some("overview-range-error"),
                     oninput: move |event| draft.with_mut(|range| range.from = event.value()),
                 }
                 label { r#for: "overview-to", "To" }
                 input {
                     id: "overview-to", name: "to", r#type: "date", value: "{draft().to}",
+                    "aria-invalid": if reversed { "true" } else { "false" },
+                    aria_describedby: reversed.then_some("overview-range-error"),
                     oninput: move |event| draft.with_mut(|range| range.to = event.value()),
                 }
                 button { r#type: "submit", disabled: reversed, "Apply range" }
-                if reversed { p { class: "error", role: "alert", "From must be on or before To." } }
+                if reversed { p { id: "overview-range-error", class: "error", role: "alert", "From must be on or before To." } }
             }
             div { class: "operations-live-note", role: "status", "Stage outcomes count passes, not unique cards. Select a period for delivery and model usage; queue and agent cards show current state." }
             ScopedMetrics { key: "{metrics_url}", url: metrics_url }
