@@ -550,7 +550,62 @@ fn part_element(part: PartView<'_>) -> Element {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SignalRow {
+    Hidden,
+    Shown(String),
+}
+
+fn signal_row(message: &Message) -> Option<SignalRow> {
+    if message.role != "signal" {
+        return None;
+    }
+    let signal = &message.content.metadata["signal"];
+    let tag = signal["tagName"].as_str();
+    let attribute = signal["attributes"]["type"].as_str();
+    let reminder = || {
+        let file = signal["attributes"]["path"]
+            .as_str()
+            .filter(|_| attribute == Some("dynamic-agents-md"));
+        SignalRow::Shown(file.map_or_else(
+            || "System reminder".to_owned(),
+            |path| format!("Project instructions · {path}"),
+        ))
+    };
+    match (signal["type"].as_str()?, tag) {
+        _ if attribute == Some("temporal-gap") => Some(SignalRow::Hidden),
+        ("state", _) => {
+            let state = &signal["metadata"]["state"];
+            let id = or_label(state["id"].as_str().or(tag), "state");
+            if matches!(id, "tasks" | "goal") {
+                return Some(SignalRow::Hidden);
+            }
+            let mode = if state["mode"] == "delta" { "delta" } else { "snapshot" };
+            Some(SignalRow::Shown(format!("{} · {mode}", sentence_case(id))))
+        }
+        ("system-reminder", _) | ("reactive", Some("system-reminder")) => Some(reminder()),
+        ("reactive", Some("github-subscribe-pr" | "github-unsubscribe-pr")) => {
+            Some(SignalRow::Hidden)
+        }
+        ("reactive", Some("factory-session-owner")) => None,
+        ("reactive", tag) => Some(SignalRow::Shown(sentence_case(or_label(tag, "signal")))),
+        _ => None,
+    }
+}
+
+fn sentence_case(id: &str) -> String {
+    let words = id.replace(['-', '_'], " ");
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 fn message_element(message: &Message) -> Option<Element> {
+    let signal = signal_row(message);
+    if signal == Some(SignalRow::Hidden) {
+        return None;
+    }
     let parts: Vec<Element> = message
         .content
         .parts
@@ -558,12 +613,23 @@ fn message_element(message: &Message) -> Option<Element> {
         .filter_map(part_view)
         .map(part_element)
         .collect();
-    (!parts.is_empty()).then(|| {
-        rsx! {
-            article { key: "{message.id}", class: "message message-{message.role}",
-                header { span { class: "message-role", "{role_label(message)}" } }
-                {parts.into_iter()}
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(SignalRow::Shown(label)) = signal {
+        return Some(rsx! {
+            article { key: "{message.id}", class: "message message-signal",
+                details { class: "message-reasoning", aria_label: "Signal: {label}",
+                    summary { "{label}" }
+                    {parts.into_iter()}
+                }
             }
+        });
+    }
+    Some(rsx! {
+        article { key: "{message.id}", class: "message message-{message.role}",
+            header { span { class: "message-role", "{role_label(message)}" } }
+            {parts.into_iter()}
         }
     })
 }

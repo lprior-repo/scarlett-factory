@@ -27,6 +27,31 @@ fn only_user_signals_have_the_user_label() {
 }
 
 #[test]
+fn state_signals_become_labelled_rows_and_internal_signals_stay_hidden() {
+    let row = |signal: Value| {
+        signal_row(&serde_json::from_value::<Message>(json!({
+            "id": "message",
+            "role": "signal",
+            "content": {"parts": [{"type": "text", "text": "text"}], "metadata": {"signal": signal}},
+        })).unwrap())
+    };
+    let shown = |label: &str| Some(SignalRow::Shown(label.to_owned()));
+    let state = |id: &str, mode: &str| json!({"type": "state", "tagName": id, "metadata": {"state": {"id": id, "mode": mode}}});
+    assert_eq!(row(state("factory-phase", "snapshot")), shown("Factory phase · snapshot"));
+    assert_eq!(row(state("factory-work-item", "delta")), shown("Factory work item · delta"));
+    assert_eq!(row(state("tasks", "snapshot")), Some(SignalRow::Hidden));
+    assert_eq!(row(state("goal", "delta")), Some(SignalRow::Hidden));
+    assert_eq!(row(json!({"type": "reactive", "tagName": "build-status"})), shown("Build status"));
+    assert_eq!(row(json!({"type": "reactive", "tagName": "github-subscribe-pr"})), Some(SignalRow::Hidden));
+    assert_eq!(
+        row(json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "dynamic-agents-md", "path": "docs/AGENTS.md"}})),
+        shown("Project instructions · docs/AGENTS.md"),
+    );
+    assert_eq!(row(json!({"type": "reactive", "tagName": "system-reminder", "attributes": {"type": "temporal-gap"}})), Some(SignalRow::Hidden));
+    assert_eq!(row(json!({"type": "user"})), None);
+}
+
+#[test]
 fn a_refresh_drops_saved_and_settled_live_messages_but_keeps_the_new_turn() {
     let live = |id: &str, settled| approvals::LiveMessage {
         id: id.to_owned(),
