@@ -21,7 +21,7 @@ use super::observability_analytics::{
 };
 
 static ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
-const FEEDBACK_MEASURE: &str = "(payload->>'value')::double precision";
+pub(super) const FEEDBACK_MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'value')='number' THEN CASE WHEN abs((payload->'value')::numeric) <= 1.7976931348623157e308 THEN CASE WHEN pg_input_is_valid(payload->>'value', 'double precision') THEN (payload->>'value')::double precision WHEN abs((payload->'value')::numeric) < 1 THEN 0::double precision END END END";
 pub(super) const FEEDBACK_MEASURE_GATE: &str = "jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308";
 pub(super) const FEEDBACK_SOURCE_EQ_PROJECTION: &str =
     "COALESCE(payload->>'feedbackSource', payload->>'source', '')";
