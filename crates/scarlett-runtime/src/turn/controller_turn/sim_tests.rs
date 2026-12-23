@@ -92,6 +92,11 @@ enum Round {
     Refusal,
     /// A usage-only tail chunk, then text.
     UsageThenText,
+    /// `chunks` text chunks of `size` bytes each.
+    Bulk {
+        chunks: usize,
+        size: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,6 +220,12 @@ fn round_chunks(round: &Round) -> Vec<Result<Value, FactoryError>> {
             Ok(text_chunk("after usage")),
             Ok(json!({"choices":[],"usage":{"total_tokens":4}})),
         ],
+        Round::Bulk { chunks, size } => {
+            let piece = "x".repeat(*size);
+            let mut out: Vec<_> = (0..*chunks).map(|_| Ok(text_chunk(&piece))).collect();
+            out.push(Ok(finish("stop")));
+            out
+        }
         Round::Status(_) | Round::ConnectError => Vec::new(),
     }
 }
@@ -1119,4 +1130,38 @@ fn repeated_call_ids_run_once_each_under_unique_ids() {
         .collect();
     assert_eq!(ran, ["call_0", "call_0~2", "call_0~3"]);
     check(&scenario, &outcome).expect("properties hold");
+}
+
+/// The streamed response is capped at exactly 4 MiB: a reply of that size
+/// completes, one byte more fails the turn instead of growing without bound.
+#[test]
+fn streamed_response_is_capped_at_four_mebibytes() {
+    let limit = 4 * 1024 * 1024;
+    let at_limit = plain(
+        vec![Round::Bulk {
+            chunks: 4,
+            size: limit / 4,
+        }],
+        1,
+        false,
+    );
+    let outcome = run_scenario(&at_limit);
+    assert_eq!(
+        outcome.result.as_ref().map(|c| &c.terminal),
+        Ok(&TurnTerminalReason::Complete)
+    );
+    let over = plain(
+        vec![Round::Bulk {
+            chunks: 1,
+            size: limit + 1,
+        }],
+        1,
+        false,
+    );
+    let outcome = run_scenario(&over);
+    check(&over, &outcome).expect("properties hold");
+    let error = outcome
+        .result
+        .expect_err("an oversized reply fails the turn");
+    assert!(error.0.contains("controller response exceeds"), "{error:?}");
 }
