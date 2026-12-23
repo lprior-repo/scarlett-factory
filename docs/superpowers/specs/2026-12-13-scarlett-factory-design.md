@@ -3,6 +3,7 @@
 > Design spec, exported on 2026-12-13 (revision 111).
 > The exported document is the reference copy. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
 > Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust implementation.
+> **2026-12-23 — Personal factory research extension.** Sections 26 to 46 record Lewis's direction beyond revision 111. They extend the vision, not the verified implementation baseline. The v4 behavioral contracts remain in force until explicitly superseded.
 
 ## 1. Purpose
 
@@ -15,7 +16,8 @@ Machine-verified, and matching what the user specified. The Output to Outcome pr
 - **Sections 2 to 14** explain the book's model, one loop per section. Each one has the same three parts: *What the book says* (in our own words), *Rules*, and *In Scarlett*.
 - **Sections 15 to 18** add what the book doesn't cover: one-piece flow, tiered model routing, the Rust excellence standard that defines what a good outcome is for code, and the control design that keeps evaluation permanent and generation replaceable.
 - **Sections 19 to 22** are the engineering: current state, data model, review templates, build plan.
-- **Sections 23 to 25** are reference: anti-patterns, glossary, and the decisions still open for Lewis.
+- **Sections 23 to 25** are reference: anti-patterns, glossary, and operator decisions.
+- **Sections 26 to 46** describe the personal factory, its two research objectives, and how to test proposed improvements. Start with [the objectives](#26-two-independent-engineering-objectives) and [the research gates](#46-research-roadmap-and-promotion-criteria).
 
 **Source note.** Summaries are paraphrased from the book's Introduction and Chapters 0 to 10, with special depth on Chapter 2 (The Outcome Loop), Chapter 5 (Slop to Substance) and Chapter 6 (Chaos to Cadence). Figures quoted from the book come from Kersten's Planview study of value streams, and are labeled as his.
 
@@ -348,7 +350,7 @@ Improving the system is its own kind of work, with its own objectives and reserv
 **In Scarlett**
 
 - **New `flow_item` value `improvement`**, outside the four customer types. Examples: better contract templates, skill edits, new gate checks, routing thresholds, CI caching, smaller bead sizing, better instructions for agents in each repo area.
-- **Start with 15 to 20% of capacity** reserved for improvement, adjusted every month.
+- **Permanently reserve 15–20% of available capacity for improvement.** Review the allocation within that range monthly (Section 42).
 - **Example improvement objectives:**
 
 | Improvement objective | Key result (loop metric) | Counterweight |
@@ -1349,14 +1351,14 @@ Check this list at every weekly review. Each item is a dysfunction the book name
 | Scaffolding | Any setting or station that exists to cover a current model's weakness; kept in factory.yaml and built to be deleted |
 | Replay suite | Past beads with their contracts and holdout tests, used to compare factory configurations |
 
-## 25. Open decisions for Lewis
+## 25. Decisions for Lewis
 
 These answers unlock Phase 0. Each has a recommended default so work can start even if a question waits.
 
 - [ ] **Tier map.** Which models are cheap, mid and smart? *Default:* local GPU lane models are cheap, Luna is mid, Sol or Astro is smart.
 - [ ] **First objectives.** What are 2 or 3 objectives for the first Rust product, and what command checks each key result? *Default:* one correctness goal (spec conformance, machine-verified), one performance goal (benchmarked against a budget), one code-economy goal (less verified code per spec item).
 - [ ] **Starting budgets.** Daily GPU-hours, mid calls and smart calls per product? *Default:* the example figures in Section 12, adjusted after week 1.
-- [ ] **Improvement share.** *Default:* 15 to 20% of capacity.
+- [x] **Improvement share.** Permanently reserve 15–20% of available capacity (Section 42).
 - [ ] **Escalation tries (K).** *Default:* 3 cheap tries before mid-tier triage.
 - [ ] **Bead size limit.** *Default:* about 300 changed lines or one module.
 - [ ] **Stop-the-line scope.** All lanes, or only lanes touching the affected area? *Default:* affected area only.
@@ -1370,7 +1372,195 @@ These answers unlock Phase 0. Each has a recommended default so work can start e
 * [ ] **Exploring share.** *Default:* 5% of beads routed to a cheaper or newer configuration.
 
 - [ ] **Who builds the Rust factory.** *Default:* the current factory builds it lane by lane as its first Rust product, and is deleted at cutover.
-- [ ] **Web UI.** The reference implementation's web UI is removed at cutover. *Default:* the daily report and the `scarlett` command line only.
+- [x] **Web UI.** Retain the native Dioxus interface, central chat and interactive run inspection alongside reports and the CLI (Sections 27 and 43).
 
 * [ ] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
 * [ ] **Durable execution.** Restate, or `tower` stations over Postgres only? *Default:* a one-day Restate spike before the scheduler is planned. Adopt it if a killed worker resumes a bead with no duplicate events.
+
+## 26. Two independent engineering objectives
+
+Scarlett is Lewis's personal software factory, evolved from the Mastra Software Factory port. Preserve useful workflows. Improve them when evidence shows a better way. One person owns intent, budgets and release policy across products. The factory is responsible for carrying that intent through to measured outcomes.
+
+**What would a hundred agents working together accomplish that a hundred independent coding agents could not?** Each investigation, counterexample and verified change should reduce the work remaining for other agents. The test is whether the factory delivers more of what Lewis asked for, not whether it keeps more agents busy.
+
+| Objective | Measure | Decision |
+| --- | --- | --- |
+| Economic efficiency | Independently accepted outcome units per dollar of total attributable compute, relative to a frozen conventional coding-agent baseline | Pursue **100×** at equivalent workload and quality. |
+| Absolute throughput | Independently verified, integrated changes per wall-clock hour on a fixed workload mix | Maximize sustained delivery independently of unit cost. Establish the numerical target after measuring the baseline. |
+
+Report both on every trial, but never combine them into one score. A cheaper factory can be slower; a faster one can be more expensive. Throughput trials may use more resources within a separately authorized ceiling. Neither objective permits weaker checks, unbounded spend or counting partial solutions as accepted. Section 45 defines the comparison.
+
+## 27. Human intent, voice and Clarity
+
+One persistent conversation is Lewis's entry point across factories. It should answer three questions without requiring a tour of the boards: **What changed? What is blocked? What do you need from me?** Every factual update links to a work item, decision, run or measurement. Cross-project visibility does not grant a worker cross-project access.
+
+Clarity conducts a resumable interview by voice or text. Challenge ambiguous goals, ask for counterexamples, surface conflicting requirements and read back consequential choices. A transcription mistake must be correctable before it becomes an instruction. Keep private interview material out of worker prompts unless it is needed and authorized.
+
+The handoff is a validated specification, executable key results, unresolved decisions and a dependency graph of Beads. Link each bead to a clause and its acceptance check. Replaying the same interview must not create duplicate work. Routine delivery can continue unattended within factory policy; changes to intent, authority or budget return to Lewis.
+
+## 28. Collective machine intelligence
+
+Use an asynchronous shared record of engineering findings. Research, implementation, verification and performance agents contribute observations, hypotheses, counterexamples and candidate solutions. A coordinator assigns ownership and resolves dependencies; it need not relay every exchange through another model.
+
+Every claim carries its source, revision, scope, supporting evidence, assumptions, cost and invalidation conditions. Distinguish an observation from a hypothesis, a verified result from a vote, and a stale result from a refutation. A hundred models agreeing does not discharge one proof obligation.
+
+When a counterexample arrives, identify affected claims, plans, edits and checks. Pause only work that depends on the invalidated assumption, notify its owners and preserve the historical explanation. Test this by retracting a shared premise while work is in flight: dependent work must not publish on stale evidence, and unrelated work must continue.
+
+## 29. The engineering intelligence graph
+
+**Decision: maintain one logical, versioned graph across Lewis's repositories**, starting with Scarlett, Clarity, Billion Token Router and AWS Inventory Rust. Represent cross-repository contracts explicitly. A vendored router snapshot and its upstream branch are related but not interchangeable.
+
+Use typed relationships with validity intervals. A single verification result can relate a requirement, source tree, compiler, dependency snapshot, policy, test and execution environment. This is a hyperedge: changing any required input can change the applicability of the result. Preserve the old result for historical queries.
+
+Start by answering “what depends on this?” and “why do we believe this?” Compare ordinary indexed relations and compact Rust adjacency lists with incremental Datalog, differential dataflow or sparse graph computation. Require the incremental answer to match a clean reconstruction after edits, renames, branch divergence and dependency changes. Filter by authorization before retrieval, including derived summaries.
+
+## 30. The software search superengine
+
+Search should deliver an engineering decision package, not a pile of matching files. Combine literal and structural search, incremental syntax trees, resolved symbols, ranked text, vector similarity, dependency traversal, type signatures, dataflow, execution traces, change history and proof-backed equivalence where available. Each result must explain its relevance and identify its source.
+
+For “change retry behavior without double billing or duplicate publication,” trace the retry transition to charge reservation, settlement, external writes and restart recovery. Return the relevant callers, effect boundaries, invariants, counterexamples, tests and unresolved edges. Mark dynamic or unresolved calls as unknown rather than claiming complete coverage.
+
+Compare the package with ordinary text search on held-out changes. Measure missed critical dependencies, irrelevant tokens, time to the first useful edit and independent acceptance. Also compare improving retrieval with upgrading the model while holding the rest of the system fixed.
+
+## 31. Information theory and context economics
+
+Select the next investigation by expected reduction in decision-relevant uncertainty per unit of cost. Rank optional actions such as reading a caller, running a focused test, consulting an incident or asking a second model. Convert time, inference and compute into comparable units using explicit weights. Record prediction error; use a simple deterministic order when estimates are unreliable.
+
+Keep compatible role and policy prefixes stable. Add the active contract, narrow source ranges, outstanding decisions, working diff and paired tool observations. Store long evidence once and pass a bounded excerpt plus an authorized reference. Checkpoint at complete exchanges so a resumed agent never sees an answer detached from its tool call.
+
+Stop retrieving when the next optional investigation is unlikely to change the decision. Never skip mandatory evidence because a predictor assigns it low value. Track missed evidence as well as tokens saved.
+
+## 32. Incremental computation and invalidation
+
+Do expensive work once for compatible inputs. Share immutable source snapshots, compiler images, dependency sources, parse results and eligible build results. Keep writable overlays, mutable build state and unpublished edits isolated. Coalesce identical in-flight computations without letting one canceled consumer cancel work still needed by another.
+
+Each reusable result declares its inputs and the conditions under which it remains valid. Include relevant flags, environment, toolchain, policy, dependencies and trust scope. A digest identifies content; it does not authorize access or publication. Reusing a proof artifact never transfers a release decision to another candidate.
+
+Continuously compare sampled incremental results with clean runs. A mismatch stops reuse for the affected class and preserves the smallest reproducing input. Measure net time saved after lookup, validation, invalidation and storage costs.
+
+## 33. Mathematical software analysis
+
+Use mathematics to answer concrete engineering questions. Graph cuts and spectral methods can suggest boundaries; abstract interpretation can bound effects; type constraints can rule out invalid candidates; queueing models can predict congestion. Explore equality saturation only where the permitted rewrites preserve the relevant semantics, including overflow and observable effects.
+
+**Decision: Rust first.** Keep the production factory, scheduling, retrieval and analysis paths native Rust. Where a valuable method exists only in a Python research system, evaluate the method against a reference and build a native equivalent when justified. Do not make a research runtime a hidden production dependency. Specialized proof languages remain appropriate for their own artifacts.
+
+Every proposed analysis names a simpler baseline, the decision it changes and a counterexample that would disqualify it. Approximate analyses can guide investigation; they cannot establish absence of a defect.
+
+## 34. Formal specification authority and Lean 4
+
+**Decision: Lean 4 is the intended eventual mathematical authority for critical behavioral contracts. TLA+ remains authoritative for v4 behavior today.** No authority moves through translation alone. Preserve TLA+ and TLC for temporal and distributed exploration even where a Lean contract is later adopted.
+
+Start with one bounded protocol such as publication under a changing parent. Specify valid states, preconditions, transitions, resource bounds, failure outcomes and invariants. Relate the Lean model to the existing TLA+ actions and the observable Rust behavior. Include cancellation, restart, stale grants and repeated requests, not only the successful path.
+
+Before transferring authority for any scope:
+
+1. Map every affected requirement and property to its definitions, assumptions, executable checks and implementation evidence.
+2. Establish the correspondence of states, allowed transitions and outcomes in both directions for the claimed scope. State fairness, liveness and abstraction limits explicitly. Matching finite traces alone does not establish general equivalence.
+3. Resolve disagreements against the incumbent contract. Require negative controls that expose deliberately incorrect behavior and independent review of coverage, proof assumptions and trusted components.
+4. Obtain Lewis's explicit approval of the versioned authority change. Keep uncovered properties under the existing authority and publish the boundary unambiguously.
+
+Use Verus, Flux, Kani, Loom, Miri, property tests, fuzzing and deterministic simulation where their guarantees apply. Keep the evidence chain from clause to model to Rust to observed result. A theorem about a model is not by itself a proof of the deployed binary.
+
+## 35. Verification-guided generation
+
+Give the builder useful constraints before it spends a full generation on an invalid approach. Supply valid symbols, types, permitted effects, editable paths and visible proof obligations. Where inference supports it, investigate grammar-constrained generation. Otherwise return structured diagnostics between bounded edits.
+
+Progress from the cheapest discriminating check to the required independent gates. Use minimized counterexamples to guide repairs without disclosing private holdouts. If the same tree produces the same diagnostic, change the investigation rather than buying the same answer again. Measure time to rejection, repairs per acceptance and defects that escape early checks.
+
+## 36. Mathematical work partitioning
+
+Partition by shared effects and dependencies, not directory names alone. Weight edges by observed edit conflicts, invalidation cost, repeated compilation, shared context and critical-path delay. Compare simple ownership rules with graph coloring, minimum cuts and hypergraph partitioning.
+
+A proposed split must preserve one accountable owner per change and expose dependencies between changes. Repartition only if the expected benefit exceeds handoff and lost-context costs. Compare against the same backlog with identical resources; count rework, blocked time and integration failures, not just parallel starts.
+
+## 37. Hierarchical scheduling and resource optimization
+
+Use three decision timescales:
+
+| Layer | Authority |
+| --- | --- |
+| Deterministic Rust scheduler | Admit eligible work, reserve budgets, enforce leases and generations, handle cancellation, completion and recovery. |
+| Periodic optimizer | Propose placements using critical paths, heterogeneous worker costs, locality, conflicts and verifier capacity. |
+| Research process | Compare scheduling policies on recorded workloads and estimate where each works. |
+
+The scheduler checks proposals against current state. A stale plan, stalled optimizer or unavailable model must never block lease renewal, cancellation or accounting. Fall back to a deterministic eligible-work order with starvation protection. Agents waiting for a provider or approval do not hold scarce compiler or GPU slots.
+
+Compare critical-path scheduling, HEFT, min-cost flow and constraint solving before adding learning. Measure end-to-end acceptance, queue tails, fairness and verifier backlog under overload and worker loss.
+
+## 38. Distributed inference and shared model state
+
+Retain Rig at the provider boundary and use Billion Token Router for eligible model selection. Scarlett owns permissions, task budgets, evidence and escalation. Distinguish an advertised deal from actual cost. Charge retries, rejected attempts, speculative branches and review to the same work-item ledger; keep unknown charges visible.
+
+Test prefix caching, continuous batching, speculative decoding and separate prefill and decode pools where the backend supports them. Reuse model state only across compatible model weights, tokenizer, template, prefix, cache format and authorization scope. External sellers receive only approved material. Never assume a hosted provider exposes reusable internal state.
+
+For 100 requests sharing 50,000 input tokens, the naive input is five million tokens. Measure actual prefill avoided, cache memory, queue delay, generation time and accepted outcomes. Do not infer a hundredfold speedup or billing reduction from prefix identity.
+
+## 39. High-performance communication and memory
+
+**Decision: design for 100–800 Gbps interconnects without requiring them.** Eliminate unnecessary work first, then share immutable data, move computation near it, batch requests and finally optimize transport.
+
+Keep control messages small: identity, generation, authorized reference, length, deadline and result. Transfer large snapshots, diagnostics and evidence separately. Compare ordinary local reads and network streams with shared memory, validated archived layouts, Arrow batches and, on suitable hardware, UCX, RDMA or direct GPU transfers.
+
+At 100 Gbps, one decimal megabyte takes 80 microseconds of ideal serialization time. Measure actual end-to-end latency, copies, contention, CPU cost and useful throughput. A faster link earns adoption only when it improves the workload after authorization, validation and recovery costs.
+
+## 40. Distributed runtime and heterogeneous compute
+
+**The full functional workflow must remain usable on Lewis's workstation.** Local execution is a supported deployment, not a simulation of the cluster. Additional laptops, GPU hosts and specialized nodes expand capacity; they must not be needed for correctness.
+
+Workers advertise capabilities and limits. Grant work against a pinned parent, generation and bounded resource reservation. Isolate mutable state, verify returned artifacts independently and retain a single publication authority per target. A machine that sleeps, disconnects or returns late cannot spend the same reservation twice or publish a superseded result.
+
+Progress from one host to intermittent laptops, dedicated nodes and then specialized infrastructure. Compare identical workloads at each step. Treat 100 and 400 agents as scale experiments, not established capacity or minimum hardware requirements.
+
+## 41. Scientific experimentation and causal attribution
+
+Register the claim, workload, incumbent, intervention, primary metric, quality guardrails, budget and stopping rule before a trial. Use paired workloads, randomized order where possible, repeated trials and separate cold and warm measurements. Record model identity, hardware, policy, cache state and unsuccessful runs.
+
+For example, compare retrieval strategies and model tiers independently and together. This distinguishes a retrieval improvement from a stronger model or an interaction between the two. Keep a protected evaluation set separate from the workloads used for tuning. Report uncertainty and adverse results, including cases where the sample cannot resolve the question.
+
+## 42. Recursive factory improvement
+
+**Permanently reserve 15–20% of available capacity** for improving Scarlett. Set the share within that range at the monthly review. Account for the constrained resources separately: inference spend, GPU time, compiler time and independent verification. Budget ceilings and urgent recovery take precedence; record interruptions and restore the reservation rather than silently consuming it as routine delivery capacity.
+
+**Compile recurring reasoning into deterministic software.** Find repeated model investigations, extract a narrow rule, transformation, test generator or proof procedure, and specify its domain. Compare the Rust implementation with trusted examples, counterexamples and held-out work. Outside its validated domain, return “unknown” and request investigation. Track avoided inference net of maintenance, execution and verification costs.
+
+The incumbent controls the evaluator, private holdouts, release credentials and rollback. A candidate cannot change its own acceptance criteria. Run both versions on identical events with only the incumbent producing external effects. Require independent evidence and Lewis's approval before promoting changes to Scarlett itself. Record confirmed, partial, refuted and inconclusive results.
+
+## 43. Interactive execution observatory
+
+A board card opens a resizable side panel that expands to a full workspace. Show the goal, bead, attempt, model, elapsed time, cost and current blocker. Keep proposals, queued work, running processes, completed turns, verified candidates and integrated changes visibly distinct.
+
+The activity timeline shows emitted assistant text and compact tool steps. Expand a step for permitted arguments, output, file changes, tests and evidence. Support following live activity, inspecting older attempts, answering questions, approving scoped actions, stopping and queuing a follow-up. Reconnect from a durable cursor without duplicating effects. Label replay and distinguish operator actions from agent actions.
+
+Keep the trusted core's no-shell rule. A real interactive terminal requires a separately authorized sandbox service, not an unrestricted shell in the controller. Bind it to the workspace and operator, enforce expiry and record changes that invalidate an agent's assumptions. If that boundary is unavailable, show the terminal as unavailable rather than presenting a log as an interactive session.
+
+## 44. Reliability, recovery and deterministic simulation
+
+Model time, randomness, network delivery, worker outcomes and external acknowledgments as controllable inputs. Record enough to reproduce a failing schedule and reduce it to a regression case. Replay historical workloads against proposed schedulers without repeating external writes.
+
+Exercise duplicated messages, expired leases, lost acknowledgments, stale Git parents, verifier outages, interrupted writes, exhausted budgets and machines disappearing mid-run. Check that no stale candidate publishes, no effect is charged twice, no unverified output gains authority and recoverable work eventually resumes under stated progress assumptions.
+
+Simulation complements real PostgreSQL, Git, compiler, provider and browser trials. Label evidence by mode. Never substitute a replay for a failed live case.
+
+## 45. Benchmarking and independent evaluation
+
+Freeze a representative mix of maintenance, feature, defect, performance and verification work before optimizing. Keep starting revisions, acceptance clauses, weights, quality gates and the observation window stable. Use a conventional independent coding-agent baseline with documented tools and resources. Also compare against the current Scarlett release to isolate the benefit of each change.
+
+For economic efficiency, count each original outcome once at its preassigned weight, only after independent acceptance. Divide by attributable compute dollars, including failed attempts, review, verification and integration. Publish local hardware and energy accounting assumptions, provider charges, unresolved costs and human intervention separately. Divide Scarlett's rate by the baseline rate. If the baseline has no accepted outcomes or costs are unresolved, report the comparison as indeterminate.
+
+For absolute throughput, count unique independently verified integrations in elapsed hours, including queueing, retries and reconciliation. Fix the intended change boundaries before the run. Splitting a bead, replaying a request or generating competing variants earns no extra credit. Report product outcomes achieved, escaped defects, rollbacks and unresolved work alongside both measures.
+
+Treat reductions in repeated prefill, irrelevant context, duplicate builds, network traffic and coordination delay as diagnostic measurements. They overlap; never multiply them into an end-to-end claim. Publish a speedup only for a measured comparison that preserves the quality standard.
+
+## 46. Research roadmap and promotion criteria
+
+**First establish that the existing factory works.** This extension authorizes planning, not a rollout. Start with an evidence inventory against the original Mastra workflows and v4 contracts. Separate implemented and verified behavior from disconnected paths, historical evidence, missing checks and superseded decisions.
+
+| Order | Research program | Evidence required to advance |
+| --- | --- | --- |
+| 0 | Current factory and baseline | Trace a real request from the UI through Rig, tools, independent verification, integration, restart and fresh checkout. Demonstrate refusal of invalid evidence and distinguish manual work from autonomous execution. |
+| 1 | Software search, semantic graph, incremental computation and generation feedback | On held-out work, compare decisive evidence retrieved, invalidation correctness, wasted generation and accepted outcomes against simple baselines. |
+| 2 | Collective memory, Lean contracts and mathematical orchestration | Demonstrate scoped invalidation, model correspondence and scheduler recovery without weakening incumbent checks. |
+| 3 | Shared inference and distributed compute | Show net useful throughput and cost on measured hardware, including cache misses, host loss and recovery. Preserve the single-workstation path. |
+| 4 | High-speed communication | Identify a measured transport bottleneck and demonstrate an end-to-end improvement over the simpler transport. |
+
+Recursive improvement spans every stage after the baseline. Use AWS Inventory Rust for real workloads and Scarlett for controlled self-improvement. Start with the observed constraint, not the most impressive technology. If a simpler design wins, retain it and record why.
