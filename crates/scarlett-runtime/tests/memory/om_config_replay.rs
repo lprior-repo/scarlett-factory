@@ -249,6 +249,26 @@ fn hosted_scarlett_model_is_not_rerouted_through_local_openai_credentials() {
 }
 
 #[test]
+fn threshold_that_rounds_to_zero_is_refused() -> Result<(), Box<dyn Error>> {
+    let previous = json!({"observationThreshold": 30_000, "reflectionThreshold": 40_000});
+    let run = run_case(&json!({
+        "method": "PUT",
+        "path": "/web/config/om/thresholds",
+        "query": {},
+        "params": {},
+        "input": {
+            "body": {"reflectionThreshold": 0.4},
+            "record": previous.clone(),
+            "authEnabled": false,
+        },
+    }))?;
+    assert_eq!(run.output["status"], json!(400));
+    assert_eq!(run.patches, json!([]));
+    assert_eq!(run.record, previous);
+    Ok(())
+}
+
+#[test]
 fn thresholds_outside_pg_integer_range_preserve_existing_settings() -> Result<(), Box<dyn Error>> {
     let previous = json!({
         "observationThreshold": 30_000,

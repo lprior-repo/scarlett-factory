@@ -27,8 +27,8 @@ fn field<'a>(fields: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Va
 fn positive_rounded(value: Option<&Value>) -> Option<f64> {
     value
         .and_then(Value::as_f64)
-        .filter(|n| *n > 0.0)
         .map(js_round)
+        .filter(|n| *n > 0.0)
 }
 
 fn validate_pg_threshold(field: &str, value: Option<f64>) -> Result<(), Outcome> {

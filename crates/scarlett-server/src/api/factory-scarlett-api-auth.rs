@@ -602,7 +602,8 @@ fn callback(request: Request) -> Response {
             })
             .map_or_else(|| format!("{origin}/"), |_| redirect)
     } else {
-        format!("{origin}{redirect}")
+        let path = super::factory_request_gate::sanitize_return_to(&redirect);
+        format!("{origin}{path}")
     };
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::FOUND;

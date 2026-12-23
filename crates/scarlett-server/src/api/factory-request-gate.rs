@@ -177,7 +177,7 @@ fn unmatched(request: &Request) -> Option<Response> {
     Some(unauthorized(AuthMode::Standard, request.headers()))
 }
 
-fn sanitize_return_to(raw: &str) -> &str {
+pub(super) fn sanitize_return_to(raw: &str) -> &str {
     if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
         raw
     } else {

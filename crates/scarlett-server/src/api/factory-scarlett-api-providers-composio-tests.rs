@@ -248,6 +248,13 @@ async fn oauth_links_persist_across_routers_and_reauthorization_preserves_the_pi
         get(&router, &format!("{LIST}&perPage=1&page=2")).await.1["items"][0]["connectionId"],
         "ca_1"
     );
+    for page in ["page=0", "perPage=0", "perPage=-1", "perPage=1e30"] {
+        assert_eq!(
+            get(&router, &format!("{LIST}&{page}")).await.0,
+            StatusCode::BAD_REQUEST,
+            "{page}"
+        );
+    }
     assert_eq!(
         *fixture.calls.lock().unwrap(),
         vec![

@@ -79,6 +79,20 @@ async fn mounted_disabled_sso_and_credentials_return_error_contracts() -> TestRe
     );
     assert!(body.is_empty());
 
+    // Appended to the origin, each of these would name another host.
+    for state in ["id%7C%2540evil.example", "id%7C.evil.example"] {
+        let path = format!("/api/auth/sso/callback?code=code&state={state}");
+        let (status, headers, _) = raw(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::FOUND, "{state}");
+        assert_eq!(
+            headers
+                .get(axum::http::header::LOCATION)
+                .and_then(|value| value.to_str().ok()),
+            Some("http://localhost/?error=sso_not_configured"),
+            "{state}"
+        );
+    }
+
     for path in [
         "/api/auth/credentials/sign-in",
         "/api/auth/credentials/sign-up",

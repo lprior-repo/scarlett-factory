@@ -207,6 +207,13 @@ impl Client {
         auth: &RequestAuth,
         query: Query,
     ) -> Result<Value> {
+        if query.page < 1 || query.per_page < 1 {
+            return Err(Failure::Invalid("page and perPage must be at least 1"));
+        }
+        let limit = query
+            .per_page
+            .checked_add(1)
+            .ok_or(Failure::Invalid("Page is too large"))?;
         let offset = (query.page - 1)
             .checked_mul(query.per_page)
             .ok_or(Failure::Invalid("Page is too large"))?;
@@ -217,7 +224,7 @@ impl Client {
         .bind(&auth.user_id)
         .bind(&query.toolkit)
         .bind(query.scope)
-        .bind(query.per_page + 1)
+        .bind(limit)
         .bind(offset)
         .fetch_all(pool)
         .await?;

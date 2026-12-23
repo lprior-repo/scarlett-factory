@@ -549,19 +549,25 @@ fn copy_entry(
         }
     } else if file_type.is_dir() {
         fs::create_dir_all(dest).map_err(|error| staging_error(source, error))?;
-        let _ = fs::set_permissions(dest, metadata.permissions());
-        let children: Vec<PathBuf> = fs::read_dir(source)
-            .map_err(|error| staging_error(source, error))?
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
-        children.into_iter().try_for_each(|child| {
-            let name = match child.file_name() {
-                Some(name) => name,
-                None => return Ok(()),
-            };
-            copy_entry(&child, &dest.join(name), symlinks, budget, depth + 1)
-        })?;
+        // The owner keeps access, or a read-only source could be neither filled nor removed.
+        let mode = metadata.permissions().mode() | 0o700;
+        fs::set_permissions(dest, fs::Permissions::from_mode(mode))
+            .map_err(|error| staging_error(source, error))?;
+        for entry in fs::read_dir(source).map_err(|error| staging_error(source, error))? {
+            let entry = entry.map_err(|error| staging_error(source, error))?;
+            copy_entry(
+                &entry.path(),
+                &dest.join(entry.file_name()),
+                symlinks,
+                budget,
+                depth + 1,
+            )?;
+        }
+    } else if !file_type.is_file() {
+        // Copying a FIFO would block until something writes to it.
+        return Err(SandboxError::Staging {
+            message: format!("staging {}: unsupported file type", source.display()),
+        });
     } else {
         budget.charge(source, metadata.len())?;
         let _ = fs::remove_file(dest);
@@ -1133,6 +1139,41 @@ mod tests {
         fn drop(&mut self) {
             make_removable(self.0.path());
         }
+    }
+
+    #[test]
+    fn staging_fills_read_only_directories_and_refuses_pipes() -> Result<(), Box<dyn Error>> {
+        use super::{StageBudget, Symlinks, copy_entry};
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = RemovableTempDir::new()?;
+        let dest = TempDir::new()?;
+        let sealed = source.path().join("sealed");
+        fs::create_dir(&sealed)?;
+        fs::write(sealed.join("file"), b"content")?;
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555))?;
+        let staged = dest.path().join("sealed");
+        let mut budget = StageBudget::new(1024);
+        copy_entry(&sealed, &staged, Symlinks::Reject, &mut budget, 0)?;
+        assert_eq!(fs::read(staged.join("file"))?, b"content");
+        fs::remove_dir_all(&staged)?;
+
+        let pipe = source.path().join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()?
+                .success()
+        );
+        let refused = copy_entry(
+            &pipe,
+            &dest.path().join("pipe"),
+            Symlinks::Reject,
+            &mut budget,
+            0,
+        );
+        assert!(matches!(refused, Err(SandboxError::Staging { .. })));
+        Ok(())
     }
 
     #[test]

@@ -443,6 +443,7 @@ fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {
                     "required".to_owned(),
                     json!(properties.keys().collect::<Vec<_>>()),
                 );
+                out.entry("additionalProperties").or_insert(json!(false));
             }
             Value::Object(out)
         }
@@ -482,6 +483,29 @@ fn array_length_note(map: &Map<String, Value>, dialect: Dialect) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openai_strict_schema_closes_every_object() {
+        let schema = json!({"type":"object","properties":{
+            "items":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}}}},
+            "open":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}
+        }});
+        let strict = openai_strict_schema(&schema);
+        assert_eq!(strict["additionalProperties"], false);
+        assert_eq!(
+            strict["properties"]["items"]["items"]["additionalProperties"],
+            false
+        );
+        assert_eq!(
+            strict["properties"]["open"]["additionalProperties"],
+            json!({"type":"string"})
+        );
+        assert!(
+            anthropic_schema(&schema)
+                .get("additionalProperties")
+                .is_none()
+        );
+    }
 
     #[tokio::test]
     async fn retired_scarlett_selection_is_rejected_before_request() {
