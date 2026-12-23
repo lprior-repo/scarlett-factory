@@ -212,6 +212,7 @@ pub(super) fn ToolApprovals(
                 }
                 pending.set(Some(request));
                 failure.set(None);
+                on_end.call(());
             }
             Some(Frame::ToolEnd { id }) => {
                 if remembered_approval(&key_on_message)

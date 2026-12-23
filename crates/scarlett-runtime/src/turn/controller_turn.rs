@@ -145,6 +145,13 @@ pub struct TurnCheckpoint {
     batch: ToolBatch,
 }
 
+impl TurnCheckpoint {
+    #[must_use]
+    pub fn rows(&self) -> &[Value] {
+        &self.rows
+    }
+}
+
 pub trait AsyncApprovalGate: Send {
     fn durable(&self) -> bool { false }
 
