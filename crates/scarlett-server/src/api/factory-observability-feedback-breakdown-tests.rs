@@ -715,3 +715,47 @@ async fn feedback_type_filter_array_intersects_identity_and_empty_is_skipped() -
     assert_eq!(group(&empty_filter, 0)["value"], json!(4));
     Ok(())
 }
+
+#[tokio::test]
+async fn imported_subnormal_feedback_preserves_zero_group_and_count() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let payload = feedback(json!(0));
+    for (id, measure) in [
+        ("zero", "0"),
+        ("tiny-positive", "1e-500"),
+        ("tiny-negative", "-1e-500"),
+        ("ordinary", "2.5"),
+    ] {
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+             VALUES ('feedback',$1,'2026-02-10T12:00:00Z',jsonb_set($2::jsonb, '{value}', $3::text::jsonb))",
+        )
+        .bind(id)
+        .bind(&payload)
+        .bind(measure)
+        .execute(&f.pool)
+        .await?;
+    }
+    let counts = breakdown(
+        &router,
+        json!({"feedbackType":"rating","groupBy":["valueNumber"],"aggregation":"count"}),
+    )
+    .await?;
+    let groups = counts["groups"].as_array().ok_or("missing groups")?;
+    assert_eq!(groups.len(), 2);
+    assert!(groups.iter().any(|group| {
+        group["dimensions"]["valueNumber"] == "0" && group["value"] == 3
+    }));
+    assert!(groups.iter().any(|group| {
+        group["dimensions"]["valueNumber"] == "2.5" && group["value"] == 1
+    }));
+    let sums = breakdown(
+        &router,
+        json!({"feedbackType":"rating","groupBy":["feedbackType"],"aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(group(&sums, 0)["value"], json!(2.5));
+    Ok(())
+}
