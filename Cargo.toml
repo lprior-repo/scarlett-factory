@@ -29,5 +29,16 @@ debug = 0
 [profile.test]
 debug = 0
 
+# The two large crates dominate the release build. Light optimization keeps a
+# rebuild near a minute; dependencies stay fully optimized.
+[profile.release]
+lto = "off"
+
+[profile.release.package.scarlett-server]
+opt-level = 1
+
+[profile.release.package.scarlett-runtime]
+opt-level = 1
+
 [profile.release.package.scarlett-web]
 opt-level = "s"

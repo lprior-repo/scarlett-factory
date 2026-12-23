@@ -37,6 +37,8 @@ stage() {
   cd -- "$repo"
   staging=$(mktemp -d -- "$root/release.XXXXXXXX")
   trap 'rm -rf -- "$staging"' EXIT
+  # A busy host can otherwise hold the whole build to one or two jobs.
+  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(( ($(nproc) + 1) / 2 ))}
   binary=$(cargo build --release --locked -p scarlett-server --bin dev \
     --message-format=json-render-diagnostics | jq -r 'select(.executable != null) | .executable')
   [[ -x $binary ]] || fail 'cargo did not report the built server'
