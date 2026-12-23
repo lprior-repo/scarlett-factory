@@ -72,7 +72,6 @@ pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
     .execute(&mut **tx)
     .await?;
     sqlx::Executor::execute(&mut **tx, include_str!("responses_lineage.sql")).await?;
-    sqlx::Executor::execute(&mut **tx, include_str!("responses_lineage_triggers.sql")).await?;
     Ok(())
 }
 
@@ -471,22 +470,13 @@ RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE parent_id text;
 BEGIN
-    IF TG_OP = 'INSERT' THEN
-        PERFORM 1 FROM public.scarlett_threads WHERE id = NEW.thread_id FOR UPDATE;
-    ELSIF TG_OP = 'UPDATE' THEN
-        PERFORM 1 FROM public.scarlett_threads
-        WHERE id IN (OLD.thread_id, NEW.thread_id)
-        ORDER BY id
-        FOR UPDATE;
-    ELSIF TG_OP = 'DELETE' THEN
-        PERFORM 1 FROM public.scarlett_threads WHERE id = OLD.thread_id FOR UPDATE;
-        IF current_setting('scarlett.responses_deleting_thread_id', true) = OLD.thread_id THEN
-            RETURN OLD;
-        END IF;
-    END IF;
     IF TG_OP = 'UPDATE' THEN
-        IF OLD.thread_id IS DISTINCT FROM NEW.thread_id
-            AND EXISTS (
+        IF OLD.thread_id IS DISTINCT FROM NEW.thread_id THEN
+            PERFORM 1 FROM public.scarlett_threads
+            WHERE id IN (OLD.thread_id, NEW.thread_id)
+            ORDER BY id
+            FOR UPDATE NOWAIT;
+            IF EXISTS (
                 SELECT 1 FROM public.scarlett_messages anchor
                 WHERE anchor.thread_id = OLD.thread_id
                     AND public.scarlett_responses_is_anchor(anchor.id, anchor.role, anchor.content)
@@ -496,10 +486,10 @@ BEGIN
                             AND public.scarlett_responses_is_anchor(child.id, child.role, child.content)
                             AND public.scarlett_responses_parent(child.content) = anchor.id
                     )
-            )
-        THEN
-            RAISE EXCEPTION 'Message update would separate a stored Responses parent from a child'
-                USING ERRCODE = 'P0001', CONSTRAINT = 'scarlett_responses_anchor_referenced';
+            ) THEN
+                RAISE EXCEPTION 'Message update would separate a stored Responses parent from a child'
+                    USING ERRCODE = 'P0001', CONSTRAINT = 'scarlett_responses_anchor_referenced';
+            END IF;
         END IF;
         IF public.scarlett_responses_is_anchor(OLD.id, OLD.role, OLD.content)
             OR public.scarlett_responses_is_anchor(NEW.id, NEW.role, NEW.content)
@@ -510,6 +500,9 @@ BEGIN
     END IF;
 
     IF TG_OP = 'DELETE' THEN
+        IF current_setting('scarlett.responses_deleting_thread_id', true) = OLD.thread_id THEN
+            RETURN OLD;
+        END IF;
         IF public.scarlett_responses_is_anchor(OLD.id, OLD.role, OLD.content) THEN
             PERFORM 1 FROM public.scarlett_threads WHERE id = OLD.thread_id FOR UPDATE;
             IF EXISTS (
