@@ -189,6 +189,64 @@ async fn mixed_cost_unit_buckets_nullify_the_series_cost_unit() -> TestResult<()
 }
 
 #[tokio::test]
+async fn aggregate_cost_unit_rejects_unicode_whitespace() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let expression = crate::units::observability_numeric_aggregate::COST_UNIT_EXPRESSION;
+    let sql = format!("SELECT {expression} FROM (SELECT $1::jsonb AS payload) fixture");
+    for (label, expected) in [
+        ("\t", None),
+        ("\u{a0}", None),
+        ("\t \u{2003}\u{85}", None),
+        ("USD", Some("USD")),
+    ] {
+        let actual = sqlx::query_scalar::<_, Option<String>>(&sql)
+            .bind(json!({"estimatedCost":1,"costUnit":label}))
+            .fetch_one(&f.pool)
+            .await?;
+        assert_eq!(actual.as_deref(), expected, "label {label:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn priced_unknown_unit_only_nullifies_its_series() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric("unknown", "2026-02-10T10:00:00Z", json!({"name":"latency","value":2,"estimatedCost":0,"labels":{"tier":"ambiguous"}})).await?;
+    f.metric("known", "2026-02-10T11:00:00Z", json!({"name":"latency","value":1,"estimatedCost":1,"costUnit":"USD","labels":{"tier":"ambiguous"}})).await?;
+    f.metric("clean", "2026-02-10T10:00:00Z", json!({"name":"latency","value":3,"estimatedCost":1,"costUnit":"USD","labels":{"tier":"clean"}})).await?;
+    f.metric("unpriced", "2026-02-10T11:00:00Z", json!({"name":"latency","value":4,"costUnit":"EUR","labels":{"tier":"clean"}})).await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["tier"]}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[
+            {"name":"ambiguous","costUnit":null,"points":[
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":0},
+                {"timestamp":"2026-02-10T11:00:00.000Z","value":1,"estimatedCost":1}
+            ]},
+            {"name":"clean","costUnit":"USD","points":[
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":1},
+                {"timestamp":"2026-02-10T11:00:00.000Z","value":4,"estimatedCost":null}
+            ]}
+        ]})
+    );
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(result, json!({"series":[{"name":"latency","costUnit":null,"points":[
+        {"timestamp":"2026-02-10T10:00:00.000Z","value":5,"estimatedCost":1},
+        {"timestamp":"2026-02-10T11:00:00.000Z","value":5,"estimatedCost":1}
+    ]}]}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn grouped_by_label_names_series_and_applies_label_exclusions() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
