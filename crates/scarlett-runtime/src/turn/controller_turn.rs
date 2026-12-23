@@ -553,6 +553,10 @@ impl AsyncTurn<'_, '_, '_> {
                 let turn = &mut rounds.turn;
                 let now = turn.deps.clock.now();
                 if let Some(open) = turn.open.take() {
+                    // A yolo step keeps its message both open and live; end it once.
+                    if turn.live.as_deref() == Some(open.mid.as_str()) {
+                        turn.live = None;
+                    }
                     turn.emit(json!({"type":"message_end","id":open.mid}))
                         .await?;
                     turn.rows.push(stored_assistant(
@@ -767,10 +771,20 @@ impl AsyncTurn<'_, '_, '_> {
                                 mid
                             }
                         };
+                        let fresh_id = if calls.contains_key(&call.index) {
+                            None
+                        } else {
+                            call.id.map(|id| {
+                                unique_call_id(id, |candidate| {
+                                    self.call_ids.contains(candidate)
+                                        || calls.values().any(|known| known.id == candidate)
+                                })
+                            })
+                        };
                         let acc = match calls.entry(call.index) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => {
-                                let (Some(id), Some(name)) = (call.id, call.name) else {
+                                let (Some(id), Some(name)) = (fresh_id, call.name) else {
                                     return Err(ControllerRoundError::Persist(
                                         StepFailure::arguments(FactoryError::new(
                                             "tool call delta has no id or name",
@@ -1059,6 +1073,25 @@ impl AsyncTurn<'_, '_, '_> {
         Ok(())
     }
 }
+/// Some OpenAI-compatible servers number tool calls per response (`call_0`,
+/// `call_1`, ...), so an id can repeat inside one step or across steps. Each
+/// call is a separate effect: give a repeated id a deterministic suffix so it
+/// runs once under its own identity, keeps its own approval gate, and the
+/// history sent back to the provider never pairs two results with one id.
+fn unique_call_id(id: String, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(&id) {
+        return id;
+    }
+    let mut n = 2_usize;
+    loop {
+        let candidate = format!("{id}~{n}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
 fn streamed_output_bytes(current: usize, added: usize) -> Result<usize, FactoryError> {
     current
         .checked_add(added)
@@ -1204,3 +1237,6 @@ impl From<FactoryError> for ControllerRoundError {
 
 #[cfg(test)]
 mod budget_tests;
+
+#[cfg(test)]
+mod sim_tests;
