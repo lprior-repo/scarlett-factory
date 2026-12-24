@@ -123,6 +123,36 @@ async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), Test
 }
 
 #[tokio::test]
+async fn a_card_without_a_board_name_reports_as_a_work_card() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let pool = &storage.pool;
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET board=NULL WHERE id=$1::uuid")
+        .bind(CARD)
+        .execute(pool)
+        .await?;
+    bump_board_version(pool, LOCAL, PROJECT).await?;
+    let mut tool = prepare(&storage, &binding, &claim.run_id())
+        .await?
+        .ok_or("outcome missing")?;
+    let args = json!({"outcome":"done","reason":"Completed fixture"});
+    assert_eq!(
+        tool.execute(&storage, &Feed::default(), &claim, &args)
+            .await?["status"],
+        "reported"
+    );
+    let outcome: Value = sqlx::query_scalar(
+        "SELECT metadata->'phaseOutcome'->'outcome' FROM factory_board_items WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(outcome, "done");
+    Ok(())
+}
+
+#[tokio::test]
 async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_claim()
 -> Result<(), TestError> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;

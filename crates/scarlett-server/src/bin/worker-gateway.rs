@@ -34,6 +34,8 @@ use tokio_util::sync::CancellationToken;
 use tower::Service;
 
 const MAX_CONNECTIONS: usize = 128;
+// Accepting fails while file descriptors are exhausted; wait for connections to close.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
 const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
@@ -269,7 +271,14 @@ async fn run() -> Result<()> {
                 break;
             }
             accepted = listener.accept() => {
-                let (stream, _) = accepted.context("accepting gateway connection")?;
+                let stream = match accepted {
+                    Ok((stream, _)) => stream,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "could not accept gateway connection");
+                        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                        continue;
+                    }
+                };
                 let permit = match Arc::clone(&semaphore).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(_) => {

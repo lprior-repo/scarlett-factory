@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use replay_db_rs::{ReplayDb, ToolPaths};
-use scarlett_core::fleet::{BlockReason, ModelTier, ResourceBudget, ResourceCharge};
+use scarlett_core::fleet::{BlockReason, FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::fleet_config::FleetConfig;
 use scarlett_runtime::fleet_pressure::{PressureSnapshot, PressureStatus};
 use scarlett_runtime::fleet_turn_lease::{
@@ -801,6 +801,78 @@ async fn fleet_admission_uses_exact_factory_role_and_releases_retryable_reservat
         .ok_or("retry reservation disappeared")?;
     assert_eq!(terminal.state, ReservationState::Cancelled);
     assert!(provider.requests().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn full_fleet_defers_admission_until_the_holder_releases() -> TestResult {
+    let fixture = fixture().await?;
+    let pool = &fixture.runtime.pool;
+    let plan = fixture
+        .runtime
+        .fleet_preflight(&run(ROLE), &pressure(PressureStatus::Ready, 4_000, 4_000))?
+        .ok_or("missing plan")?;
+    let mut request = reserve_request(&plan, "fixture-holder", "fixture-holder-work");
+    request.resources.gpu_slots = 4;
+    let ReserveTurnOutcome::Granted(holder) = reserve_turn(pool, "public", request).await? else {
+        return Err("holder was not granted".into());
+    };
+
+    let blocked = fixture
+        .runtime
+        .reserve_fleet_turn(
+            &run(ROLE),
+            "fixture-kickoff-blocked",
+            "fixture-work-blocked",
+        )
+        .await?;
+    assert!(matches!(
+        blocked,
+        super::super::FleetAdmission::Deferred { .. }
+    ));
+
+    release_reserved_turn(pool, "public", holder).await?;
+    let admitted = fixture
+        .runtime
+        .reserve_fleet_turn(
+            &run(ROLE),
+            "fixture-kickoff-blocked",
+            "fixture-work-blocked",
+        )
+        .await?;
+    let super::super::FleetAdmission::Reserved { turn, .. } = admitted else {
+        return Err("waiting work was not admitted after release".into());
+    };
+    release_reserved_turn(pool, "public", turn).await?;
+
+    let current = fleet::policy(pool, "public").await?;
+    let mut budgets = current.policy.budgets;
+    budgets.memory_bytes = ROUTE_MEMORY - 1;
+    fleet::set_policy(
+        pool,
+        "public",
+        current.generation,
+        FleetPolicy::new(
+            current.policy.global_cap,
+            current.policy.sol_low_auto_ratio,
+            budgets,
+        )?,
+        "fixture",
+        "smaller than one route",
+    )
+    .await?;
+    let oversized = fixture
+        .runtime
+        .reserve_fleet_turn(&run(ROLE), "fixture-kickoff-large", "fixture-work-large")
+        .await;
+    assert!(matches!(
+        oversized,
+        Err(super::super::FleetAdmissionFailure::Ledger(
+            scarlett_runtime::fleet_turn_lease::TurnLeaseError::Rejected(
+                BlockReason::ResourceBudget
+            )
+        ))
+    ));
     Ok(())
 }
 

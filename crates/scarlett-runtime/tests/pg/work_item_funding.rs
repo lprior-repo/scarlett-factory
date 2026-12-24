@@ -17,11 +17,16 @@ pub(super) const ORG: &str = "org-funding";
 pub(super) const PROJECT: &str = "project-funding";
 pub(super) const ITEM: &str = "item-funding";
 
-fn uuid(n: u64) -> String {
+pub(super) fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
 
-async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> TestResult {
+pub(super) async fn create_binding(
+    pool: &PgPool,
+    pending_id: &str,
+    binding_id: &str,
+    work_item_id: &str,
+) -> TestResult {
     sqlx::query(
         "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, \
          thread_id, resource_id, session_id, branch, status, created_at) \
@@ -30,7 +35,7 @@ async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> Te
     .bind(binding_id)
     .bind(ORG)
     .bind(PROJECT)
-    .bind(ITEM)
+    .bind(work_item_id)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -49,7 +54,7 @@ async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> Te
     Ok(())
 }
 
-fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIdentity {
+pub(super) fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIdentity {
     AttemptIdentity {
         pending_start_id: pending_start_id.to_owned(),
         org_id: ORG.to_owned(),
@@ -70,7 +75,7 @@ pub(super) async fn setup(
 ) -> Result<AttemptIdentity, Box<dyn Error>> {
     let pending_id = uuid(n);
     let binding_id = uuid(n + 1000);
-    create_binding(pool, &pending_id, &binding_id).await?;
+    create_binding(pool, &pending_id, &binding_id, ITEM).await?;
     set_work_item_limit(pool, ORG, PROJECT, ITEM, limit).await?;
     Ok(identity(&pending_id, 1, 1))
 }
@@ -161,7 +166,7 @@ async fn concurrent_attempt_reservations_never_overspend_shared_cap() -> TestRes
         let first = setup(&pool, 2, 100).await?;
         let mut second = first.clone();
         second.pending_start_id = uuid(3);
-        create_binding(&pool, &second.pending_start_id, &uuid(1003)).await?;
+        create_binding(&pool, &second.pending_start_id, &uuid(1003), ITEM).await?;
         let barrier = Arc::new(Barrier::new(3));
         let p1 = pool.clone();
         let i1 = first.clone();

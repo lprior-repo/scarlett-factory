@@ -20,6 +20,7 @@ mod boot;
 mod fresh_schema;
 mod http1_front;
 mod http1_serve;
+mod model_router;
 mod studio_assets;
 mod workflow_import_boot;
 
@@ -729,6 +730,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
+    let model_router = model_router::start().await?;
+    let router_failure = model_router.as_ref().map(|router| router.failure());
+    let router_failure = async {
+        match router_failure {
+            Some(failure) => failure.await,
+            None => std::future::pending().await,
+        }
+    };
     let runtime = units::DispatchRuntime::with_fleet_config(
         pool.clone(),
         stop.subscribe(),
@@ -737,7 +746,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let http_shutdown = stop.subscribe();
     let signal = async {
-        shutdown_signal().await;
+        tokio::select! {
+            () = shutdown_signal() => {}
+            // Every turn would fail without it, so let the supervisor restart us.
+            () = router_failure => {}
+        }
         stop.send_replace(true);
     };
     tokio::pin!(signal);
@@ -962,6 +975,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
     );
+    // Turns call the router, so it stops after the workers.
+    let router_result = match model_router {
+        Some(router) => router.shutdown().await,
+        None => Ok(()),
+    };
     result?;
     notification_result?;
     backlog_result?;
@@ -970,6 +988,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
+    router_result?;
     Ok(())
 }
 

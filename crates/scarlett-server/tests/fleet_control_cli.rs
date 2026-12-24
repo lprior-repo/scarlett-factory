@@ -3,8 +3,11 @@
 mod factory_schema;
 
 use assert_cmd::Command;
-use scarlett_core::fleet::{FleetPolicy, ResourceBudget};
-use scarlett_runtime::pg::fleet::{ensure_fleet_schema_in, intake_pause};
+use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
+use scarlett_runtime::pg::fleet::{
+    PromotionOutcome, ReserveOutcome, ReserveRequest, TerminalOutcome, ensure_fleet_schema_in,
+    intake_pause, promote, release, renew, reserve,
+};
 use std::error::Error;
 use std::process::Output;
 
@@ -411,6 +414,124 @@ async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
         assert!(settled.status.success(), "{}", String::from_utf8_lossy(&settled.stderr));
         let listed = output_text(&list()?);
         assert!(listed.contains(&format!("overrun ticket={second} chargedMicrousd=20 trueMicrousd=33")), "{listed}");
+        Ok(())
+    }
+    .await;
+
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+fn turn<'a>(id: &'a str, work: &'a str) -> ReserveRequest<'a> {
+    ReserveRequest {
+        reservation_id: id,
+        work_id: work,
+        owner_id: "owner",
+        repo_id: "repo",
+        role: "builder",
+        provider: "ai-deals",
+        model: "auto",
+        effort: None,
+        model_tier: ModelTier::Auto,
+        resources: ResourceCharge::ZERO,
+        reserved_slots: 1,
+        lease_ms: 30_000,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn operator_releases_only_an_expired_turn_and_its_capacity_returns() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetheldturn").await?;
+    let url = factory_schema::disposable_test_url()?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(
+            &pool,
+            &schema,
+            FleetPolicy::new(1, 99, ResourceBudget::UNLIMITED)?,
+        )
+        .await?;
+        let base = ["--schema", schema.as_str(), "--database-url", url.as_str()];
+        let held = || fleet_control(&[&base[..], &["held-turns"]].concat());
+        let release_turn = |generation: &str, confirm: &str| {
+            let command = [
+                "release-turn", "--turn", "turn-1", "--generation", generation,
+                "--reason", "provider shows no run", "--confirm", confirm,
+            ];
+            fleet_control(&[&base[..], &command].concat())
+        };
+        let confirm = "RELEASE FLEET TURN turn-1 GENERATION 1";
+
+        let ReserveOutcome::Granted(first) = reserve(&pool, &schema, turn("turn-1", "work-1")).await?
+        else {
+            return Err("the first turn must be admitted".into());
+        };
+        let PromotionOutcome::Promoted(_) =
+            promote(&pool, &schema, &first.fence, "worker-1", "run-1").await?
+        else {
+            return Err("the first turn must start".into());
+        };
+
+        assert!(output_text(&held()?).contains("lease expired: 0"));
+        let live = release_turn("1", confirm)?;
+        assert!(!live.status.success(), "a live lease must be refused");
+        assert!(String::from_utf8_lossy(&live.stderr).contains("live lease"));
+        assert!(renew(&pool, &schema, &first.fence, 30_000).await?, "a refusal must not end the turn");
+
+        sqlx::query(&format!(
+            "UPDATE {schema}.scarlett_fleet_reservations SET lease_expires_at_ms=1 WHERE reservation_id='turn-1'"
+        ))
+        .execute(&pool)
+        .await?;
+        assert!(
+            !matches!(
+                reserve(&pool, &schema, turn("turn-2", "work-2")).await?,
+                ReserveOutcome::Granted(_)
+            ),
+            "an uncertain turn keeps its capacity until an operator releases it"
+        );
+        let listed = output_text(&held()?);
+        assert!(listed.contains("turn=turn-1 generation=1 work=work-1"), "{listed}");
+        assert!(listed.contains("lease expired: 1"), "{listed}");
+
+        assert!(!release_turn("1", "RELEASE FLEET TURN turn-1 GENERATION 2")?.status.success());
+        assert!(!release_turn("2", "RELEASE FLEET TURN turn-1 GENERATION 2")?.status.success());
+        let released = release_turn("1", confirm)?;
+        assert!(released.status.success(), "{}", String::from_utf8_lossy(&released.stderr));
+        let audit: (String, String, String) = sqlx::query_as(&format!(
+            "SELECT status, released_by, release_reason FROM {schema}.scarlett_fleet_reservations WHERE reservation_id='turn-1'"
+        ))
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(audit.0, "cancelled");
+        assert!(audit.1.starts_with("uid:"));
+        assert_eq!(audit.2, "provider shows no run");
+        assert!(!release_turn("1", confirm)?.status.success(), "a repeat must be refused");
+        assert!(output_text(&held()?).contains("lease expired: 0"));
+
+        let ReserveOutcome::Granted(second) = reserve(&pool, &schema, turn("turn-2", "work-2")).await?
+        else {
+            return Err("the released capacity must admit the waiting turn".into());
+        };
+        assert!(
+            release(&pool, &schema, &first.fence, TerminalOutcome::Succeeded).await?.is_none(),
+            "the old owner must not settle a released turn"
+        );
+        assert!(release(&pool, &schema, &second.fence, TerminalOutcome::Succeeded).await?.is_some());
+
+        let ReserveOutcome::Granted(again) = reserve(&pool, &schema, turn("turn-1", "work-1")).await?
+        else {
+            return Err("released work must be admitted again".into());
+        };
+        assert_eq!(again.fence.generation, 2);
+        let audit: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT released_by FROM {schema}.scarlett_fleet_reservations WHERE reservation_id='turn-1'"
+        ))
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(audit, None, "a new generation starts without the old release record");
         Ok(())
     }
     .await;

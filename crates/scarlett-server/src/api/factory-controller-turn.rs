@@ -12,6 +12,7 @@ use axum::response::Response;
 use rig_core::completion::Usage;
 use scarlett_core::contracts::model_selection::CredentialScope;
 use scarlett_core::failure::FailureClass;
+use scarlett_core::fleet::BlockReason;
 use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute};
 use scarlett_runtime::fleet_identity::FleetJobConfig;
 use scarlett_runtime::fleet_pressure::{PressureMonitor, PressureSnapshot};
@@ -19,10 +20,12 @@ use scarlett_runtime::fleet_turn_lease::{
     ProviderOutcome, ReserveTurnOutcome, ReservedTurn, TurnExecution, TurnLeaseError,
     execute_reserved_turn, release_reserved_turn, reserve_turn, retry_at_ms,
 };
-use scarlett_runtime::funding_policy::{FundingAuthorization, FundingPolicy};
+use scarlett_runtime::funding_policy::{
+    FundedRun, FundingAuthorization, FundingPolicy, ProviderRoute,
+};
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
-use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
+use scarlett_runtime::pg::fleet::{self, DEFAULT_LEASE_MS, ReserveRequest};
 use scarlett_runtime::pg::memory_threads::MemoryThreadError;
 use scarlett_runtime::pg::work_item_funding::{self, AttemptIdentity as FundingAttemptIdentity};
 use scarlett_runtime::providers::RigChatProvider;
@@ -449,29 +452,18 @@ fn route_credential_scope(route: &RouteAuthorization) -> &'static str {
 
 fn funding_authorization(
     policy: &FundingPolicy,
-    logical_turn_id: &str,
+    run: FundedRun<'_>,
     route: &RouteAuthorization,
     provider_funding_scope: Option<&str>,
 ) -> Result<FundingAuthorization, TurnStartError> {
-    let result = match provider_funding_scope {
-        Some(scope) => policy.authorize_route_with_scope(
-            logical_turn_id,
-            &route.provider,
-            &route.model,
-            route_credential_scope(route),
-            route.owner.as_deref(),
-            Some(&route.endpoint),
-            scope,
-        ),
-        None => policy.authorize_route(
-            logical_turn_id,
-            &route.provider,
-            &route.model,
-            route_credential_scope(route),
-            route.owner.as_deref(),
-            Some(&route.endpoint),
-        ),
+    let route = ProviderRoute {
+        provider: &route.provider,
+        model: &route.model,
+        credential_scope: route_credential_scope(route),
+        owner: route.owner.as_deref(),
+        endpoint: Some(&route.endpoint),
     };
+    let result = policy.authorize_route(run, route, provider_funding_scope);
     result.map_err(|_| {
         TurnStartError::Failed(
             "funding policy does not authorize the resolved provider route".to_owned(),
@@ -906,11 +898,11 @@ impl TurnRuntime {
         fleet_config: Option<Arc<FleetConfig>>,
         funding_policy: Option<Arc<FundingPolicy>>,
     ) -> Self {
-        let provider_url = std::env::var("SCARLETT_TURN_PROVIDER_URL")
+        let provider_url = crate::model_router::turn_provider_url()
             .map(|url| url.trim().trim_end_matches('/').to_owned())
             .unwrap_or_default();
         let api_key = std::env::var("SCARLETT_TURN_PROVIDER_KEY").unwrap_or_default();
-        let model = std::env::var("SCARLETT_TURN_MODEL").unwrap_or_default();
+        let model = crate::model_router::turn_model().unwrap_or_default();
         let instructions = std::env::var("SCARLETT_TURN_INSTRUCTIONS").unwrap_or_default();
         let sandbox = match (
             std::env::var("SCARLETT_SANDBOX_WORKTREE"),
@@ -1144,9 +1136,32 @@ impl TurnRuntime {
             ReserveTurnOutcome::Waiting { available_at_ms } => {
                 Ok(FleetAdmission::Deferred { available_at_ms })
             }
-            ReserveTurnOutcome::Rejected(reason) => Err(FleetAdmissionFailure::Ledger(
-                TurnLeaseError::Rejected(reason),
-            )),
+            ReserveTurnOutcome::Rejected(reason) => {
+                let waits = match reason {
+                    BlockReason::Capacity | BlockReason::SolLowRatio => true,
+                    BlockReason::ResourceBudget => fleet::policy(&self.pool, "public")
+                        .await
+                        .map_err(|error| FleetAdmissionFailure::Ledger(error.into()))?
+                        .policy
+                        .budgets
+                        .contains(plan.route.resources()),
+                    BlockReason::IntakeFrozen
+                    | BlockReason::NotReady
+                    | BlockReason::DuplicateOwner
+                    | BlockReason::DuplicateWork
+                    | BlockReason::UnsupportedModel => false,
+                };
+                tracing::warn!(%kickoff_id, block_reason = ?reason, waits, "Fleet refused turn admission");
+                if waits {
+                    Ok(FleetAdmission::Deferred {
+                        available_at_ms: retry_at_ms(current_time_ms()),
+                    })
+                } else {
+                    Err(FleetAdmissionFailure::Ledger(TurnLeaseError::Rejected(
+                        reason,
+                    )))
+                }
+            }
         }
     }
     pub(in crate::units) async fn project_has_model_configuration(
@@ -1522,15 +1537,20 @@ impl TurnRuntime {
                 super::super::factory_model_chat_route::ControllerChatRoute::FleetCustom
             );
             let (client, redactor, endpoint, scope) = if routed_chat {
-                let (url_var, key_var) = if dedicated {
-                    ("SCARLETT_SOL_PROVIDER_URL", "SCARLETT_SOL_PROVIDER_KEY")
+                let (endpoint, key_var) = if dedicated {
+                    (
+                        std::env::var("SCARLETT_SOL_PROVIDER_URL")
+                            .ok()
+                            .filter(|value| !value.trim().is_empty()),
+                        "SCARLETT_SOL_PROVIDER_KEY",
+                    )
                 } else {
-                    ("SCARLETT_TURN_PROVIDER_URL", "SCARLETT_TURN_PROVIDER_KEY")
+                    (
+                        crate::model_router::turn_provider_url(),
+                        "SCARLETT_TURN_PROVIDER_KEY",
+                    )
                 };
-                let endpoint = std::env::var(url_var)
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or(TurnStartError::ModelUnavailable)?;
+                let endpoint = endpoint.ok_or(TurnStartError::ModelUnavailable)?;
                 let key = std::env::var(key_var)
                     .ok()
                     .filter(|value| !value.trim().is_empty())
@@ -1894,16 +1914,10 @@ impl TurnRuntime {
                         "spending policy is required for Fleet work-item dispatch",
                     ));
                 }
-                match crate::units::factory_manual_run_consent::consume(&self.pool, &attempt).await
-                {
-                    Ok(()) => Some(attempt),
-                    Err(sqlx::Error::RowNotFound) => {
-                        return Err(TurnStartError::SpendingPolicyRequired(
-                            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
-                        ));
-                    }
-                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
-                }
+                crate::units::factory_manual_run_consent::check(&self.pool, &attempt)
+                    .await
+                    .map_err(consent_failure)?;
+                Some(attempt)
             } else {
                 None
             }
@@ -2229,7 +2243,12 @@ impl TurnRuntime {
                 authorized_route.model = model.clone();
                 let authorization = funding_authorization(
                     policy,
-                    logical_turn_id,
+                    FundedRun {
+                        logical_turn_id,
+                        org_id: &identity.org_id,
+                        project_id: &identity.factory_project_id,
+                        work_item_id: &identity.work_item_id,
+                    },
                     &authorized_route,
                     provider_funding_scope.as_deref(),
                 )?;
@@ -2237,6 +2256,15 @@ impl TurnRuntime {
                 let limit = i64::try_from(authorization.limit_microusd()).map_err(|_| {
                     TurnStartError::Failed("funding limit exceeds ledger range".to_owned())
                 })?;
+                let project_limit = authorization
+                    .project_limit_microusd()
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| {
+                        TurnStartError::Failed(
+                            "project funding limit exceeds ledger range".to_owned(),
+                        )
+                    })?;
                 let grant = authorization.retry_policy().reservation_microusd();
                 let grant = i64::try_from(grant).map_err(|_| {
                     TurnStartError::Failed("funding grant exceeds ledger range".to_owned())
@@ -2245,14 +2273,18 @@ impl TurnRuntime {
                     self.pool.begin().await.map_err(|error| {
                         TurnStartError::Failed(FactoryError::database(&error).0)
                     })?;
-                work_item_funding::set_work_item_limit_in(
-                    &mut tx,
+                let (org, project, item) = (
                     authorization.org_id(),
                     authorization.project_id(),
                     authorization.work_item_id(),
-                    limit,
-                )
-                .await
+                );
+                if authorization.covers_project() {
+                    work_item_funding::follow_work_item_limit_in(&mut tx, org, project, item, limit)
+                        .await
+                } else {
+                    work_item_funding::set_work_item_limit_in(&mut tx, org, project, item, limit)
+                        .await
+                }
                 .map_err(funding_failure)?;
                 let claimed = server_attempt
                     .as_ref()
@@ -2263,6 +2295,7 @@ impl TurnRuntime {
                     claimed,
                     authorization.retry_policy().generation_cap(),
                     grant,
+                    project_limit,
                 )
                 .await
                 .map_err(funding_failure)?;
@@ -2528,6 +2561,12 @@ impl TurnRuntime {
         }
         if cancel.load(Ordering::Relaxed) {
             return Err(TurnStartError::Failed("controller turn aborted".to_owned()));
+        }
+        // Spent last: a start refused before this point can be retried on the same consent.
+        if let Some(attempt) = &no_policy_manual_attempt {
+            crate::units::factory_manual_run_consent::consume(&self.pool, attempt)
+                .await
+                .map_err(consent_failure)?;
         }
         let pool = self.pool.clone();
         let runtime = self.clone();
@@ -3310,6 +3349,9 @@ fn funding_failure(error: work_item_funding::FundingError) -> TurnStartError {
         FundingError::InsufficientFunds { .. } => TurnStartError::FundingExhausted(
             "The work item's remaining budget does not cover another attempt",
         ),
+        FundingError::ProjectLimitReached { .. } => TurnStartError::FundingExhausted(
+            "The project's remaining budget does not cover another attempt",
+        ),
         FundingError::Database(error) => TurnStartError::Failed(FactoryError::database(&error).0),
         error => TurnStartError::Failed(error.to_string()),
     }
@@ -3877,6 +3919,16 @@ struct ReportOutcome {
 mod interactive;
 #[path = "factory-controller-tool-permissions.rs"]
 mod tool_permissions;
+pub(super) use tool_permissions::valid_rules as valid_permission_rules;
+
+fn consent_failure(error: sqlx::Error) -> TurnStartError {
+    match error {
+        sqlx::Error::RowNotFound => TurnStartError::SpendingPolicyRequired(
+            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
+        ),
+        error => TurnStartError::Failed(error.to_string()),
+    }
+}
 
 struct TurnTools {
     interactive: interactive::InteractiveTools,

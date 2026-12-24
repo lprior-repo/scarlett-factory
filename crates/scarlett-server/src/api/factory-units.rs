@@ -799,8 +799,7 @@ fn plain_loopback_request(request: &Request) -> bool {
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    request.uri().path().split('/').nth(5) == Some("skills")
-        || factory_request_gate::local_request(request)
+    factory_request_gate::local_request(request)
 }
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();

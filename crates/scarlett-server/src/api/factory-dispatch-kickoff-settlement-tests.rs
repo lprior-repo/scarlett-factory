@@ -591,7 +591,13 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
     assert_eq!(run[0], OWNER);
     assert!(run[1].is_null() && run[2].is_null());
     assert!(run[3].as_i64().is_some());
-    assert!(ends.is_empty());
+    let [end] = ends.as_slice() else {
+        return Err(format!("expected one run end, found {ends:?}").into());
+    };
+    assert_eq!(end[1], 1);
+    assert_eq!(end[6], run[3]);
+    assert_eq!(end[7], "unknown");
+    assert!(end[8].is_null() && end[9].is_null() && end[10].is_null() && end[11].is_null());
     assert!(!has_receipt);
     assert!(
         claim_pending_starts_for_org(&fixture.pool, claim, "local")
@@ -1485,14 +1491,15 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
     );
     assert!(card_movable(&pool).await?);
     let run_ends = || async {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT failure_class FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
         )
         .bind(&run_id)
-        .fetch_one(&pool)
+        .fetch_all(&pool)
         .await
     };
-    assert_eq!(run_ends().await?, 1);
+    let environment = vec![Some(FailureClass::EnvFailure.code().to_owned())];
+    assert_eq!(run_ends().await?, environment);
 
     assert!(
         super::super::reject_nonretryable_setup(&attempt, &pool)
@@ -1502,7 +1509,7 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
     if let Ok((tx, _)) = attempt.resume(&pool, RESUMED, false).await {
         tx.commit().await?;
     }
-    assert_eq!(run_ends().await?, 1);
+    assert_eq!(run_ends().await?, environment);
     let (end_reason, closed_at) = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
         "SELECT end_reason, closed_at FROM factory_open_runs WHERE kickoff_id=$1",
     )

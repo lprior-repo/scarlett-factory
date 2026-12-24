@@ -337,6 +337,48 @@ async fn spec_207_every_failure_class_fits_the_table(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn an_existing_event_table_is_upgraded_to_accept_unknown_run_ends(pool: PgPool) {
+    installed(&pool).await;
+    sqlx::raw_sql(
+        "ALTER TABLE scarlett.event DROP CONSTRAINT event_outcome_check, \
+         ADD CONSTRAINT event_outcome_check CHECK (outcome IN ('complete', 'error', 'interrupted'))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let id = "factory-kickoff:k1:1";
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+
+    ensure_schema(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000)
+        .await
+        .unwrap();
+    assert!(matches!(
+        audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000).await,
+        Err(EventError::AuditConflict(_))
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(count(&pool).await, 1);
+
+    let error = sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, run_id, outcome) \
+         VALUES ('x', 'run_end', now(), 'org', 'p1', 'r', 'lost')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("event_outcome_check"), "{error}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn spec_208_invalid_run_ends_are_refused_before_the_database(pool: PgPool) {
     installed(&pool).await;
     let end = RunEnd {

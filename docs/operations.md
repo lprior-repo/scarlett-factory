@@ -285,18 +285,17 @@ Every provider call that an agent makes is charged against a funding policy. The
 SCARLETT_FUNDING_POLICY=/absolute/path/to/funding-policy.json
 ```
 
-The file has one list, `entries`. Each entry uses camelCase names:
+The file has one list, `entries`. One entry can fund every card of a project. It uses camelCase names:
 
 ```json
 {"entries": [{
-  "logicalTurnId": "example-turn",
   "providerFundingScope": "example-scope",
   "provider": "openai",
   "model": "example-model",
   "credentialScope": "user",
   "orgId": "local",
   "projectId": "<factory project id>",
-  "workItemId": "<work item id>",
+  "projectLimitMicrousd": 200000000,
   "limitMicrousd": 50000000,
   "perCallMaxMicrousd": 5000000,
   "retryPolicy": {"generationCap": 2, "reservationMicrousd": 5000000, "retryDelayMs": 5000},
@@ -311,6 +310,15 @@ The file has one list, `entries`. Each entry uses camelCase names:
 ```
 
 The numbers above are examples, not a price list.
+
+`projectLimitMicrousd` is the spending cap of the project. `limitMicrousd` is the most that one card may use.
+
+- The cap covers all cards of the project together, for the whole life of the project. It does not reset.
+- Money that running attempts hold counts too. Each attempt holds `retryPolicy.reservationMicrousd` until it ends, so the cap also limits how many cards run at once.
+- When the cap does not cover another attempt, the start fails at once and the card says so. Running attempts keep the money they already hold.
+- To raise or lower the cap or the card limit, change the entry and restart the server. Cards that already have a budget follow the new values.
+
+To fund one run only, leave out `projectLimitMicrousd` and set both `logicalTurnId` (`factory-kickoff:<start id>`) and `workItemId`. A run with an entry of its own uses only that entry. The cap of its project still applies if the project has one. The `limitMicrousd` of such an entry cannot change once the card has a budget.
 
 Rules the server checks:
 
@@ -329,15 +337,14 @@ Rules the server checks:
 `pricing` is optional. Without it, every call keeps its full reservation until an operator settles it. With it, the server computes each charge from the tokens the provider reports.
 
 - All four prices are required, in micro-USD per million tokens. The maximum is 10,000,000,000. Use 0 for a free class or a local model.
-- The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, set the cached input price equal to the input price. Then all input is billed at that one price. This is an upper bound if cached input is really cheaper. At any other cached price, including 0, the calls stay unknown.
+- The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, all input of that call is billed at the higher of the two input prices. The recorded charge is then an upper bound, and the call's `settled_reason` says so.
 - The cache-write price applies to cache writes. Set it to 0 only if the provider has no cache-write fee. A gateway that charges one without reporting the count is under-billed.
 - `reportedModels` lists other model names the provider may report for this entry, such as the dated snapshot behind an alias. Names that are not listed are not priced.
 
 A charge stays unknown, and the call stays held, in these cases:
 
 - The provider's reported total is not input plus output.
-- A counter that has a price was not reported.
-- An OpenAI-style response has no cached count and the cached price differs from the input price.
+- A counter that has a price was not reported. A missing cached count alone does not matter here.
 
 Failures settle like this:
 
@@ -400,6 +407,23 @@ The first start may run a database upgrade. Read section 12 before you start a d
 Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Without both, no turn runs. Add `SCARLETT_TURN_PROVIDER_KEY` only if the provider needs one. The sandbox worktree and temp settings are described in the example file.
 
 If people reach the server through a public hostname or a reverse proxy, set `SCARLETT_PUBLIC_URL` in `native.env` to that origin, for example `https://scarlett.example.com`. Sign-in redirects and A2A agent cards then use it. Without it, the server only trusts a loopback `Host` such as `localhost:4111`. For any other `Host` it sends relative links, because a client can put anything in that header.
+
+### Built-in model router
+
+The server can pick a model for each turn itself. It compares the models for sale on Surplus by benchmark score, speed and price, and tries another seller when one fails. To turn it on in `native.env`:
+
+1. Set `SCARLETT_ROUTER_LISTEN=127.0.0.1:11410`. Any free loopback port works, but it must be fixed.
+2. Remove `SCARLETT_TURN_PROVIDER_URL`. The server does not start if it names another address.
+3. Set `SCARLETT_TURN_PROVIDER_KEY` to a Surplus key.
+4. Remove `SCARLETT_TURN_MODEL`. The default is `auto`. `only/MODEL` keeps turns on one model.
+5. If you use a funding policy, change the `endpoint` of each turn route to `http://127.0.0.1:11410/v1`. Other endpoints are refused.
+6. Restart the server.
+
+Sellers on Surplus are third parties. They can read every prompt and the code in it, and they can return harmful tool calls. Do not turn the router on for code that must stay private.
+
+`SCARLETT_ROUTER_LOCAL=true` also uses the model servers on `127.0.0.1:11000` and `127.0.0.1:11001`. The Sol validator keeps its own `SCARLETT_SOL_PROVIDER_URL`.
+
+`curl http://127.0.0.1:11410/status` shows the current markets and recent routes. Benchmark scores are cached in `~/.cache/scarlett/model-router`.
 
 Systemd limits:
 
@@ -471,6 +495,27 @@ After you stop a run:
 - Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
 - If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
 - Restarting the server ends any run that waits for a tool approval. Send the message again.
+- The turn keeps its fleet capacity when nobody knows whether the provider finished. Release it by hand, as below.
+
+### Release a held turn
+
+List the turns that still hold capacity after their lease expired. Set `DATABASE_URL` first, as in section 5:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-native fleet-control --schema public held-turns
+```
+
+First check that the provider no longer runs the turn. If it does, releasing the turn lets more work start than the fleet limit allows. Then release it. The `--confirm` text must match the turn and the generation exactly:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-native fleet-control --schema public release-turn \
+  --turn ID --generation N --reason "provider shows no run" \
+  --confirm "RELEASE FLEET TURN ID GENERATION N"
+```
+
+The command refuses a turn whose lease is still live. It frees capacity only. Settle the provider call's charge as in section 5.
+
+### Move a card after a stop
 
 Only a card in a resting stage can be moved into a working stage by hand. A canceled or done card can be reopened to the resting stages its board declares. Moving or canceling a card does not change a linked outside issue. Close that issue yourself.
 

@@ -3,7 +3,7 @@ use std::error::Error;
 use serde::Deserialize;
 
 use scarlett_runtime::{
-    funding_policy::FundingPolicy,
+    funding_policy::{FundedRun, FundingPolicy},
     pg::{
         factory_attempt_archive::{
             AttemptRetirement, ExhaustionReason, MovedParentBoundary, RetirementOutcome,
@@ -29,6 +29,12 @@ const ITEM: &str = "item-archive";
 const OWNER: &str = "lease-owner";
 const SCOPE: &str = "billing-main";
 const TURN: &str = "kickoff:item-archive";
+const RUN: FundedRun<'static> = FundedRun {
+    logical_turn_id: TURN,
+    org_id: ORG,
+    project_id: PROJECT,
+    work_item_id: ITEM,
+};
 const OLD_PARENT: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MOVED_PARENT: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
 const RETRY_DELAY_MS: i64 = 250;
@@ -303,7 +309,7 @@ async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResul
     factory_schema::with_factory_pool("attemptarchive", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(801), 200, 100).await?;
-        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 10_000).await?;
         let RetirementOutcome::Queued { successor, available_at_ms } = outcome else {
             return Err("funded moved parent was not queued".into());
@@ -354,7 +360,7 @@ async fn unresolved_provider_usage_prevents_archive_and_keeps_attempt_leased() -
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(804), 200, 100).await?;
         reserve_next_call(&pool, &identity, 20, "provider", "model", SCOPE).await?;
-        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
         let mut tx = pool.begin().await?;
         let result = retire_moved_parent_attempt(
             &mut tx,
@@ -386,7 +392,7 @@ async fn unchanged_parent_does_not_retire_or_archive_the_attempt() -> TestResult
     factory_schema::with_factory_pool("archiveunchanged", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
-        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
         let input = retirement(identity.clone(), OLD_PARENT.to_owned(), 50_000);
         let mut tx = pool.begin().await?;
         let outcome = retire_moved_parent_attempt(&mut tx, input, &authorization).await?;
@@ -415,7 +421,7 @@ async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestRes
     factory_schema::with_factory_pool("archivegeneration", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(802), 200, 100).await?;
-        let authorization = policy(1, 100).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(1, 100).authorize(RUN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 20_000).await?;
         assert_eq!(
             outcome,
@@ -451,13 +457,59 @@ async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestRes
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn a_successor_the_project_limit_does_not_cover_ends_as_exhausted() -> TestResult {
+    let policy = FundingPolicy::from_json(
+        serde_json::json!({"entries": [{
+            "providerFundingScope": SCOPE, "provider": "provider", "model": "model",
+            "credentialScope": "user", "orgId": ORG, "projectId": PROJECT,
+            "limitMicrousd": 200, "projectLimitMicrousd": 249, "perCallMaxMicrousd": 100,
+            "retryPolicy": {"generationCap": 3, "reservationMicrousd": 100, "retryDelayMs": 0}
+        }]})
+        .to_string()
+        .as_bytes(),
+    )?;
+    let authorization = policy.authorize(RUN, SCOPE)?;
+    factory_schema::with_factory_pool("archiveproject", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
+        setup_attempt_for_item(
+            &pool,
+            &uuid(806),
+            "item-other",
+            &uuid(998),
+            OLD_PARENT,
+            200,
+            150,
+        )
+        .await?;
+        let outcome = retire(&pool, identity, &authorization, 30_000).await?;
+        assert_eq!(
+            outcome,
+            RetirementOutcome::Exhausted {
+                reason: ExhaustionReason::BudgetExhausted
+            }
+        );
+        let held: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT work_item_id, reserved_microusd FROM factory_work_item_funding \
+             ORDER BY work_item_id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(held, [(ITEM.to_owned(), 0), ("item-other".to_owned(), 150)]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn insufficient_successor_budget_rolls_back_lineage_before_terminal_archive() -> TestResult {
     factory_schema::with_factory_pool("archivebudget", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(803), 80, 80).await?;
         let ticket = reserve_next_call(&pool, &identity, 40, "provider", "model", SCOPE).await?;
         settle_call(&pool, &ticket.ticket_id, 30).await?;
-        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 30_000).await?;
         assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::BudgetExhausted });
         let ledger: (i64, i64) = sqlx::query_as(

@@ -28,6 +28,7 @@ const DEFAULT_BUFFERED_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SCOPED_CLIENTS: usize = 64;
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 2;
+const MAX_REDIRECTS: usize = 20;
 
 pub struct StreamReply {
     pub status: u16,
@@ -57,6 +58,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .gzip(true)
         .deflate(true)
+        .pool_idle_timeout(Duration::from_secs(45))
         .pool_max_idle_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
 }
 
@@ -169,13 +171,32 @@ enum Redirects {
     Refuse,
 }
 
+/// Follows redirects only within the origin that was first asked. reqwest drops
+/// `Authorization` on a change of host but keeps `x-api-key`, `x-goog-api-key`
+/// and the prompt, so a redirect elsewhere comes back as its own 3xx reply.
+pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 fn build_client(
     connect_timeout: Duration,
     redirects: Redirects,
 ) -> Result<reqwest::Client, FactoryError> {
     base_client_builder()
         .redirect(match redirects {
-            Redirects::Follow => reqwest::redirect::Policy::limited(20),
+            Redirects::Follow => same_origin_redirects(),
             Redirects::Refuse => reqwest::redirect::Policy::none(),
         })
         .default_headers(fetch_default_headers())
@@ -439,25 +460,31 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
     serde_json::from_slice(bytes).map_err(|error| FactoryError::new(error.to_string()))
 }
 
+/// A failed reply may be an HTML or plain-text page. Its status decides whether
+/// the turn is retried, so only a successful reply must be JSON.
+fn provider_reply(reply: &RawReply) -> Result<ProviderReply, FactoryError> {
+    let raw = String::from_utf8_lossy(&reply.body).into_owned();
+    let body = match parse_json(&reply.body) {
+        Ok(body) => body,
+        Err(error) if (200..300).contains(&reply.status) => return Err(error),
+        Err(_) => serde_json::Value::String(raw.clone()),
+    };
+    Ok(ProviderReply {
+        status: reply.status,
+        body,
+        raw,
+    })
+}
+
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw_blocking(request)?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
+        provider_reply(&self.send_raw_blocking(request)?)
     }
 }
 
 impl AsyncProvider for RigHttp {
     async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw(request).await?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
+        provider_reply(&self.send_raw(request).await?)
     }
 }
 
@@ -550,6 +577,19 @@ mod pool_tests {
         assert_eq!(pool.clients.len(), MAX_SCOPED_CLIENTS);
         assert_eq!(pool.insertion_order.len(), MAX_SCOPED_CLIENTS);
         assert!(!pool.clients.contains_key(&oldest));
+    }
+
+    #[test]
+    fn html_error_page_keeps_its_status_but_a_success_must_be_json() {
+        let page = |status| RawReply {
+            status,
+            body: "<html>Bad Gateway</html>".into(),
+            headers: HeaderMap::new(),
+        };
+        let failed = provider_reply(&page(502)).expect("a failed reply keeps its status");
+        assert_eq!(failed.status, 502);
+        assert_eq!(failed.body, "<html>Bad Gateway</html>");
+        assert!(provider_reply(&page(200)).is_err());
     }
 }
 

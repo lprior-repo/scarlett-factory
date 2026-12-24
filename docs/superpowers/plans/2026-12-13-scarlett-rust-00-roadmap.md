@@ -42,6 +42,22 @@
 
 Per-phase wait and flow efficiency. The constraint. Durable run history with model and cost. Failure classes. Objectives and key results. Cheap, mid and smart tiers with escalation. A phase-to-model table. Holdout checks. A daily scoreboard.
 
+## Order of work
+
+The one ordered list for this roadmap, the design's Section 22 and the open v4 requirements. At most three items run at once. An item is done when its tests pass, it is on `main` and it is visible in the running app.
+
+1. **A2 follow-ups.** A failure class on every failed run, an end event for every started run, and a flow report that reads run events. The first goal cannot be measured without them.
+2. **IMP-003: one turn loop.** `controller_turn.rs`, `turn_loop.rs` and `responses_tool_loop.rs` still each hold their own transition function.
+3. **A3: goals.** Starts with the first goal: AWS Inventory cards reach a verified publish without manual help.
+4. **A5: holdout tests.**
+5. **A4: tiered routing.** After A5, so a cheaper model is never judged only by tests it can see.
+6. **A6: daily report.**
+7. **A7: improvement engine.**
+
+Smaller v4 gaps fill free slots: the competing-publish replay (IMP-004), one certificate rule set for server and web (A07), a publish check against recorded GitHub replies (A16), and the stale HTTP contract files (IMP-011, IMP-012).
+
+Parked: v4 milestones M6 to M8 (several hosts), and the design's Sections 28 to 45.
+
 ## Track A: the outcome layer (new code)
 
 Each plan ships something that works alone. Plans are written in full just before they run.
@@ -49,7 +65,7 @@ Each plan ships something that works alone. Plans are written in full just befor
 | # | Plan | Delivers | Touches existing code? |
 |---|---|---|---|
 | A1 | **Flow report** (`2026-12-13-scarlett-outcome-01-flow-report.md`). **Built and merged 2026-12-13** as `rust/scarlett-flow-rs`. | `scarlett-flow`: flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from `stage_history` | No. Read-only on Postgres. |
-| A2 | **Outcome events**. **Built 2026-12-15** as `rust/scarlett-events-rs`, in review. | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
+| A2 | **Outcome events**. **Built 2026-12-15**, merged and live in `crates/scarlett-runtime/src/events/`. | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
 | A3 | Goals and key results | `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. | Hooks into the merge worker |
 | A4 | Tiered routing | Tiers mapped onto mode packs; a phase-to-model table; escalation after N failed tries; a 5% exploring share. Every setting states a reason and a removal metric. | Yes: model selection |
 | A5 | Contracts and holdout checks | Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only | Yes: review phase |
@@ -61,8 +77,8 @@ Each plan ships something that works alone. Plans are written in full just befor
 | Plan | State |
 |---|---|
 | A1 Flow report | Built, reviewed and merged (pull requests 23 and 29). 30 tests pass against a local Postgres. Not yet run against real Factory data. |
-| A2 Outcome events | Built, in review. `scarlett.event` is append-only (update, delete and truncate are refused). A trigger on `factory_board_items` records every stage entry and exit; a malformed history is skipped and never blocks the card write. The app installs the schema at start-up and backfills existing history once. The run choke point records run start, and run end as complete, error or interrupted. 13 tests pass against a local Postgres. Not yet run against real Factory data. |
-| A2 follow-ups | Run ends now carry the model, tokens and list-price cost (empty when a reply had no catalog price). Usage from a reply that failed mid-stream is not counted. Failure class is set only for setup failures and crashed turns (`env_failure`); the rest waits for A4. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
+| A2 Outcome events | Merged and live. `scarlett.event` is append-only (update, delete and truncate are refused). A trigger on `factory_board_items` records every stage entry and exit; a malformed history is skipped and never blocks the card write. The app installs the schema at start-up and backfills existing history once. The run choke point records run start, and run end as complete, error or interrupted. 13 tests pass against a local Postgres. Recording real Factory runs since 2026-12-22. |
+| A2 follow-ups | Run ends now carry the model, tokens and list-price cost (empty when a reply had no catalog price). Usage from a reply that failed mid-stream is not counted. Failure class is set for runs that end before a model is called (`env_failure`) and runs retired because their base branch moved (`merge_conflict`). Two gaps remain: failed turns, and runs with an unknown provider outcome, which close with no end event. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
 | A3 to A7 | Not started. |
 
 What A1 taught us, for the plans that follow:

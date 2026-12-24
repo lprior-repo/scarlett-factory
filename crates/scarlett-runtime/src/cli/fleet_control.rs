@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::io::Read;
 
 use crate::pg::fleet::{
-    ObservedWorker, ReconcileRequest, intake_pause, policy, reconcile, set_intake_paused,
-    set_policy,
+    HeldTurnRelease, ObservedWorker, ReconcileRequest, held_turns, intake_pause, policy, reconcile,
+    release_held_turn, set_intake_paused, set_policy,
 };
 use crate::pg::work_item_funding::{overruns, reconcile_ticket, unsettled_tickets};
 use clap::{Parser, Subcommand};
@@ -15,6 +15,7 @@ use sqlx::postgres::PgPoolOptions;
 const SCOPE: &str = "fleet400-global";
 const REASON_MAX_BYTES: usize = 1024;
 const UNSETTLED_LIST_LIMIT: u16 = 1000;
+const HELD_LIST_LIMIT: u16 = 1000;
 const CENSUS_MAX_BYTES: usize = 1_048_576;
 
 #[derive(Parser)]
@@ -53,6 +54,25 @@ enum Command {
     FundingUnsettled,
     #[command(about = "Settle one provider call at an exact charge")]
     FundingSettle(FundingSettleArgs),
+    #[command(about = "List turns that hold fleet capacity after their lease expired")]
+    HeldTurns,
+    #[command(about = "Release the fleet capacity of one turn whose lease expired")]
+    ReleaseTurn(ReleaseTurnArgs),
+}
+
+#[derive(clap::Args)]
+struct ReleaseTurnArgs {
+    #[arg(long, help = "Turn id from held-turns")]
+    turn: String,
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..), help = "Generation from held-turns")]
+    generation: i64,
+    #[arg(long, help = "Audited operator reason")]
+    reason: String,
+    #[arg(
+        long,
+        help = "Exact confirmation: RELEASE FLEET TURN <turn> GENERATION <generation>"
+    )]
+    confirm: String,
 }
 
 #[derive(clap::Args)]
@@ -216,15 +236,40 @@ enum Operation {
     Reconcile(ReconcileArgs, CensusInput),
     FundingUnsettled,
     FundingSettle(FundingSettleArgs),
+    HeldTurns,
+    ReleaseTurn(ReleaseTurnArgs),
 }
 
-fn validate_funding_settle(args: &FundingSettleArgs) -> Result<(), &'static str> {
-    if args.reason.trim().is_empty()
-        || args.reason.len() > REASON_MAX_BYTES
-        || args.reason.chars().any(char::is_control)
+fn validate_reason(reason: &str) -> Result<(), &'static str> {
+    if reason.trim().is_empty()
+        || reason.len() > REASON_MAX_BYTES
+        || reason.chars().any(char::is_control)
     {
         return Err("reason must be non-empty, control-free and at most 1024 bytes");
     }
+    Ok(())
+}
+
+fn validate_release_turn(args: &ReleaseTurnArgs) -> Result<(), &'static str> {
+    validate_reason(&args.reason)?;
+    if args.confirm
+        != format!(
+            "RELEASE FLEET TURN {} GENERATION {}",
+            args.turn, args.generation
+        )
+    {
+        return Err("confirmation must match the turn and generation");
+    }
+    Ok(())
+}
+
+fn lease_time(epoch_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(epoch_ms)
+        .map_or_else(|| epoch_ms.to_string(), |time| time.to_rfc3339())
+}
+
+fn validate_funding_settle(args: &FundingSettleArgs) -> Result<(), &'static str> {
+    validate_reason(&args.reason)?;
     let mut confirmation = format!(
         "SETTLE FUNDING TICKET {} AT {} MICROUSD",
         args.ticket, args.amount_microusd
@@ -332,12 +377,7 @@ fn validate_policy_args(args: &SetPolicyArgs) -> Result<(), &'static str> {
     if args.sol_low_auto_ratio != 20 && args.sol_low_auto_ratio != 99 {
         return Err("Auto:SolLow ratio must be 20 or 99");
     }
-    if args.reason.trim().is_empty()
-        || args.reason.len() > REASON_MAX_BYTES
-        || args.reason.chars().any(char::is_control)
-    {
-        return Err("reason must be non-empty, control-free and at most 1024 bytes");
-    }
+    validate_reason(&args.reason)?;
     let confirmation = format!(
         "SET FLEET400 GLOBAL SOL_LOW_AUTO_RATIO {} AT GENERATION {} FOR {}",
         args.sol_low_auto_ratio, args.expected_generation, args.reason
@@ -382,6 +422,11 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::FundingSettle(args) => {
             validate_funding_settle(&args)?;
             Operation::FundingSettle(args)
+        }
+        Command::HeldTurns => Operation::HeldTurns,
+        Command::ReleaseTurn(args) => {
+            validate_release_turn(&args)?;
+            Operation::ReleaseTurn(args)
         }
     };
     let schema = cli.schema.ok_or("--schema is required")?;
@@ -557,6 +602,72 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
             pool.close().await;
             return Ok(());
         }
+        Operation::HeldTurns => {
+            let turns = held_turns(&pool, &schema, HELD_LIST_LIMIT).await?;
+            for turn in &turns {
+                println!(
+                    "turn={} generation={} work={} repo={} owner={} provider={:?} model={:?} leaseExpiredAt={}",
+                    turn.fence.reservation_id,
+                    turn.fence.generation,
+                    turn.fence.work_id,
+                    turn.fence.repo_id,
+                    turn.fence.owner_id,
+                    turn.provider,
+                    turn.model,
+                    lease_time(turn.lease_expires_at_ms)
+                );
+            }
+            println!(
+                "Turns holding capacity after their lease expired: {}{}",
+                turns.len(),
+                if turns.len() == usize::from(HELD_LIST_LIMIT) {
+                    " (limit reached; release these to see more)"
+                } else {
+                    ""
+                }
+            );
+            pool.close().await;
+            return Ok(());
+        }
+        Operation::ReleaseTurn(args) => {
+            let release = release_held_turn(
+                &pool,
+                &schema,
+                &args.turn,
+                args.generation,
+                &actor,
+                &args.reason,
+            )
+            .await?;
+            pool.close().await;
+            return match release {
+                HeldTurnRelease::Released(receipt) => {
+                    println!(
+                        "Fleet turn {} generation {} released: provider={:?} model={:?} actor={} reason={}",
+                        receipt.fence.reservation_id,
+                        receipt.fence.generation,
+                        receipt.provider,
+                        receipt.model,
+                        actor,
+                        args.reason
+                    );
+                    Ok(())
+                }
+                HeldTurnRelease::LeaseLive {
+                    lease_expires_at_ms,
+                } => Err(format!(
+                    "turn {} still has a live lease until {}; stop the run first",
+                    args.turn,
+                    lease_time(lease_expires_at_ms)
+                )
+                .into()),
+                HeldTurnRelease::NotHeld => Err(format!(
+                    "turn {} generation {} holds no fleet capacity",
+                    args.turn, args.generation
+                )
+                .into()),
+            };
+        }
         Operation::Status => {
             let state = intake_pause(&pool, &schema).await?;
             let current = policy(&pool, &schema).await?;
@@ -591,12 +702,7 @@ fn validate(args: &ControlArgs, confirmation: &str) -> Result<(), &'static str> 
     if args.scope != SCOPE {
         return Err("scope must be fleet400-global");
     }
-    if args.reason.trim().is_empty()
-        || args.reason.len() > REASON_MAX_BYTES
-        || args.reason.chars().any(char::is_control)
-    {
-        return Err("reason must be non-empty, control-free and at most 1024 bytes");
-    }
+    validate_reason(&args.reason)?;
     if args.confirm != confirmation {
         return Err("confirmation does not match the requested action and scope");
     }
@@ -612,8 +718,9 @@ fn validate_schema(schema: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CENSUS_MAX_BYTES, CensusCompleteness, ControlArgs, ReconcileArgs, SetPolicyArgs,
-        parse_census, validate, validate_policy_args, validate_reconcile_args, validate_schema,
+        CENSUS_MAX_BYTES, CensusCompleteness, ControlArgs, ReconcileArgs, ReleaseTurnArgs,
+        SetPolicyArgs, parse_census, validate, validate_policy_args, validate_reconcile_args,
+        validate_release_turn, validate_schema,
     };
 
     fn args(scope: &str, reason: &str, confirm: &str) -> ControlArgs {
@@ -707,6 +814,19 @@ mod tests {
             ..missing_reason
         };
         assert!(validate_policy_args(&controlled_reason).is_err());
+    }
+
+    #[test]
+    fn turn_release_confirmation_binds_turn_and_generation() {
+        let args = |generation, reason: &str| ReleaseTurnArgs {
+            turn: "turn-1".to_owned(),
+            generation,
+            reason: reason.to_owned(),
+            confirm: "RELEASE FLEET TURN turn-1 GENERATION 2".to_owned(),
+        };
+        assert!(validate_release_turn(&args(2, "provider shows no run")).is_ok());
+        assert!(validate_release_turn(&args(3, "provider shows no run")).is_err());
+        assert!(validate_release_turn(&args(2, " ")).is_err());
     }
 
     #[test]

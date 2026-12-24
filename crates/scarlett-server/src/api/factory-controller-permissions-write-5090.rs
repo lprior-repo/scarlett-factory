@@ -202,7 +202,11 @@ fn validate(kind: &str, body: Option<&Value>) -> Option<Value> {
 
 fn push_string_issue(issues: &mut Vec<Value>, object: &Map<String, Value>, field: &str) {
     match object.get(field) {
-        Some(value) if value.is_string() => {}
+        Some(value) if value.as_str().is_some_and(|s| !s.is_empty()) => {}
+        Some(value) if value.is_string() => issues.push(single_issue(
+            field,
+            "Too small: expected string to have >=1 characters",
+        )),
         Some(value) => issues.push(single_issue(
             field,
             &format!(
@@ -277,14 +281,6 @@ async fn write(
     body: Option<&Value>,
     hydrate: bool,
 ) -> Result<(), WriteError> {
-    if hydrate {
-        sqlx::query(HYDRATE_THRESHOLDS_SQL)
-            .bind(thread)
-            .bind(resource)
-            .execute(pool)
-            .await?;
-    }
-
     let address = model_context::Address {
         session: session_id,
         resource,
@@ -388,5 +384,13 @@ mod tests {
             serde_json::to_string(expected).expect("serialize expected"),
             "merged permission rules key order",
         );
+    }
+
+    #[test]
+    fn validate_rejects_empty_tool_name() {
+        let body = json!({"toolName": "", "policy": "allow"});
+        let error = validate("tool", Some(&body)).expect("empty toolName must be rejected");
+        assert_eq!(error["error"], "Invalid request body");
+        assert_eq!(error["issues"][0]["field"], "toolName");
     }
 }

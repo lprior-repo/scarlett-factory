@@ -149,7 +149,7 @@ pub fn call_part(call_id: &str, name: &str, args: &Value) -> Value {
 pub fn result_part(call_id: &str, name: &str, args: &Value, result: &Value) -> Value {
     json!({"type": "tool-invocation", "toolInvocation": {
         "state": "result", "toolCallId": call_id, "toolName": name,
-        "args": args, "result": result, "isError": false,
+        "args": args, "result": result, "isError": result["isError"] == true,
     }})
 }
 

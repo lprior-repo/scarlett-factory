@@ -140,6 +140,10 @@ pub(super) async fn delete_thread(
             .bind(thread_id)
             .execute(&mut *transaction)
             .await?;
+        sqlx::query(r#"DELETE FROM scarlett_thread_state WHERE "threadId"=$1"#)
+            .bind(thread_id)
+            .execute(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok::<bool, sqlx::Error>(deleted > 0)
     }

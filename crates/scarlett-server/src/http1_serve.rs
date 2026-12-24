@@ -45,20 +45,12 @@ where
                     let service = service.clone();
                     tokio::spawn(async move {
                         let mut stream = stream;
-                        let deadline = tokio::time::Instant::now() + HEADERS_TIMEOUT;
-                        let buffered = match tokio::time::timeout_at(deadline, probe_h2_preface(&mut stream)).await {
-                            Ok(Ok(Probe::H2Preface)) => {
-                                answer_and_drain(&mut stream, H2_PREFACE_RESPONSE).await;
-                                return;
-                            }
-                            Ok(Ok(Probe::Http1(buffered))) => buffered,
-                            Ok(Err(_)) => return,
-                            Err(_elapsed) => {
-                                answer_and_drain(&mut stream, http1_front::REQUEST_TIMEOUT).await;
-                                return;
-                            }
+                        // Without a complete request there is nothing to finish on shutdown.
+                        let head = tokio::select! {
+                            head = first_request_head(&mut stream) => head,
+                            _ = watcher.changed() => return,
                         };
-                        let Some(head) = gate_request_head(&mut stream, buffered, deadline).await else {
+                        let Some(head) = head else {
                             return;
                         };
                         let connection = http1::Builder::new().serve_connection(
@@ -86,6 +78,22 @@ where
     drain.send_replace(());
     drain.closed().await;
     Ok(())
+}
+
+async fn first_request_head(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    let deadline = tokio::time::Instant::now() + HEADERS_TIMEOUT;
+    match tokio::time::timeout_at(deadline, probe_h2_preface(stream)).await {
+        Ok(Ok(Probe::H2Preface)) => {
+            answer_and_drain(stream, H2_PREFACE_RESPONSE).await;
+            None
+        }
+        Ok(Ok(Probe::Http1(buffered))) => gate_request_head(stream, buffered, deadline).await,
+        Ok(Err(_)) => None,
+        Err(_elapsed) => {
+            answer_and_drain(stream, http1_front::REQUEST_TIMEOUT).await;
+            None
+        }
+    }
 }
 
 enum Probe {
@@ -295,6 +303,43 @@ mod tests {
             });
             response
         })
+    }
+
+    #[tokio::test]
+    async fn shutdown_does_not_wait_for_connections_without_a_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, _) = watch::channel(false);
+        let mut shutdown = stop.subscribe();
+        let serving = tokio::spawn(serve(
+            listener,
+            app(std::sync::Arc::new(Notify::new())),
+            async move {
+                drop(shutdown.wait_for(|stopped| *stopped).await);
+            },
+        ));
+
+        let _silent = TcpStream::connect(address).await.unwrap();
+        let mut partial = TcpStream::connect(address).await.unwrap();
+        partial
+            .write_all(b"GET /work HTTP/1.1\r\nhost:")
+            .await
+            .unwrap();
+        // Connections are accepted in order, so an answer here means both are being served.
+        let mut work = TcpStream::connect(address).await.unwrap();
+        work.write_all(b"GET /work HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        work.read_to_end(&mut response).await.unwrap();
+        assert!(String::from_utf8_lossy(&response).contains("done"));
+
+        stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(5), serving)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

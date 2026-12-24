@@ -197,6 +197,40 @@ async fn promotion_accepts_sol_low_at_the_exact_auto_ratio_boundary() -> TestRes
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn promotion_ignores_an_expired_sol_low_reservation() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolexpired").await?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
+        start_auto_workers(&pool, &schema, 0, 20).await?;
+        let observed_at_ms = db_time_after(&pool, None).await?;
+        record_autos(&pool, &schema, "autos", observed_at_ms, 20).await?;
+        let live = admitted_sol(&pool, &schema, "sol-live", "sol-work", "sol-owner").await?;
+        // The worker holding this one died before it started.
+        let copied = sqlx::query(&format!(
+            "INSERT INTO \"{schema}\".scarlett_fleet_reservations
+             SELECT (jsonb_populate_record(r, '{{\"reservation_id\":\"sol-dead\",\"work_id\":\"dead-work\",\"owner_id\":\"dead-owner\",\"lease_expires_at_ms\":1}}'::jsonb)).*
+             FROM \"{schema}\".scarlett_fleet_reservations r WHERE reservation_id='sol-live'"
+        ))
+        .execute(&pool)
+        .await?;
+        assert_eq!(copied.rows_affected(), 1);
+        let promoted = promote(&pool, &schema, &live.fence, "sol-worker", "sol-run").await?;
+        assert!(
+            matches!(promoted, PromotionOutcome::Promoted(_)),
+            "an expired reservation must not use up the only SolLow place: {promoted:?}"
+        );
+        Ok(())
+    }
+    .await;
+
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn promotion_rechecks_sol_low_ratio_after_auto_attrition_without_reservation_bypass()
 -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolattrit").await?;

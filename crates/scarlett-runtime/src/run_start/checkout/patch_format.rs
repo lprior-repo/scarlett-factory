@@ -247,6 +247,13 @@ fn add_file(output: &mut String, path: &str, body: &[&str]) -> Result<(), String
 
 fn delete_file(output: &mut String, path: &str, content: &str) {
     let (lines, ends) = file_lines(content);
+    if lines.is_empty() {
+        // Git refuses a hunk that removes no lines.
+        output.push_str(&format!(
+            "diff --git a/{path} b/{path}\ndeleted file mode 100644\n"
+        ));
+        return;
+    }
     output.push_str(&format!(
         "--- a/{path}\n+++ /dev/null\n@@ -1,{} +0,0 @@\n",
         lines.len()
@@ -608,6 +615,18 @@ mod tests {
                 "{body}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_an_empty_file_applies_beside_other_changes() -> TestResult {
+        let dir = applied(
+            &[("a", "x\n"), ("empty", ""), ("full", "y\n")],
+            "*** Begin Patch\n*** Delete File: empty\n*** Update File: a\n@@\n-x\n+z\n*** Delete File: full\n*** End Patch",
+        )?;
+        assert!(!dir.path().join("empty").exists());
+        assert!(!dir.path().join("full").exists());
+        assert_eq!(content(&dir, "a")?, "z\n");
         Ok(())
     }
 

@@ -457,7 +457,7 @@ impl RigChatProvider {
         let base_url = normalize_base_url(base_url)?;
         let client = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::limited(20))
+            .redirect(crate::turn::rig_http::same_origin_redirects())
             .retry(reqwest::retry::never())
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
@@ -516,7 +516,7 @@ impl RigChatProvider {
             || {
                 reqwest::Client::builder()
                     .no_proxy()
-                    .redirect(reqwest::redirect::Policy::limited(20))
+                    .redirect(crate::turn::rig_http::same_origin_redirects())
                     .retry(reqwest::retry::never())
                     .build()
                     .map_err(|error| FactoryError::new(error.to_string()))

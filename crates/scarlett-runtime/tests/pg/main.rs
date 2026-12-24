@@ -18,6 +18,7 @@ mod memory_settings;
 mod notification_receipt;
 mod om_lifecycle;
 mod om_record;
+mod project_funding;
 mod protected_incarnation;
 mod responses_lineage;
 mod scarlett_memory_append_turn;

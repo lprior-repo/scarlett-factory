@@ -543,13 +543,6 @@ pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
     native_json(status, json!({"error": message}), request.headers())
 }
 
-/// Browsers read `//host`, `/\\host` and `/<tab>/host` as another site.
-fn is_local_path(path: &str) -> bool {
-    path.starts_with('/')
-        && !path.starts_with("//")
-        && !path.contains(|character: char| character == '\\' || character.is_control())
-}
-
 fn callback(request: Request) -> Response {
     let origin = super::factory_public_origin::trusted_origin(request.headers());
     let query = request.uri().query().map_or("", |query| query);
@@ -586,11 +579,7 @@ fn callback(request: Request) -> Response {
     let redirect_target = if own_absolute_url {
         redirect
     } else {
-        let path = if is_local_path(&redirect) {
-            redirect.as_str()
-        } else {
-            "/"
-        };
+        let path = super::factory_request_gate::sanitize_return_to(&redirect);
         format!("{}{path}", origin.unwrap_or_default())
     };
     let mut response = Response::new(axum::body::Body::empty());

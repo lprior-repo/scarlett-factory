@@ -616,6 +616,16 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
             .await?;
     assert_eq!(default_clone_metadata["clone"]["sourceThreadId"], clone_id);
 
+    let state_rows = r#"SELECT count(*) FROM scarlett_thread_state WHERE "threadId" = $1"#;
+    for thread in [source_id, clone_id] {
+        sqlx::query(
+            r#"INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+               VALUES ($1, 'task', '[]'::jsonb, now(), now())"#,
+        )
+        .bind(thread)
+        .execute(&fx.pool)
+        .await?;
+    }
     let (status, deleted_source) = send(
         &router,
         Method::DELETE,
@@ -625,6 +635,13 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     .await?;
     assert_eq!(status, StatusCode::OK, "{deleted_source}");
     assert_eq!(deleted_source, json!({"ok": true}));
+    for (thread, kept) in [(source_id, 0_i64), (clone_id, 1)] {
+        let rows: i64 = sqlx::query_scalar(state_rows)
+            .bind(thread)
+            .fetch_one(&fx.pool)
+            .await?;
+        assert_eq!(rows, kept, "{thread}");
+    }
     let (status, repeated_delete) = send(
         &router,
         Method::DELETE,

@@ -1245,21 +1245,23 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 ## 22. Build plan, in order
 
-*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the Rust implementation already exists, so the plan is now the roadmap's Track A. The roadmap holds the detail and the status.*
+*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the Rust implementation already exists, so the plan is now the roadmap's Track A. The order of work and its status live in one place, the roadmap's "Order of work" section. This section says what each plan delivers.*
 
 Record first, then protect the rules, then align spec and code, then close the outcome loop, then control and optimize. Each plan ships something that works alone, and is written in full just before it runs.
 
-**Phase 0: Decisions (Lewis).** Answer the open decisions in Section 25 and in the roadmap (push without the `git` program, `moon ci` in the merge worker, `bd` in the feeder, the shell compatibility tools, when Track B starts).
+**Phase 0: Decisions (Lewis). Done 2026-12-23** for Section 25. The roadmap's own open decisions wait for Track B.
 
-**A1: Flow report. Done.** `rust/scarlett-flow-rs` reads `stage_history` and reports flow time, velocity, load, dwell per phase, flow efficiency (an upper bound) and the constraint. Merged in pull request 23, with a follow-up in pull request 29.
+**A1: Flow report. Done.** `scarlett-flow` (`crates/scarlett-core/src/flow.rs`, `crates/scarlett-runtime/src/flow/`) reads `stage_history` and reports flow time, velocity, load, dwell per phase, flow efficiency (an upper bound) and the constraint. Merged in pull request 23, with a follow-up in pull request 29.
 
-**A2: Outcome events. Built, waiting on review.** `rust/scarlett-events-rs` adds the append-only `scarlett.event` table.
+**A2: Outcome events. Live, with follow-ups open.** `crates/scarlett-runtime/src/events/` adds the append-only `scarlett.event` table.
 
 - [x] Stage moves recorded by a database trigger on `factory_board_items`, so the places that update it stay untouched. A malformed history never blocks a card write.
 - [x] Run start and end recorded at the one run choke point in `factory-dispatch-runtime.rs`, keyed by run so a retry never records twice
 - [x] Existing card history backfilled once, when the table is first created
 - [x] Model, tokens and cost on each run end. The rig stream reports each reply's usage at its end; the turn sums it. Cost is the catalog list price and is left empty when any reply had no price.
-- [ ] Failure class on each failed run. Only setup failures (model, credential or storage unavailable) and a crashed turn are marked `env_failure`; a run stopped by shutdown is recorded as interrupted. Everything else waits for A4.
+- [x] Failure class on each run that ends before a model is called (`env_failure`) or is retired because its base branch moved (`merge_conflict`). A run stopped by shutdown is recorded as interrupted.
+- [ ] Failure class on each run whose turn failed: provider errors, failed repairs and an exhausted turn budget
+- [ ] An end event for each run whose provider outcome is unknown. Today such a run closes with no end event, so success rates must count starts, not ends.
 - [ ] Flow report reads run events, so efficiency stops being an upper bound
 
 **A3: Goals and key results.** `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. Hypothesis required on planned cards. Fixes broken links 1 and 2.
@@ -1353,29 +1355,29 @@ Check this list at every weekly review. Each item is a dysfunction the book name
 
 ## 25. Decisions for Lewis
 
-These answers unlock Phase 0. Each has a recommended default so work can start even if a question waits.
+Lewis accepted these on 2026-12-23: every default below stands, except the first objective and the Git library, which are written out as decided.
 
-- [ ] **Tier map.** Which models are cheap, mid and smart? *Default:* local GPU lane models are cheap, Luna is mid, Sol or Astro is smart.
-- [ ] **First objectives.** What are 2 or 3 objectives for the first Rust product, and what command checks each key result? *Default:* one correctness goal (spec conformance, machine-verified), one performance goal (benchmarked against a budget), one code-economy goal (less verified code per spec item).
-- [ ] **Starting budgets.** Daily GPU-hours, mid calls and smart calls per product? *Default:* the example figures in Section 12, adjusted after week 1.
+- [x] **Tier map.** Which models are cheap, mid and smart? *Default:* local GPU lane models are cheap, Luna is mid, Sol or Astro is smart.
+- [x] **First objective.** AWS Inventory cards reach a verified publish without manual help. *Key result:* the share of started cards that do. A run with no recorded end counts as a failure. The correctness, performance and code-economy goals follow once this one is measured.
+- [x] **Starting budgets.** Daily GPU-hours, mid calls and smart calls per product? *Default:* the example figures in Section 12, adjusted after week 1.
 - [x] **Improvement share.** Permanently reserve 15–20% of available capacity (Section 42).
-- [ ] **Escalation tries (K).** *Default:* 3 cheap tries before mid-tier triage.
-- [ ] **Bead size limit.** *Default:* about 300 changed lines or one module.
-- [ ] **Stop-the-line scope.** All lanes, or only lanes touching the affected area? *Default:* affected area only.
-- [ ] **Variant mode.** Allowed outside incubation? *Default:* only for goals marked uncertain.
-- [ ] **Your feedback as a key result.** Should Lewis's quality judgments count as a key result type? *Default:* yes, reviewed weekly, never blocking.
-- [ ] **Review time.** When should the daily and weekly reviews happen? *Default:* daily report at 8:00 local; weekly review on Mondays.
+- [x] **Escalation tries (K).** *Default:* 3 cheap tries before mid-tier triage.
+- [x] **Bead size limit.** *Default:* about 300 changed lines or one module.
+- [x] **Stop-the-line scope.** All lanes, or only lanes touching the affected area? *Default:* affected area only.
+- [x] **Variant mode.** Allowed outside incubation? *Default:* only for goals marked uncertain.
+- [x] **Your feedback as a key result.** Should Lewis's quality judgments count as a key result type? *Default:* yes, reviewed weekly, never blocking.
+- [x] **Review time.** When should the daily and weekly reviews happen? *Default:* daily report at 8:00 local; weekly review on Mondays.
 
-* [ ] **Git library.** `git2` or `gix`? *Default:* `git2`. Push support in `gix` is unconfirmed, and `jj-lib` runs the `git` program for fetch and push, which the no-shell rule forbids. JJ is not used inside Scarlett.
-* [ ] **Holdout author.** Which model writes the holdout tests? *Default:* a smart-tier model from a different family than the implementer, given only the spec.
-* [ ] **Protected paths.** Where does the core live? *Default:* its own repository, outside the agents' sandbox root.
-* [ ] **Exploring share.** *Default:* 5% of beads routed to a cheaper or newer configuration.
+* [x] **Git library.** `gix`. The `git` program is allowed only for pushes that `gix` cannot do. JJ is not used inside Scarlett.
+* [x] **Holdout author.** Which model writes the holdout tests? *Default:* a smart-tier model from a different family than the implementer, given only the spec.
+* [x] **Protected paths.** Where does the core live? *Default:* its own repository, outside the agents' sandbox root.
+* [x] **Exploring share.** *Default:* 5% of beads routed to a cheaper or newer configuration.
 
-- [ ] **Who builds the Rust factory.** *Default:* the current factory builds it lane by lane as its first Rust product, and is deleted at cutover.
+- [x] **Who builds the Rust factory.** *Default:* the current factory builds it lane by lane as its first Rust product, and is deleted at cutover.
 - [x] **Web UI.** Retain the native Dioxus interface, central chat and interactive run inspection alongside reports and the CLI (Sections 27 and 43).
 
-* [ ] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
-* [ ] **Durable execution.** Restate, or `tower` stations over Postgres only? *Default:* a one-day Restate spike before the scheduler is planned. Adopt it if a killed worker resumes a bead with no duplicate events.
+* [x] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
+* [x] **Durable execution.** Restate, or `tower` stations over Postgres only? *Default:* a one-day Restate spike before the scheduler is planned. Adopt it if a killed worker resumes a bead with no duplicate events.
 
 ## 26. Two independent engineering objectives
 

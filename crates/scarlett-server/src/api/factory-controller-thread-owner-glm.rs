@@ -112,7 +112,10 @@ async fn transfer(
     if thread_resource.as_deref() != Some(resource.as_str()) {
         return Err(TransferError::ThreadNotFound);
     }
-    let metadata: Value = row.try_get("metadata").map_err(TransferError::Storage)?;
+    let metadata: Value = row
+        .try_get::<Option<Value>, _>("metadata")
+        .map_err(TransferError::Storage)?
+        .unwrap_or(Value::Null);
     if metadata.get("ownerId").and_then(Value::as_str) == Some("local") {
         tx.commit().await.map_err(TransferError::Storage)?;
         return Ok(());

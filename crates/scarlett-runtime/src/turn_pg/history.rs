@@ -291,11 +291,25 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
                     .get_mut("tool_calls")
                     .and_then(Value::as_array_mut)
                 {
+                    // A repeated call stays with the message that made it first.
                     calls.retain(|call| {
-                        call.get("id")
-                            .and_then(Value::as_str)
-                            .is_some_and(|id| open.insert(id.to_owned(), index).is_none())
+                        call.get("id").and_then(Value::as_str).is_some_and(|id| {
+                            let first = !open.contains_key(id);
+                            if first {
+                                open.insert(id.to_owned(), index);
+                            }
+                            first
+                        })
                     });
+                    // Providers refuse an empty list, and a message with nothing in it.
+                    if calls.is_empty() {
+                        if assistant["content"].is_null() {
+                            continue;
+                        }
+                        if let Some(fields) = assistant.as_object_mut() {
+                            fields.remove("tool_calls");
+                        }
+                    }
                 }
                 repaired.push(assistant);
             }
@@ -320,4 +334,30 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
         );
     }
     repaired
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_tool_call_never_leaves_an_empty_call_list() {
+        let user = json!({"role": "user", "content": "go"});
+        let call = |content: Value| json!({"role": "assistant", "content": content, "tool_calls": [{"id": "a"}]});
+        let chat = [
+            user.clone(),
+            call(Value::Null),
+            call(Value::Null),
+            call(json!("still working")),
+        ];
+        assert_eq!(
+            repair_tool_pairing(&chat),
+            [
+                user,
+                call(Value::Null),
+                json!({"role": "tool", "tool_call_id": "a", "content": INTERRUPTED_RESULT}),
+                json!({"role": "assistant", "content": "still working"}),
+            ]
+        );
+    }
 }

@@ -150,6 +150,7 @@ impl DirectGitLab {
         let mut token = HeaderValue::from_str(access_token)?;
         token.set_sensitive(true);
         let client = Client::builder()
+            .no_hickory_dns()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

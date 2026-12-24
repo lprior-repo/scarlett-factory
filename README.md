@@ -22,9 +22,10 @@ is required. The fixture starts with a failing test, checks each tool request,
 and tests the published result from a fresh clone. `/ready` alone does not
 exercise this path.
 
-For funded dispatch, set `SCARLETT_FUNDING_POLICY` to an absolute path. In each
-entry, `retryPolicy.reservationMicrousd` is the budget for each attempt,
-including the first. Without `pricing`, each successful call keeps its full
+For funded dispatch, set `SCARLETT_FUNDING_POLICY` to an absolute path. One
+entry can fund a whole project, with `projectLimitMicrousd` as its spending cap.
+`retryPolicy.reservationMicrousd` is the budget for each attempt, including the
+first. Without `pricing`, each successful call keeps its full
 reservation until an operator settles it. The [spending policy](docs/operations.md#5-spending-policy)
 section gives the prices, the failure rules and the settlement commands.
 
@@ -159,7 +160,7 @@ The server binary also carries the operator commands. An installed release names
 | --- | --- |
 | `dev` | Run the server |
 | `dev verify` | Check an approved patch in a sandbox and issue a signed receipt. See [the verification walkthrough](docs/verified-one.md). |
-| `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake |
+| `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake, settle provider calls, release held turns |
 
 ## Configuration
 

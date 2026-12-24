@@ -23,6 +23,23 @@ pub struct FundingPolicy {
     entries: Vec<FundingEntry>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct FundedRun<'a> {
+    pub logical_turn_id: &'a str,
+    pub org_id: &'a str,
+    pub project_id: &'a str,
+    pub work_item_id: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProviderRoute<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub credential_scope: &'a str,
+    pub owner: Option<&'a str>,
+    pub endpoint: Option<&'a str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingAuthorization {
     logical_turn_id: String,
@@ -36,6 +53,8 @@ pub struct FundingAuthorization {
     project_id: String,
     work_item_id: String,
     limit_microusd: u64,
+    project_limit_microusd: Option<u64>,
+    covers_project: bool,
     per_call_max_microusd: u64,
     retry_policy: RetryPolicy,
     pricing: Option<ModelPricing>,
@@ -75,8 +94,19 @@ pub enum ChargeError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum Coverage {
+    Run {
+        logical_turn_id: String,
+        work_item_id: String,
+    },
+    Project {
+        limit_microusd: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FundingEntry {
-    logical_turn_id: String,
+    coverage: Coverage,
     provider_funding_scope: String,
     provider: String,
     model: String,
@@ -85,7 +115,6 @@ struct FundingEntry {
     endpoint: Option<String>,
     org_id: String,
     project_id: String,
-    work_item_id: String,
     limit_microusd: u64,
     per_call_max_microusd: u64,
     retry_policy: RetryPolicy,
@@ -110,6 +139,11 @@ pub enum FundingPolicyError {
     EntryCount,
     #[error("funding policy entry has an empty, oversized, or invalid identity")]
     InvalidIdentity,
+    #[error(
+        "funding policy entry must set logicalTurnId and workItemId for one run, \
+         or projectLimitMicrousd instead of both for a whole project"
+    )]
+    InvalidCoverage,
     #[error("funding policy entry has an invalid or unbounded amount")]
     InvalidAmount,
     #[error("funding policy pricing has an out-of-range price or invalid reported model")]
@@ -118,7 +152,7 @@ pub enum FundingPolicyError {
     InvalidRetryPolicy,
     #[error("funding policy contains a duplicate work-item/provider-scope pair")]
     Duplicate,
-    #[error("funding policy entries conflict on a work-item allowance")]
+    #[error("funding policy entries conflict on a work-item or project allowance")]
     ConflictingWorkItemPolicy,
     #[error("no funding authorization exists for this work item and provider scope")]
     AuthorizationMissing,
@@ -137,7 +171,7 @@ struct RawPolicy {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawEntry {
-    logical_turn_id: String,
+    logical_turn_id: Option<String>,
     provider_funding_scope: String,
     provider: String,
     model: String,
@@ -146,8 +180,9 @@ struct RawEntry {
     endpoint: Option<String>,
     org_id: String,
     project_id: String,
-    work_item_id: String,
+    work_item_id: Option<String>,
     limit_microusd: u64,
+    project_limit_microusd: Option<u64>,
     per_call_max_microusd: u64,
     retry_policy: RawRetryPolicy,
     pricing: Option<ModelPricing>,
@@ -196,75 +231,51 @@ impl FundingPolicy {
 
     pub fn authorize(
         &self,
-        logical_turn_id: &str,
+        run: FundedRun<'_>,
         provider_funding_scope: &str,
     ) -> Result<FundingAuthorization, FundingPolicyError> {
-        let mut matches = self.entries.iter().filter(|entry| {
-            entry.logical_turn_id == logical_turn_id
-                && entry.provider_funding_scope == provider_funding_scope
-        });
-        let entry = matches
-            .next()
-            .ok_or(FundingPolicyError::AuthorizationMissing)?;
-        if matches.next().is_some() {
-            return Err(FundingPolicyError::AmbiguousRoute);
-        }
-        Ok(Self::authorization(entry))
-    }
-
-    pub fn authorize_retry(
-        &self,
-        logical_turn_id: &str,
-        provider_funding_scope: &str,
-    ) -> Result<FundingAuthorization, FundingPolicyError> {
-        self.authorize(logical_turn_id, provider_funding_scope)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn authorize_route_with_scope(
-        &self,
-        logical_turn_id: &str,
-        provider: &str,
-        model: &str,
-        credential_scope: &str,
-        owner: Option<&str>,
-        endpoint: Option<&str>,
-        provider_funding_scope: &str,
-    ) -> Result<FundingAuthorization, FundingPolicyError> {
-        let mut matches = self.entries.iter().filter(|entry| {
-            entry.logical_turn_id == logical_turn_id
-                && entry.provider == provider
-                && entry.model == model
-                && entry.credential_scope == credential_scope
-                && entry.owner.as_deref() == owner
-                && entry.endpoint.as_deref() == endpoint
-                && entry.provider_funding_scope == provider_funding_scope
-        });
-        let entry = matches
-            .next()
-            .ok_or(FundingPolicyError::AuthorizationMissing)?;
-        if matches.next().is_some() {
-            return Err(FundingPolicyError::AmbiguousRoute);
-        }
-        Ok(Self::authorization(entry))
+        self.authorize_entry(run, |entry| {
+            entry.provider_funding_scope == provider_funding_scope
+        })
     }
 
     pub fn authorize_route(
         &self,
-        logical_turn_id: &str,
-        provider: &str,
-        model: &str,
-        credential_scope: &str,
-        owner: Option<&str>,
-        endpoint: Option<&str>,
+        run: FundedRun<'_>,
+        route: ProviderRoute<'_>,
+        provider_funding_scope: Option<&str>,
     ) -> Result<FundingAuthorization, FundingPolicyError> {
+        self.authorize_entry(run, |entry| {
+            entry.provider == route.provider
+                && entry.model == route.model
+                && entry.credential_scope == route.credential_scope
+                && entry.owner.as_deref() == route.owner
+                && entry.endpoint.as_deref() == route.endpoint
+                && provider_funding_scope.is_none_or(|scope| entry.provider_funding_scope == scope)
+        })
+    }
+
+    fn authorize_entry(
+        &self,
+        run: FundedRun<'_>,
+        accepts: impl Fn(&FundingEntry) -> bool,
+    ) -> Result<FundingAuthorization, FundingPolicyError> {
+        let names_run = |entry: &FundingEntry| {
+            matches!(&entry.coverage, Coverage::Run { logical_turn_id, .. }
+                if logical_turn_id == run.logical_turn_id)
+        };
+        let has_own_entry = self.entries.iter().any(names_run);
+        let in_project =
+            |entry: &FundingEntry| entry.org_id == run.org_id && entry.project_id == run.project_id;
         let mut matches = self.entries.iter().filter(|entry| {
-            entry.logical_turn_id == logical_turn_id
-                && entry.provider == provider
-                && entry.model == model
-                && entry.credential_scope == credential_scope
-                && entry.owner.as_deref() == owner
-                && entry.endpoint.as_deref() == endpoint
+            in_project(entry)
+                && match &entry.coverage {
+                    Coverage::Run { work_item_id, .. } => {
+                        names_run(entry) && work_item_id == run.work_item_id
+                    }
+                    Coverage::Project { .. } => !has_own_entry,
+                }
+                && accepts(entry)
         });
         let entry = matches
             .next()
@@ -272,29 +283,16 @@ impl FundingPolicy {
         if matches.next().is_some() {
             return Err(FundingPolicyError::AmbiguousRoute);
         }
-        Ok(Self::authorization(entry))
-    }
-
-    pub fn authorizations_for(
-        &self,
-        logical_turn_id: &str,
-    ) -> Result<Vec<FundingAuthorization>, FundingPolicyError> {
-        let matches = self
+        let project_limit_microusd = self
             .entries
             .iter()
-            .filter(|entry| entry.logical_turn_id == logical_turn_id)
-            .map(Self::authorization)
-            .collect::<Vec<_>>();
-        if matches.is_empty() {
-            Err(FundingPolicyError::AuthorizationMissing)
-        } else {
-            Ok(matches)
-        }
-    }
-
-    fn authorization(entry: &FundingEntry) -> FundingAuthorization {
-        FundingAuthorization {
-            logical_turn_id: entry.logical_turn_id.clone(),
+            .filter(|entry| in_project(entry))
+            .find_map(|entry| match entry.coverage {
+                Coverage::Project { limit_microusd } => Some(limit_microusd),
+                Coverage::Run { .. } => None,
+            });
+        Ok(FundingAuthorization {
+            logical_turn_id: run.logical_turn_id.to_owned(),
             provider_funding_scope: entry.provider_funding_scope.clone(),
             provider: entry.provider.clone(),
             model: entry.model.clone(),
@@ -303,12 +301,14 @@ impl FundingPolicy {
             endpoint: entry.endpoint.clone(),
             org_id: entry.org_id.clone(),
             project_id: entry.project_id.clone(),
-            work_item_id: entry.work_item_id.clone(),
+            work_item_id: run.work_item_id.to_owned(),
             limit_microusd: entry.limit_microusd,
+            project_limit_microusd,
+            covers_project: matches!(entry.coverage, Coverage::Project { .. }),
             per_call_max_microusd: entry.per_call_max_microusd,
             retry_policy: entry.retry_policy.clone(),
             pricing: entry.pricing.clone(),
-        }
+        })
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, FundingPolicyError> {
@@ -319,15 +319,17 @@ impl FundingPolicy {
         let mut entries = Vec::with_capacity(raw.entries.len());
         for raw_entry in raw.entries {
             for value in [
-                &raw_entry.logical_turn_id,
                 &raw_entry.provider_funding_scope,
                 &raw_entry.provider,
                 &raw_entry.model,
                 &raw_entry.credential_scope,
                 &raw_entry.org_id,
                 &raw_entry.project_id,
-                &raw_entry.work_item_id,
-            ] {
+            ]
+            .into_iter()
+            .chain(&raw_entry.logical_turn_id)
+            .chain(&raw_entry.work_item_id)
+            {
                 if value.trim().is_empty() || value.len() > MAX_SCOPE_BYTES || value.contains('\0')
                 {
                     return Err(FundingPolicyError::InvalidIdentity);
@@ -348,9 +350,23 @@ impl FundingPolicy {
                     return Err(FundingPolicyError::InvalidIdentity);
                 }
             }
+            let coverage = match (
+                raw_entry.logical_turn_id,
+                raw_entry.work_item_id,
+                raw_entry.project_limit_microusd,
+            ) {
+                (Some(logical_turn_id), Some(work_item_id), None) => Coverage::Run {
+                    logical_turn_id,
+                    work_item_id,
+                },
+                (None, None, Some(limit_microusd)) => Coverage::Project { limit_microusd },
+                _ => return Err(FundingPolicyError::InvalidCoverage),
+            };
             if raw_entry.limit_microusd == 0
                 || raw_entry.per_call_max_microusd == 0
                 || raw_entry.per_call_max_microusd > raw_entry.limit_microusd
+                || matches!(coverage, Coverage::Project { limit_microusd }
+                    if limit_microusd < raw_entry.limit_microusd)
             {
                 return Err(FundingPolicyError::InvalidAmount);
             }
@@ -368,8 +384,23 @@ impl FundingPolicy {
             {
                 return Err(FundingPolicyError::InvalidPricing);
             }
+            let covers_same = |entry: &FundingEntry| match (&entry.coverage, &coverage) {
+                (
+                    Coverage::Run {
+                        logical_turn_id, ..
+                    },
+                    Coverage::Run {
+                        logical_turn_id: added,
+                        ..
+                    },
+                ) => logical_turn_id == added,
+                (Coverage::Project { .. }, Coverage::Project { .. }) => {
+                    entry.org_id == raw_entry.org_id && entry.project_id == raw_entry.project_id
+                }
+                _ => false,
+            };
             if entries.iter().any(|entry: &FundingEntry| {
-                entry.logical_turn_id == raw_entry.logical_turn_id
+                covers_same(entry)
                     && entry.provider_funding_scope == raw_entry.provider_funding_scope
                     && entry.provider == raw_entry.provider
                     && entry.model == raw_entry.model
@@ -380,10 +411,10 @@ impl FundingPolicy {
                 return Err(FundingPolicyError::Duplicate);
             }
             if entries.iter().any(|entry: &FundingEntry| {
-                entry.logical_turn_id == raw_entry.logical_turn_id
+                covers_same(entry)
                     && (entry.org_id != raw_entry.org_id
                         || entry.project_id != raw_entry.project_id
-                        || entry.work_item_id != raw_entry.work_item_id
+                        || entry.coverage != coverage
                         || entry.limit_microusd != raw_entry.limit_microusd
                         || entry.retry_policy.generation_cap
                             != raw_entry.retry_policy.generation_cap
@@ -395,7 +426,7 @@ impl FundingPolicy {
                 return Err(FundingPolicyError::ConflictingWorkItemPolicy);
             }
             entries.push(FundingEntry {
-                logical_turn_id: raw_entry.logical_turn_id,
+                coverage,
                 provider_funding_scope: raw_entry.provider_funding_scope,
                 provider: raw_entry.provider,
                 model: raw_entry.model,
@@ -404,7 +435,6 @@ impl FundingPolicy {
                 endpoint: raw_entry.endpoint,
                 org_id: raw_entry.org_id,
                 project_id: raw_entry.project_id,
-                work_item_id: raw_entry.work_item_id,
                 limit_microusd: raw_entry.limit_microusd,
                 per_call_max_microusd: raw_entry.per_call_max_microusd,
                 retry_policy: RetryPolicy {
@@ -464,6 +494,14 @@ impl FundingAuthorization {
         self.limit_microusd
     }
 
+    pub const fn project_limit_microusd(&self) -> Option<u64> {
+        self.project_limit_microusd
+    }
+
+    pub const fn covers_project(&self) -> bool {
+        self.covers_project
+    }
+
     pub const fn per_call_max_microusd(&self) -> u64 {
         self.per_call_max_microusd
     }
@@ -501,22 +539,25 @@ impl ModelPricing {
         self.reported_models.iter().any(|covered| covered == model)
     }
 
-    /// The call's charge in micro-USD, rounded up once on the exact total. A
-    /// counter is required only when its class has a non-zero price.
+    pub fn upper_bound_reason(&self, tokens: &BillableTokens) -> Option<&'static str> {
+        (tokens.cached_share_unknown
+            && self.input_microusd_per_million != self.cached_input_read_microusd_per_million)
+            .then_some(
+                "the provider did not report its cached input token count, \
+                 so all input is charged at the higher input price",
+            )
+    }
+
     pub fn charge_microusd(&self, tokens: &BillableTokens) -> Result<i64, ChargeError> {
-        // The split does not matter when both shares cost the same.
-        let same_input_price =
-            self.input_microusd_per_million == self.cached_input_read_microusd_per_million;
-        if tokens.cached_share_unknown && !same_input_price {
-            return Err(ChargeError::MissingCounter("cached input"));
-        }
+        let input_price = if tokens.cached_share_unknown {
+            self.input_microusd_per_million
+                .max(self.cached_input_read_microusd_per_million)
+        } else {
+            self.input_microusd_per_million
+        };
         let mut total = 0_u128;
         for (name, count, price) in [
-            (
-                "uncached input",
-                tokens.uncached_input,
-                self.input_microusd_per_million,
-            ),
+            ("uncached input", tokens.uncached_input, input_price),
             ("output", tokens.output, self.output_microusd_per_million),
             (
                 "cached input",
@@ -596,26 +637,168 @@ mod tests {
     }
 
     #[test]
-    fn an_unreported_cached_share_is_billable_only_at_one_input_price() {
+    fn an_unreported_cached_share_is_charged_at_the_higher_input_price() {
         let unsplit = BillableTokens {
             cached_input_read: None,
             cached_share_unknown: true,
             ..tokens(10, 5, 0, 0)
         };
-        let missing = Err(ChargeError::MissingCounter("cached input"));
+        for (prices, charge, is_bound) in [
+            (pricing(1_000_000, 0, 0, 0), 10, true),
+            (pricing(1_000_000, 1_000_000, 100_000, 0), 15, true),
+            (pricing(100_000, 0, 1_000_000, 0), 10, true),
+            (pricing(1_000_000, 1_000_000, 1_000_000, 0), 15, false),
+            (pricing(0, 0, 0, 0), 0, false),
+        ] {
+            assert_eq!(prices.charge_microusd(&unsplit), Ok(charge), "{prices:?}");
+            assert_eq!(
+                prices.upper_bound_reason(&unsplit).is_some(),
+                is_bound,
+                "{prices:?}"
+            );
+            assert_eq!(prices.upper_bound_reason(&tokens(10, 5, 0, 0)), None);
+        }
+        let no_input = BillableTokens {
+            uncached_input: None,
+            ..unsplit
+        };
         assert_eq!(
-            pricing(1_000_000, 0, 0, 0).charge_microusd(&unsplit),
-            missing
+            pricing(0, 0, 1, 0).charge_microusd(&no_input),
+            Err(ChargeError::MissingCounter("uncached input"))
         );
-        assert_eq!(
-            pricing(1_000_000, 0, 100_000, 0).charge_microusd(&unsplit),
-            missing
-        );
-        assert_eq!(
-            pricing(1_000_000, 1_000_000, 1_000_000, 0).charge_microusd(&unsplit),
-            Ok(15)
-        );
-        assert_eq!(pricing(0, 0, 0, 0).charge_microusd(&unsplit), Ok(0));
+    }
+
+    fn run<'a>(turn: &'a str, project: &'a str, item: &'a str) -> FundedRun<'a> {
+        FundedRun {
+            logical_turn_id: turn,
+            org_id: "org-1",
+            project_id: project,
+            work_item_id: item,
+        }
+    }
+
+    const OWN_RUN: FundedRun<'static> = FundedRun {
+        logical_turn_id: "factory-kickoff:item-1",
+        org_id: "org-1",
+        project_id: "project-1",
+        work_item_id: "item-1",
+    };
+
+    fn project_entry() -> serde_json::Value {
+        let mut policy: serde_json::Value = serde_json::from_str(VALID).expect("fixture JSON");
+        let mut entry = policy["entries"][0].take();
+        let fields = entry.as_object_mut().expect("entry object");
+        fields.remove("logicalTurnId");
+        fields.remove("workItemId");
+        fields.insert("projectLimitMicrousd".to_owned(), 20_000_000.into());
+        entry
+    }
+
+    fn policy_of(entries: &[serde_json::Value]) -> Result<FundingPolicy, FundingPolicyError> {
+        let bytes = serde_json::to_vec(&serde_json::json!({"entries": entries}))?;
+        FundingPolicy::from_json(&bytes)
+    }
+
+    #[test]
+    fn a_project_entry_funds_any_run_of_its_project_and_no_other() {
+        let policy = policy_of(&[project_entry()]).expect("project entry");
+        for item in ["item-7", "item-8"] {
+            let auth = policy
+                .authorize(
+                    run("factory-kickoff:new", "project-1", item),
+                    "billing-main",
+                )
+                .expect("a run of the project");
+            assert_eq!(auth.logical_turn_id(), "factory-kickoff:new");
+            assert_eq!(auth.work_item_id(), item);
+            assert_eq!(auth.limit_microusd(), 5_000_000);
+            assert_eq!(auth.project_limit_microusd(), Some(20_000_000));
+            assert!(auth.covers_project());
+        }
+        let other_org = FundedRun {
+            org_id: "org-2",
+            ..OWN_RUN
+        };
+        for (denied, scope) in [
+            (run("t", "project-2", "item-1"), "billing-main"),
+            (other_org, "billing-main"),
+            (OWN_RUN, "other-billing"),
+        ] {
+            assert!(matches!(
+                policy.authorize(denied, scope),
+                Err(FundingPolicyError::AuthorizationMissing)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_runs_own_entry_wins_and_stays_under_the_project_limit() {
+        let mut own: serde_json::Value = serde_json::from_str(VALID).expect("fixture JSON");
+        let mut own = own["entries"][0].take();
+        own["limitMicrousd"] = 3_000_000.into();
+        own["providerFundingScope"] = "billing-own".into();
+        let policy = policy_of(&[project_entry(), own]).expect("both kinds");
+        let auth = policy.authorize(OWN_RUN, "billing-own").expect("own entry");
+        assert_eq!(auth.limit_microusd(), 3_000_000);
+        assert_eq!(auth.project_limit_microusd(), Some(20_000_000));
+        assert!(!auth.covers_project());
+        for (denied, scope) in [
+            (OWN_RUN, "billing-main"),
+            (
+                run("factory-kickoff:item-1", "project-1", "item-2"),
+                "billing-own",
+            ),
+            (run("t", "project-1", "item-1"), "billing-own"),
+        ] {
+            assert!(matches!(
+                policy.authorize(denied, scope),
+                Err(FundingPolicyError::AuthorizationMissing)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_project_entry_needs_a_limit_and_one_allowance_per_project() {
+        let with = |field: &str, value: serde_json::Value| {
+            let mut entry = project_entry();
+            entry[field] = value;
+            entry
+        };
+        let mut no_limit = project_entry();
+        no_limit
+            .as_object_mut()
+            .expect("entry object")
+            .remove("projectLimitMicrousd");
+        for half in [
+            no_limit,
+            with("workItemId", "item-1".into()),
+            with("logicalTurnId", "t".into()),
+        ] {
+            assert!(matches!(
+                policy_of(&[half]),
+                Err(FundingPolicyError::InvalidCoverage)
+            ));
+        }
+        assert!(matches!(
+            policy_of(&[with("projectLimitMicrousd", 4_999_999.into())]),
+            Err(FundingPolicyError::InvalidAmount)
+        ));
+        assert!(matches!(
+            policy_of(&[project_entry(), project_entry()]),
+            Err(FundingPolicyError::Duplicate)
+        ));
+        let mut second_limit = with("projectLimitMicrousd", 30_000_000.into());
+        second_limit["model"] = "other".into();
+        assert!(matches!(
+            policy_of(&[project_entry(), second_limit]),
+            Err(FundingPolicyError::ConflictingWorkItemPolicy)
+        ));
+        for allowed in [
+            with("model", "other".into()),
+            with("projectId", "project-2".into()),
+        ] {
+            assert!(policy_of(&[project_entry(), allowed]).is_ok());
+        }
     }
 
     #[test]
@@ -636,15 +819,11 @@ mod tests {
     #[test]
     fn pricing_is_optional_strict_and_bounded() {
         let unpriced = FundingPolicy::from_json(VALID.as_bytes()).expect("policy without pricing");
-        let auth = unpriced
-            .authorize("factory-kickoff:item-1", "billing-main")
-            .expect("entry");
+        let auth = unpriced.authorize(OWN_RUN, "billing-main").expect("entry");
         assert_eq!(auth.pricing(), None);
 
         let policy = priced(PRICING).expect("priced policy");
-        let auth = policy
-            .authorize("factory-kickoff:item-1", "billing-main")
-            .expect("entry");
+        let auth = policy.authorize(OWN_RUN, "billing-main").expect("entry");
         assert_eq!(
             auth.pricing(),
             Some(&pricing(3_000_000, 15_000_000, 300_000, 3_750_000))
@@ -765,7 +944,7 @@ mod tests {
     fn exact_scope_authorizes_configured_amounts_and_identity() {
         let policy = FundingPolicy::from_json(VALID.as_bytes()).expect("valid explicit policy");
         let auth = policy
-            .authorize("factory-kickoff:item-1", "billing-main")
+            .authorize(OWN_RUN, "billing-main")
             .expect("matching entry");
         assert_eq!(auth.logical_turn_id(), "factory-kickoff:item-1");
         assert_eq!(auth.provider_funding_scope(), "billing-main");
@@ -787,35 +966,37 @@ mod tests {
     #[test]
     fn route_authorization_binds_credential_owner_and_endpoint() {
         let policy = FundingPolicy::from_json(VALID.as_bytes()).expect("valid explicit policy");
-        let auth = policy
-            .authorize_route(
-                "factory-kickoff:item-1",
-                "ai-deals",
-                "auto",
-                "system",
-                Some("factory-owner"),
-                Some("https://provider.example/v1"),
-            )
-            .expect("exact route match");
-        assert_eq!(auth.provider_funding_scope(), "billing-main");
-        assert!(matches!(
-            policy.authorize_route(
-                "factory-kickoff:item-1",
-                "ai-deals",
-                "auto",
-                "user",
-                Some("another-owner"),
-                Some("https://provider.example/v1"),
-            ),
-            Err(FundingPolicyError::AuthorizationMissing)
-        ));
+        let route = ProviderRoute {
+            provider: "ai-deals",
+            model: "auto",
+            credential_scope: "system",
+            owner: Some("factory-owner"),
+            endpoint: Some("https://provider.example/v1"),
+        };
+        for scope in [None, Some("billing-main")] {
+            let auth = policy
+                .authorize_route(OWN_RUN, route, scope)
+                .expect("exact route match");
+            assert_eq!(auth.provider_funding_scope(), "billing-main");
+        }
+        let other_owner = ProviderRoute {
+            credential_scope: "user",
+            owner: Some("another-owner"),
+            ..route
+        };
+        for (route, scope) in [(other_owner, None), (route, Some("other-billing"))] {
+            assert!(matches!(
+                policy.authorize_route(OWN_RUN, route, scope),
+                Err(FundingPolicyError::AuthorizationMissing)
+            ));
+        }
     }
 
     #[test]
     fn missing_scope_and_unbounded_or_malformed_policy_are_denied() {
         let policy = FundingPolicy::from_json(VALID.as_bytes()).expect("valid explicit policy");
         assert!(matches!(
-            policy.authorize("factory-kickoff:item-1", "other-billing"),
+            policy.authorize(OWN_RUN, "other-billing"),
             Err(FundingPolicyError::AuthorizationMissing)
         ));
         assert!(matches!(

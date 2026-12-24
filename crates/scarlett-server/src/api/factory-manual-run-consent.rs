@@ -27,11 +27,29 @@ pub(super) async fn attach_prepared_revision(
     Ok(())
 }
 
+/// Fails as `consume` would, without spending the consent.
+pub(super) async fn check(
+    pool: &PgPool,
+    attempt: &super::factory_run_outcome::AttemptIdentity,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    claim(&mut tx, attempt).await?;
+    tx.rollback().await
+}
+
 pub(super) async fn consume(
     pool: &PgPool,
     attempt: &super::factory_run_outcome::AttemptIdentity,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    claim(&mut tx, attempt).await?;
+    tx.commit().await
+}
+
+async fn claim(
+    tx: &mut PgConnection,
+    attempt: &super::factory_run_outcome::AttemptIdentity,
+) -> Result<(), sqlx::Error> {
     let claimed = sqlx::query(
         "WITH locked_board AS MATERIALIZED ( \
          SELECT b.id, c.decision_id, c.delivery_generation FROM factory_board_items b \
@@ -92,11 +110,10 @@ pub(super) async fn consume(
     .bind(&attempt.thread_id)
     .bind(&attempt.role)
     .bind(&attempt.resource_id)
-    .execute(&mut *tx)
+    .execute(tx)
     .await?;
     if claimed.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound);
     }
-    tx.commit().await?;
     Ok(())
 }

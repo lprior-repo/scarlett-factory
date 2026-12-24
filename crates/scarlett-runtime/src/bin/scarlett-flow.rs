@@ -7,7 +7,7 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(
     name = "scarlett-flow",
-    about = "Flow metrics for a Factory project, read from stored stage history"
+    about = "Flow metrics for a Factory project, read from stored stage history and run events"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -16,7 +16,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    #[command(about = "Print flow time, velocity, load, dwell, efficiency and the constraint")]
+    #[command(
+        about = "Print run success, flow time, velocity, load, dwell, efficiency and the constraint"
+    )]
     Report {
         #[arg(long, help = "Organisation id")]
         org: String,
@@ -51,7 +53,7 @@ async fn run(
         since_ms: until_ms.saturating_sub(span),
         until_ms,
     };
-    let report = compute_flow(&loaded.boards, &loaded.cards, window);
+    let report = compute_flow(&loaded.boards, &loaded.cards, &loaded.runs, window);
     Ok(render(&report, &loaded.malformed, json))
 }
 

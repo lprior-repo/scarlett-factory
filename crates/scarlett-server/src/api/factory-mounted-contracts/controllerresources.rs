@@ -68,6 +68,24 @@ async fn controller_resource_switch_reads_back_and_stays_session_scoped() -> Tes
         assert_eq!(created["threadId"], thread_id);
     }
 
+    let (status, refused) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{RESOURCE_SESSION}/resource"),
+        Some(json!({"newResourceId":""})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (status, unchanged) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{RESOURCE_SESSION}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["resourceId"], "local");
+
     let (status, switched) = send(
         &router,
         Method::POST,

@@ -197,7 +197,7 @@ pub(super) async fn prepare(
     run_id: &str,
 ) -> Result<Option<OutcomeTool>, String> {
     let card = sqlx::query_as::<_, Card>(
-        "SELECT b.id::text AS id, b.factory_project_id AS project, r.role, b.board, b.stages,
+        "SELECT b.id::text AS id, b.factory_project_id AS project, r.role, COALESCE(b.board, 'work') AS board, b.stages,
                 b.stage_history, COALESCE(b.metadata, '{}'::jsonb) AS metadata, b.revision
          FROM factory_run_bindings r JOIN factory_board_items b
            ON b.org_id = r.org_id AND b.factory_project_id = r.factory_project_id AND b.id::text = r.work_item_id
@@ -410,7 +410,7 @@ impl OutcomeTool {
                   changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),
                     date_trunc('milliseconds',changed_at) + interval '1 millisecond')
              FROM scope WHERE b.org_id='local' AND b.factory_project_id=$1 AND b.id::text=scope.work_item_id
-                  AND b.revision=$11 AND b.board=$12 AND b.stages=$13 RETURNING b.revision"
+                  AND b.revision=$11 AND COALESCE(b.board,'work')=$12 AND b.stages=$13 RETURNING b.revision"
         )
         .bind(&card.project)
         .bind(&card.id)

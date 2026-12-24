@@ -153,6 +153,11 @@ pub async fn retire_moved_parent_attempt(
         .ok_or(AttemptArchiveError::InvalidRetryPolicy)?;
     let reservation_amount = i64::try_from(authorization.retry_policy().reservation_microusd())
         .map_err(|_| AttemptArchiveError::InvalidRetryPolicy)?;
+    let project_limit = authorization
+        .project_limit_microusd()
+        .map(i64::try_from)
+        .transpose()
+        .map_err(|_| AttemptArchiveError::InvalidRetryPolicy)?;
     let successor = AttemptIdentity {
         pending_start_id: input.identity.pending_start_id.clone(),
         org_id: input.identity.org_id.clone(),
@@ -186,13 +191,13 @@ pub async fn retire_moved_parent_attempt(
         )
         .into());
     }
-    match reserve_retry_in(&mut retry, &successor, reservation_amount).await {
+    match reserve_retry_in(&mut retry, &successor, reservation_amount, project_limit).await {
         Ok(reservation) if reservation.identity == successor => retry.commit().await?,
         Ok(_) => {
             retry.rollback().await?;
             return Err(FundingError::ReservationConflict.into());
         }
-        Err(FundingError::InsufficientFunds { .. }) => {
+        Err(FundingError::InsufficientFunds { .. } | FundingError::ProjectLimitReached { .. }) => {
             retry.rollback().await?;
             return terminalize(tx, &input, ExhaustionReason::BudgetExhausted).await;
         }

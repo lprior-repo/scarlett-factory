@@ -1,0 +1,1217 @@
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
+mod cloud;
+mod drain;
+#[cfg(test)]
+mod grants;
+mod ingress;
+pub mod retry;
+mod telemetry;
+use crate::benchmark::Benchmarks;
+use crate::heartbeat::{self, SpeedCache, now};
+use crate::plan::{self, Tuning};
+use ai_deals_core::{
+    book::Heartbeat,
+    core::{Attempt, Cause, Core, Dispatch, Effect, Input, Lane, MAX_TRIED, Refusal, Usage},
+    domain::{Gpu, Millis, RequestId, SellerId, Tokens},
+    exchange::{Event, Exchange, Failure, Step},
+    wire::{Body as Request, Tail},
+};
+use axum::{
+    Extension, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use bytes::Bytes;
+use drain::Drain;
+use futures_util::{FutureExt, StreamExt, stream::BoxStream};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    future::Future,
+    io,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+const MAX_STEPS: usize = MAX_TRIED + 4;
+pub(crate) const UPLOAD_BYTES: usize = 1024 * 1024 * 1024;
+const RELAY_BUFFER: usize = 8;
+const REQUEST_LIMIT: Duration = Duration::from_secs(19 * 60);
+
+/// Runtime ceilings for the router.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// Maximum concurrent cloud dispatches (production: `MAX_CLOUD`).
+    pub cloud_cap: usize,
+    /// Cloud starts per second (production: 20).
+    pub starts_per_second: f64,
+    pub pacing_burst: u32,
+    /// Concurrent request-body uploads (production: 32).
+    pub max_uploads: usize,
+    /// Bytes of upload body buffered across all requests (production: 1 GiB).
+    pub upload_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            cloud_cap: ai_deals_core::core::MAX_CLOUD,
+            starts_per_second: 20.0,
+            pacing_burst: 1,
+            max_uploads: ingress::MAX_UPLOADS,
+            upload_bytes: UPLOAD_BYTES,
+        }
+    }
+}
+
+pub struct Reply {
+    pub status: StatusCode,
+    pub retry_after: Option<Duration>,
+    pub content_type: Option<HeaderValue>,
+    pub seller: Option<SellerId>,
+    pub truncated: Option<HeaderValue>,
+    pub request_id: Option<HeaderValue>,
+    pub stream: BoxStream<'static, io::Result<Bytes>>,
+}
+
+pub fn upstream_ids(headers: &HeaderMap) -> (Option<HeaderValue>, Option<HeaderValue>) {
+    (
+        headers.get("x-si-truncated").cloned(),
+        headers
+            .get("x-request-id")
+            .cloned()
+            .or_else(|| headers.get("x-si-request-id").cloned()),
+    )
+}
+
+pub trait Upstream: Clone + Send + Sync + 'static {
+    fn send(
+        &self,
+        outbound: plan::Outbound<'_>,
+    ) -> impl Future<Output = std::result::Result<Reply, Cause>> + Send;
+}
+
+#[derive(Clone)]
+pub struct ReqwestUpstream(pub reqwest::Client);
+
+impl Upstream for ReqwestUpstream {
+    async fn send(&self, outbound: plan::Outbound<'_>) -> std::result::Result<Reply, Cause> {
+        let mut request = self
+            .0
+            .post(outbound.url.as_ref())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(match outbound.body {
+                plan::SegmentedBody::Single(data) => reqwest::Body::from(data),
+                split => reqwest::Body::wrap(split),
+            });
+        if let Some(key) = outbound.bearer {
+            request = request.bearer_auth(key);
+        }
+        let response = request.send().await.map_err(|e| plan::cause(&e))?;
+        let (truncated, request_id) = upstream_ids(response.headers());
+        Ok(Reply {
+            status: response.status(),
+            retry_after: retry::retry_after(response.headers()),
+            content_type: response.headers().get(header::CONTENT_TYPE).cloned(),
+            seller: plan::seller(response.headers()),
+            truncated,
+            request_id,
+            stream: response
+                .bytes_stream()
+                .map(|chunk| chunk.map_err(|e| io::Error::other(e.to_string())))
+                .boxed(),
+        })
+    }
+}
+
+struct Ledger {
+    core: Core,
+    feedback: cloud::Feedback,
+    demand: Arc<Notify>,
+    rearm: Arc<Notify>,
+    // The core deadline the tick loop sleeps toward.
+    armed: Option<Millis>,
+    inbox: HashMap<RequestId, mpsc::Sender<Effect>>,
+    effects: Vec<Effect>,
+}
+
+struct Hub<U> {
+    limits: Limits,
+    ledger: Mutex<Ledger>,
+    diagnostics: telemetry::Diagnostics,
+    upstream: U,
+    http: reqwest::Client,
+    next: AtomicU64,
+    drain: Drain,
+    ready: CancellationToken,
+    epoch: Millis,
+    boot: Instant,
+}
+
+#[derive(Clone)]
+struct Shell<U> {
+    hub: Arc<Hub<U>>,
+    tuning: Arc<Tuning>,
+    uploads: ingress::Uploads,
+}
+
+impl<U> Hub<U> {
+    fn at(&self) -> Millis {
+        self.epoch
+            .after(self.boot.elapsed().as_millis().min(i64::MAX as u128) as i64)
+    }
+
+    fn apply(&self, input: Input) {
+        if let Input::Books(beat) = input {
+            let previous = self.with(|ledger| {
+                let old = ledger
+                    .core
+                    .replace_books(self.at(), beat, &mut ledger.effects);
+                ledger.flush();
+                old
+            });
+            drop(previous);
+        } else {
+            self.with(|l| l.step(self.at(), input));
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Ledger) -> T) -> T {
+        f(&mut self.ledger.lock())
+    }
+}
+
+impl Ledger {
+    fn step(&mut self, at: Millis, input: Input) {
+        self.core.step(at, input, &mut self.effects);
+        self.flush();
+    }
+
+    fn flush(&mut self) {
+        if self.core.needs_permit() {
+            self.demand.notify_one();
+        }
+        // A permit is kept while the timer is busy, so an earlier deadline is never lost.
+        if let Some(next) = self.core.alarm()
+            && self.armed.is_none_or(|armed| next < armed)
+        {
+            self.armed = Some(next);
+            self.rearm.notify_one();
+        }
+        for effect in self.effects.drain(..) {
+            match effect {
+                Effect::Dispatch { id, .. } | Effect::Reject { id, .. } => {
+                    if let Some(tx) = self.inbox.get(&id)
+                        && let Err(e) = tx.try_send(effect)
+                    {
+                        eprintln!("model router: dropped effect for {}: {e}", id.get());
+                    }
+                }
+                Effect::Overcharge {
+                    model,
+                    seller,
+                    charged,
+                    limit,
+                } => eprintln!(
+                    "model router: OVERCHARGE {model} via {seller:?}: charged {} > limit {} micro-dollars; rotating model",
+                    charged.get(),
+                    limit.get()
+                ),
+            }
+        }
+    }
+}
+
+struct Lease<U> {
+    hub: Arc<Hub<U>>,
+    id: RequestId,
+    deadline: Instant,
+    _active: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl<U> Drop for Lease<U> {
+    fn drop(&mut self) {
+        let id = self.id;
+        self.hub.with(|l| {
+            l.inbox.remove(&id);
+            l.step(self.hub.at(), Input::Cancelled { id });
+        });
+    }
+}
+
+struct Committed {
+    status: StatusCode,
+    content_type: Option<HeaderValue>,
+    seller: Option<SellerId>,
+    truncated: Option<HeaderValue>,
+    request_id: Option<HeaderValue>,
+    head: Bytes,
+    exchange: Exchange,
+    rest: BoxStream<'static, io::Result<Bytes>>,
+}
+
+type Bill = (Option<SellerId>, Usage);
+
+struct FailureDetail {
+    status: StatusCode,
+    body: Bytes,
+    throttled: bool,
+}
+
+enum Outcome {
+    Revoked,
+    Committed(Committed),
+    Uncertain(Cause, Option<Bill>),
+    Failed(Cause, Option<FailureDetail>, Option<Bill>, Option<SellerId>),
+}
+
+fn attributed(attempt: &Attempt, seller: Option<SellerId>) -> Option<SellerId> {
+    seller.or_else(|| match attempt {
+        Attempt::Cloud(route) if route.sellers.len() == 1 => route.ids().next().cloned(),
+        Attempt::Cloud(_) => None,
+        Attempt::Local(_) => None,
+    })
+}
+
+// A paid attempt whose outcome is unknown is never replayed.
+fn failure_outcome(step: Step, paid: bool, throttled: bool, seller: Option<SellerId>) -> Outcome {
+    // Only a failure can end an uncommitted exchange.
+    let Step::Fail(failure) = step else {
+        return Outcome::Failed(Cause::Stream, None, None, seller);
+    };
+    // A local reply cut off before its verdict owes nothing.
+    let bill = failure
+        .bill
+        .filter(|_| paid || failure.detail.is_some())
+        .map(|usage| (seller.clone(), usage));
+    if paid && failure.unknown {
+        return Outcome::Uncertain(failure.cause, bill);
+    }
+    let detail = failure.detail.and_then(|(status, body)| {
+        Some(FailureDetail {
+            status: StatusCode::from_u16(status).ok()?,
+            body: body.into(),
+            throttled,
+        })
+    });
+    Outcome::Failed(failure.cause, detail, bill, seller)
+}
+
+// Bills what a scanned reply showed if the request is dropped before its verdict.
+struct Scanning<'a, U> {
+    exchange: &'a mut Exchange,
+    lease: Option<&'a Lease<U>>,
+    seller: &'a Option<SellerId>,
+}
+
+impl<U> Drop for Scanning<'_, U> {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease
+            && let Some(usage) = self.exchange.unsettled()
+        {
+            lease.hub.apply(Input::Billed {
+                id: lease.id,
+                seller: self.seller.clone(),
+                usage,
+            });
+        }
+    }
+}
+
+// Feed the reply until the exchange decides, keeping the chunk that settled it.
+async fn read_verdict(
+    stream: &mut BoxStream<'static, io::Result<Bytes>>,
+    exchange: &mut Exchange,
+) -> (Step, Bytes) {
+    loop {
+        let step = match stream.next().await {
+            Some(Ok(chunk)) => match exchange.feed(Event::Chunk(&chunk)) {
+                Step::Wait => continue,
+                step => return (step, chunk),
+            },
+            Some(Err(_)) => exchange.feed(Event::Broken),
+            None => exchange.feed(Event::End),
+        };
+        return (step, Bytes::new());
+    }
+}
+
+async fn attempt<U: Upstream>(
+    lease: &Lease<U>,
+    body: &Request<'_>,
+    dispatch: &Dispatch,
+    headers: &HeaderMap,
+    tuning: &Tuning,
+) -> Outcome {
+    let hub = &lease.hub;
+    let id = lease.id;
+    let outbound = plan::outbound(dispatch, headers, tuning, body);
+    let cloud = matches!(dispatch.attempt, Attempt::Cloud(_));
+    if cloud && !hub.allow_start(id) {
+        return Outcome::Revoked;
+    }
+    // One deadline covers everything until the reply proves itself.
+    let first = lease
+        .deadline
+        .min(Instant::now() + plan::first_wait(dispatch, tuning));
+    let mut exchange = Exchange::new(body.stream);
+    let reply = match tokio::time::timeout_at(first, hub.upstream.send(outbound)).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(cause)) => {
+            let step = exchange.feed(Event::Unreachable(cause));
+            return failure_outcome(step, cloud, false, None);
+        }
+        Err(_) => return failure_outcome(exchange.feed(Event::Expired), cloud, false, None),
+    };
+    // A 429 pauses the cloud as soon as its status lands, however slow its body.
+    let mut throttled = cloud
+        && reply.status == StatusCode::TOO_MANY_REQUESTS
+        && hub.throttled(reply.status, reply.retry_after);
+    exchange.feed(Event::Head {
+        status: reply.status.as_u16(),
+    });
+    if body.stream && reply.status.is_success() {
+        exchange.lend(
+            TAIL_CACHE
+                .try_with(std::cell::Cell::take)
+                .unwrap_or_default(),
+        );
+    }
+    let mut stream = reply.stream;
+    let scanning = Scanning {
+        exchange: &mut exchange,
+        lease: cloud.then_some(lease),
+        seller: &reply.seller,
+    };
+    let read = tokio::time::timeout_at(first, read_verdict(&mut stream, scanning.exchange)).await;
+    let (step, chunk) = match read {
+        Ok(verdict) => verdict,
+        Err(_) => (scanning.exchange.feed(Event::Expired), Bytes::new()),
+    };
+    drop(scanning);
+    match step {
+        Step::Commit { head, leftover } => {
+            if leftover > 0 {
+                let past_window = chunk.slice(chunk.len() - leftover..);
+                stream = futures_util::stream::once(std::future::ready(Ok(past_window)))
+                    .chain(stream)
+                    .boxed();
+            }
+            Outcome::Committed(Committed {
+                status: reply.status,
+                content_type: reply.content_type,
+                seller: reply.seller,
+                truncated: reply.truncated,
+                request_id: reply.request_id,
+                head: head.into(),
+                exchange,
+                rest: stream,
+            })
+        }
+        step => {
+            if reply.status == StatusCode::SERVICE_UNAVAILABLE
+                && let Step::Fail(Failure {
+                    detail: Some((_, detail)),
+                    ..
+                }) = &step
+            {
+                throttled = hub.service_unavailable(
+                    &dispatch.attempt,
+                    reply.seller.as_ref(),
+                    reply.retry_after,
+                    detail,
+                );
+            }
+            failure_outcome(step, cloud, throttled, reply.seller)
+        }
+    }
+}
+
+thread_local! {
+    static TAIL_CACHE: std::cell::Cell<Tail> = std::cell::Cell::new(Tail::default());
+}
+
+struct Relay<U> {
+    lease: Lease<U>,
+    head: Option<Bytes>,
+    rest: BoxStream<'static, io::Result<Bytes>>,
+    exchange: Exchange,
+    idle: Duration,
+    cloud: bool,
+}
+
+fn unresolved(id: RequestId, cloud: bool, usage: Option<&Usage>) {
+    if cloud && usage.is_none_or(|u| u.charged.is_none()) {
+        eprintln!(
+            "model router: cloud commit {} without buyer_cost_micro",
+            id.get()
+        );
+    }
+}
+
+impl<U> Drop for Relay<U> {
+    fn drop(&mut self) {
+        // The client left mid-relay: bill what the tail shows, if anything.
+        if self.exchange.open() {
+            let id = self.lease.id;
+            let usage = self.exchange.finish();
+            unresolved(id, self.cloud, usage.as_ref());
+            if usage.is_some() {
+                self.lease.hub.apply(Input::Finished { id, usage });
+            }
+        }
+        let tail = self.exchange.reclaim();
+        let _ = TAIL_CACHE.try_with(|cache| cache.set(tail));
+    }
+}
+
+impl<U: Upstream> Relay<U> {
+    fn finish(&mut self) {
+        let id = self.lease.id;
+        let usage = self.exchange.finish();
+        unresolved(id, self.cloud, usage.as_ref());
+        self.lease.hub.apply(Input::Finished { id, usage });
+    }
+
+    async fn next(&mut self) -> Option<io::Result<Bytes>> {
+        if let Some(head) = self.head.take() {
+            return Some(Ok(head));
+        }
+        let tail = self.exchange.tail()?;
+        if tail.terminated() {
+            if tail.failed() {
+                self.lease
+                    .hub
+                    .diagnostics
+                    .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+            }
+            return None;
+        }
+        let until = self.lease.deadline.min(Instant::now() + self.idle);
+        match tokio::time::timeout_at(until, self.rest.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                self.exchange.feed(Event::Chunk(&chunk));
+                Some(Ok(chunk))
+            }
+            Ok(None) => {
+                let tail = self.exchange.tail()?;
+                if tail.failed() {
+                    self.lease
+                        .hub
+                        .diagnostics
+                        .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+                    None
+                } else if tail.completed() {
+                    None
+                } else {
+                    Some(Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "missing stream terminator",
+                    )))
+                }
+            }
+            Ok(Some(Err(_))) | Err(_) => Some(Err(io::Error::other("upstream stream ended early"))),
+        }
+    }
+
+    async fn forward(
+        mut self,
+        tx: mpsc::Sender<io::Result<Bytes>>,
+        frames: std::collections::VecDeque<io::Result<Bytes>>,
+    ) {
+        let Ok(terminal) = tx.reserve().await else {
+            return;
+        };
+        for frame in frames {
+            if tx.send(frame).await.is_err() {
+                return;
+            }
+        }
+        let (error, direction) = loop {
+            let item = tokio::select! {
+                biased;
+                _ = tx.closed() => return,
+                item = self.next() => item,
+            };
+            let chunk = match item {
+                None => {
+                    self.finish();
+                    return;
+                }
+                Some(Err(e)) => break (e, telemetry::Direction::Upstream),
+                Some(Ok(bytes)) => bytes,
+            };
+            let remaining = self
+                .lease
+                .deadline
+                .saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break (
+                    io::Error::new(io::ErrorKind::TimedOut, "request deadline"),
+                    telemetry::Direction::Deadline,
+                );
+            }
+            let blocked = match tx.try_send(Ok(chunk)) {
+                Ok(()) => continue,
+                Err(mpsc::error::TrySendError::Closed(_)) => return,
+                Err(mpsc::error::TrySendError::Full(item)) => item,
+            };
+            match tx.send_timeout(blocked, self.idle.min(remaining)).await {
+                Ok(()) => (),
+                Err(mpsc::error::SendTimeoutError::Closed(_)) => return,
+                Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+                    break (
+                        io::Error::new(io::ErrorKind::TimedOut, "downstream stalled"),
+                        telemetry::Direction::Downstream,
+                    );
+                }
+            }
+        };
+        let direction = if Instant::now() >= self.lease.deadline {
+            telemetry::Direction::Deadline
+        } else {
+            direction
+        };
+        self.lease
+            .hub
+            .diagnostics
+            .stream_failed(self.lease.id, direction);
+        self.finish();
+        terminal.send(Err(error));
+    }
+
+    fn body(mut self) -> Body {
+        let mut frames = std::collections::VecDeque::new();
+        let mut bytes = 0;
+        while frames.len() < RELAY_BUFFER
+            && bytes < 32 * 1024
+            && Instant::now() < self.lease.deadline
+        {
+            match self.next().now_or_never() {
+                Some(Some(Ok(chunk))) => {
+                    bytes += chunk.len();
+                    frames.push_back(Ok(chunk));
+                }
+                Some(None) => {
+                    self.finish();
+                    return Body::new(FusedRelay(frames));
+                }
+                Some(Some(Err(error))) => {
+                    self.lease
+                        .hub
+                        .diagnostics
+                        .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+                    self.finish();
+                    frames.push_back(Err(error));
+                    return Body::new(FusedRelay(frames));
+                }
+                None => break,
+            }
+        }
+        if let Some(failed) = self
+            .exchange
+            .tail()
+            .filter(|t| t.terminated())
+            .map(Tail::failed)
+        {
+            if failed {
+                self.lease
+                    .hub
+                    .diagnostics
+                    .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+            }
+            self.finish();
+            return Body::new(FusedRelay(frames));
+        }
+        let (tx, rx) = mpsc::channel(RELAY_BUFFER + 1);
+        tokio::spawn(self.forward(tx, frames));
+        Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        }))
+    }
+}
+
+struct FusedRelay(std::collections::VecDeque<io::Result<Bytes>>);
+
+impl http_body::Body for FusedRelay {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<io::Result<http_body::Frame<Bytes>>>> {
+        std::task::Poll::Ready(
+            self.0
+                .pop_front()
+                .map(|item| item.map(http_body::Frame::data)),
+        )
+    }
+}
+
+fn respond<U: Upstream>(
+    lease: Lease<U>,
+    dispatch: &Dispatch,
+    mut up: Committed,
+    tuning: &Tuning,
+) -> Response {
+    let id = lease.id;
+    let seller = attributed(&dispatch.attempt, up.seller);
+    let route = plan::route_label(dispatch, seller.as_ref());
+    let cloud = matches!(dispatch.attempt, Attempt::Cloud(_));
+    lease.hub.with(|l| {
+        if cloud {
+            l.feedback.committed();
+        }
+        l.step(lease.hub.at(), Input::Committed { id, seller });
+    });
+    let body = if up.exchange.tail().is_some() {
+        Relay {
+            lease,
+            head: Some(up.head),
+            rest: up.rest,
+            exchange: up.exchange,
+            idle: tuning.idle,
+            cloud,
+        }
+        .body()
+    } else {
+        let usage = up.exchange.finish();
+        unresolved(id, cloud, usage.as_ref());
+        lease.hub.apply(Input::Finished { id, usage });
+        Body::from(up.head)
+    };
+    let mut response = (up.status, body).into_response();
+    let headers = response.headers_mut();
+    if let Some(ct) = up.content_type {
+        headers.insert(header::CONTENT_TYPE, ct);
+    }
+    if let Ok(v) = HeaderValue::from_str(&route) {
+        headers.insert("x-ai-deals-route", v);
+    }
+    if let Some(truncated) = up.truncated {
+        headers.insert("x-si-truncated", truncated);
+    }
+    if let Some(request_id) = up.request_id {
+        headers.insert("x-request-id", request_id);
+    }
+    response
+}
+
+fn error(status: StatusCode, kind: &str, message: &str) -> Response {
+    (status, axum::Json(plan::error_json(kind, message))).into_response()
+}
+
+fn refused(refusal: Refusal, context: Tokens) -> Response {
+    let r = plan::refusal(refusal, context);
+    let mut response = (r.status, axum::Json(r.body)).into_response();
+    if r.retry_after {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+    }
+    response
+}
+
+async fn end_session<U: Upstream>(State(shell): State<Shell<U>>, headers: HeaderMap) -> StatusCode {
+    let Some(session) = plan::session(&headers) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    shell.hub.apply(Input::SessionEnded(session));
+    StatusCode::NO_CONTENT
+}
+
+fn unavailable(local_request: bool, missing_credentials: bool) -> Response {
+    if !local_request {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cloud_unavailable",
+            "model router: no eligible cloud route available; local models are disabled",
+        );
+    }
+    if missing_credentials {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "missing_credentials",
+            "model router: Auto requires cloud credentials while local models are disabled",
+        );
+    }
+    error(
+        StatusCode::BAD_REQUEST,
+        "local_disabled",
+        "model router: local models are disabled; use Auto with cloud credentials",
+    )
+}
+
+impl<U> Hub<U> {
+    async fn failed(
+        &self,
+        id: RequestId,
+        cause: Cause,
+        seller: Option<SellerId>,
+        backoff: &mut Option<backon::ExponentialBackoff>,
+    ) {
+        if !matches!(cause, Cause::Status(500..=599)) {
+            self.apply(Input::Failed { id, cause, seller });
+            return;
+        }
+        let deferred = self.with(|l| {
+            let retry = l
+                .core
+                .defer_failure(self.at(), id, cause, seller, &mut l.effects);
+            l.flush();
+            retry
+        });
+        if deferred {
+            retry::wait(backoff).await;
+            self.with(|l| {
+                l.core.retry_ready(self.at(), id, &mut l.effects);
+                l.flush();
+            });
+        }
+    }
+}
+
+async fn chat<U: Upstream>(
+    shell: &Shell<U>,
+    id: RequestId,
+    pin: Option<Extension<Gpu>>,
+    headers: HeaderMap,
+    upload_body: Body,
+) -> Response {
+    let deadline = Instant::now() + REQUEST_LIMIT;
+    let active = match shell.hub.drain.enter() {
+        Ok(guard) => guard,
+        Err(drain::Admission::Draining) => return Drain::unavailable(),
+        Err(drain::Admission::Full) => return refused(Refusal::Busy, Tokens::new(0)),
+    };
+    let (raw, _bytes) = match ingress::admit(shell.uploads.clone(), upload_body).await {
+        Ok(upload) => upload,
+        Err(e) => return ingress::failure(e),
+    };
+    let body = match Request::parse_shared(&raw) {
+        Ok(b) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                &e.to_string(),
+            );
+        }
+    };
+    let lease = Lease {
+        hub: Arc::clone(&shell.hub),
+        id,
+        _active: active,
+        deadline,
+    };
+    let work = execute(shell, lease, pin, &headers, &body, raw.len());
+    match tokio::time::timeout_at(deadline, work).await {
+        Ok(response) => response,
+        Err(_) => error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "timeout",
+            "model router: request deadline reached",
+        ),
+    }
+}
+
+async fn execute<U: Upstream>(
+    shell: &Shell<U>,
+    lease: Lease<U>,
+    pin: Option<Extension<Gpu>>,
+    headers: &HeaderMap,
+    body: &Request<'_>,
+    len: usize,
+) -> Response {
+    let id = lease.id;
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut arrival = plan::arrival(id, headers, body, len);
+    if let Some(Extension(gpu)) = pin {
+        arrival.lane = Lane::Pinned(gpu);
+        arrival.only = None;
+    }
+    let local_request = arrival.lane != Lane::Auto;
+    let context = arrival.context;
+    if !local_request {
+        shell.hub.ready.cancelled().await;
+    }
+    shell.hub.with(|l| {
+        l.inbox.insert(id, tx);
+        l.step(shell.hub.at(), Input::Arrive(arrival));
+    });
+    let mut last: Option<FailureDetail> = None;
+    let mut backoff = None;
+    let mut failures = 0;
+    let mut deadline = tokio::time::Instant::now() + plan::recv_wait();
+    while failures < MAX_STEPS && tokio::time::Instant::now() < deadline {
+        let Ok(Some(effect)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            break;
+        };
+        let Effect::Dispatch { dispatch, .. } = effect else {
+            if let Effect::Reject { refusal, .. } = effect {
+                if refusal == Refusal::Exhausted {
+                    if let Some(detail) = last {
+                        let mut response = (
+                            detail.status,
+                            [(header::CONTENT_TYPE, "application/json")],
+                            detail.body,
+                        )
+                            .into_response();
+                        if detail.throttled {
+                            shell.hub.retry_hint(&mut response);
+                        }
+                        return response;
+                    }
+                    if shell.tuning.no_local {
+                        return unavailable(
+                            local_request,
+                            pin.is_none() && body.lane == Lane::Auto,
+                        );
+                    }
+                }
+                return refused(refusal, context);
+            }
+            continue;
+        };
+        match attempt(&lease, body, &dispatch, headers, &shell.tuning).await {
+            Outcome::Revoked => shell.hub.with(|l| {
+                l.core.revoke_cloud(shell.hub.at(), id, &mut l.effects);
+                l.flush();
+            }),
+            Outcome::Committed(up) => return respond(lease, &dispatch, up, &shell.tuning),
+            Outcome::Uncertain(cause, bill) => {
+                shell.hub.failed_attempt(id, &dispatch.attempt, cause);
+                if let Some((seller, usage)) = bill {
+                    shell.hub.apply(Input::Billed { id, seller, usage });
+                }
+                let status = if cause == Cause::Timeout {
+                    StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                return error(
+                    status,
+                    "outcome_unknown",
+                    "model router: cloud outcome unknown; request not replayed",
+                );
+            }
+            Outcome::Failed(cause, detail, bill, seller) => {
+                shell.hub.failed_attempt(id, &dispatch.attempt, cause);
+                last = detail.or(last);
+                if let Some((seller, usage)) = bill {
+                    shell.hub.apply(Input::Billed { id, seller, usage });
+                }
+                failures += 1;
+                deadline = tokio::time::Instant::now() + plan::recv_wait();
+                shell.hub.failed(id, cause, seller, &mut backoff).await;
+            }
+        }
+    }
+    drop(lease);
+    error(
+        StatusCode::GATEWAY_TIMEOUT,
+        "timeout",
+        "model router: no route completed",
+    )
+}
+
+async fn models<U: Upstream>(State(shell): State<Shell<U>>) -> Response {
+    let mut data = vec![serde_json::json!({"id":"auto","object":"model","owned_by":"ai-deals"})];
+    if !shell.tuning.no_local {
+        data.push(serde_json::json!({"id":"local","object":"model","owned_by":"ai-deals"}));
+    }
+    axum::Json(serde_json::json!({"object":"list","data":data})).into_response()
+}
+
+enum Scores {
+    Disk(PathBuf),
+    Live(watch::Receiver<Arc<Benchmarks>>),
+}
+
+async fn poll_books<U: Upstream>(hub: &Hub<U>, mut scores: Scores, tuning: &Tuning, seeded: bool) {
+    let mut cache = SpeedCache::default();
+    let start = tokio::time::Instant::now();
+    let mut every = tokio::time::interval_at(
+        if seeded { start + tuning.poll } else { start },
+        tuning.poll,
+    );
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let result = match &mut scores {
+            Scores::Disk(dir) => {
+                every.tick().await;
+                heartbeat::poll(&hub.http, dir, &mut cache, &tuning.surplus).await
+            }
+            Scores::Live(rx) => {
+                tokio::select! {
+                    _ = every.tick() => (),
+                    changed = rx.changed() => {
+                        if changed.is_err() { return; }
+                        every.reset();
+                    }
+                }
+                let snapshot = Arc::clone(&rx.borrow_and_update());
+                tokio::select! {
+                    biased;
+                    changed = rx.changed() => {
+                        if changed.is_err() { return; }
+                        every.reset_immediately();
+                        continue;
+                    }
+                    beat = heartbeat::with_scores(&hub.http, &snapshot, &mut cache, &tuning.surplus) => beat,
+                }
+            }
+        };
+        match result {
+            Ok(beat) => hub.apply(Input::Books(beat)),
+            Err(e) => eprintln!("model router: books unavailable: {e:#}"),
+        }
+        hub.ready.cancel();
+    }
+}
+
+// Sleeps until the core's next deadline, waking early when an earlier one appears.
+async fn tick<U: Upstream>(hub: &Hub<U>, tuning: &Tuning, rearm: &Notify) {
+    loop {
+        let wait = hub.with(|l| {
+            l.armed = l.core.alarm();
+            l.armed.map_or(tuning.tick, |at| {
+                Duration::from_millis(at.since(hub.at()).max(0).unsigned_abs()).min(tuning.tick)
+            })
+        });
+        tokio::select! {
+            () = tokio::time::sleep(wait) => hub.with(|ledger| {
+                ledger.step(hub.at(), Input::Tick);
+                if ledger.inbox.is_empty() && ledger.inbox.capacity() > 256 {
+                    ledger.inbox = HashMap::new();
+                }
+            }),
+            () = rearm.notified() => (),
+        }
+    }
+}
+
+fn new_hub_limited<U>(
+    http: reqwest::Client,
+    upstream: U,
+    no_local: bool,
+    limits: Limits,
+) -> anyhow::Result<Arc<Hub<U>>> {
+    let core = Core::paced(no_local).with_cloud_cap(limits.cloud_cap);
+    let feedback = cloud::Feedback::new(&limits);
+    Ok(Arc::new(Hub {
+        limits,
+        drain: Drain::new(),
+        ready: CancellationToken::new(),
+        epoch: now(),
+        boot: Instant::now(),
+        diagnostics: telemetry::Diagnostics::default(),
+        ledger: Mutex::new(Ledger {
+            core,
+            feedback,
+            demand: Arc::new(Notify::new()),
+            rearm: Arc::new(Notify::new()),
+            armed: None,
+            inbox: HashMap::new(),
+            effects: Vec::with_capacity(16),
+        }),
+        upstream,
+        http,
+        next: AtomicU64::new(1),
+    }))
+}
+
+pub fn app<U: Upstream>(
+    dir: PathBuf,
+    http: reqwest::Client,
+    upstream: U,
+    tuning: Tuning,
+    books: Option<Heartbeat>,
+) -> anyhow::Result<(Router, impl Future<Output = ()>, Drain)> {
+    build_app(
+        Scores::Disk(dir),
+        http,
+        upstream,
+        tuning,
+        books,
+        Limits::default(),
+    )
+}
+
+/// Same surface as [`app`], but scored from a live feed.
+pub(crate) fn live_app<U: Upstream>(
+    scores: watch::Receiver<Arc<Benchmarks>>,
+    http: reqwest::Client,
+    upstream: U,
+    tuning: Tuning,
+) -> anyhow::Result<(Router, impl Future<Output = ()>, Drain)> {
+    build_app(
+        Scores::Live(scores),
+        http,
+        upstream,
+        tuning,
+        None,
+        Limits::default(),
+    )
+}
+
+fn build_app<U: Upstream>(
+    scores: Scores,
+    http: reqwest::Client,
+    upstream: U,
+    tuning: Tuning,
+    books: Option<Heartbeat>,
+    limits: Limits,
+) -> anyhow::Result<(Router, impl Future<Output = ()>, Drain)> {
+    let hub = new_hub_limited(http, upstream, tuning.no_local, limits)?;
+    let drain = hub.drain.clone();
+    let (demand, rearm) = hub.with(|l| (Arc::clone(&l.demand), Arc::clone(&l.rearm)));
+    let seeded = books.is_some();
+    if let Some(beat) = books {
+        hub.apply(Input::Books(beat));
+        hub.ready.cancel();
+    }
+    let tuning = Arc::new(tuning);
+    let background = {
+        let hub = Arc::clone(&hub);
+        let tuning = Arc::clone(&tuning);
+        async move {
+            tokio::join!(
+                poll_books(&hub, scores, &tuning, seeded),
+                tick(&hub, &tuning, &rearm),
+                cloud::run(&hub, &demand)
+            );
+        }
+    };
+    let shell = Shell {
+        uploads: ingress::uploads_with(&hub.limits),
+        hub,
+        tuning,
+    };
+    let router = Router::new()
+        .route("/v1/chat/completions", post(telemetry::chat::<U>))
+        .route(
+            "/gpu/5090/v1/chat/completions",
+            post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx5090)),
+        )
+        .route(
+            "/gpu/3090/v1/chat/completions",
+            post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx3090)),
+        )
+        .route("/v1/session", delete(end_session::<U>))
+        .route("/v1/models", get(models::<U>))
+        .route("/status", get(cloud::status::<U>))
+        .route("/status.json", get(cloud::status_json::<U>))
+        .route("/metrics", get(telemetry::metrics::<U>))
+        .route("/logs", get(telemetry::logs::<U>))
+        .layer(DefaultBodyLimit::max(ai_deals_core::wire::MAX_BODY))
+        .with_state(shell);
+    Ok((router, background, drain))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ai_deals_core::{
+        book::{Pick, Route},
+        domain::{Floor, Gpu, Micro, ModelId, Score, SellerId},
+    };
+
+    #[tokio::test]
+    async fn fresh_scores_reach_routing_before_the_next_market_tick() -> anyhow::Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let tuning = Tuning {
+            surplus: format!("http://{}", listener.local_addr()?),
+            poll: Duration::from_secs(300),
+            ..Tuning::default()
+        };
+        let catalog = Router::new().route("/api/markets", get(async || r#"{"markets":[]}"#));
+        let http = crate::net::client().no_proxy().build()?;
+        let hub = new_hub_limited(http.clone(), ReqwestUpstream(http), true, Limits::default())?;
+        let (tx, rx) = watch::channel(Arc::new(Benchmarks::default()));
+        let scenario = async {
+            hub.ready.cancelled().await;
+            assert_eq!(hub.snapshot(hub.at()).router.local, None);
+            let scores: Benchmarks = serde_json::from_value(serde_json::json!({
+                "updated": now().get() as f64 / 1000.0 - 1.0,
+                "scores": {"qwen4-35b-a3b": {
+                    "score":24.0, "effort":"max", "name":"Qwen4 35B A3B Max", "creator":"Alibaba"
+                }}
+            }))?;
+            tx.send_replace(Arc::new(scores));
+            loop {
+                if let Some(score) = hub.snapshot(hub.at()).router.local {
+                    assert_eq!(score, "24.0");
+                    return Ok::<_, anyhow::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            result = axum::serve(listener, catalog) => anyhow::bail!("catalog stopped: {result:?}"),
+            () = poll_books(&hub, Scores::Live(rx), &tuning, false) => anyhow::bail!("poll stopped"),
+            result = tokio::time::timeout(Duration::from_secs(2), scenario) => result?,
+        }
+    }
+
+    fn seller(name: &str) -> SellerId {
+        SellerId::try_from(name).unwrap()
+    }
+
+    fn cloud(sellers: &[&str]) -> Attempt {
+        Attempt::Cloud(Arc::new(Route {
+            model: ModelId::try_from("m").unwrap(),
+            score: Score::try_from(50.0).unwrap(),
+            floor: Floor::MAX,
+            sellers: sellers
+                .iter()
+                .map(|s| Pick {
+                    id: seller(s),
+                    input: Micro::new(1),
+                })
+                .collect(),
+            output: Micro::new(2),
+        }))
+    }
+
+    #[test]
+    fn attributed_prefers_header_then_single_seller() {
+        assert_eq!(
+            attributed(&cloud(&["s1", "s2"]), Some(seller("hx"))),
+            Some(seller("hx"))
+        );
+        assert_eq!(attributed(&cloud(&["s1"]), None), Some(seller("s1")));
+        assert_eq!(attributed(&cloud(&["s1", "s2"]), None), None);
+        assert_eq!(attributed(&Attempt::Local(Gpu::Rtx5090), None), None);
+    }
+
+    #[test]
+    fn upstream_ids_prefers_request_id_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-si-truncated", HeaderValue::from_static("true"));
+        headers.insert("x-request-id", HeaderValue::from_static("req-1"));
+        headers.insert("x-si-request-id", HeaderValue::from_static("req-2"));
+        let (truncated, request_id) = upstream_ids(&headers);
+        assert_eq!(truncated, Some(HeaderValue::from_static("true")));
+        assert_eq!(request_id, Some(HeaderValue::from_static("req-1")));
+        let mut fallback = HeaderMap::new();
+        fallback.insert("x-si-request-id", HeaderValue::from_static("req-2"));
+        assert_eq!(
+            upstream_ids(&fallback),
+            (None, Some(HeaderValue::from_static("req-2")))
+        );
+        assert_eq!(upstream_ids(&HeaderMap::new()), (None, None));
+    }
+}

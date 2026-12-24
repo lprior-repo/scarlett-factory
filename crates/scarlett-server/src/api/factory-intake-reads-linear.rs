@@ -238,7 +238,7 @@ async fn token(storage: &ProjectReads) -> Result<Option<String>, String> {
         .encrypt(&updated.to_value())
         .map_err(|_| "could not encrypt Linear connection".to_owned())?;
     sqlx::query(
-        "UPDATE integration_connections SET data=$2, updated_at=now() WHERE id=(SELECT id FROM integration_connections WHERE integration_id='linear' AND org_id='local' ORDER BY updated_at DESC LIMIT 1)",
+        "UPDATE integration_connections SET data=$1, updated_at=now() WHERE id=(SELECT id FROM integration_connections WHERE integration_id='linear' AND org_id='local' ORDER BY updated_at DESC LIMIT 1)",
     )
     .bind(sqlx::types::Json(Value::String(encrypted)))
     .execute(&storage.pool)

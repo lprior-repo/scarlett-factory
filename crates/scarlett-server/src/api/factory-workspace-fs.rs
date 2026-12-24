@@ -221,16 +221,12 @@ fn rendered_root(root: &Path, workspace: &str, requested_root: &str) -> Result<V
     }
     let workspace = confined_workspace(root, workspace)?;
     let rendered_path = workspace.join(&safe_root);
-    let entries = match canonical_within(&rendered_path, &workspace) {
-        Ok(path) if fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir()) => {
-            rendered_entries(&path)?
-        }
-        Ok(_) | Err(_) => Vec::new(),
+    let resolved = canonical_within(&rendered_path, &workspace).ok();
+    let entries = match &resolved {
+        Some(path) if path.is_dir() => rendered_entries(path)?,
+        _ => Vec::new(),
     };
-    let root_path = match fs::canonicalize(&rendered_path) {
-        Ok(path) => path,
-        Err(_) => rendered_path,
-    };
+    let root_path = resolved.unwrap_or(rendered_path);
     Ok(
         json!({"workspacePath": workspace.to_string_lossy(), "root": safe_root, "rootPath": root_path.to_string_lossy(), "entries": entries}),
     )
@@ -774,6 +770,24 @@ mod tests {
                 .ok_or("workspace config has no parent directory")?,
         )?;
         fs::write(&config, json!({"resourceId":resource_id}).to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn rendered_root_does_not_reveal_a_link_target_outside_the_workspace()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = TempDir::new()?;
+        let root = fs::canonicalize(temp.path())?;
+        let outside = root.join("outside");
+        let workspace = root.join("project");
+        fs::create_dir(&outside)?;
+        fs::write(outside.join("secret"), "x")?;
+        let rendered = workspace.join(APPROVED_RENDERED_ROOT);
+        fs::create_dir_all(rendered.parent().ok_or("rendered root has no parent")?)?;
+        symlink(&outside, &rendered)?;
+        let listing = rendered_root(&root, "project", APPROVED_RENDERED_ROOT)?;
+        assert_eq!(listing["rootPath"], json!(rendered));
+        assert_eq!(listing["entries"], json!([]));
         Ok(())
     }
 
