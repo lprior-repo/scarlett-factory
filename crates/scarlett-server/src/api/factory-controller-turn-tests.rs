@@ -650,6 +650,128 @@ async fn reserved_starts_are_refused_before_registration_or_effects()
 }
 
 #[tokio::test]
+async fn a_start_refused_by_a_busy_thread_keeps_its_manual_consent()
+-> Result<(), Box<dyn std::error::Error>> {
+    const PROJECT: &str = "a9400000-0000-4000-8000-000000000001";
+    const DECISION: &str = "a9400000-0000-4000-8000-000000000002";
+    const CARD: &str = "a9400000-0000-4000-8000-000000000003";
+    const BINDING: &str = "a9400000-0000-4000-8000-000000000004";
+    const PENDING: &str = "a9400000-0000-4000-8000-000000000005";
+    const OWNER: &str = "pending:1:1:550e8400-e29b-41d4-a716-446655440001";
+    let session = "manual-consent-session";
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let record = scarlett_runtime::run_start::pending_start::PendingStart {
+        id: PENDING.to_owned(),
+        org_id: "local".to_owned(),
+        factory_project_id: PROJECT.to_owned(),
+        binding_id: BINDING.to_owned(),
+        message: Some("Build".to_owned()),
+        kickoff_key: format!("decision:{DECISION}:0"),
+        attempts: 1,
+    };
+    let claim = super::factory_run_outcome::OutcomeClaim::new(&record, OWNER);
+    let run_id = claim.run_id();
+    for statement in [
+        format!(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+             VALUES ('{PROJECT}', 'local', 'local', 'Consent', now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at)
+             VALUES ('{CARD}', 'local', '{PROJECT}', 'work', 'work', '[\"planning\"]', '[]', '{{}}', '{{}}', 1, now(), 'local', now(), now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain, decision, status, attempts, claim_generation, delivery_generation, failure_occurrence, approved_by, available_at, created_at, updated_at)
+             VALUES ('{DECISION}', 'local', '{PROJECT}', 'evaluation', '{CARD}', 'key', '[]', '{{\"type\":\"invokeSkill\"}}', 'pending', 0, 1, 0, 0, 'local', now(), now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_manual_run_consents (org_id, factory_project_id, decision_id, delivery_generation, actor_id, authorized_revision)
+             VALUES ('local', '{PROJECT}', '{DECISION}', 0, 'local', 1)"
+        ),
+        format!(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ('{BINDING}', 'local', '{PROJECT}', '{CARD}', 'work', '{session}', '{PROJECT}', '{session}', 'main', 'active', now())"
+        ),
+        format!(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation)
+             VALUES ('{PENDING}', 'local', '{PROJECT}', '{BINDING}', 'decision:{DECISION}:0', 'Build', 'leased', 1, 1, now(), '{OWNER}', now() + interval '5 minutes', now(), now(), 1)"
+        ),
+        format!(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id, factory_project_id, work_item_id, session_id, thread_id, branch, owner_id, created_at)
+             VALUES ('{run_id}', '{BINDING}', 'work', 'local', 'local', '{PROJECT}', '{CARD}', '{session}', '{session}', 'main', '{OWNER}', now())"
+        ),
+    ] {
+        sqlx::query(&statement).execute(&storage.pool).await?;
+    }
+    let run = scarlett_runtime::pg::factory_open_runs::FactoryOpenRun {
+        kickoff_id: run_id.clone(),
+        binding_id: BINDING.to_owned(),
+        role: "work".to_owned(),
+        started_by: "local".to_owned(),
+        org_id: "local".to_owned(),
+        factory_project_id: PROJECT.to_owned(),
+        work_item_id: CARD.to_owned(),
+        work_item_name: None,
+        session_id: session.to_owned(),
+        thread_id: session.to_owned(),
+        branch: "main".to_owned(),
+        owner_id: Some(OWNER.to_owned()),
+        heartbeat_at: None,
+        started_at: None,
+    };
+    let binding = RunBinding {
+        id: BINDING.to_owned(),
+        thread_id: session.to_owned(),
+        session_id: session.to_owned(),
+        resource_id: PROJECT.to_owned(),
+    };
+    let attempt = claim
+        .try_attempt_identity(&run, &binding)
+        .map_err(|error| error.to_string())?;
+    let feed = Arc::new(super::Feed::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, true);
+
+    let busy = runtime.live_runs.reserve(session).map_err(|_| "busy")?;
+    let refused = runtime
+        .start(
+            &registry,
+            &storage,
+            session,
+            Some(session),
+            Some(super::Dispatch {
+                feed: &feed,
+                fleet_plan: None,
+                run: &run,
+                project: PROJECT,
+                role: None,
+                skill: None,
+                cancel: &cancel,
+                binding: &binding,
+                claim,
+                meter: Arc::default(),
+            }),
+            &run_id,
+            "Build",
+        )
+        .await;
+    let refused = refused.err().ok_or("a busy thread started")?;
+    assert!(matches!(refused, TurnStartError::Conflict(_)), "{refused}");
+    drop(busy);
+
+    crate::units::factory_manual_run_consent::consume(&storage.pool, &attempt).await?;
+    assert!(matches!(
+        crate::units::factory_manual_run_consent::check(&storage.pool, &attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_start_passes_the_reservation_guard() -> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());

@@ -17,6 +17,8 @@ const RESOURCE_HAS_THREAD_SQL: &str =
 
 const DELETE_MESSAGES_SQL: &str = r#"DELETE FROM scarlett_messages WHERE thread_id = $1"#;
 
+const DELETE_THREAD_STATE_SQL: &str = r#"DELETE FROM scarlett_thread_state WHERE "threadId" = $1"#;
+
 const VECTOR_TABLES_SQL: &str = r#"SELECT tablename FROM pg_tables
         WHERE schemaname = $1
         AND (tablename = 'memory_messages' OR tablename LIKE 'memory_messages_%')"#;
@@ -244,6 +246,10 @@ async fn stage_delete(
         return Ok(None);
     }
     sqlx::query(DELETE_MESSAGES_SQL)
+        .bind(thread_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(DELETE_THREAD_STATE_SQL)
         .bind(thread_id)
         .execute(&mut *tx)
         .await?;

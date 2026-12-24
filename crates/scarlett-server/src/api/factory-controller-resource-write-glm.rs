@@ -109,6 +109,14 @@ pub(super) async fn set_resource(
             headers,
         );
     };
+    if new_resource.is_empty() {
+        return super::invalid_body_response(
+            vec![
+                json!({"field":"newResourceId","message":"Too small: expected string to have >=1 characters"}),
+            ],
+            headers,
+        );
+    }
     if registry
         .set_resource(&session_id, new_resource.to_owned())
         .await

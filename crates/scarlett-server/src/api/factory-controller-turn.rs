@@ -1914,16 +1914,10 @@ impl TurnRuntime {
                         "spending policy is required for Fleet work-item dispatch",
                     ));
                 }
-                match crate::units::factory_manual_run_consent::consume(&self.pool, &attempt).await
-                {
-                    Ok(()) => Some(attempt),
-                    Err(sqlx::Error::RowNotFound) => {
-                        return Err(TurnStartError::SpendingPolicyRequired(
-                            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
-                        ));
-                    }
-                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
-                }
+                crate::units::factory_manual_run_consent::check(&self.pool, &attempt)
+                    .await
+                    .map_err(consent_failure)?;
+                Some(attempt)
             } else {
                 None
             }
@@ -2567,6 +2561,12 @@ impl TurnRuntime {
         }
         if cancel.load(Ordering::Relaxed) {
             return Err(TurnStartError::Failed("controller turn aborted".to_owned()));
+        }
+        // Spent last: a start refused before this point can be retried on the same consent.
+        if let Some(attempt) = &no_policy_manual_attempt {
+            crate::units::factory_manual_run_consent::consume(&self.pool, attempt)
+                .await
+                .map_err(consent_failure)?;
         }
         let pool = self.pool.clone();
         let runtime = self.clone();
@@ -3919,6 +3919,16 @@ struct ReportOutcome {
 mod interactive;
 #[path = "factory-controller-tool-permissions.rs"]
 mod tool_permissions;
+pub(super) use tool_permissions::valid_rules as valid_permission_rules;
+
+fn consent_failure(error: sqlx::Error) -> TurnStartError {
+    match error {
+        sqlx::Error::RowNotFound => TurnStartError::SpendingPolicyRequired(
+            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
+        ),
+        error => TurnStartError::Failed(error.to_string()),
+    }
+}
 
 struct TurnTools {
     interactive: interactive::InteractiveTools,

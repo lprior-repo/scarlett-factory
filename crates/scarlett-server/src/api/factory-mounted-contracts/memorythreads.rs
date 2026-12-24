@@ -164,6 +164,43 @@ async fn memory_threads_create_and_list_are_scoped_to_the_requested_resource() -
 }
 
 #[tokio::test]
+async fn deleting_a_memory_thread_deletes_its_state() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let id = "mounted-memory-state";
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads?agentId=code-agent",
+        Some(json!({"threadId":id,"resourceId":"local","title":"State"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    sqlx::query(
+        r#"INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+           VALUES ($1, 'task', '[]'::jsonb, now(), now())"#,
+    )
+    .bind(id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/memory/threads/{id}?agentId=code-agent&resourceId=local"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let rows: i64 =
+        sqlx::query_scalar(r#"SELECT count(*) FROM scarlett_thread_state WHERE "threadId" = $1"#)
+            .bind(id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

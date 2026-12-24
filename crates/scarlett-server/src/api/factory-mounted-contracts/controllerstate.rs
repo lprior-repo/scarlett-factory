@@ -292,6 +292,22 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    for rules in [
+        json!("invalid"),
+        json!({"unknown":{}}),
+        json!({"tools":{"":"allow"}}),
+        json!({"tools":{"read":"permit"}}),
+        json!({"categories":{"bogus":"allow"}}),
+    ] {
+        let (status, rejected) = send(
+            &router,
+            Method::PUT,
+            &state_path,
+            Some(json!({"state":{"permissionRules":rules}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rules}: {rejected}");
+    }
     let timestamps_after_rejection: (chrono::NaiveDateTime, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
         "SELECT \"updatedAt\", \"updatedAtZ\" FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = 'local'",
     )

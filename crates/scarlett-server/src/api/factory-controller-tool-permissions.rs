@@ -71,6 +71,10 @@ fn decision(value: &Value) -> Option<ToolPermission> {
 
 type RuleMap<'a> = Option<&'a Map<String, Value>>;
 
+pub(in crate::units) fn valid_rules(value: &Value) -> bool {
+    parse_rules(Some(value)).is_ok()
+}
+
 fn parse_rules(value: Option<&Value>) -> Result<(RuleMap<'_>, RuleMap<'_>), ()> {
     let Some(value) = value else {
         return Ok((None, None));
