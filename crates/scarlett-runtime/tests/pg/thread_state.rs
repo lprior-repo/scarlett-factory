@@ -1,8 +1,9 @@
 use std::error::Error;
+use std::future::Future;
 
 use scarlett_runtime::pg::thread_state::{ThreadStateStore, initialize_thread_state_in};
 use serde_json::json;
-use sqlx::{PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -29,18 +30,19 @@ async fn drop_schema(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Deleting a memory thread must remove that thread's scarlett_thread_state
-/// rows in the same sweep, and only that thread's rows.
-#[tokio::test]
-#[ignore = "requires SCARLETT_PG_TEST_URL"]
-async fn delete_thread_state_rows_with_the_thread() -> TestResult {
-    let (pool, schema, store) = fresh_store().await?;
-    let outcome = async {
-        sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
-            .execute(&pool)
-            .await?;
-        initialize_thread_state_in(&pool, "public").await?;
-        let public = ThreadStateStore::new(pool.clone(), "public")?;
+/// A scratch database carrying both the memory thread tables and the public
+/// scarlett_thread_state table, with two threads seeded.
+async fn with_threads<F, Fut>(body: F) -> TestResult
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: Future<Output = TestResult>,
+{
+    let schema = format!(
+        "{}{}",
+        crate::support::MEMORY_THREADS_SCHEMA,
+        crate::support::THREAD_STATE_DDL
+    );
+    crate::support::with_scratch_database(&schema, |pool| async move {
         for (thread, resource) in [("thread-a", "resource-a"), ("thread-b", "resource-b")] {
             sqlx::query(
                 r#"INSERT INTO public.scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
@@ -51,9 +53,31 @@ async fn delete_thread_state_rows_with_the_thread() -> TestResult {
             .execute(&pool)
             .await?;
         }
-        public.set_state("thread-a", "goal", &json!({"done": false})).await?;
-        public.set_state("thread-a", "task", &json!({"kind": "a"})).await?;
-        public.set_state("thread-b", "goal", &json!({"done": true})).await?;
+        body(pool).await
+    })
+    .await
+}
+
+fn public_state(pool: &PgPool) -> Result<ThreadStateStore, Box<dyn Error>> {
+    Ok(ThreadStateStore::new(pool.clone(), "public")?)
+}
+
+/// Deleting a memory thread must remove that thread's scarlett_thread_state
+/// rows in the same sweep, and only that thread's rows.
+#[tokio::test]
+#[ignore = "requires the disposable PostgreSQL lab"]
+async fn delete_thread_state_rows_with_the_thread() -> TestResult {
+    with_threads(|pool| async move {
+        let public = public_state(&pool)?;
+        public
+            .set_state("thread-a", "goal", &json!({"done": false}))
+            .await?;
+        public
+            .set_state("thread-a", "task", &json!({"kind": "a"}))
+            .await?;
+        public
+            .set_state("thread-b", "goal", &json!({"done": true}))
+            .await?;
 
         scarlett_runtime::pg::memory_threads::delete_thread(&pool, "thread-a").await?;
 
@@ -64,47 +88,72 @@ async fn delete_thread_state_rows_with_the_thread() -> TestResult {
             Some(json!({"done": true}))
         );
         Ok(())
-    }
-    .await;
-    drop_schema(&pool, &schema).await?;
-    outcome
+    })
+    .await
+}
+
+/// A successful locked delete must likewise sweep the thread's state rows and
+/// leave another thread's rows alone.
+#[tokio::test]
+#[ignore = "requires the disposable PostgreSQL lab"]
+async fn locked_delete_removes_only_the_deleted_threads_state_rows() -> TestResult {
+    with_threads(|pool| async move {
+        let public = public_state(&pool)?;
+        public
+            .set_state("thread-a", "goal", &json!({"done": false}))
+            .await?;
+        public
+            .set_state("thread-b", "goal", &json!({"done": true}))
+            .await?;
+
+        assert!(
+            scarlett_runtime::pg::memory_threads::delete_thread_locked(
+                &pool,
+                "thread-a",
+                Some("resource-a"),
+            )
+            .await?
+        );
+
+        assert_eq!(public.get_state("thread-a", "goal").await?, None);
+        assert_eq!(
+            public.get_state("thread-b", "goal").await?,
+            Some(json!({"done": true}))
+        );
+        Ok(())
+    })
+    .await
 }
 
 /// A locked delete refused on the resource scope must leave the thread's
 /// state rows alone.
 #[tokio::test]
-#[ignore = "requires SCARLETT_PG_TEST_URL"]
+#[ignore = "requires the disposable PostgreSQL lab"]
 async fn refused_locked_delete_keeps_the_state_rows() -> TestResult {
-    let (pool, schema, store) = fresh_store().await?;
-    let outcome = async {
-        initialize_thread_state_in(&pool, "public").await?;
-        let public = ThreadStateStore::new(pool.clone(), "public")?;
-        sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
-            .execute(&pool)
+    with_threads(|pool| async move {
+        let public = public_state(&pool)?;
+        public
+            .set_state("thread-a", "goal", &json!({"done": false}))
             .await?;
-        sqlx::query(
-            r#"INSERT INTO public.scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
-               VALUES ('thread-a', 'resource-a', 't', now(), now())"#,
-        )
-        .execute(&pool)
-        .await?;
-        public.set_state("thread-a", "goal", &json!({"done": false})).await?;
 
         let refused = scarlett_runtime::pg::memory_threads::delete_thread_locked(
-            &pool, "thread-a", Some("resource-b"),
+            &pool,
+            "thread-a",
+            Some("resource-b"),
         )
         .await;
-        assert!(refused.is_err(), "a scoped delete must refuse the wrong owner");
+        assert!(
+            refused.is_err(),
+            "a scoped delete must refuse the wrong owner"
+        );
 
         assert_eq!(
             public.get_state("thread-a", "goal").await?,
             Some(json!({"done": false}))
         );
         Ok(())
-    }
-    .await;
-    drop_schema(&pool, &schema).await?;
-    outcome
+    })
+    .await
 }
 
 #[tokio::test]
