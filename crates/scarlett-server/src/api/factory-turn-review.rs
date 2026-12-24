@@ -193,7 +193,7 @@ async fn merge_request_base_branch(
     card: &str,
 ) -> Result<Option<String>, String> {
     let sources: Vec<(bool, Option<String>)> = sqlx::query_as(
-        "SELECT COALESCE(s.metadata->>'state' = 'open', false), s.metadata->>'baseBranch'
+        "SELECT COALESCE(s.state = 'open', false), s.metadata->>'baseBranch'
          FROM factory_board_items b
          JOIN factory_work_item_sources s ON s.org_id = b.org_id
            AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
@@ -466,11 +466,12 @@ mod tests {
         .fetch_one(pool)
         .await?;
         for (state, base) in sources {
-            sqlx::query("INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,labels,metadata,role,revision,created_at,updated_at)
-                 SELECT key,'local',$1,$2,'gitlab','gitlab','pull-request',key::text,key::text,'[]',$3::jsonb,'linked',1,now(),now() FROM (SELECT gen_random_uuid() AS key) k")
+            sqlx::query("INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,state,labels,metadata,role,revision,created_at,updated_at)
+                 SELECT key,'local',$1,$2,'gitlab','gitlab','pull-request',key::text,key::text,$4,'[]',$3::jsonb,'linked',1,now(),now() FROM (SELECT gen_random_uuid() AS key) k")
                 .bind(project)
                 .bind(&work)
-                .bind(json!({"state": state, "baseBranch": base}).to_string())
+                .bind(json!({"baseBranch": base}).to_string())
+                .bind(state)
                 .execute(pool)
                 .await?;
         }
