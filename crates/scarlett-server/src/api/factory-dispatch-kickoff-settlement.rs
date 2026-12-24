@@ -372,6 +372,12 @@ impl Attempt<'_> {
             if outcome.is_none() && is_open(run) {
                 record_unmetered_end(tx, run, now, unknown_reason).await?;
                 runs::detach_unknown_kickoff(tx, run, now).await?;
+                scarlett_runtime::events::audit_unknown_run_end(
+                    tx,
+                    &event_run(&run.run, attempt),
+                    now,
+                )
+                .await?;
             }
             if retire_stopped_run(tx, run).await? {
                 return Ok(Recovery::Settled);

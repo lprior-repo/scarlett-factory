@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS scarlett.event (
     run_id text,
     role text,
     attempt bigint,
-    outcome text CHECK (outcome IN ('complete', 'error', 'interrupted')),
+    outcome text CHECK (outcome IN ('complete', 'error', 'interrupted', 'unknown')),
     failure_class text CHECK (failure_class IN (
         'contract_ambiguous', 'contract_wrong', 'model_capability', 'missing_context', 'flaky_test',
         'env_failure', 'merge_conflict', 'wrong_route', 'review_disagreement', 'hypothesis_refuted'
@@ -99,6 +99,20 @@ CREATE TABLE IF NOT EXISTS scarlett.event (
     CHECK ((kind IN ('stage_enter', 'stage_exit')) = (phase IS NOT NULL)),
     CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_outcome_check'
+          AND pg_get_constraintdef(oid) LIKE '%''unknown''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_outcome_check,
+            ADD CONSTRAINT event_outcome_check
+                CHECK (outcome IN ('complete', 'error', 'interrupted', 'unknown'));
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS event_project_at ON scarlett.event (org_id, factory_project_id, at);
 CREATE INDEX IF NOT EXISTS event_work_item_at ON scarlett.event (work_item_id, at);

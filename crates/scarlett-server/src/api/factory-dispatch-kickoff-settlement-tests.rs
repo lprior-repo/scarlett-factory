@@ -591,7 +591,13 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
     assert_eq!(run[0], OWNER);
     assert!(run[1].is_null() && run[2].is_null());
     assert!(run[3].as_i64().is_some());
-    assert!(ends.is_empty());
+    let [end] = ends.as_slice() else {
+        return Err(format!("expected one run end, found {ends:?}").into());
+    };
+    assert_eq!(end[1], 1);
+    assert_eq!(end[6], run[3]);
+    assert_eq!(end[7], "unknown");
+    assert!(end[8].is_null() && end[9].is_null() && end[10].is_null() && end[11].is_null());
     assert!(!has_receipt);
     assert!(
         claim_pending_starts_for_org(&fixture.pool, claim, "local")

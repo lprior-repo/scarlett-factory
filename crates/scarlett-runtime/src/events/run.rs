@@ -241,8 +241,18 @@ async fn record_run_end_on<'e>(
     end: &RunEnd<'_>,
 ) -> Result<bool, EventError> {
     end.check()?;
+    insert_run_end(executor, run, at_ms, end.outcome.code(), Some(end)).await
+}
+
+async fn insert_run_end<'e>(
+    executor: impl PgExecutor<'e>,
+    run: &Run<'_>,
+    at_ms: i64,
+    outcome: &str,
+    end: Option<&RunEnd<'_>>,
+) -> Result<bool, EventError> {
     let at = timestamp(at_ms)?;
-    let failure: Option<&'static str> = end.failure.map(FailureClass::code);
+    let usage = end.and_then(|end| end.usage);
     let done = sqlx::query(INSERT_SQL)
         .bind(end_key(run.run_id))
         .bind("run_end")
@@ -253,14 +263,28 @@ async fn record_run_end_on<'e>(
         .bind(run.run_id)
         .bind(run.role)
         .bind(run.attempt)
-        .bind(Some(end.outcome.code()))
-        .bind(failure)
-        .bind(end.model)
-        .bind(end.usage.and_then(|usage| usage.tokens))
-        .bind(end.usage.and_then(|usage| usage.cost_usd))
+        .bind(Some(outcome))
+        .bind(end.and_then(|end| end.failure).map(FailureClass::code))
+        .bind(end.and_then(|end| end.model))
+        .bind(usage.and_then(|usage| usage.tokens))
+        .bind(usage.and_then(|usage| usage.cost_usd))
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Ends a run whose provider call may or may not have happened. It is not a
+/// `RunOutcome`, so no receipt or run row can claim it.
+pub async fn audit_unknown_run_end(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: &Run<'_>,
+    at_ms: i64,
+) -> Result<(), EventError> {
+    if insert_run_end(&mut **transaction, run, at_ms, "unknown", None).await? {
+        Ok(())
+    } else {
+        Err(EventError::AuditConflict(run.run_id.to_owned()))
+    }
 }
 
 pub async fn audit_run_end(
