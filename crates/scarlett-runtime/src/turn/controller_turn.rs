@@ -293,6 +293,7 @@ pub async fn send_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -315,6 +316,7 @@ pub async fn send_role_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -337,6 +339,7 @@ pub async fn send_authenticated_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -372,6 +375,7 @@ pub async fn send_signal_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -408,6 +412,7 @@ pub async fn resume_async_streaming<'a>(
         emit,
         rows: state.rows,
         output_bytes: state.output_bytes,
+        empty_replies: 0,
         live: Some(state.batch.mid.clone()),
         open: state.open,
         call_ids: state.call_ids,
@@ -446,12 +451,15 @@ pub async fn resume_async_streaming<'a>(
     .await
 }
 
+const MAX_EMPTY_REPLIES: usize = 2;
+
 struct AsyncTurn<'config, 'a, 'sink> {
     config: &'config TurnConfig,
     deps: AsyncTurnDeps<'a>,
     emit: &'sink mut dyn AsyncEventSink,
     rows: Vec<Value>,
     output_bytes: usize,
+    empty_replies: usize,
     live: Option<String>,
     open: Option<Open>,
     call_ids: BTreeSet<String>,
@@ -897,6 +905,14 @@ impl AsyncTurn<'_, '_, '_> {
                         return Ok(RoundControl::Continue);
                     }
                     if response.is_empty() {
+                        if remaining.remaining_rounds > 0 && self.empty_replies < MAX_EMPTY_REPLIES
+                        {
+                            self.empty_replies += 1;
+                            if let Some(open) = self.open.as_mut() {
+                                open.parts.pop();
+                            }
+                            return Ok(RoundControl::Continue);
+                        }
                         return Err(ControllerRoundError::Persist(StepFailure::provider(
                             FactoryError::new(
                                 "provider ended without assistant text or tool calls",

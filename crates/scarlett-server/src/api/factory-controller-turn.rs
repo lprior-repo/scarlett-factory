@@ -1425,9 +1425,8 @@ impl TurnRuntime {
                         tokio::select! {
                             biased;
                             result = &mut turn => match result {
-                                TurnDisposition::Unknown(reason) => ProviderOutcome::Uncertain(FleetPrepareError::Provider(TurnDisposition::Unknown(reason))),
                                 TurnDisposition::Cancelled => ProviderOutcome::Cancelled,
-                                TurnDisposition::Failed(_) => ProviderOutcome::Failed(FleetPrepareError::Provider(result)),
+                                TurnDisposition::Failed(_) | TurnDisposition::Unknown(_) => ProviderOutcome::Failed(FleetPrepareError::Provider(result)),
                                 disposition => ProviderOutcome::Succeeded(disposition),
                             },
                             changed = cancel.changed() => {
@@ -2216,8 +2215,9 @@ impl TurnRuntime {
         };
         let mut schemas = Vec::new();
         let sandbox = if let Some(roots) = roots {
-            schemas.push(cargo_schema(RUN_CARGO_TEST));
-            schemas.push(cargo_schema(RUN_CARGO_CHECK));
+            let packages = own_packages(&roots.worktree).await;
+            schemas.push(cargo_schema(RUN_CARGO_TEST, &packages));
+            schemas.push(cargo_schema(RUN_CARGO_CHECK, &packages));
             let roots = roots.clone();
             let sandbox_cancel = Arc::clone(&cancel);
             let toolchain = checkout.as_ref().and_then(|checkout| checkout.toolchain());
@@ -2949,9 +2949,43 @@ fn retain_role_tools(schemas: &mut Vec<Value>, allowed: &std::collections::BTree
     });
 }
 
-fn cargo_schema(name: &str) -> Value {
+async fn own_packages(root: &std::path::Path) -> Vec<String> {
+    let lock = tokio::fs::read_to_string(root.join("Cargo.lock")).await;
+    lock.map_or_else(|_| Vec::new(), |lock| locked_packages(&lock))
+}
+
+fn locked_packages(lock: &str) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Lock {
+        #[serde(default)]
+        package: Vec<Package>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Package {
+        name: String,
+        source: Option<String>,
+    }
+    const MOST: usize = 256;
+    toml::from_str::<Lock>(lock).map_or_else(
+        |_| Vec::new(),
+        |lock| {
+            let own = lock
+                .package
+                .into_iter()
+                .filter(|package| package.source.is_none());
+            own.map(|package| package.name).take(MOST).collect()
+        },
+    )
+}
+
+fn cargo_schema(name: &str, packages: &[String]) -> Value {
+    let package = if packages.is_empty() {
+        json!({"type":"string"})
+    } else {
+        json!({"type":"string","enum":packages,"description":"Package name from Cargo.toml, which can differ from its directory name."})
+    };
     let mut properties = json!({
-        "package": {"type":"string"},
+        "package": package,
         "directory": {"type":"string","description":"Optional repository-relative directory containing Cargo.toml and Cargo.lock. Omit for the repository root."}
     });
     let action = if name == RUN_CARGO_TEST {
@@ -3257,7 +3291,8 @@ fn turn_error(
 }
 
 /// Openings of the turn errors this server and Rig write themselves.
-const FAILURE_KINDS: [&str; 52] = [
+const FAILURE_KINDS: [&str; 53] = [
+    "provider ended without assistant text or tool calls",
     "controller turn budget exhausted",
     "controller turn timed out",
     "controller turn cancelled",

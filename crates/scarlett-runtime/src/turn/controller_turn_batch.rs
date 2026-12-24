@@ -231,6 +231,7 @@ impl AsyncTurn<'_, '_, '_> {
                         {
                             Ok(result) => result,
                             Err(error) => {
+                                tracing::warn!(tool = %call.name, %error, "a failed tool ended the turn");
                                 let mut prefix =
                                     self.open.take().map(|open| open.parts).unwrap_or_default();
                                 prefix.extend(std::mem::take(&mut batch.stored));

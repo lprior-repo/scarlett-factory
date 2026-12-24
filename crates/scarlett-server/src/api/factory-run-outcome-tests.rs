@@ -296,6 +296,23 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         )
         .await?;
     assert_eq!(bypass["isError"], true);
+    for (args, reason) in [
+        (json!({"outcome":"custom-ready"}), "missing field"),
+        (
+            json!({"outcome":"custom-ready","reason":" "}),
+            "must not be empty",
+        ),
+        (json!({"outcome":"unknown","reason":"Done"}), "Undeclared"),
+    ] {
+        let refusal = tool.execute(&storage, &feed, &claim, &args).await?;
+        assert_eq!(refusal["isError"], true, "{refusal}");
+        assert!(
+            refusal["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(reason)),
+            "{refusal}"
+        );
+    }
     assert!(matches!(
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::NoReport)
@@ -305,12 +322,15 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::Accepted)
     ));
-    let stage: Value =
-        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
-            .bind(CARD)
-            .fetch_one(&storage.pool)
-            .await?;
+    let (stage, approved_when_submitted): (Value, bool) = sqlx::query_as(
+        "SELECT stages, metadata->>'planApprovedAt'=metadata->'phaseExit'->>'at'
+         FROM factory_board_items WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(&storage.pool)
+    .await?;
     assert_eq!(stage, json!(["execute"]));
+    assert!(approved_when_submitted);
     Ok(())
 }
 

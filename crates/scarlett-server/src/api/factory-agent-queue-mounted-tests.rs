@@ -138,6 +138,10 @@ impl Loopback {
         &self.base
     }
 
+    pub(super) fn empty_base(&self) -> String {
+        self.base.replace("/v1", "/empty/v1")
+    }
+
     pub(super) fn key(&self) -> &'static str {
         KEY
     }
@@ -161,6 +165,7 @@ impl Loopback {
         let app = Router::new()
             .route("/v1/responses", post(responses))
             .route("/v1/chat/completions", post(chat_completions))
+            .route("/empty/v1/chat/completions", post(empty_completion))
             .with_state(state);
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -200,6 +205,29 @@ impl Loopback {
             .send(())
             .map_err(|_| std::io::Error::other("first provider response receiver closed").into())
     }
+}
+
+async fn empty_completion(
+    State(state): State<Arc<ProviderState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    state
+        .requests
+        .lock()
+        .expect("provider capture lock")
+        .push(body);
+    let event = json!({
+        "id": "chatcmpl-empty",
+        "object": "chat.completion.chunk",
+        "model": MODEL,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}
+    });
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        format!("data: {event}\n\ndata: [DONE]\n\n"),
+    )
+        .into_response()
 }
 
 async fn chat_completions(

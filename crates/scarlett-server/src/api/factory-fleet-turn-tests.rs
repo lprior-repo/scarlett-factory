@@ -235,81 +235,8 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
         return admitted_fleet_dispatch_child().await;
     }
 
-    use tokio::process::Command;
-
-    let fixture = fixture().await?;
     let provider = crate::units::FleetLoopback::start(false).await?;
-    let workspace = tempfile::tempdir()?;
-    let test_name = std::thread::current()
-        .name()
-        .ok_or("test harness thread has no name")?
-        .to_owned();
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", &test_name, "--nocapture"])
-        .env_clear()
-        .env(
-            "PATH",
-            std::env::var_os("PATH").ok_or("PATH is unavailable")?,
-        )
-        .env(
-            "CARGO",
-            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-        )
-        .env(
-            "RUSTC",
-            std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
-        )
-        .env(
-            "SCARLETT_CARGO",
-            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-        )
-        .env(
-            "SCARLETT_RUSTC",
-            std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
-        )
-        .env(DISPATCH_CHILD, "yes")
-        .env(DISPATCH_DB, fixture._db.url())
-        .env(DISPATCH_PROVIDER, provider.base())
-        .env(DISPATCH_WORKSPACE, workspace.path())
-        .env(DISPATCH_KEY, provider.key())
-        .env(
-            "SCARLETT_LOCAL_REPOSITORY_MAP",
-            workspace.path().join("repository-map.json"),
-        )
-        .env(
-            "SCARLETT_SANDBOX_WORKTREE",
-            workspace.path().join("roots/worktree"),
-        )
-        .env("SCARLETT_SANDBOX_TEMP", workspace.path().join("roots/temp"))
-        .env(
-            "SCARLETT_ARTIFACT_STORE",
-            workspace.path().join("artifacts"),
-        )
-        .env(
-            "SCARLETT_VERIFICATION_REQUESTS",
-            workspace.path().join("requests"),
-        )
-        .env(
-            "SCARLETT_VERIFIED_RECEIPTS",
-            workspace.path().join("receipts"),
-        )
-        .env(
-            "SCARLETT_VERIFIER_PUBLIC_KEY",
-            workspace.path().join("verifier.pub"),
-        )
-        .env(
-            "SCARLETT_VERIFIER_POLICY",
-            workspace.path().join("verifier-policy.json"),
-        )
-        .env("SCARLETT_TURN_PROVIDER_URL", provider.base())
-        .env("SCARLETT_TURN_PROVIDER_KEY", provider.key())
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(45), output).await??;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stdout}\\n{stderr}");
-    assert!(stdout.contains("1 passed"), "{stdout}\\n{stderr}");
+    let (stdout, stderr) = run_dispatch_child(provider.base(), provider.key()).await?;
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 1, "{stdout}\\n{stderr}");
@@ -348,6 +275,97 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
         })
     }));
     Ok(())
+}
+
+#[tokio::test]
+async fn errored_fleet_turn_gives_its_capacity_back() -> TestResult {
+    if std::env::var_os(DISPATCH_CHILD).is_some() {
+        return admitted_fleet_dispatch_child().await;
+    }
+
+    let provider = crate::units::FleetLoopback::start(false).await?;
+    let (stdout, stderr) = run_dispatch_child(&provider.empty_base(), provider.key()).await?;
+    assert!(!provider.requests().is_empty(), "{stdout}\n{stderr}");
+    Ok(())
+}
+
+async fn run_dispatch_child(base: &str, key: &str) -> TestResult<(String, String)> {
+    use tokio::process::Command;
+
+    let fixture = fixture().await?;
+    let workspace = tempfile::tempdir()?;
+    let test_name = std::thread::current()
+        .name()
+        .ok_or("test harness thread has no name")?
+        .to_owned();
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--exact", &test_name, "--nocapture"])
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").ok_or("PATH is unavailable")?,
+        )
+        .env(
+            "CARGO",
+            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+        )
+        .env(
+            "RUSTC",
+            std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
+        )
+        .env(
+            "SCARLETT_CARGO",
+            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+        )
+        .env(
+            "SCARLETT_RUSTC",
+            std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
+        )
+        .env(DISPATCH_CHILD, "yes")
+        .env(DISPATCH_DB, fixture._db.url())
+        .env(DISPATCH_PROVIDER, base)
+        .env(DISPATCH_WORKSPACE, workspace.path())
+        .env(DISPATCH_KEY, key)
+        .env(
+            "SCARLETT_LOCAL_REPOSITORY_MAP",
+            workspace.path().join("repository-map.json"),
+        )
+        .env(
+            "SCARLETT_SANDBOX_WORKTREE",
+            workspace.path().join("roots/worktree"),
+        )
+        .env("SCARLETT_SANDBOX_TEMP", workspace.path().join("roots/temp"))
+        .env(
+            "SCARLETT_ARTIFACT_STORE",
+            workspace.path().join("artifacts"),
+        )
+        .env(
+            "SCARLETT_VERIFICATION_REQUESTS",
+            workspace.path().join("requests"),
+        )
+        .env(
+            "SCARLETT_VERIFIED_RECEIPTS",
+            workspace.path().join("receipts"),
+        )
+        .env(
+            "SCARLETT_VERIFIER_PUBLIC_KEY",
+            workspace.path().join("verifier.pub"),
+        )
+        .env(
+            "SCARLETT_VERIFIER_POLICY",
+            workspace.path().join("verifier-policy.json"),
+        )
+        .env("SCARLETT_TURN_PROVIDER_URL", base)
+        .env("SCARLETT_TURN_PROVIDER_KEY", key)
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(45), output).await??;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\\n{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}\\n{stderr}");
+
+    Ok((stdout.into_owned(), stderr.into_owned()))
 }
 
 async fn admitted_fleet_dispatch_child() -> TestResult {
@@ -632,6 +650,17 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     let (meter, disposition) = dispatch_result.map_err(|error| {
         std::io::Error::other(format!("fleet controller dispatch failed: {error:?}"))
     })?;
+    if provider_url.contains("/empty/") {
+        assert!(
+            matches!(&disposition, super::super::TurnDisposition::Unknown(_)),
+            "{disposition:?}"
+        );
+        let receipt = fleet::get_reservation(&turn_runtime.pool, "public", &run.kickoff_id)
+            .await?
+            .ok_or("terminal fleet reservation was not persisted")?;
+        assert_eq!(receipt.state, ReservationState::Completed);
+        return Ok(());
+    }
     if !matches!(disposition, super::super::TurnDisposition::Complete) {
         return Err(std::io::Error::other(format!(
             "fleet controller dispatch did not complete: {disposition:?}"

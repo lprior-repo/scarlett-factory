@@ -87,6 +87,10 @@ pub enum SandboxError {
     NotAbsolute { path: PathBuf },
     #[error("path escapes the allowed roots: {path}")]
     PathEscape { path: PathBuf },
+    #[error(
+        "{path} is not a directory with a regular Cargo.toml and Cargo.lock; omit directory to use the repository root"
+    )]
+    NotCargoDirectory { path: PathBuf },
     #[error("invalid argument name: {value}")]
     InvalidName { value: String },
     #[error("missing tool: {path}")]

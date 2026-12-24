@@ -372,12 +372,12 @@ impl OutcomeTool {
         claim: &OutcomeClaim,
     ) -> Result<(), String> {
         if self.plan_exit() {
+            let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
             let stamp = json!({
-                "phase":self.current,"tool":"submit_plan",
-                "at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
+                "phase":self.current,"tool":"submit_plan","at":at,
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
-            let update = json!({"phaseExit":stamp});
+            let update = json!({"phaseExit":stamp,"planApprovedAt":at});
             self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].clone();
             feed.touch(&self.card.project);

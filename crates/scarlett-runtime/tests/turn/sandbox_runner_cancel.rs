@@ -49,10 +49,13 @@ async fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
         AllowedRoots { worktree, temp },
         Arc::new(AtomicBool::new(false)),
     )?;
-    let refused = runner
-        .run("run_cargo_check", &json!({"package":"slow","filter":"x"}))
-        .await?;
-    assert_eq!(refused["isError"], true, "{refused}");
+    for args in [
+        json!({"package":"slow","filter":"x"}),
+        json!({"package":"slow one","directory":"rust/slow"}),
+    ] {
+        let refused = runner.run("run_cargo_check", &args).await?;
+        assert_eq!(refused["isError"], true, "{refused}");
+    }
     let outcome = runner
         .run(
             "run_cargo_check",

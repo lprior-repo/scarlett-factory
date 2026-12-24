@@ -708,6 +708,55 @@ async fn empty_stream_never_reports_a_completed_coding_turn() {
     }
 }
 
+#[tokio::test]
+async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(), FactoryError> {
+    let empty = || vec![json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})];
+    let tool = || vec![tool_chunk("c0", "{}")];
+    let answer = || vec![text_chunk("done")];
+    for (steps, calls, runs, outcome) in [
+        (vec![tool(), empty(), empty(), answer()], 4, 1, None),
+        (
+            vec![empty(), tool(), empty(), empty(), answer()],
+            4,
+            1,
+            Some("provider ended without assistant text or tool calls"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut tools = EchoTools {
+            runs: 0,
+            cancel_after: None,
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut tools,
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!((provider.calls(), tools.runs), (calls, runs));
+        let bodies = provider.bodies();
+        let last = bodies.len().saturating_sub(1);
+        assert_eq!(messages_of(&bodies[last]), messages_of(&bodies[last - 1]));
+        assert_eq!(end_reason(&events) == Some("complete"), outcome.is_none());
+    }
+    Ok(())
+}
+
 fn tool_rounds(count: usize, args: &str) -> Vec<Vec<Value>> {
     (0..count)
         .map(|i| vec![tool_chunk(&format!("c{i}"), args)])

@@ -385,7 +385,9 @@ fn job_result(
 ) -> Result<Value, FactoryError> {
     match outcome {
         Ok(outcome) => Ok(outcome_json(&outcome)),
-        Err(error @ SandboxError::InvalidName { .. }) => Ok(refused(tool, &error)),
+        Err(
+            error @ (SandboxError::InvalidName { .. } | SandboxError::NotCargoDirectory { .. }),
+        ) => Ok(refused(tool, &error)),
         Err(error @ (SandboxError::NotAbsolute { .. } | SandboxError::PathEscape { .. }))
             if names_directory =>
         {
@@ -414,6 +416,52 @@ mod tests {
             state: Arc::new(Mutex::new(WorkerState::default())),
             thread: Some(thread),
         }
+    }
+
+    #[tokio::test]
+    async fn wrong_arguments_are_answered_instead_of_ending_the_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scratch = tempfile::tempdir()?;
+        let [worktree, temp] = ["worktree", "temp"].map(|name| scratch.path().join(name));
+        std::fs::create_dir(&worktree)?;
+        std::fs::create_dir(&temp)?;
+        let tool = PathBuf::from("/usr/bin/true");
+        let mut runner = SandboxToolRunner::for_repository(
+            AllowedRoots { worktree, temp },
+            Some(Toolchain {
+                cargo: tool.clone(),
+                rustc: tool,
+            }),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        for (tool, args, reason) in [
+            (RUN_CARGO_TEST, json!({}), "package"),
+            (
+                RUN_CARGO_CHECK,
+                json!({"package":"a","filter":"b"}),
+                "filter",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"crates/a"}),
+                "omit directory",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"../out"}),
+                "escapes",
+            ),
+        ] {
+            let answer = runner.run(tool, &args).await?;
+            assert_eq!(answer["isError"], true, "{answer}");
+            assert!(
+                answer["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{answer}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

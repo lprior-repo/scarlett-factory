@@ -547,7 +547,8 @@ After you stop a run:
 - Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
 - If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
 - Restarting the server ends any run that waits for a tool approval. Send the message again.
-- The turn keeps its fleet capacity when nobody knows whether the provider finished. Release it by hand, as below.
+- A run that ends with an error gives its fleet capacity back. You can retry the card at once.
+- A turn keeps its fleet capacity only when the server died during it. Release it by hand, as below.
 
 ### Release a held turn
 

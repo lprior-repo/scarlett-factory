@@ -67,9 +67,9 @@ use super::super::lifecycle::Session;
 use super::super::test_support::registry;
 pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at};
 use super::{
-    ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter, TurnReadinessError,
-    TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error, readiness_error,
-    require_same_authorization,
+    RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error,
+    cargo_schema, locked_packages, readiness_error, require_same_authorization,
 };
 
 #[path = "factory-controller-turn-restart-tests.rs"]
@@ -1890,4 +1890,30 @@ async fn a_database_failure_keeps_its_sqlstate_and_drops_the_stored_value()
     assert_eq!(text, "database error: SQLSTATE 22P02");
     assert_eq!(super::failure_label(&text).sqlstate, Some("22P02"));
     Ok(())
+}
+
+#[test]
+fn cargo_tools_list_the_packages_of_the_checkout() {
+    let lock = r#"
+version = 4
+
+[[package]]
+name = "inventory-fleet-core"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let packages = locked_packages(lock);
+    assert_eq!(packages, ["inventory-fleet-core"]);
+    let package = |packages: &[String]| {
+        cargo_schema(RUN_CARGO_TEST, packages)["function"]["parameters"]["properties"]["package"]
+            .clone()
+    };
+    assert_eq!(package(&packages)["enum"], json!(["inventory-fleet-core"]));
+    assert_eq!(package(&[]), json!({"type":"string"}));
+    assert!(locked_packages("not a lock file").is_empty());
 }

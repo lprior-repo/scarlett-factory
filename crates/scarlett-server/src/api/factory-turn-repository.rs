@@ -470,6 +470,11 @@ impl Repository {
                 .and_then(|path| read_file(&self.checkout.roots.worktree, path))
                 .unwrap_or_else(|error| refused(&error)));
         }
+        if self.published.load(Ordering::Relaxed) {
+            return Ok(refused(
+                &"This checkout has already published its approved branch and cannot change again",
+            ));
+        }
         if !self.writable().await? {
             return Err(FactoryError::new("No active writable repository binding"));
         }
@@ -554,7 +559,7 @@ impl Repository {
                             ))
                         })?;
                 }
-                return Err(FactoryError::new(format!(
+                return Ok(refused(&format!(
                     "{}: {}",
                     rejection.code(),
                     rejection.message()
@@ -567,10 +572,12 @@ impl Repository {
                 .unwrap_or_else(|| {
                     "Publishing requires a successful unfiltered test run with positive test evidence".to_owned()
                 });
-            return Err(FactoryError::new(message));
+            return Ok(refused(&message));
         };
-        if name != PUBLISH || tree != input.tree {
-            return Ok(refused(&"Only the verified tree may be published"));
+        if tree != input.tree {
+            return Ok(refused(&format!(
+                "Only the verified tree {tree} may be published"
+            )));
         }
         let protected_target = if is_candidate_branch(input.branch) {
             if self.checkout.publish_branch() != Some(input.branch) {
@@ -587,11 +594,6 @@ impl Repository {
         if self.checkout.remote_url() != Some(input.repository) {
             return Ok(refused(
                 &"Only the configured repository destination may be published",
-            ));
-        }
-        if self.published.load(Ordering::Relaxed) {
-            return Ok(refused(
-                &"this checkout has already published its approved branch",
             ));
         }
         let authorization = self
@@ -1734,6 +1736,24 @@ mod publication_wait_tests {
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
         let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
+        let early = json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
+        for (args, reason) in [
+            (early.clone(), "requires a successful unfiltered test run"),
+            (json!({"branch": BRANCH}), "missing field"),
+            (
+                json!({"branch": "feature"}),
+                "separate trusted release owner",
+            ),
+        ] {
+            let refusal = repository.run(PUBLISH, &args, 1).await?;
+            assert_eq!(refusal["isError"], true, "{refusal}");
+            assert!(
+                refusal["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{refusal}"
+            );
+        }
         repository.record_build(
             RUN_CARGO_TEST,
             &json!({"package": "fixture"}),
@@ -1742,6 +1762,16 @@ mod publication_wait_tests {
         let publish =
             json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
         let requests = dir.join("requests");
+        for (field, value) in [
+            ("tree", "0000000000000000000000000000000000000000"),
+            ("branch", "scarlett/other"),
+            ("repository", "https://example.invalid/other.git"),
+        ] {
+            let mut wrong = publish.clone();
+            wrong[field] = json!(value);
+            let refusal = repository.run(PUBLISH, &wrong, 1).await?;
+            assert_eq!(refusal["isError"], true, "{refusal}");
+        }
 
         let rejected = exchange::VerificationAnswer::Rejected {
             code: RejectionCode::RequiredTestMissing,
