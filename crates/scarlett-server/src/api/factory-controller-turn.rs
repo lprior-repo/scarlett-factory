@@ -2087,8 +2087,12 @@ impl TurnRuntime {
                 error => format!("controller turn history failed: {error}"),
             })
         })?;
+        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        let is_review = dispatched_skill == Some(review::SKILL);
         let trusted = self.sandbox.as_ref().filter(|_| match &dispatch {
-            Some(_) => resource != session_id,
+            // A review of outside content keeps its memory to itself, and still
+            // reads the change it judges: its repository tools are read-only.
+            Some(_) => is_review || resource != session_id,
             None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
         });
         let server_attempt = dispatch
@@ -2099,8 +2103,6 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))
             })
             .transpose()?;
-        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
-        let is_review = dispatched_skill == Some(review::SKILL);
         let mut pinned_parent = match server_attempt.as_ref() {
             Some(attempt) if self.funding_policy.is_some() => {
                 pinned_parent(&self.pool, attempt).await?
@@ -2130,6 +2132,7 @@ impl TurnRuntime {
                     Some(lease),
                     pinned_parent,
                     repository_optional,
+                    is_review,
                 )
                     .await
                     .map_err(|reason| {

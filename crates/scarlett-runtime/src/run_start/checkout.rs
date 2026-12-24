@@ -1439,6 +1439,8 @@ async fn mark_protected_effect_published_pg(
 
 /// Checks out the mapped repository at `pinned_parent`, the parent this start
 /// is already bound to, or at the map's own revision when it has none yet.
+/// A run whose memory is isolated from the project gets no checkout, unless it
+/// is a `read_only_review`, which cannot write to or publish from it.
 pub async fn provision(
     pool: &PgPool,
     binding: &RunBinding,
@@ -1446,6 +1448,7 @@ pub async fn provision(
     publication_lease: Option<PublicationLease>,
     pinned_parent: Option<String>,
     repository_optional: bool,
+    read_only_review: bool,
 ) -> Result<Option<Checkout>, String> {
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
@@ -1464,10 +1467,11 @@ pub async fn provision(
     .ok_or_else(|| "repository checkout requires the matching active run binding".to_owned())?;
 
     let (org_id, project_id, metadata) = scope;
-    if binding.resource_id == binding.session_id {
+    let isolated = binding.resource_id == binding.session_id;
+    if isolated && !read_only_review {
         return Ok(None);
     }
-    if project_id != binding.resource_id {
+    if !isolated && project_id != binding.resource_id {
         return Err("repository checkout project scope changed".to_owned());
     }
     let repository_id = metadata

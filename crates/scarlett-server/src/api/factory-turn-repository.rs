@@ -1440,7 +1440,8 @@ mod publication_wait_tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     const CHILD: &str = "SCARLETT_PUBLICATION_WAIT_CHILD";
-    const NAME: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
+    const PUBLISHING: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
+    const REVIEWING: &str = "only_a_review_of_outside_content_gets_a_checkout";
     const REMOTE: &str = "https://example.invalid/fixture.git";
     const BRANCH: &str = "scarlett/fixture";
     const PATCH: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
@@ -1462,8 +1463,8 @@ mod publication_wait_tests {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
-    /// Prepares the files and runs this test again with the server's settings.
-    fn run_as_server() -> TestResult {
+    /// Prepares the files and runs the named test again with the server's settings.
+    fn run_as_server(name: &str) -> TestResult {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
         for name in [
@@ -1493,6 +1494,10 @@ mod publication_wait_tests {
         git(&seed, &["init", "-q", "-b", "main"])?;
         git(&seed, &["add", "."])?;
         git(&seed, &["commit", "-qm", "base"])?;
+        git(&seed, &["checkout", "-qb", "change"])?;
+        fs::write(seed.join("src/lib.rs"), "// changed\n")?;
+        git(&seed, &["commit", "-qam", "change"])?;
+        git(&seed, &["checkout", "-q", "main"])?;
         git(&dir, &["clone", "-q", "--bare", "seed", "mirror.git"])?;
         fs::write(
             dir.join("repositories.json"),
@@ -1517,7 +1522,7 @@ mod publication_wait_tests {
             fs::set_permissions(dir.join("policy.json"), fs::Permissions::from_mode(0o600))?;
         }
         fs::write(dir.join("verifier.pub"), [7; 32])?;
-        let test = format!("{}::{NAME}", module_path!());
+        let test = format!("{}::{name}", module_path!());
         let test = test.split_once("::").ok_or("test path")?.1;
         let status = Command::new(std::env::current_exe()?)
             .args([test, "--exact", "--nocapture"])
@@ -1539,7 +1544,7 @@ mod publication_wait_tests {
                 Path::new(env!("CARGO")).with_file_name("rustc"),
             )
             .status()?;
-        assert!(status.success(), "publication failed as the server");
+        assert!(status.success(), "{name} failed as the server");
         Ok(())
     }
 
@@ -1627,9 +1632,55 @@ mod publication_wait_tests {
     }
 
     #[tokio::test]
+    async fn only_a_review_of_outside_content_gets_a_checkout() -> TestResult {
+        let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            return run_as_server(REVIEWING);
+        };
+        let schema = format!("isolated_review_{}", uuid::Uuid::new_v4().simple());
+        let binding = uuid::Uuid::new_v4().to_string();
+        let pool = leased_pool(&schema, &uuid::Uuid::new_v4().to_string(), &binding).await?;
+        // Outside content keeps its memory in its own session, not the project's.
+        sqlx::raw_sql(
+            "UPDATE factory_run_bindings SET resource_id = 'session';
+             UPDATE scarlett_threads SET \"resourceId\" = 'session';",
+        )
+        .execute(&pool)
+        .await?;
+        let run = RunBinding {
+            id: binding,
+            session_id: "session".into(),
+            resource_id: "session".into(),
+            thread_id: "thread".into(),
+        };
+        let roots = AllowedRoots {
+            worktree: dir.join("sandbox"),
+            temp: dir.join("sandbox"),
+        };
+        let head = git(&dir.join("mirror.git"), &["rev-parse", "change"])?;
+
+        let other = provision(&pool, &run, &roots, None, Some(head.clone()), false, false).await?;
+        assert!(other.is_none(), "an isolated build got the repository");
+
+        let checkout = provision(&pool, &run, &roots, None, Some(head.clone()), false, true)
+            .await?
+            .ok_or("an isolated review got no checkout")?;
+        assert_eq!(checkout.observed_parent(), head);
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("src/lib.rs"))?,
+            "// changed\n"
+        );
+
+        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&pool)
+            .await?;
+        pool.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn publishing_asks_the_independent_verifier_and_obeys_its_answer() -> TestResult {
         let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
-            return run_as_server();
+            return run_as_server(PUBLISHING);
         };
         let schema = format!("publication_wait_{}", uuid::Uuid::new_v4().simple());
         let task = uuid::Uuid::new_v4().to_string();
@@ -1654,6 +1705,7 @@ mod publication_wait_tests {
                 pool: pool.clone(),
             }),
             None,
+            false,
             false,
         )
         .await?

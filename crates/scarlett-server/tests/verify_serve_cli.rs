@@ -511,6 +511,7 @@ async fn leased_checkout(
         }),
         None,
         false,
+        false,
     )
     .await?
     .ok_or("no checkout was provisioned")?;

@@ -86,7 +86,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
     let binding = RunBinding { id:BINDING.into(), session_id:"fixture-session".into(), thread_id:THREAD.into(), resource_id:PROJECT.into() };
     let lease = PublicationLease { task_id:PENDING.into(), generation:1, worker_id:OWNER.into(), pool:pool.clone() };
     let roots = AllowedRoots { worktree:root.join("worktree"), temp:root.join("temp") };
-    let checkout = provision(pool, &binding, &roots, Some(lease), None, false).await?.ok_or("repository unavailable")?;
+    let checkout = provision(pool, &binding, &roots, Some(lease), None, false, false).await?.ok_or("repository unavailable")?;
     let worktree = checkout.roots.worktree.clone();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let sandbox = SandboxToolRunner::new_with_cancel(checkout.roots.clone(), Arc::clone(&cancel))?;
