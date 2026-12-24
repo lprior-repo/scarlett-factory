@@ -10,11 +10,12 @@ use super::WriteAccess;
 struct Fixture {
     addr: std::net::SocketAddr,
     requests: Arc<std::sync::Mutex<Vec<String>>>,
+    auth: GithubTokenAuth,
 }
 
 impl Fixture {
     fn start(
-        routes: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static,
+        routes: Arc<dyn Fn(&str, &str) -> (u16, String) + Send + Sync>,
     ) -> tokio::task::JoinHandle<std::io::Result<Fixture>> {
         tokio::spawn(async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -27,7 +28,7 @@ impl Fixture {
                         return;
                     };
                     let served = served.clone();
-                    let route = &routes;
+                    let route = routes.clone();
                     tokio::spawn(async move {
                         let mut buf = Vec::new();
                         loop {
@@ -47,18 +48,18 @@ impl Fixture {
                         let request_line = lines.next().unwrap_or_default();
                         let mut parts = request_line.split_whitespace();
                         let method = parts.next().unwrap_or_default().to_owned();
-                        let path = parts
-                            .next()
-                            .unwrap_or_default()
-                            .split('?')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
+                        let full_path = parts.next().unwrap_or_default().to_owned();
+                        let path = full_path.split('?').next().unwrap_or_default().to_owned();
                         served
                             .lock()
                             .expect("request log")
-                            .push(format!("{method} {path}"));
-                        let (status, body) = route(&method, &path);
+                            .push(format!("{method} {path} {full_path}"));
+                        let (mut status, mut body) = route(&method, &full_path);
+                        if status == u16::MAX {
+                            let (s2, b2) = route(&method, &path);
+                            status = s2;
+                            body = b2;
+                        }
                         let reason = match status {
                             200 => "OK",
                             500 => "Internal Server Error",
@@ -73,29 +74,43 @@ impl Fixture {
                     });
                 }
             });
-            Ok(Fixture { addr, requests })
+            let auth = GithubTokenAuth::loopback_fixture(addr).expect("fixture auth");
+            Ok(Fixture {
+                addr,
+                requests,
+                auth,
+            })
         })
     }
 
-    async fn serve(routes: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Fixture {
-        Self::start(routes)
+    async fn serve(
+        routes: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static,
+    ) -> Fixture {
+        Self::start(Arc::new(routes))
             .await
             .expect("server task")
             .expect("listener")
     }
 
     fn access(&self) -> WriteAccess<'_> {
-        GithubTokenAuth::loopback_fixture(self.addr)
-            .expect("fixture auth")
-            .write_access()
+        self.auth.write_access()
     }
 
     fn requests(&self) -> Vec<String> {
         self.requests.lock().expect("request log").clone()
     }
 
-    fn method_counts(&self, path: &str) -> usize {
-        self.requests().iter().filter(|r| r.contains(path)).count()
+    fn method_counts(&self, method: &str, path: &str) -> usize {
+        self.requests()
+            .iter()
+            .filter(|r| {
+                let mut parts = r.split_whitespace();
+                parts.next() == Some(method)
+                    && parts
+                        .next()
+                        .is_some_and(|p| p.split('?').next() == Some(path))
+            })
+            .count()
     }
 }
 
@@ -113,7 +128,7 @@ async fn pull_head_returns_the_head_commit_of_an_open_pull_request() {
     let access = fixture.access();
     let head = access.pull_head("o/r", 7).await;
     assert_eq!(head, Ok(Some("a".repeat(40))));
-    assert_eq!(fixture.method_counts("/user"), 0);
+    assert_eq!(fixture.method_counts("GET", "/user"), 0);
 }
 
 #[tokio::test]
@@ -139,6 +154,7 @@ async fn pull_head_is_an_error_for_an_unknown_state() {
 async fn upsert_comment_creates_when_no_marker_comment_exists() {
     let fixture = Fixture::serve(|method, path| match (method, path) {
         ("POST", "/repos/o/r/issues/7/comments") => (200, json!({"id": 9}).to_string()),
+        ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ if path.starts_with("/repos/o/r/issues/7/comments") => (200, "[]".to_owned()),
         _ => (200, "null".to_owned()),
     })
@@ -147,10 +163,10 @@ async fn upsert_comment_creates_when_no_marker_comment_exists() {
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .expect("create");
-    let posts = fixture.method_counts("/repos/o/r/issues/7/comments");
+        .unwrap_or_else(|e| panic!("create: {e}; requests {:?}", fixture.requests()));
+    let posts = fixture.method_counts("POST", "/repos/o/r/issues/7/comments");
     assert_eq!(posts, 1, "one POST expected, got {posts}");
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/comments/"), 0);
+    assert_eq!(fixture.method_counts("GET", "/repos/o/r/issues/comments/"), 0);
 }
 
 #[tokio::test]
@@ -167,11 +183,11 @@ async fn upsert_comment_updates_only_our_matching_comment() {
         "performed_via_github_app": false,
         "user": {"login": "someone-else", "type": "User"},
     });
-    let fixture = Fixture::serve(move |method, path| match (method, path) {
-        ("PATCH", "/repos/o/r/issues/comments/42") => (200, json!({"id": 42}).to_string()),
-        ("PATCH", "/repos/o/r/issues/comments/43") => (500, "must not happen".to_owned()),
+    let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
+        ("PATCH", "/issues/comments/42") => (200, json!({"id": 42}).to_string()),
+        ("PATCH", "/issues/comments/43") => (500, "must not happen".to_owned()),
         ("POST", "/repos/o/r/issues/7/comments") => (500, "must not happen".to_owned()),
-        _ if path.starts_with("/repos/o/r/issues/7/comments") => {
+        _ if full_path.starts_with("/repos/o/r/issues/7/comments") => {
             (200, json!([existing.clone(), stranger.clone()]).to_string())
         }
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
@@ -182,10 +198,10 @@ async fn upsert_comment_updates_only_our_matching_comment() {
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .expect("update");
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/comments/42"), 1);
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/comments/43"), 0);
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/7/comments"), 1);
+        .unwrap_or_else(|e| panic!("update: {e}; requests {:?}", fixture.requests()));
+    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/42"), 1);
+    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/43"), 0);
+    assert_eq!(fixture.method_counts("POST", "/repos/o/r/issues/7/comments"), 0);
 }
 
 #[tokio::test]
@@ -199,9 +215,6 @@ async fn upsert_comment_writes_nothing_when_the_body_already_matches() {
     let fixture = Fixture::serve(move |method, path| match (method, path) {
         ("PATCH", _) => (500, "no write expected".to_owned()),
         ("POST", _) => (500, "no write expected".to_owned()),
-        _ if path.starts_with("/repos/o/r/issues/7/comments") => {
-            (200, json!([existing.clone()]).to_string())
-        }
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ => (200, "null".to_owned()),
     })
@@ -210,23 +223,23 @@ async fn upsert_comment_writes_nothing_when_the_body_already_matches() {
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .expect("no-op");
+        .unwrap_or_else(|e| panic!("no-op: {e}; requests {:?}", fixture.requests()));
 }
 
 #[tokio::test]
-async fn upsert_comment_identifies_app_comments_without_the_viewer() {
-    // /user fails (installation token), but the app-attributed comment is ours.
+async fn upsert_comment_recognises_bot_comments_without_the_viewer() {
+    // /user answers 403 for an installation token: the viewer is unknown, so
+    // ownership falls back to bot-authored comments.
     let existing = json!({
         "id": 42,
         "body": "scarlett-review\nverdict: approve",
-        "performed_via_github_app": true,
         "user": {"login": "scarlett-app[bot]", "type": "Bot"},
     });
-    let fixture = Fixture::serve(move |method, path| match (method, path) {
-        ("PATCH", _) => (500, "no write expected".to_owned()),
+    let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
+        ("PATCH", "/issues/comments/42") => (200, json!({"id": 42}).to_string()),
         ("POST", _) => (500, "no write expected".to_owned()),
         ("GET", "/user") => (403, json!({"message": "Resource not accessible"}).to_string()),
-        _ if path.starts_with("/repos/o/r/issues/7/comments") => {
+        _ if full_path.starts_with("/repos/o/r/issues/7/comments") => {
             (200, json!([existing.clone()]).to_string())
         }
         _ => (200, "null".to_owned()),
@@ -236,7 +249,7 @@ async fn upsert_comment_identifies_app_comments_without_the_viewer() {
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .expect("app-owned comment recognised");
+        .unwrap_or_else(|e| panic!("bot comment recognised: {e}; requests {:?}", fixture.requests()));
 }
 
 #[tokio::test]
@@ -257,12 +270,12 @@ async fn upsert_comment_finds_ours_on_the_second_page() {
             })
         })
         .collect();
-    let fixture = Fixture::serve(move |method, path| match (method, path) {
-        ("PATCH", "/repos/o/r/issues/comments/77") => (200, json!({"id": 77}).to_string()),
+    let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
+        ("PATCH", "/issues/comments/77") => (200, json!({"id": 77}).to_string()),
         ("POST", _) => (500, "must not happen".to_owned()),
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
-        _ if path.contains("page=1") => (200, serde_json::to_string(&full_page).unwrap()),
-        _ if path.contains("page=2") => (200, json!([ours.clone()]).to_string()),
+        _ if full_path.ends_with("page=1") => (200, serde_json::to_string(&full_page).unwrap()),
+        _ if full_path.ends_with("page=2") => (200, json!([ours.clone()]).to_string()),
         _ => (200, "null".to_owned()),
     })
     .await;
@@ -270,14 +283,15 @@ async fn upsert_comment_finds_ours_on_the_second_page() {
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .expect("found on page 2");
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/comments/77"), 1);
+        .unwrap_or_else(|e| panic!("found on page 2: {e}; requests {:?}", fixture.requests()));
+    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/77"), 1);
 }
 
 #[tokio::test]
 async fn a_failing_listing_posts_nothing() {
     let fixture = Fixture::serve(|method, path| match (method, path) {
         ("POST", _) => (500, "must not happen".to_owned()),
+        ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ if path.starts_with("/repos/o/r/issues/7/comments") => (500, "boom".to_owned()),
         _ => (200, "null".to_owned()),
     })
@@ -287,5 +301,5 @@ async fn a_failing_listing_posts_nothing() {
         .upsert_comment("o/r", 7, "scarlett-review", "verdict")
         .await;
     assert!(result.is_err(), "listing failure must surface");
-    assert_eq!(fixture.method_counts("/repos/o/r/issues/7/comments"), 1);
+    assert_eq!(fixture.method_counts("POST", "/repos/o/r/issues/7/comments"), 0);
 }

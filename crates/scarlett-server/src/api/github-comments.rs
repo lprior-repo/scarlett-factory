@@ -70,14 +70,17 @@ impl WriteAccess<'_> {
             return Err("missing GitHub token".to_owned());
         }
         // Ownership: a personal token can identify its viewer through /user, but
-        // an app installation token cannot, so fall back to the comment's app
-        // attribution and bot author. A PATCH the server refuses is treated as
-        // not ours and answered with a fresh comment of our own.
-        let viewer = self.viewer_login().await;
+        // an installation token cannot (GitHub answers 403 there), so fall back
+        // to bot-authored comments. Anything else failing is an outage, not an
+        // unknown viewer: we would mistake our own comment for a stranger's and
+        // post a duplicate.
+        let viewer = self.viewer_login().await?;
         let found = self.find_own_comment(slug, number, marker, viewer.as_deref()).await?;
         match found {
             Some((id, Some(existing))) if existing == body => Ok(()),
             Some((id, _)) => {
+                // 404 means our comment was deleted mid-flight: recreate. A
+                // refusal (403) must not fan out into duplicate comments.
                 let response = self
                     .api_request(
                         reqwest::Method::PATCH,
@@ -90,10 +93,7 @@ impl WriteAccess<'_> {
                 let status = response.status();
                 if status.is_success() {
                     Ok(())
-                } else if matches!(
-                    status,
-                    reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND
-                ) {
+                } else if status == reqwest::StatusCode::NOT_FOUND {
                     self.create_comment(slug, number, body).await
                 } else {
                     Err(format!("updating the review comment returned HTTP {status}"))
@@ -103,22 +103,34 @@ impl WriteAccess<'_> {
         }
     }
 
-    /// Best-effort viewer identity; `None` when the token cannot call `/user`.
-    async fn viewer_login(&self) -> Option<String> {
+    /// The viewer's login; `Ok(None)` only when GitHub answers 403, which is
+    /// how an installation token is refused on `/user` and means the viewer is
+    /// genuinely unknown.
+    async fn viewer_login(&self) -> Result<Option<String>, String> {
         let response = self
             .api_request(reqwest::Method::GET, format!("{}/user", self.api))
             .send()
             .await
-            .ok()?;
-        if !response.status().is_success() {
-            return None;
+            .map_err(|_| "identifying the GitHub viewer failed".to_owned())?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            return Ok(None);
         }
-        let user: Value = response.json().await.ok()?;
-        user["login"]
+        if !response.status().is_success() {
+            return Err(format!(
+                "identifying the GitHub viewer returned HTTP {}",
+                response.status()
+            ));
+        }
+        let user: Value = response
+            .json()
+            .await
+            .map_err(|_| "identifying the GitHub viewer returned invalid JSON".to_owned())?;
+        let login = user["login"]
             .as_str()
             .map(str::trim)
             .filter(|login| !login.is_empty())
-            .map(ToOwned::to_owned)
+            .ok_or("identifying the GitHub viewer returned no login")?;
+        Ok(Some(login.to_owned()))
     }
 
     /// Returns `(comment id, current body)` of the first comment of ours that
@@ -158,9 +170,9 @@ impl WriteAccess<'_> {
                 if !body.contains(marker) || !is_ours(comment, viewer) {
                     continue;
                 }
-                let id = comment["id"].as_u64().ok_or_else(|| {
-                    "a matching pull request comment is missing its id".to_owned()
-                })?;
+                let Some(id) = comment["id"].as_u64() else {
+                    continue;
+                };
                 return Ok(Some((id, comment["body"].as_str().map(ToOwned::to_owned))));
             }
             if complete {
@@ -192,11 +204,9 @@ impl WriteAccess<'_> {
 }
 
 fn is_ours(comment: &Value, viewer: Option<&str>) -> bool {
-    if comment["performed_via_github_app"] == json!(true) {
-        return true;
-    }
+    let author = comment["user"]["login"].as_str().unwrap_or_default();
     match viewer {
-        Some(login) => comment["user"]["login"].as_str() == Some(login),
+        Some(login) => login.eq_ignore_ascii_case(author),
         None => comment["user"]["type"].as_str() == Some("Bot"),
     }
 }
