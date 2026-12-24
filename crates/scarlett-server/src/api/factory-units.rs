@@ -467,6 +467,9 @@ mod factory_personal_models;
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
 mod factory_project_delete;
+#[cfg(test)]
+#[path = "factory-project-delete-tests.rs"]
+mod factory_project_delete_tests;
 #[path = "factory-project-patch.rs"]
 mod factory_project_patch;
 #[path = "factory-project-source-control-routes.rs"]
