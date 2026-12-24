@@ -56,13 +56,13 @@ pub(super) async fn updated(
         Source::new("gitlab-pr", &key)
             .lock(&mut tx, org, project)
             .await?;
-        let cards: Vec<Card> = sqlx::query_as(CARD)
+        let mut cards: Vec<Card> = sqlx::query_as(CARD)
             .bind(org)
             .bind(project)
             .bind(&key)
             .fetch_all(&mut *tx)
             .await?;
-        let [card] = cards.as_slice() else {
+        let [card] = cards.as_mut_slice() else {
             continue;
         };
         found = true;
@@ -79,7 +79,7 @@ async fn record_push(
     org: &str,
     project: &str,
     identity: &str,
-    card: &Card,
+    card: &mut Card,
     event: &ParsedGitLabWebhook,
 ) -> Result<bool, OrderError> {
     let mr = &event.payload["object_attributes"];
@@ -96,6 +96,12 @@ async fn record_push(
     {
         return Ok(false);
     }
+    if let Some(draft) = mr["draft"]
+        .as_bool()
+        .or_else(|| mr["work_in_progress"].as_bool())
+    {
+        card.metadata["draft"] = json!(draft);
+    }
     let now = Utc::now().trunc_subsecs(3);
     let revision: i32 = sqlx::query_scalar(
         "UPDATE factory_board_items SET metadata=COALESCE(metadata,'{}'::jsonb) || $2,
@@ -104,7 +110,8 @@ async fn record_push(
          WHERE id=$1::uuid RETURNING revision",
     )
     .bind(&card.id)
-    .bind(json!({"pullRequestHeadSha":sha,"pullRequestHeadAt":at,"pullRequestHeadDeliveryId":event.delivery_id}))
+    .bind(json!({"pullRequestHeadSha":sha,"pullRequestHeadAt":at,
+        "pullRequestHeadDeliveryId":event.delivery_id,"draft":card.metadata["draft"]}))
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;

@@ -699,9 +699,10 @@ struct ReviewStart {
 }
 
 impl ReviewStart {
-    /// Only a review of a trusted author's change starts without a person's consent.
+    /// Only a review of a trusted author's finished change starts without a
+    /// person's consent.
     fn status(&self, metadata: &Value) -> &'static str {
-        if self.automatic && metadata["authorTrusted"] == true {
+        if self.automatic && metadata["authorTrusted"] == true && metadata["draft"] != true {
             "pending"
         } else {
             "proposed"
@@ -717,9 +718,7 @@ async fn review_start(
     project: &str,
 ) -> sqlx::Result<Option<ReviewStart>> {
     let row: Option<(Value, bool)> = sqlx::query_as(
-        "SELECT b.runner, b.auto_start OR COALESCE(p.auto_run_enabled, false)
-         FROM factory_board_phases b JOIN factory_projects p
-           ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
+        "SELECT b.runner, b.auto_start FROM factory_board_phases b
          WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work'
            AND b.phase_key='pr-review' AND b.kind='working' AND b.runner IS NOT NULL",
     )

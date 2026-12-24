@@ -4,16 +4,20 @@ const FIRST: &str = "1111111111111111111111111111111111111111";
 const SECOND: &str = "2222222222222222222222222222222222222222";
 const THIRD: &str = "3333333333333333333333333333333333333333";
 
-async fn lab(auto_run: bool) -> TestResult<Mounted> {
+async fn lab(auto_start: bool) -> TestResult<Mounted> {
     let mounted = mounted().await?;
     sqlx::query("DROP TRIGGER native_intake_retry_fail_once ON public.factory_work_items")
         .execute(&mounted.pool)
         .await?;
-    sqlx::query("UPDATE factory_projects SET auto_run_enabled=$1 WHERE id=$2::uuid")
-        .bind(auto_run)
-        .bind(&mounted.project)
-        .execute(&mounted.pool)
-        .await?;
+    let phases = sqlx::query(
+        "UPDATE factory_board_phases SET auto_start=$1
+         WHERE factory_project_id=$2 AND board_key='work' AND phase_key='pr-review'",
+    )
+    .bind(auto_start)
+    .bind(&mounted.project)
+    .execute(&mounted.pool)
+    .await?;
+    assert_eq!(phases.rows_affected(), 1);
     Ok(mounted)
 }
 
@@ -24,6 +28,7 @@ struct Push<'a> {
     /// Minute of the hour the merge request was last updated.
     minute: u32,
     base: &'a str,
+    draft: bool,
 }
 
 const OPENED: Push<'static> = Push {
@@ -32,12 +37,13 @@ const OPENED: Push<'static> = Push {
     head: FIRST,
     minute: 0,
     base: "main",
+    draft: false,
 };
 
 async fn deliver(lab: &Mounted, push: Push<'_>) -> TestResult {
     let mut attributes = json!({
         "iid":7,"action":push.action,"state":"opened","title":"Fix the parser",
-        "description":"Closes #12, see also #13","draft":false,
+        "description":"Closes #12, see also #13","draft":push.draft,
         "source_branch":"fix","target_branch":push.base,"author_id":5,
         "url":format!("http://{}/{REPOSITORY_PATH}/-/merge_requests/7", lab._requester.host),
         "created_at":"2099-01-01T00:00:00Z",
@@ -143,6 +149,49 @@ async fn automatic_review_starts_only_for_a_trusted_author() -> TestResult {
             .iter()
             .any(|status| status == "pending")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_waits_for_a_person_until_a_push_after_it_is_ready() -> TestResult {
+    let lab = lab(true).await?;
+    deliver(
+        &lab,
+        Push {
+            draft: true,
+            ..OPENED
+        },
+    )
+    .await?;
+    assert_eq!(reviews(&lab).await?, ["proposed"]);
+
+    settle_reviews(&lab).await?;
+    deliver(
+        &lab,
+        Push {
+            action: "update",
+            head: SECOND,
+            minute: 5,
+            draft: true,
+            ..OPENED
+        },
+    )
+    .await?;
+    assert_eq!(reviews(&lab).await?, ["succeeded", "proposed"]);
+
+    settle_reviews(&lab).await?;
+    deliver(
+        &lab,
+        Push {
+            action: "update",
+            head: THIRD,
+            minute: 10,
+            ..OPENED
+        },
+    )
+    .await?;
+    assert_eq!(card(&lab).await?.1["draft"], false);
+    assert_eq!(reviews(&lab).await?, ["succeeded", "succeeded", "pending"]);
     Ok(())
 }
 
