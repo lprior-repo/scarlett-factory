@@ -288,14 +288,33 @@ impl OutcomeTool {
         claim: &OutcomeClaim,
         args: &Value,
     ) -> Result<Value, String> {
-        let report = Report::deserialize(args).map_err(|error| error.to_string())?;
+        let choices = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
+            .map(|choice| choice.key)
+            .collect::<Vec<_>>();
+        let report = Report::deserialize(args).map_err(|error| error.to_string());
+        let report = match report {
+            Ok(report) => report,
+            Err(error) => {
+                return Ok(json!({"isError":true,"content":format!(
+                    "Invalid factory_report_outcome arguments: {error}. Provide \"outcome\" (one of {choices:?}) and a non-empty \"reason\".")}));
+            }
+        };
         let reason = report.reason.trim();
         if reason.is_empty() {
-            return Err("reason must not be empty".into());
+            return Ok(
+                json!({"isError":true,"content":"reason must not be empty. Briefly explain why the phase ended this way."}),
+            );
         }
         let choice = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
             .find(|choice| choice.key == report.outcome)
-            .ok_or_else(|| "Undeclared phase outcome".to_owned())?;
+            .ok_or_else(|| "Undeclared phase outcome".to_owned());
+        let choice = match choice {
+            Ok(choice) => choice,
+            Err(_) => {
+                return Ok(json!({"isError":true,"content":format!(
+                    "Undeclared phase outcome {:?}. Allowed outcomes: {:?}.", report.outcome, choices)}));
+            }
+        };
         if self.plan_exit()
             && self
                 .phases

@@ -58,6 +58,8 @@ pub(in super::super) enum ProcessorError {
     Tripwire(&'static str),
     #[error("{0}")]
     Credential(#[from] FactoryError),
+    #[error("{0}")]
+    Agent(String),
 }
 
 const PROJECTED_FIELDS: [&str; 10] = [

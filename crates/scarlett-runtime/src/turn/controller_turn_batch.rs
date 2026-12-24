@@ -8,7 +8,7 @@ impl AsyncTurn<'_, '_, '_> {
         mut batch: ToolBatch,
         mut resumed: Option<(WaitKind, WaitAnswer)>,
     ) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
-        while let Some((call, args)) = batch.remaining_calls.pop_front() {
+        while let Some((mut call, args)) = batch.remaining_calls.pop_front() {
             let call_index = batch.index;
             let repeated_call = !self.call_ids.insert(call.id.clone());
             let role_denied = self
@@ -67,6 +67,11 @@ impl AsyncTurn<'_, '_, '_> {
                 }
             } else if denied_reason.is_some() || self.cancelled() {
                 None
+            } else if let Err(error) = serde_json::from_str::<serde::de::IgnoredAny>(&call.args) {
+                Some(json!({"isError":true,"content":format!(
+                    "The arguments for {} are not valid JSON: {error}. Call the tool again with a JSON object.",
+                    call.name
+                )}))
             } else {
                 match self.deps.tools.interactive(&call.name, &args).await {
                     Some(InteractiveTool::Result(value)) => Some(value),
@@ -297,6 +302,10 @@ impl AsyncTurn<'_, '_, '_> {
             batch
                 .tool_rows
                 .push(json!({"role":"tool","tool_call_id":call.id,"content":wire_result}));
+            if serde_json::from_str::<serde::de::IgnoredAny>(&call.args).is_err() {
+                // Providers reject a history that contains malformed arguments.
+                call.args = args.to_string();
+            }
             batch.wire.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.args}}));
             if self.cancelled() {
                 let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();

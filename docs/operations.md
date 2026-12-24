@@ -399,6 +399,8 @@ The first start may run a database upgrade. Read section 12 before you start a d
 
 Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Without both, no turn runs. Add `SCARLETT_TURN_PROVIDER_KEY` only if the provider needs one. The sandbox worktree and temp settings are described in the example file.
 
+If people reach the server through a public hostname or a reverse proxy, set `SCARLETT_PUBLIC_URL` in `native.env` to that origin, for example `https://scarlett.example.com`. Sign-in redirects and A2A agent cards then use it. Without it, the server only trusts a loopback `Host` such as `localhost:4111`. For any other `Host` it sends relative links, because a client can put anything in that header.
+
 Systemd limits:
 
 - systemd allows the server 630 seconds to become ready, so that a first upgrade can finish. If the server exits before that, the start fails at once.

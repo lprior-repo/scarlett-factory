@@ -2,18 +2,26 @@ use serde_json::Value;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 
-pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>, String> {
+pub(super) enum PreflightError {
+    /// Client-fixable definition problems (structure, references, cycles).
+    Invalid(String),
+    /// Internal failures loading referenced workflows or agents.
+    Storage(String),
+}
+
+pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>, PreflightError> {
     let mut plan = scarlett_core::workflows::prepare(
         config,
         super::factory_scarlett_api_agents::registry(),
         super::factory_scarlett_api_agents::listing("list-available-classifiers"),
-    )?;
+    )
+    .map_err(PreflightError::Invalid)?;
     let mut refs = std::mem::take(&mut plan.workflows);
     let agents = std::mem::take(&mut plan.agents);
     let mut stored_graphs = HashMap::new();
     let load_error = |error: sqlx::Error| {
         tracing::error!(%error,"workflow references unavailable");
-        "Unable to load workflow references".to_owned()
+        PreflightError::Storage("Unable to load workflow references".to_owned())
     };
     let registered = if refs.is_empty() {
         Value::Object(Default::default())
@@ -46,16 +54,16 @@ pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>
         let owned=sqlx::query_scalar::<_,String>(r#"SELECT id FROM scarlett_agents WHERE status='published' AND "authorId"=$1 AND id=ANY($2)"#).bind(super::factory_request_auth::LOCAL_USER_ID).bind(agents.into_iter().collect::<Vec<_>>()).fetch_all(pool).await.map_err(load_error)?;
         plan.resolve_agents(owned);
     }
-    let order = plan.finish()?;
+    let order = plan.finish().map_err(PreflightError::Invalid)?;
     let graphs = reachable_workflow_graphs(pool, config, &registered, stored_graphs)
         .await
         .map_err(load_error)?;
     if let Some(mut cycle) = circular_workflow_ids(&graphs) {
         cycle.sort_unstable();
-        return Err(format!(
+        return Err(PreflightError::Invalid(format!(
             "Dynamic workflow bundle has a circular nested-workflow dependency among: {}.",
             cycle.join(", ")
-        ));
+        )));
     }
     Ok(order)
 }

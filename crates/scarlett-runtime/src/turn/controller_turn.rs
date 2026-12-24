@@ -919,11 +919,8 @@ impl AsyncTurn<'_, '_, '_> {
                 let mut parsed_calls = Vec::with_capacity(calls.len());
                 for call in calls {
                     self.emit(json!({"type":"tool_input_end","threadId":self.config.thread_id,"toolCallId":call.id,"messageId":mid})).await.map_err(ControllerRoundError::Direct)?;
-                    let args = serde_json::from_str(&call.args).map_err(|error| {
-                        ControllerRoundError::Persist(StepFailure::arguments(FactoryError::new(
-                            format!("tool call arguments are not JSON: {error}"),
-                        )))
-                    })?;
+                    // `tool_batch` reports malformed arguments back to the model.
+                    let args = serde_json::from_str(&call.args).unwrap_or_else(|_| json!({}));
                     parsed_calls.push((call, args));
                 }
                 let base = self.open.as_ref().map_or(0, |open| open.live)

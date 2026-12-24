@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
-use rig_reqwest::reqwest;
+use rig_reqwest::reqwest::{self, header::HeaderMap};
 use serde_json::Value;
 
 use crate::turn::FactoryError;
@@ -217,6 +217,36 @@ fn configure_http(
     let Some((tenant, policy)) = scope else {
         return RigHttp::new(base);
     };
+    RigHttp::with_pool_scope(base, tenant, &credential_scope(wire), policy)
+}
+
+/// Client for an endpoint a user saved. `headers` carry its secrets under names
+/// only that user knows, so a redirect is returned instead of followed.
+pub fn custom_http_scoped(
+    base: &str,
+    headers: &HeaderMap,
+    wire: &mut WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Result<RigHttp, FactoryError> {
+    configure_wire(wire);
+    wire.headers.remove("authorization");
+    for (name, value) in headers {
+        let value = value
+            .to_str()
+            .map_err(|_| FactoryError::new(format!("Provider header {name} is not valid text")))?;
+        wire.headers
+            .insert(name.as_str().to_owned(), value.to_owned());
+    }
+    RigHttp::with_pool_scope_no_redirects(
+        base.trim_end_matches('/'),
+        tenant,
+        &credential_scope(wire),
+        policy,
+    )
+}
+
+fn credential_scope(wire: &WireRequest) -> String {
     let mut credential_hasher = blake3::Hasher::new();
     for (name, value) in &wire.headers {
         credential_hasher.update(&(name.len() as u64).to_be_bytes());
@@ -224,8 +254,7 @@ fn configure_http(
         credential_hasher.update(&(value.len() as u64).to_be_bytes());
         credential_hasher.update(value.as_bytes());
     }
-    let credential = credential_hasher.finalize();
-    RigHttp::with_pool_scope(base, tenant, credential.to_hex().as_str(), policy)
+    credential_hasher.finalize().to_hex().to_string()
 }
 
 fn configure_wire(wire: &mut WireRequest) {

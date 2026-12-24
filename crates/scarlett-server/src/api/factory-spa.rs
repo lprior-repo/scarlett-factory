@@ -4,12 +4,12 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read as _, Seek as _};
 use std::path::{Component, Path};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::Response;
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 use rustix::io::Errno;
@@ -208,6 +208,7 @@ impl UiDist {
 struct OpenedFile {
     file: File,
     length: u64,
+    policy: Option<HeaderValue>,
 }
 
 fn open_file(root: &File, relative: &str) -> Result<Option<OpenedFile>, AssetError> {
@@ -230,11 +231,23 @@ fn open_file(root: &File, relative: &str) -> Result<Option<OpenedFile>, AssetErr
         ) => return Ok(None),
         Err(error) => return Err(AssetError::Io(error.into())),
     };
-    let file = File::from(fd);
+    let mut file = File::from(fd);
     let metadata = file.metadata().map_err(AssetError::Io)?;
-    Ok(metadata.is_file().then_some(OpenedFile {
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let policy = if mime_for(relative).starts_with("text/html") {
+        let mut html = Vec::new();
+        file.read_to_end(&mut html).map_err(AssetError::Io)?;
+        file.rewind().map_err(AssetError::Io)?;
+        crate::host_gate::page_policy(&String::from_utf8_lossy(&html))
+    } else {
+        None
+    };
+    Ok(Some(OpenedFile {
         file,
         length: metadata.len(),
+        policy,
     }))
 }
 
@@ -325,10 +338,13 @@ fn serve_file(
     } else {
         REVALIDATE_CACHE
     };
-    let response = Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime_for(name))
         .header(header::CACHE_CONTROL, cache);
+    if let Some(policy) = opened.policy {
+        response = response.header(header::CONTENT_SECURITY_POLICY, policy);
+    }
     let response = if *method == Method::HEAD {
         response
     } else {
@@ -386,6 +402,44 @@ mod tests {
     async fn body_text(response: Response) -> Result<String, Box<dyn Error>> {
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
         Ok(String::from_utf8(bytes.to_vec())?)
+    }
+
+    #[tokio::test]
+    async fn html_policy_follows_the_inline_scripts_on_disk() -> TestResult {
+        let (tree, dist) = fixture().await?;
+        let index = tree.path().join("dist/index.html");
+        for (html, expected) in [
+            (
+                "<script>one()</script><SCRIPT type=module async src=\"/a.js\"></SCRIPT>\
+                 <script type=\"module\">two()\n</script>",
+                " 'sha256-HR7iaask9daLMRRskMI++QeJtjWDOjyPA6lGzYGzKW4=' \
+                 'sha256-KUcSpvSxT6ZpY6acqJ+PnKqVvcJP86bOsmFTj6jYNDk='",
+            ),
+            (
+                "<script>rebuilt()</script>",
+                " 'sha256-AArbTGAeFvzB7BP5BSvLWVt92qsBW8XYFhVuLimK9wY='",
+            ),
+            ("<main>no scripts</main>", ""),
+        ] {
+            std::fs::write(&index, html)?;
+            for method in [Method::GET, Method::HEAD] {
+                let response = request(&dist, method, "/", None).await?.ok_or("no page")?;
+                let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str()?;
+                assert!(
+                    policy.contains(&format!("script-src 'self' 'wasm-unsafe-eval'{expected};")),
+                    "{policy}"
+                );
+            }
+        }
+        let script = request(&dist, Method::GET, "/assets/app.js", None)
+            .await?
+            .ok_or("no script")?;
+        assert!(
+            !script
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY)
+        );
+        Ok(())
     }
 
     #[test]

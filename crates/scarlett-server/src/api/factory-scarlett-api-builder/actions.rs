@@ -625,7 +625,7 @@ async fn handle_template(
     let Some(Value::Object(_)) = body.remove(field) else {
         return native_json(
             StatusCode::BAD_REQUEST,
-            super::invalid_body(&[field]),
+            super::invalid_body(field, "expected object"),
             headers,
         );
     };
@@ -737,7 +737,7 @@ pub(super) async fn handle(
     let Some(data @ Value::Object(_)) = body.remove(field) else {
         return native_json(
             StatusCode::BAD_REQUEST,
-            super::invalid_body(&[field]),
+            super::invalid_body(field, "expected object"),
             &headers,
         );
     };

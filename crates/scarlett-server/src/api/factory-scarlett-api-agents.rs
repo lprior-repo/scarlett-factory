@@ -1030,6 +1030,8 @@ pub(super) async fn enhance_instructions(
     let tenant = format!("org:{}:user:{}", auth.org_id, auth.user_id);
     let policy = format!("agent-enhance:{}", model);
     match enhance::execute(
+        &storage,
+        &auth.user_id,
         &model,
         object["instructions"].as_str().unwrap_or_default(),
         object["comment"].as_str().unwrap_or_default(),

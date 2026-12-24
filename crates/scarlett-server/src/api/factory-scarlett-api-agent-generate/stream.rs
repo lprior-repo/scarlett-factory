@@ -437,7 +437,10 @@ impl ChatState {
             return invalid();
         };
         let delta = &choice["delta"];
-        if self.finish_reason.is_some() || !delta.is_object() || !delta["tool_calls"].is_null() {
+        if self.finish_reason.is_some()
+            || !delta.is_object()
+            || text_completion::has_tool_calls(delta)
+        {
             return invalid();
         }
         let offset = self.text.len();

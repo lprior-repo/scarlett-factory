@@ -1,0 +1,167 @@
+//! Dataset items answered by an agent.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::time::{sleep, timeout};
+
+use super::super::super::{
+    factory_scarlett_api_responses::{input_messages, text_turn, turn_model},
+    factory_scarlett_api_stored_agents::models::Selections,
+};
+use super::output_processor::ProcessorError;
+use super::*;
+
+const DEFAULT_ITEM_TIMEOUT_MS: u64 = 10 * 60 * 1_000;
+const MAX_RETRIES: u64 = 10;
+const ERROR_BODY_LIMIT: usize = 64 * 1024;
+
+/// What a claimed job needs to run its item on an agent, saved with the job so a
+/// restarted server continues with the same settings.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in super::super) struct AgentRun {
+    pub(super) id: String,
+    model: String,
+    item_timeout_ms: u64,
+    max_retries: u64,
+    /// Read by the claim query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_concurrency: Option<u64>,
+}
+
+impl AgentRun {
+    pub(in super::super) async fn admit(
+        pool: &PgPool,
+        selections: Option<&Selections>,
+        id: &str,
+        request: &Value,
+        headers: &HeaderMap,
+    ) -> Result<Self, Response> {
+        if request
+            .get("agentVersion")
+            .is_some_and(|version| !version.is_null())
+        {
+            return Err(issue(
+                headers,
+                "agentVersion",
+                "Built-in agents have no saved versions. Leave agentVersion out",
+            ));
+        }
+        let requested = request.get("agentModel").and_then(|model| {
+            Some(format!(
+                "{}/{}",
+                model["provider"].as_str()?,
+                model["modelId"].as_str()?
+            ))
+        });
+        let item_timeout_ms = whole_number(request, "itemTimeout", 1..=i64::MAX as u64, headers)?
+            .unwrap_or(DEFAULT_ITEM_TIMEOUT_MS);
+        let max_retries =
+            whole_number(request, "maxRetries", 0..=MAX_RETRIES, headers)?.unwrap_or(0);
+        let max_concurrency =
+            whole_number(request, "maxConcurrency", 1..=i64::MAX as u64, headers)?;
+        Ok(Self {
+            id: id.to_owned(),
+            model: turn_model(pool, selections, id, requested.as_deref(), headers).await?,
+            item_timeout_ms,
+            max_retries,
+            max_concurrency,
+        })
+    }
+
+    /// The outcome and how many retries it took.
+    pub(super) async fn execute(
+        &self,
+        project: &ProjectReads,
+        input: &Value,
+    ) -> (Result<Value, ProcessorError>, i32) {
+        let Some(messages) = messages(input) else {
+            return (Err(ProcessorError::Input(INPUT_HELP)), 0);
+        };
+        let mut retries = 0_i32;
+        loop {
+            let outcome = self.attempt(project, &messages).await;
+            if outcome.is_ok() || u64::from(retries.unsigned_abs()) >= self.max_retries {
+                return (outcome, retries);
+            }
+            retries += 1;
+            sleep(Duration::from_secs(1 << retries.min(5))).await;
+        }
+    }
+
+    async fn attempt(
+        &self,
+        project: &ProjectReads,
+        messages: &[Value],
+    ) -> Result<Value, ProcessorError> {
+        let headers = HeaderMap::new();
+        let turn = text_turn(project, &self.id, &self.model, messages, &headers);
+        match timeout(Duration::from_millis(self.item_timeout_ms), turn).await {
+            Ok(Ok(output)) => Ok(output),
+            Ok(Err(response)) => Err(ProcessorError::Agent(error_message(response).await)),
+            Err(_) => Err(ProcessorError::Agent(format!(
+                "The agent did not answer within {} ms",
+                self.item_timeout_ms
+            ))),
+        }
+    }
+}
+
+const INPUT_HELP: &str =
+    "An agent item needs text: a string, a list of messages, or an object with messages";
+
+pub(super) fn validate(input: &Value) -> Result<(), ProcessorError> {
+    messages(input)
+        .map(|_| ())
+        .ok_or(ProcessorError::Input(INPUT_HELP))
+}
+
+fn messages(input: &Value) -> Option<Vec<Value>> {
+    input_messages(input.get("messages").unwrap_or(input))
+}
+
+fn whole_number(
+    request: &Value,
+    field: &str,
+    range: std::ops::RangeInclusive<u64>,
+    headers: &HeaderMap,
+) -> Result<Option<u64>, Response> {
+    match request.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .filter(|value| range.contains(value))
+            .map(Some)
+            .ok_or_else(|| {
+                let message = if *range.end() == i64::MAX as u64 {
+                    format!("Expected a whole number of at least {}", range.start())
+                } else {
+                    format!(
+                        "Expected a whole number from {} to {}",
+                        range.start(),
+                        range.end()
+                    )
+                };
+                issue(headers, field, &message)
+            }),
+    }
+}
+
+fn issue(headers: &HeaderMap, field: &str, message: &str) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
+        headers,
+    )
+}
+
+async fn error_message(response: Response) -> String {
+    let status = response.status();
+    axum::body::to_bytes(response.into_body(), ERROR_BODY_LIMIT)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|body| body["error"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("The agent run failed with status {status}"))
+}

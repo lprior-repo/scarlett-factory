@@ -543,25 +543,15 @@ pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
     native_json(status, json!({"error": message}), request.headers())
 }
 
+/// Browsers read `//host`, `/\\host` and `/<tab>/host` as another site.
+fn is_local_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains(|character: char| character == '\\' || character.is_control())
+}
+
 fn callback(request: Request) -> Response {
-    let host = request
-        .headers()
-        .get("x-scarlett-public-host")
-        .or_else(|| request.headers().get("x-forwarded-host"))
-        .or_else(|| request.headers().get("host"))
-        .and_then(|value| value.to_str().ok())
-        .map_or("127.0.0.1", |value| value);
-    let protocol = if request
-        .headers()
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        == Some("https")
-    {
-        "https"
-    } else {
-        "http"
-    };
-    let origin = format!("{protocol}://{host}");
+    let origin = super::factory_public_origin::trusted_origin(request.headers());
     let query = request.uri().query().map_or("", |query| query);
     let params =
         form_urlencoded::parse(query.as_bytes()).collect::<std::collections::HashMap<_, _>>();
@@ -588,21 +578,20 @@ fn callback(request: Request) -> Response {
                     .map_or_else(|| "/".to_owned(), |(_, decoded)| decoded.into_owned())
             },
         );
-    let redirect_target = if redirect.starts_with("http") {
-        url::Url::parse(&redirect)
-            .ok()
-            .filter(|url| url.scheme() == "http" || url.scheme() == "https")
-            .filter(|url| {
-                let target_origin = url.origin().ascii_serialization();
-                let base_origin = url::Url::parse(&origin)
-                    .ok()
-                    .map_or_else(String::new, |base| base.origin().ascii_serialization());
-                target_origin == base_origin
-                    || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-            })
-            .map_or_else(|| format!("{origin}/"), |_| redirect)
+    let own_absolute_url = url::Url::parse(&redirect).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && (Some(url.origin().ascii_serialization()) == origin
+                || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    });
+    let redirect_target = if own_absolute_url {
+        redirect
     } else {
-        format!("{origin}{redirect}")
+        let path = if is_local_path(&redirect) {
+            redirect.as_str()
+        } else {
+            "/"
+        };
+        format!("{}{path}", origin.unwrap_or_default())
     };
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::FOUND;

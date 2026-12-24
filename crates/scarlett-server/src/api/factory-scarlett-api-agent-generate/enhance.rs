@@ -1,10 +1,9 @@
+use super::super::ProjectReads;
 use super::response_text::invalid_response;
-use super::{
-    AgentProvider, native_json, provider, provider_transport_error, request, response_text,
-};
+use super::route::Route;
+use super::{AgentProvider, native_json, provider_transport_error, request, response_text};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use scarlett_runtime::turn::rig_boundary::ChatProvider;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
@@ -76,7 +75,10 @@ fn missing_provider(headers: &HeaderMap) -> Response {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::units) async fn execute(
+    storage: &ProjectReads,
+    owner: &str,
     model: &str,
     instructions: &str,
     comment: &str,
@@ -88,20 +90,10 @@ pub(in crate::units) async fn execute(
         .split_once('/')
         .filter(|(_, id)| !id.is_empty())
         .ok_or_else(|| missing_provider(headers))?;
-    let provider = match provider_id {
-        "openai" => AgentProvider::Native(WireKind::OpenAi),
-        "anthropic" => AgentProvider::Native(WireKind::Anthropic),
-        name => {
-            if let Some(error) = provider::unsafe_gateway_override() {
-                return Err(provider_transport_error(error, headers));
-            }
-            let chat = ChatProvider::from_id(name).ok_or_else(|| missing_provider(headers))?;
-            if scarlett_runtime::turn::models_dev::api_key(name).is_none() {
-                return Err(missing_provider(headers));
-            }
-            AgentProvider::Chat(chat)
-        }
-    };
+    let route = Route::resolve(storage, owner, provider_id, false, headers)
+        .await?
+        .ok_or_else(|| missing_provider(headers))?;
+    let provider = route.provider();
     let user = if comment.is_empty() {
         format!("We need to improve the system prompt.\nCurrent: {instructions}")
     } else {
@@ -135,14 +127,10 @@ pub(in crate::units) async fn execute(
         }});
     }
 
-    let http = match provider {
-        AgentProvider::Native(kind) => {
-            provider::provider_http_scoped(kind, &mut wire, tenant, policy)
-                .ok_or_else(|| missing_provider(headers))?
-        }
-        AgentProvider::Chat(chat) => provider::chat_http_scoped(chat, &mut wire, tenant, policy),
-    }
-    .map_err(|error| provider_transport_error(&error, headers))?;
+    let http = route
+        .http(&mut wire, tenant, policy)
+        .ok_or_else(|| missing_provider(headers))?
+        .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, response) = response_text::send(&http, &wire, headers).await?;
     parse_enhancement(provider, &response, headers)
 }

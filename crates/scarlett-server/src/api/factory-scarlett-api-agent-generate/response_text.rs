@@ -5,8 +5,12 @@ use scarlett_runtime::turn::rig_http::RigHttp;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-use super::provider::provider_http;
-use super::{ToolPolicy, native_json, provider_status_error, provider_transport_error, request};
+use super::super::ProjectReads;
+use super::route::Route;
+use super::{
+    AgentProvider, ToolPolicy, native_json, provider_status_error, provider_transport_error,
+    request, text_completion,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in super::super) enum TextFormat {
@@ -25,8 +29,25 @@ const JSON_OBJECT_INJECTION: &str = concat!(
     "You MUST answer with a JSON object that matches the JSON schema above."
 );
 
-fn inject_json_object_instruction(body: &mut Value) {
-    let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) else {
+fn inject_json_object_instruction(provider: AgentProvider, body: &mut Value) {
+    let field = match provider {
+        AgentProvider::Native(WireKind::Anthropic) => {
+            match &mut body["system"] {
+                Value::Array(parts) => {
+                    parts.push(json!({"type":"text","text":JSON_OBJECT_INJECTION}));
+                }
+                Value::String(system) => {
+                    system.push_str("\n\n");
+                    system.push_str(JSON_OBJECT_INJECTION);
+                }
+                system => *system = json!(JSON_OBJECT_INJECTION),
+            }
+            return;
+        }
+        AgentProvider::Native(WireKind::OpenAi) => "input",
+        AgentProvider::Chat(_) => "messages",
+    };
+    let Some(input) = body.get_mut(field).and_then(Value::as_array_mut) else {
         return;
     };
     for item in input.iter_mut() {
@@ -181,7 +202,10 @@ pub(super) fn apply_openai_instruction_roles(model: &str, body: &mut Value) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in super::super) async fn execute(
+    storage: &ProjectReads,
+    owner: &str,
     model: &str,
     input: &Value,
     agent: &Value,
@@ -189,13 +213,25 @@ pub(in super::super) async fn execute(
     format: Option<&TextFormat>,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
+    let bad_request =
+        |message: String| native_json(StatusCode::BAD_REQUEST, json!({"error":message}), headers);
     let request::Turns::Native(turns) = request::parse_turns(input) else {
-        return Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid text input"}),
-            headers,
-        ));
+        return Err(bad_request("Invalid text input".to_owned()));
     };
+    let (provider_name, model_id) = model
+        .split_once('/')
+        .ok_or_else(|| bad_request(format!("Model \"{model}\" has no provider")))?;
+    let unconfigured = || {
+        native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":format!("Model provider \"{provider_name}\" is not configured")}),
+            headers,
+        )
+    };
+    let route = Route::resolve(storage, owner, provider_name, false, headers)
+        .await?
+        .ok_or_else(unconfigured)?;
+    let provider = route.provider();
     let instructions = request::instructions(input, agent).map_err(|error| {
         native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -207,39 +243,67 @@ pub(in super::super) async fn execute(
         .iter()
         .map(|instruction| instruction.text.as_ref())
         .collect();
-    let mut wire =
-        request::provider_request(WireKind::OpenAi, model, &system, &turns, false, &[], None)
-            .map_err(|error| provider_transport_error(&error, headers))?;
+    let mut wire = request::provider_request(provider, model_id, &system, &turns, false, &[], None)
+        .map_err(|error| provider_transport_error(&error, headers))?;
     match format {
         Some(TextFormat::JsonObject) => {
-            inject_json_object_instruction(&mut wire.body);
+            inject_json_object_instruction(provider, &mut wire.body);
         }
         Some(TextFormat::JsonSchema {
             schema,
             strict,
             name,
             description,
-        }) => {
-            let mut wire_format = json!({"type":"json_schema","strict":*strict,"name":name});
-            if let Some(description) = description {
-                wire_format["description"] = json!(description);
-            }
-            wire_format["schema"] = schema.clone();
-            wire.body["text"] = json!({"format":wire_format});
-        }
+        }) => apply_json_schema(
+            provider,
+            &mut wire.body,
+            schema,
+            *strict,
+            name,
+            description.as_deref(),
+        ),
         None => {}
     }
-    apply_openai_instruction_roles(model, &mut wire.body);
-    wire.body["store"] = json!(false);
-    tool_policy.apply(&mut wire.body);
-    let http = provider_http(WireKind::OpenAi, &mut wire)
-        .ok_or_else(|| {
-            native_json(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error":"OpenAI provider is not configured"}),
-                headers,
-            )
-        })?
+    if provider == AgentProvider::Native(WireKind::OpenAi) {
+        apply_openai_instruction_roles(model_id, &mut wire.body);
+        wire.body["store"] = json!(false);
+        tool_policy.apply(&mut wire.body);
+    }
+    let tenant = format!("user:{owner}");
+    let http = route
+        .http(&mut wire, &tenant, &format!("responses:{model}"))
+        .ok_or_else(unconfigured)?
         .map_err(|error| provider_transport_error(&error, headers))?;
-    send(&http, &wire, headers).await.map(|(_, body)| body)
+    let (_, body) = send(&http, &wire, headers).await?;
+    match provider {
+        AgentProvider::Native(WireKind::OpenAi) => Ok(body),
+        _ => {
+            text_completion::responses_body(provider, &body).map_err(|_| invalid_response(headers))
+        }
+    }
+}
+
+fn apply_json_schema(
+    provider: AgentProvider,
+    body: &mut Value,
+    schema: &Value,
+    strict: bool,
+    name: &str,
+    description: Option<&str>,
+) {
+    if provider == AgentProvider::Native(WireKind::Anthropic) {
+        body["output_config"] = json!({"format":{"type":"json_schema","schema":schema}});
+        return;
+    }
+    let mut format = json!({"strict":strict,"name":name});
+    if let Some(description) = description {
+        format["description"] = json!(description);
+    }
+    format["schema"] = schema.clone();
+    if matches!(provider, AgentProvider::Chat(_)) {
+        body["response_format"] = json!({"type":"json_schema","json_schema":format});
+    } else {
+        format["type"] = json!("json_schema");
+        body["text"] = json!({"format":format});
+    }
 }

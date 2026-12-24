@@ -882,9 +882,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .clone()
             .run(projects.pool.clone(), stop.subscribe()),
     );
-    let managed_dataset_runs = tokio::spawn(
-        units::ManagedDatasetRuntime::new().run(projects.pool.clone(), stop.subscribe()),
-    );
+    let managed_dataset_runs =
+        tokio::spawn(units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
     let schedule_wake = units::ScheduleWake::default();
     let schedules = tokio::spawn(units::run_schedules(
         projects.clone(),

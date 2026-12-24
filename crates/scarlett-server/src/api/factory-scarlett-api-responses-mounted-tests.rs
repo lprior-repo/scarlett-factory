@@ -178,10 +178,6 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         ),
         (
             StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"stream":true}),
-        ),
-        (
-            StatusCode::NOT_IMPLEMENTED,
             json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]}),
         ),
         (
@@ -205,7 +201,7 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":AGENT,"temperature":0}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::SERVICE_UNAVAILABLE,
             json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"}),
         ),
         (

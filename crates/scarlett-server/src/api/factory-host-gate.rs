@@ -1,11 +1,77 @@
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
-use axum::http::{HeaderValue, StatusCode, Version, header};
+use axum::http::{HeaderName, HeaderValue, StatusCode, Version, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use sha2::{Digest as _, Sha256};
 use std::convert::Infallible;
 
 const DEFAULT_HOSTNAME: &str = "127.0.0.1";
+
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+     script-src 'self' 'wasm-unsafe-eval'; \
+     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
+     font-src 'self' data: https://fonts.gstatic.com; \
+     img-src 'self' data: blob:; \
+     object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// The default policy plus the inline scripts found in `html`, so a rebuilt UI
+/// bundle can never drift from the hashes the browser is told to accept.
+pub(crate) fn page_policy(html: &str) -> Option<HeaderValue> {
+    let scripts = format!(
+        "script-src 'self' 'wasm-unsafe-eval'{};",
+        inline_script_sources(html)
+    );
+    CONTENT_SECURITY_POLICY
+        .replace("script-src 'self' 'wasm-unsafe-eval';", &scripts)
+        .parse()
+        .ok()
+}
+
+/// ` 'sha256-…'` for every inline script in `html`, ready to append to `script-src`.
+pub(crate) fn inline_script_sources(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut sources = String::new();
+    let mut at = 0;
+    while let Some(start) = lower[at..].find("<script").map(|index| at + index + 7) {
+        let Some(body) = lower[start..].find('>').map(|index| start + index + 1) else {
+            break;
+        };
+        let Some(end) = lower[body..].find("</script").map(|index| body + index) else {
+            break;
+        };
+        let external = lower[start..body]
+            .split_ascii_whitespace()
+            .any(|attribute| attribute.starts_with("src="));
+        if !external {
+            sources.push_str(" 'sha256-");
+            sources.push_str(&STANDARD.encode(Sha256::digest(&html[body..end])));
+            sources.push('\'');
+        }
+        at = end;
+    }
+    sources
+}
+
+const SECURITY_HEADERS: [(HeaderName, HeaderValue); 4] = [
+    (
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    ),
+    (
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    ),
+    (
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    ),
+    (
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("DENY"),
+    ),
+];
 
 pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
     let version = request.version();
@@ -15,6 +81,10 @@ pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
         rejected(version)
     };
     *response.version_mut() = Version::HTTP_11;
+    let headers = response.headers_mut();
+    for (name, value) in &SECURITY_HEADERS {
+        headers.entry(name).or_insert_with(|| value.clone());
+    }
     response
 }
 

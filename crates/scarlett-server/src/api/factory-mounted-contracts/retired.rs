@@ -103,11 +103,8 @@ async fn deprecated_stream_ui_validates_then_returns_deprecation_error() -> Test
         Some(json!({"messages":[]})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        body["error"],
-        "This endpoint is deprecated. Please use the @legacy/ai-sdk package for uiMessage transformations"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Argument \"messages\" is required");
     let (status, body) = send(
         &router,
         Method::POST,

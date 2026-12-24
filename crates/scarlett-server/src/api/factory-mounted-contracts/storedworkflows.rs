@@ -295,11 +295,8 @@ async fn mounted_stored_workflow_missing_detail_and_delete_are_consistent() -> T
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body,
-        json!({"success": true, "message": "Workflow not-present deleted"})
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Dynamic workflow \"not-present\" not found");
     Ok(())
 }
 

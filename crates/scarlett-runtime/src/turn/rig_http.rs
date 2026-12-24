@@ -163,9 +163,21 @@ pub(crate) fn pooled_transport_client(
     )
 }
 
-fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
+#[derive(Clone, Copy, Debug)]
+enum Redirects {
+    Follow,
+    Refuse,
+}
+
+fn build_client(
+    connect_timeout: Duration,
+    redirects: Redirects,
+) -> Result<reqwest::Client, FactoryError> {
     base_client_builder()
-        .redirect(reqwest::redirect::Policy::limited(20))
+        .redirect(match redirects {
+            Redirects::Follow => reqwest::redirect::Policy::limited(20),
+            Redirects::Refuse => reqwest::redirect::Policy::none(),
+        })
         .default_headers(fetch_default_headers())
         .connect_timeout(connect_timeout)
         .build()
@@ -175,7 +187,7 @@ fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryErr
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT)?);
+        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -196,6 +208,26 @@ impl RigHttp {
             tenant,
             credential,
             policy,
+            Redirects::Follow,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_STREAM_HEADERS_TIMEOUT,
+            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            DEFAULT_BODY_TIMEOUT,
+        )
+    }
+
+    pub(crate) fn with_pool_scope_no_redirects(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Result<Self, FactoryError> {
+        Self::with_scoped_stage_timeouts(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            Redirects::Refuse,
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_STREAM_HEADERS_TIMEOUT,
             DEFAULT_BUFFERED_HEADERS_TIMEOUT,
@@ -211,7 +243,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -233,7 +265,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -249,20 +281,24 @@ impl RigHttp {
         tenant: &str,
         credential: &str,
         policy: &str,
+        redirects: Redirects,
         connect_timeout: Duration,
         stream_headers_timeout: Duration,
         buffered_headers_timeout: Duration,
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let transport_policy = format!("rig-http-v1:connect-nanos={}", connect_timeout.as_nanos());
+        let transport_policy = format!(
+            "rig-http-v1:connect-nanos={}:redirects={redirects:?}",
+            connect_timeout.as_nanos()
+        );
         let client = pooled_client(
             &base_url,
             tenant,
             credential,
             policy,
             &transport_policy,
-            || build_client(connect_timeout),
+            || build_client(connect_timeout, redirects),
         )?;
         Ok(Self {
             base_url,

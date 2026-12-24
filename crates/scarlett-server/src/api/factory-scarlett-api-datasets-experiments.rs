@@ -1,11 +1,13 @@
 use super::*;
 use sqlx::types::Json;
+use std::sync::Arc;
 
 #[path = "factory-scarlett-api-datasets-experiment-input.rs"]
 pub(super) mod input;
 
 use super::super::{
     factory_request_auth::resolve_request_auth,
+    factory_scarlett_api_stored_agents::models::Selections,
     factory_stored_judge_runtime::published_experiment_pins,
 };
 use input::{create_experiment_version, missing_scorer_ids, target_exists};
@@ -66,11 +68,13 @@ async fn explicit_id_result_echo(
 
 pub(super) async fn create_experiment(
     _original: State<Original>,
-    pool: &PgPool,
+    storage: &ProjectReads,
     request: Request,
     dataset_id: &str,
 ) -> Response {
+    let pool = &storage.pool;
     let headers = request.headers().clone();
+    let selections = request.extensions().get::<Arc<Selections>>().cloned();
     let scoring_auth = request
         .extensions()
         .get::<ScoringRuntime>()
@@ -272,16 +276,10 @@ pub(super) async fn create_experiment(
                 && existing_target_type.as_deref() == target_type
                 && existing_target_id.as_deref() == target_id =>
             {
-                let managed = if target_type == Some("workflow")
-                    && target_id == Some(super::analysis::output_processor::TARGET_ID)
-                {
-                    match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#)
-                        .bind(id).fetch_one(pool).await {
-                        Ok(managed) => managed,
-                        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
-                    }
-                } else {
-                    false
+                let managed = match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#)
+                    .bind(id).fetch_one(pool).await {
+                    Ok(managed) => managed,
+                    Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
                 };
                 let (status, started_at) = if existing_status == "pending" && !managed {
                     let update = async {
@@ -399,18 +397,39 @@ pub(super) async fn create_experiment(
         }
     }
     if start_requested
-        && (target_type, target_id)
-            == (
-                Some("workflow"),
-                Some(super::analysis::output_processor::TARGET_ID),
-            )
+        && matches!(
+            (target_type, target_id),
+            (Some("agent"), Some(_))
+                | (
+                    Some("workflow"),
+                    Some(super::analysis::output_processor::TARGET_ID)
+                )
+        )
     {
+        let agent = match (target_type, target_id) {
+            (Some("agent"), Some(id)) => {
+                match super::managed::AgentRun::admit(
+                    pool,
+                    selections.as_deref(),
+                    id,
+                    &value,
+                    &headers,
+                )
+                .await
+                {
+                    Ok(agent) => Some(agent),
+                    Err(response) => return response,
+                }
+            }
+            _ => None,
+        };
         return super::managed::create_experiment(
             pool,
             &value,
             dataset_id,
             &headers,
             requested_version,
+            agent,
         )
         .await;
     }

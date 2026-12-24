@@ -4,7 +4,7 @@ use axum::http::{Request, header};
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestResult {
+async fn api_root_ignores_the_host_header_and_openapi_advertises_operations() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -17,7 +17,7 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
         Some("text/html; charset=UTF-8")
     );
     let html = std::str::from_utf8(&body)?;
-    assert!(html.contains("http://localhost/swagger-ui"), "{html}");
+    assert!(html.contains("href=\"/swagger-ui\""), "{html}");
 
     let request = Request::builder()
         .method(Method::GET)
@@ -28,11 +28,11 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 65_536).await?;
     let html = std::str::from_utf8(&body)?;
+    assert!(html.contains("href=\"/swagger-ui\""), "{html}");
     assert!(
-        html.contains("http://alias.example.invalid:8080/swagger-ui"),
+        !html.to_ascii_lowercase().contains("alias.example.invalid"),
         "{html}"
     );
-    assert!(!html.contains("${baseUrl}"), "{html}");
 
     let (status, headers, body) = raw(&router, Method::GET, "/api/openapi.json", None).await?;
     assert_eq!(status, StatusCode::OK);

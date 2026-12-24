@@ -3981,12 +3981,11 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             {
                 return repository.run(name, args, remaining_rounds).await;
             }
-            let result = tools
-                .sandbox
-                .as_mut()
-                .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
-                .run(name, args)
-                .await;
+            let Some(sandbox) = tools.sandbox.as_mut() else {
+                return Ok(json!({"toolId":name,"isError":true,"content":format!(
+                    "unsupported tool: {name}. This run has no sandbox available.")}));
+            };
+            let result = sandbox.run(name, args).await;
             if let Some(repository) = &mut tools.repository {
                 repository.record_build(name, args, &result);
             }

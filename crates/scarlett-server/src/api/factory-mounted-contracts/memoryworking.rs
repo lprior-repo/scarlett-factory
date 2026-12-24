@@ -167,3 +167,36 @@ async fn mounted_working_memory_reads_resource_and_thread_scopes_from_persisted_
     assert_eq!(empty_thread["threadExists"], true);
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_working_memory_query_honors_thread_id_and_checks_resource_owner() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_thread(&fx.pool, "wm-query-thread", "wm-query-resource").await?;
+    let update = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/wm-query-thread/working-memory?agentId=code-agent",
+        Some(json!({
+            "workingMemory":"query thread memory",
+            "memoryConfig":{"workingMemory":{"enabled":true,"scope":"thread"}}
+        })),
+    )
+    .await?;
+    assert_eq!(update.0, StatusCode::OK, "{}", update.1);
+
+    let path = format!(
+        "/api/memory/working-memory?agentId=code-agent&threadId=wm-query-thread&resourceId=wm-query-resource&{THREAD_MEMORY_CONFIG}"
+    );
+    let (status, body) = send(&router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["workingMemory"], "query thread memory");
+    assert_eq!(body["source"], "thread");
+
+    let wrong_owner = format!(
+        "/api/memory/working-memory?agentId=code-agent&threadId=wm-query-thread&resourceId=other-resource&{THREAD_MEMORY_CONFIG}"
+    );
+    let (status, body) = send(&router, Method::GET, &wrong_owner, None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    Ok(())
+}

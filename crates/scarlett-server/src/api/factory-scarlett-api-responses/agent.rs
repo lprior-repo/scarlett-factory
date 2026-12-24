@@ -1,16 +1,22 @@
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::super::factory_scarlett_api_agents::agent_is_registered;
+use super::super::factory_personal_models;
+use super::super::factory_scarlett_api_agents::{agent_is_registered, rendered_agent};
 use super::super::factory_scarlett_api_stored_agents::{
     get_resolved,
+    models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
 use super::{
-    Create, compose, empty_container, error, internal, plain_memory, unsupported, valid_model_id,
+    Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
+    valid_model_id,
 };
+
+pub(super) const CODE_AGENT: &str = "code-agent";
+pub(super) const CODE_AGENT_VERSION: &str = concat!("builtin-", env!("CARGO_PKG_VERSION"));
 
 pub(super) struct Agent {
     pub config: Value,
@@ -25,6 +31,7 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
+    selections: Option<&Selections>,
     id: &str,
     input: &Create<'_>,
     caller: &str,
@@ -32,7 +39,7 @@ pub(super) async fn resolve(
     query: Option<&str>,
 ) -> Result<Agent, Response> {
     if agent_is_registered(id) {
-        return Err(unsupported(headers, "configured agent tools or processors"));
+        return registered(pool, selections, id, input.model, headers).await;
     }
     let config = get_resolved(pool, id, "published")
         .await
@@ -119,20 +126,81 @@ fn check_config(
         return Err("supported inline agent memory is required");
     }
     let fields = config["model"].as_object().ok_or("configured model")?;
-    if fields.len() != 2 || fields.get("provider").and_then(Value::as_str) != Some("openai") {
+    if fields.len() != 2 {
         return Err("configured model");
     }
-    let name = fields
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|model| valid_model_id(model))
-        .ok_or("configured model")?;
-    let model = match model_override {
-        None => name,
-        Some(model) => model
-            .strip_prefix("openai/")
-            .filter(|model| valid_model_id(model))
-            .ok_or("model override")?,
+    let (Some(provider), Some(name)) = (fields["provider"].as_str(), fields["name"].as_str())
+    else {
+        return Err("configured model");
     };
-    Ok(model.to_owned())
+    let configured = format!("{provider}/{name}");
+    match model_override {
+        None if valid_model(&configured) => Ok(configured),
+        None => Err("configured model"),
+        Some(model) if valid_model(model) => Ok(model.to_owned()),
+        Some(_) => Err("model override"),
+    }
+}
+
+/// `provider/model`. The model part may itself contain slashes, as router model
+/// names do.
+fn valid_model(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(provider, name)| {
+        valid_model_id(provider) && name.split('/').all(valid_model_id)
+    })
+}
+
+/// Scarlett Code answers here in text only: its tools need a controller session,
+/// which one stateless request does not have.
+pub(super) async fn registered(
+    pool: &PgPool,
+    selections: Option<&Selections>,
+    id: &str,
+    requested: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<Agent, Response> {
+    if id != CODE_AGENT {
+        return Err(unsupported(headers, "configured agent tools or processors"));
+    }
+    let mut config = rendered_agent("agents", CODE_AGENT)
+        .ok_or_else(|| unsupported(headers, "configured agent"))?;
+    let model = match requested {
+        Some(model) => Some(model.to_owned()),
+        None => {
+            let selected = Selections::generation(selections, CODE_AGENT, &config, false)
+                .await
+                .map_err(|source| internal(headers, &source))?;
+            match selected {
+                Some(model) => Some(model),
+                None => {
+                    factory_personal_models::get(pool, "local", "local")
+                        .await
+                        .map_err(|source| internal(headers, &source))?
+                        .model_id
+                }
+            }
+        }
+    };
+    let model = model
+        .ok_or_else(|| {
+            body_issue(
+                headers,
+                "model",
+                "Scarlett Code has no default model. Send a model or choose one in Settings",
+            )
+        })
+        .and_then(|model| {
+            if valid_model(&model) {
+                Ok(model)
+            } else {
+                Err(unsupported(headers, "model override"))
+            }
+        })?;
+    config["tools"] = json!({});
+    Ok(Agent {
+        config,
+        model,
+        version: CODE_AGENT_VERSION.to_owned(),
+        tool_policy: ToolPolicy::Unspecified,
+    })
 }

@@ -84,15 +84,11 @@ fn mcp_path(path: &str) -> bool {
 
 pub(super) async fn fallback(State(_original): State<Original>, request: Request) -> Response {
     let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    if matches!(*request.method(), Method::GET | Method::HEAD) && request.uri().path() == "/api" {
-        return api_root_html(request.headers());
-    }
     if *request.method() == Method::GET && request.uri().path() == "/api/openapi.json" {
         return openapi_json(request.headers());
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && request.uri().path() == "/swagger-ui"
-        && !explicitly_accepts_html(request.headers())
     {
         return swagger_ui_html(request.headers());
     }
@@ -118,30 +114,6 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     )
 }
 
-fn api_root_html(request_headers: &HeaderMap) -> Response {
-    let host = request_headers
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("localhost");
-    let html = include_str!("../../assets/factory-api-root-template.html")
-        .replace("${baseUrl}", &http_origin(host));
-    let mut response = (
-        StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        html,
-    )
-        .into_response();
-    super::factory_health::add_cors(request_headers, response.headers_mut());
-    response
-}
-
-fn http_origin(host: &str) -> String {
-    match url::Url::parse(&format!("http://{host}")) {
-        Ok(parsed) => parsed.origin().ascii_serialization(),
-        Err(_) => format!("http://{host}"),
-    }
-}
-
 fn openapi_json(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
@@ -154,10 +126,21 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
 }
 
 fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
+    let page = include_str!("../../assets/factory-swagger-ui-template.html");
+    let policy = format!(
+        "default-src 'none'; script-src https://cdn.jsdelivr.net/npm/swagger-ui-dist/{}; \
+         style-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/swagger-ui-dist/; \
+         img-src 'self' data:; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        crate::host_gate::inline_script_sources(page)
+    );
     let mut response = (
         StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        include_str!("../../assets/factory-swagger-ui-template.html"),
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8"),
+            (axum::http::header::CONTENT_SECURITY_POLICY, policy.as_str()),
+        ],
+        page,
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
@@ -168,7 +151,15 @@ pub(super) fn welcome_html(request_headers: &HeaderMap) -> Response {
     let html = include_str!("../../assets/factory-welcome-template.html");
     let mut response = (
         StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html")],
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html"),
+            // The page is a constant whose buttons use inline handlers.
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+                 img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
         html,
     )
         .into_response();

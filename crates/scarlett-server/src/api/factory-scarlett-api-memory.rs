@@ -103,7 +103,8 @@ async fn handle_get(
         return threads(pool, agent_id, query, headers).await;
     }
     if path == "/api/memory/working-memory" {
-        return working_memory(pool, None, agent_id, query, headers).await;
+        let thread_id = value(query, "threadId");
+        return working_memory(pool, thread_id, agent_id, query, headers).await;
     }
     if path == "/api/memory/config" {
         return memory_config(pool, agent_id, headers).await;

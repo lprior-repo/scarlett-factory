@@ -58,6 +58,7 @@ pub(in super::super) async fn run_experiment_item(
         started_at,
         completed_at: Utc::now(),
         outcome,
+        retries: 0,
     };
     #[cfg(test)]
     if let Ok(hook) = BEFORE_SETTLEMENT.try_with(Clone::clone) {

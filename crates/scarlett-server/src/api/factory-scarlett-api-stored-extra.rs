@@ -312,12 +312,15 @@ mod spaces;
 mod workflow_write;
 pub(super) use workflow_write::{save_workflow_definition, save_workflow_definition_if_unchanged};
 
-pub(super) async fn delete_workflow_definition(pool: &PgPool, id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM scarlett_workflow_definitions WHERE id=$1")
+pub(super) async fn delete_workflow_definition(
+    pool: &PgPool,
+    id: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM scarlett_workflow_definitions WHERE id=$1")
         .bind(id)
         .execute(pool)
         .await?;
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
@@ -414,10 +417,20 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
             ),
         },
         Method::DELETE => {
-            if delete_workflow_definition(pool, id).await.is_err() {
+            let deleted = match delete_workflow_definition(pool, id).await {
+                Ok(deleted) => deleted,
+                Err(_) => {
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        headers,
+                    );
+                }
+            };
+            if !deleted {
                 return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
+                    StatusCode::NOT_FOUND,
+                    format!("Dynamic workflow \"{id}\" not found"),
                     headers,
                 );
             }

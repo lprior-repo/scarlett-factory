@@ -147,8 +147,8 @@ pub(super) async fn preference_model_allowed(
         .fetch_optional(&storage.pool)
         .await?
     };
-    // Preferences can precede provider installation or model discovery.
-    Ok(models.is_none_or(|value| {
+    // A provider with no discovered models yet is allowed; a missing provider is not.
+    Ok(models.is_some_and(|value| {
         value.as_array().is_some_and(|models| {
             models.is_empty() || models.iter().any(|entry| entry.as_str() == Some(model))
         })

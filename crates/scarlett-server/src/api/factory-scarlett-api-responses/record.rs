@@ -96,7 +96,7 @@ impl Record {
             text: input.text.clone(),
             provider_options: response["id"]
                 .as_str()
-                .filter(|id| id.len() <= 256)
+                .filter(|id| id.len() <= 256 && model.starts_with("openai/"))
                 .map(|id| json!({"openai":{"responseId":id}})),
             tools: [],
             store: input.store,
@@ -195,15 +195,21 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// The model that answered, under the provider the caller asked for.
 fn response_model(response: &Value, requested: &str) -> String {
-    let model = match response["model"].as_str() {
-        Some(model) if !model.is_empty() => model,
-        _ => requested,
-    };
-    if model.starts_with("openai/") {
-        model.to_owned()
-    } else {
-        format!("openai/{model}")
+    let provider = requested
+        .split_once('/')
+        .map_or("", |(provider, _)| provider);
+    match response["model"].as_str().filter(|model| !model.is_empty()) {
+        Some(model)
+            if model
+                .strip_prefix(provider)
+                .is_some_and(|rest| rest.starts_with('/')) =>
+        {
+            model.to_owned()
+        }
+        Some(model) => format!("{provider}/{model}"),
+        None => requested.to_owned(),
     }
 }
 
@@ -277,6 +283,7 @@ mod tests {
             request_context: None,
             messages: Vec::new(),
             store: true,
+            stream: false,
             text: None,
             text_format: None,
         };
@@ -290,7 +297,7 @@ mod tests {
         let record = super::Record::new(
             &input,
             "agent_test",
-            "test",
+            "openai/test",
             "test-version",
             10,
             &response,
@@ -330,6 +337,7 @@ mod tests {
             request_context: None,
             messages: Vec::new(),
             store: true,
+            stream: false,
             text: None,
             text_format: None,
         };
@@ -345,7 +353,7 @@ mod tests {
         let record = super::Record::new(
             &input,
             "agent_test",
-            "test",
+            "openai/test",
             "test-version",
             10,
             &response,
@@ -391,6 +399,19 @@ fn output_item(id: &str, status: Status, text: &str, refusal: bool) -> Value {
         json!({"type":"output_text","text":text,"annotations":[],"logprobs":[]})
     };
     json!({"id":id,"type":"message","role":"assistant","status":status,"content":[part]})
+}
+
+/// The answer alone, for callers that keep no response record.
+pub(super) fn answer(response: &Value, model: &str) -> Option<Value> {
+    let status = response_status(response)?;
+    let (text, refusal) = provider_text(response)?;
+    Some(json!({
+        "text": text,
+        "refusal": refusal,
+        "status": status,
+        "model": response_model(response, model),
+        "usage": usage(&response["usage"]),
+    }))
 }
 
 fn provider_text(response: &Value) -> Option<(String, bool)> {

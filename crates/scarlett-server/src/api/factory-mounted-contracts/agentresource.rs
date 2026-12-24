@@ -108,7 +108,7 @@ async fn mounted_tool_provider_usage_read_reports_unconfigured_registry() -> Tes
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body, json!({"error": "Editor is not configured"}));
     Ok(())
 }

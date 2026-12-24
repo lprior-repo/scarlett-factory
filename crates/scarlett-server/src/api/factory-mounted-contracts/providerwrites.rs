@@ -101,7 +101,7 @@ async fn valid_tool_provider_write_inputs_reach_the_unconfigured_runtime_boundar
         let (status, response) = send(&router, method, path, Some(body)).await?;
         assert_eq!(
             status,
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
             "{path}: {response}"
         );
         assert_eq!(

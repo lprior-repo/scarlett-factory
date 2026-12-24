@@ -1120,3 +1120,81 @@ async fn concurrent_experiment_create_and_dataset_delete_leave_no_dataset_refere
     assert_eq!(attached, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn items_that_break_the_dataset_schema_are_refused_everywhere() -> Result<(), Box<dyn Error>>
+{
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, body) = send_request(
+        &router,
+        "/api/datasets/ds",
+        Method::PATCH,
+        &json!({
+            "inputSchema":{"type":"object","required":["q"],"properties":{"q":{"type":"string"},"n":{"type":"integer"}}},
+            "groundTruthSchema":{"type":"string"}
+        })
+        .to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let refused = |(status, body): (StatusCode, Value), field: &str| {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let error = body["error"].as_str().unwrap_or_default();
+        assert!(error.contains(field), "{field} is not named in: {error}");
+    };
+    for (item, field) in [
+        (json!({"input":{"q":1}}), "input.q: expected string"),
+        (json!({"input":{"n":1}}), "input.q: is required"),
+        (
+            json!({"input":{"q":"a"},"groundTruth":4}),
+            "groundTruth: expected string",
+        ),
+    ] {
+        refused(
+            dataset_request(&router, Method::POST, "", item).await?,
+            field,
+        );
+    }
+    let batch = json!({"items":[{"input":{"q":"a"}},{"input":{"q":"b","n":1.5}}]});
+    refused(
+        dataset_request(&router, Method::POST, "/batch", batch).await?,
+        "items[1].input.n: expected integer",
+    );
+    let before = counts(&pool).await?;
+    assert_eq!(before.1, 0, "a refused write must save nothing");
+
+    let (status, item) =
+        dataset_request(&router, Method::POST, "", json!({"input":{"q":"a"}})).await?;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let path = format!("/{}", item["id"].as_str().ok_or("item has no id")?);
+    let saved = counts(&pool).await?;
+    refused(
+        dataset_request(&router, Method::PATCH, &path, json!({"input":{"q":false}})).await?,
+        "input.q",
+    );
+    assert_eq!(counts(&pool).await?, saved);
+    let (status, body) =
+        dataset_request(&router, Method::PATCH, &path, json!({"groundTruth":"yes"})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["input"], json!({"q":"a"}));
+
+    let (status, body) = send_request(
+        &router,
+        "/api/datasets/ds",
+        Method::PATCH,
+        &json!({"inputSchema":null,"groundTruthSchema":null}).to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"input":[1],"groundTruth":2}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}

@@ -39,6 +39,8 @@ mod factory_scarlett_api_responses_mounted_tests;
 
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
+#[path = "factory-public-origin.rs"]
+mod factory_public_origin;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -149,6 +151,9 @@ mod factory_health;
 
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
+
+#[path = "factory-json-schema.rs"]
+mod factory_json_schema;
 
 #[path = "factory-intake-bootstrap.rs"]
 mod factory_intake_bootstrap;

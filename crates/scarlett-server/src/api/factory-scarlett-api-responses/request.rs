@@ -15,6 +15,7 @@ pub(super) struct Create<'a> {
     pub request_context: Option<&'a Value>,
     pub messages: Vec<Value>,
     pub store: bool,
+    pub stream: bool,
     pub text: Option<Value>,
     pub text_format: Option<TextFormat>,
 }
@@ -152,9 +153,6 @@ impl<'a> Create<'a> {
                 "agent_id is required unless previous_response_id is provided",
             ));
         }
-        if stream {
-            return Err(unsupported(headers, "stream"));
-        }
         if conversation.is_some() && previous.is_none() {
             return Err(body_issue(
                 headers,
@@ -192,6 +190,7 @@ impl<'a> Create<'a> {
             request_context,
             messages,
             store,
+            stream,
             text,
             text_format,
         })
@@ -232,7 +231,7 @@ fn flag(body: &Map<String, Value>, field: &str, headers: &HeaderMap) -> Result<b
     }
 }
 
-fn messages(input: Option<&Value>) -> Option<Vec<Value>> {
+pub(super) fn messages(input: Option<&Value>) -> Option<Vec<Value>> {
     match input? {
         Value::String(text) if !text.is_empty() => {
             Some(vec![json!({"role":"user", "content":text})])

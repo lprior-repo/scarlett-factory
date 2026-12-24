@@ -442,8 +442,8 @@ impl Repository {
         if name == PUBLISH {
             let branch = args["branch"].as_str().unwrap_or_default();
             if !is_candidate_branch(branch) && !is_protected_branch(branch) {
-                return Err(FactoryError::new(
-                    "Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs",
+                return Ok(refused(
+                    &"Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs",
                 ));
             }
         }
@@ -487,10 +487,12 @@ impl Repository {
             );
         }
         if name != PUBLISH {
-            return Err(FactoryError::new("Unknown repository operation"));
+            return Ok(refused(&"Unknown repository operation"));
         }
-        let input =
-            Publish::deserialize(args).map_err(|error| FactoryError::new(error.to_string()))?;
+        let input = match Publish::deserialize(args) {
+            Ok(input) => input,
+            Err(error) => return Ok(refused(&error)),
+        };
         let Some((tree, package, passed)) = self
             .checked_tree
             .as_ref()
@@ -534,28 +536,28 @@ impl Repository {
             return Err(FactoryError::new(message));
         };
         if name != PUBLISH || tree != input.tree {
-            return Err(FactoryError::new("Only the verified tree may be published"));
+            return Ok(refused(&"Only the verified tree may be published"));
         }
         let protected_target = if is_candidate_branch(input.branch) {
             if self.checkout.publish_branch() != Some(input.branch) {
-                return Err(FactoryError::new(
-                    "Only the configured candidate branch may be published",
+                return Ok(refused(
+                    &"Only the configured candidate branch may be published",
                 ));
             }
             None
         } else if is_protected_branch(input.branch) {
             Some(input.branch)
         } else {
-            return Err(FactoryError::new("Invalid publication destination"));
+            return Ok(refused(&"Invalid publication destination"));
         };
         if self.checkout.remote_url() != Some(input.repository) {
-            return Err(FactoryError::new(
-                "Only the configured repository destination may be published",
+            return Ok(refused(
+                &"Only the configured repository destination may be published",
             ));
         }
         if self.published.load(Ordering::Relaxed) {
-            return Err(FactoryError::new(
-                "this checkout has already published its approved branch",
+            return Ok(refused(
+                &"this checkout has already published its approved branch",
             ));
         }
         let authorization = self
@@ -742,6 +744,10 @@ fn evidence_command(
     args: &Value,
     result: &Value,
 ) -> Result<CargoVerificationCommand, RejectionCode> {
+    // A refused invocation produced no cargo result at all; it is never evidence.
+    if result["isError"] == true {
+        return Err(RejectionCode::VerificationFailed);
+    }
     let command = match name {
         RUN_CARGO_CHECK => CargoVerificationCommand::Check,
         RUN_CARGO_TEST if !args["filter"].is_null() || !args["directory"].is_null() => {
@@ -794,6 +800,34 @@ fn publication_requires_real_test_counts() {
             Err(code)
         );
     }
+}
+
+#[test]
+fn refused_outputs_are_never_build_evidence() {
+    let refused = json!({"isError":true,"content":"Expected only patch"});
+    assert_eq!(
+        build_evidence(RUN_CARGO_TEST, &json!({}), &refused),
+        Err(RejectionCode::VerificationFailed)
+    );
+    assert_eq!(
+        build_evidence(RUN_CARGO_CHECK, &json!({}), &refused),
+        Err(RejectionCode::VerificationFailed)
+    );
+    assert_eq!(
+        next_checked_tree(
+            None,
+            Some("tree"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &Ok(refused.clone())
+        ),
+        None
+    );
+    assert_eq!(
+        test_count(RUN_CARGO_TEST, &json!({}), &refused),
+        None,
+        "a refused result cannot be counted as passing tests"
+    );
 }
 
 #[cfg(test)]
