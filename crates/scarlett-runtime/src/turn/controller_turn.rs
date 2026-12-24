@@ -1214,6 +1214,17 @@ async fn pause(cancel: &AtomicBool, wait: std::time::Duration) {
 
 fn reply_fault(error: &FactoryError) -> String {
     let text = error.0.as_str();
+    if text.starts_with("HttpError: ") {
+        return crate::providers::TRANSPORT_FAILURES
+            .into_iter()
+            .find(|reason| {
+                text.strip_suffix(']')
+                    .and_then(|text| text.strip_suffix(reason))
+                    .is_some_and(|text| text.ends_with(" ["))
+            })
+            .unwrap_or("no transport reason")
+            .to_owned();
+    }
     let head = text
         .split(['"', '`', '\n'])
         .next()
