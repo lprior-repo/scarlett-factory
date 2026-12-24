@@ -770,7 +770,23 @@ async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(
     Ok(())
 }
 
-#[tokio::test]
+#[test]
+fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
+    for (error, fault) in [
+        (
+            "JsonError: EOF while parsing an object at line 1 column 9",
+            "JsonError: EOF while parsing an object at line 1 column 9",
+        ),
+        (
+            "JsonError: invalid type: string \"sk-secret\", expected a map at line 1 column 9",
+            "JsonError: invalid type: string … at line 1 column 9",
+        ),
+    ] {
+        assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_the_turn()
 -> Result<(), FactoryError> {
     let broken = |error: &str| vec![json!({ "_error": error })];
@@ -793,9 +809,22 @@ async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_
                 broken(json_error),
                 broken(json_error),
                 broken(json_error),
+                broken(json_error),
                 answer(),
             ],
-            3,
+            5,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            5,
             Some(json_error),
         ),
         (vec![started(), answer()], 1, Some(json_error)),

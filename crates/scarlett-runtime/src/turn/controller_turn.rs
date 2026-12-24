@@ -3,7 +3,7 @@ mod batch;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -452,6 +452,8 @@ pub async fn resume_async_streaming<'a>(
 }
 
 const MAX_EMPTY_REPLIES: usize = 2;
+const MAX_BROKEN_REPLIES: usize = 4;
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 const EMPTY_REPLY_NOTICE: &str = "Your last reply had no text and no tool call. Continue the task: call the next tool, or answer in text if the task is finished.";
 
 struct AsyncTurn<'config, 'a, 'sink> {
@@ -726,9 +728,11 @@ impl AsyncTurn<'_, '_, '_> {
                             if response.is_empty()
                                 && calls.is_empty()
                                 && let Some(kind) = interrupted_reply(&error)
-                                && self.ask_again(remaining)
+                                && self.ask_again(remaining, MAX_BROKEN_REPLIES)
                             {
-                                tracing::warn!(kind, model = %self.config.model, "model reply broke off before any output; asking again");
+                                let wait = std::time::Duration::from_secs(1 << self.empty_replies);
+                                tracing::warn!(kind, fault = %reply_fault(&error), wait_s = wait.as_secs(), model = %self.config.model, "model reply broke off before any output; asking again");
+                                pause(&self.deps.cancel, wait).await;
                                 return Ok(RoundControl::Continue);
                             }
                             return Err(ControllerRoundError::Persist(StepFailure::provider(
@@ -914,7 +918,7 @@ impl AsyncTurn<'_, '_, '_> {
                         return Ok(RoundControl::Continue);
                     }
                     if response.is_empty() {
-                        if self.ask_again(remaining) {
+                        if self.ask_again(remaining, MAX_EMPTY_REPLIES) {
                             tracing::warn!(model = %self.config.model, "model reply was empty; asking again");
                             if chat
                                 .last()
@@ -1010,8 +1014,8 @@ impl AsyncTurn<'_, '_, '_> {
         }
     }
 
-    fn ask_again(&mut self, remaining: &RequestBudget) -> bool {
-        if remaining.remaining_rounds == 0 || self.empty_replies >= MAX_EMPTY_REPLIES {
+    fn ask_again(&mut self, remaining: &RequestBudget, limit: usize) -> bool {
+        if remaining.remaining_rounds == 0 || self.empty_replies >= limit {
             return false;
         }
         self.empty_replies += 1;
@@ -1162,6 +1166,36 @@ fn interrupted_reply(error: &FactoryError) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|prefix| error.0.starts_with(prefix))
+}
+
+async fn pause(cancel: &AtomicBool, wait: std::time::Duration) {
+    let end = tokio::time::Instant::now() + wait;
+    while !cancel.load(Ordering::Relaxed) && tokio::time::Instant::now() < end {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+fn reply_fault(error: &FactoryError) -> String {
+    let text = error.0.as_str();
+    let head = text
+        .split(['"', '`', '\n'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let position = text
+        .rfind(" at line ")
+        .and_then(|start| text.get(start..))
+        .filter(|tail| {
+            tail.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b' ')
+        })
+        .unwrap_or_default();
+    match head.strip_suffix(position) {
+        Some(_) => head,
+        None => format!("{head}…{position}"),
+    }
 }
 
 fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {
