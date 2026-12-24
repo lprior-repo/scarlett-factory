@@ -15,7 +15,7 @@ use super::factory_manual_run_start::{
     self, Accepted, LiveController, SourceSession, StartRequest, Started,
 };
 use super::factory_projects::is_uuid;
-use super::factory_run_review_scope::is_pull_request_review;
+use super::factory_run_review_scope::{is_own_publication, is_pull_request_review};
 use super::factory_session_repository::{CardSeed, RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
@@ -303,7 +303,8 @@ async fn check_run(
         Some(stored) => {
             if start.role == "review" && stored.has_pull_request {
                 untrusted_checkout |=
-                    is_pull_request_review(pool, &mut conn, LOCAL, project, stored).await?;
+                    is_pull_request_review(pool, &mut conn, LOCAL, project, stored).await?
+                        && !is_own_publication(&mut conn, LOCAL, project, start.card).await?;
             }
             stored.externally_authored
         }

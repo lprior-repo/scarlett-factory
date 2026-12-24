@@ -17,7 +17,7 @@ use super::factory_manual_run_start::{
     self, Accepted, ControllerError, LiveController, SourceSession, StartError, StartRequest,
     Started,
 };
-use super::factory_run_review_scope::is_pull_request_review;
+use super::factory_run_review_scope::{is_own_publication, is_pull_request_review};
 use super::factory_session_repository::{CardSeed, RunTarget, local_run_target, run_target};
 use super::factory_skill_originals;
 use super::factory_skill_overrides_read::{self as skill_overrides, Original};
@@ -318,7 +318,7 @@ async fn invoke_skill(
     };
     let stored = card.stored.as_ref();
     let externally_authored = stored.is_some_and(|stored| stored.externally_authored);
-    let untrusted_checkout =
+    let pull_request_review =
         if let Some(stored) = stored.filter(|stored| role == "review" && stored.has_pull_request) {
             is_pull_request_review(
                 pool,
@@ -335,6 +335,10 @@ async fn invoke_skill(
         } else {
             false
         };
+    let untrusted_checkout = pull_request_review
+        && !is_own_publication(&mut connection, LOCAL, &row.factory_project_id, item)
+            .await
+            .map_err(storage_error)?;
     if link.is_empty() && (externally_authored || untrusted_checkout) {
         return Err(AttemptError::plain(
             "Externally authored work requires a linked Factory repository",
@@ -356,7 +360,7 @@ async fn invoke_skill(
         })?;
     }
     let instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
-    let review_branch = if untrusted_checkout {
+    let review_branch = if pull_request_review {
         super::factory_run_review_scope::review_branch(pool, item, &row.factory_project_id)
             .await
             .map_err(storage_error)?
