@@ -115,6 +115,8 @@ async fn create_entries(
 }
 
 const STATE_BASE_INDEX: &str = "scarlett_workflow_run_entries_state_base_idx";
+/// The index's columns and predicate as `pg_get_indexdef` prints them.
+const STATE_BASE_COLUMNS: &str = "btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text)";
 
 /// Detects and repairs the `scarlett_workflow_run_entries_state_base_idx`
 /// definition in `schema`, taking the same advisory lock as
@@ -161,12 +163,13 @@ async fn ensure_state_base_index(
     .bind(schema)
     .fetch_optional(&mut **tx)
     .await?;
-    let correct = existing
-        .as_deref()
-        .is_some_and(|definition| definition.contains("payload ->> 'workflowName'"))
-        && existing
-            .as_deref()
-            .is_some_and(|definition| definition.contains("WHERE (kind = 'state-base'"));
+    // Compare the whole definition: a unique or wider index must be replaced too.
+    let correct = existing.as_deref().is_some_and(|definition| {
+        definition.starts_with("CREATE INDEX ")
+            && definition
+                .split_once(" USING ")
+                .is_some_and(|(_, columns)| columns == STATE_BASE_COLUMNS)
+    });
     if correct {
         return Ok(());
     }

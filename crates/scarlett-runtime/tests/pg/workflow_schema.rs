@@ -218,6 +218,22 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     .await?;
     assert_eq!(oid, oid_after_second_boot, "second boot rebuilt the index");
 
+    // A unique index over the same columns would reject a run's second entry.
+    sqlx::raw_sql(&format!(
+        "DROP INDEX \"{schema}\".scarlett_workflow_run_entries_state_base_idx;
+         CREATE UNIQUE INDEX scarlett_workflow_run_entries_state_base_idx \
+             ON \"{schema}\".scarlett_workflow_run_entries \
+             ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base';"
+    ))
+    .execute(&pool)
+    .await?;
+    scarlett_runtime::pg::workflow_schema::ensure_state_base_index_in(&pool, &schema).await?;
+    assert_eq!(
+        state_base_index_def(&pool, &schema).await?.as_deref(),
+        Some(repaired.as_str()),
+        "a unique index of the same name was kept"
+    );
+
     // A payload larger than 3 kB of incompressible text must insert fine.
     let big: String = sqlx::query_scalar(
         "SELECT string_agg(md5(n::text), '' ORDER BY n) FROM generate_series(1, 400) AS n",
