@@ -263,7 +263,7 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
             }
             if confirming_delete() {
                 section { class: "factory-delete-confirm confirmation", "data-testid": "factory-delete-confirm",
-                    h2 { "Delete {saved.name}?" }
+                    h2 { "Delete factory \"{saved.name}\"?" }
                     p { "This permanently deletes the factory {saved.name}, including its boards, work items, sessions, and settings. A factory can't be restored from here." }
                     button { r#type: "button", "data-testid": "factory-delete-cancel", disabled: pending(),
                         onclick: move |_| confirming_delete.set(false), "Cancel" }
@@ -292,17 +292,18 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
                         "Delete factory"
                     }
                 }
-            }
-            crate::ui::Actions {
-                crate::ui::Button {
-                    disabled: pending(),
-                    test_id: "factory-delete",
-                    onclick: move |_| {
-                        failure.set(None);
-                        status.set(None);
-                        confirming_delete.set(true);
-                    },
-                    "Delete factory"
+            } else {
+                crate::ui::Actions {
+                    crate::ui::Button {
+                        disabled: pending(),
+                        test_id: "factory-delete",
+                        onclick: move |_| {
+                            failure.set(None);
+                            status.set(None);
+                            confirming_delete.set(true);
+                        },
+                        "Delete factory"
+                    }
                 }
             }
         }
