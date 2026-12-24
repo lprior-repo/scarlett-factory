@@ -15,4 +15,5 @@ mod rig_http_stream;
 mod sandbox_runner_cancel;
 mod task_state_oracle;
 mod thread_history;
+mod turn_loop_sim;
 mod usage_report;
