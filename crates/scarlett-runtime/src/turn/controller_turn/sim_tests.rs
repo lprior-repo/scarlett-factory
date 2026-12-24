@@ -2145,3 +2145,97 @@ fn refusals_are_detected_exactly() {
         json!({"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]})
     ));
 }
+
+/// A permission revoked while the user was approving a call wins over the
+/// approval in a live process too.
+#[test]
+fn live_approval_respects_a_permission_revoked_while_waiting() {
+    let config = sim_config(3, false);
+    let log: Shared = Arc::default();
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = SimProvider {
+        rounds: vec![one_call(ToolKind::Ask), text("ok")],
+        log: Arc::clone(&log),
+    };
+    let mut tools = SimTools {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_in_tool: None,
+        failed_repair: None,
+        // The first check asks for approval; the check after it denies.
+        deny_from_check: Some(2),
+        permission_checks: 0,
+    };
+    let mut sink = SimSink {
+        log: Arc::clone(&log),
+    };
+    let mut events = SimEvents {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_at: None,
+    };
+    let history = SimHistory {
+        follow_ups: Mutex::new(0),
+    };
+    let mut ids = SimIds(0);
+    let mut gate = DefaultGate;
+    let result = futures_executor::block_on(send_async_streaming(
+        &config,
+        "do the work",
+        AsyncTurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &SimClock,
+            tools: &mut tools,
+            approval: &mut gate,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut events,
+    ));
+    drop((provider, tools, sink, events));
+    let log = Arc::try_unwrap(log)
+        .ok()
+        .expect("handles")
+        .into_inner()
+        .expect("log");
+    assert_eq!(terminal(&result), Some(&TurnTerminalReason::Complete));
+    assert!(log.runs.is_empty(), "the revoked tool never runs");
+    assert_eq!(tool_end(&log, "call-1")["denied"], true);
+}
+
+/// A cancel while a call awaits approval saves the step's text with the
+/// aborted row.
+#[test]
+fn cancel_during_approval_keeps_the_step_text() {
+    let config = sim_config(3, false);
+    let run = quick(
+        &config,
+        vec![
+            Round::Calls {
+                text: "plan".to_owned(),
+                calls: vec![SimCall {
+                    id: "call-1".to_owned(),
+                    tool: ToolKind::Ask,
+                    args: Some(json!({"call": "call-1"}).to_string()),
+                    pieces: 1,
+                }],
+            },
+            text("never"),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("tool_approval_required"),
+        None,
+    );
+    let completion = run.result.as_ref().expect("an abort is not an error");
+    assert_eq!(completion.terminal, TurnTerminalReason::Aborted);
+    assert!(run.log.runs.is_empty());
+    let reply = completion
+        .rows
+        .iter()
+        .find(|row| row["role"] == "assistant")
+        .expect("the step is saved");
+    assert_eq!(reply["content"]["content"], "plan");
+}
