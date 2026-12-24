@@ -41,6 +41,16 @@ pub(super) fn read_schema() -> Value {
     }})
 }
 
+fn tool(name: &str, description: &str, properties: Value) -> Value {
+    let required = properties
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.keys())
+        .collect::<Vec<_>>();
+    json!({"type":"function","function":{"name":name,"description":description,
+        "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
+}
+
 pub(super) struct Repository {
     checkout: Checkout,
     pool: PgPool,
@@ -90,6 +100,57 @@ struct Publish<'a> {
     branch: &'a str,
     tree: &'a str,
     message: &'a str,
+}
+
+struct PublishDestination<'a> {
+    repository: Option<&'a str>,
+    branch: Option<&'a str>,
+}
+
+impl<'a> PublishDestination<'a> {
+    fn new(checkout: &'a Checkout) -> Self {
+        Self {
+            repository: checkout.remote_url(),
+            branch: checkout.publish_branch(),
+        }
+    }
+
+    fn schema(&self) -> Value {
+        tool(
+            PUBLISH,
+            "Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",
+            json!({
+                "repository":{"type":"string","description":"Repository remote URL returned by factory_apply_patch"},
+                "branch":{"type":"string","description":"Candidate branch returned by factory_apply_patch. main/master/develop/trunk/release/* only with a matching trusted release-owner signature"},
+                "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
+                "message":{"type":"string","description":format!("Commit message, at most {MAX_COMMIT_MESSAGE_BYTES} bytes")}
+            }),
+        )
+    }
+
+    fn validate<'b>(
+        &self,
+        repository: &'b str,
+        branch: &'b str,
+    ) -> Result<Option<&'b str>, String> {
+        let protected_target = if is_candidate_branch(branch) {
+            if self.branch != Some(branch) {
+                return Err(format!(
+                    "Only the configured candidate branch {} may be published",
+                    self.branch.unwrap_or("(none)")
+                ));
+            }
+            None
+        } else if is_protected_branch(branch) {
+            Some(branch)
+        } else {
+            return Err("Invalid publication destination".to_owned());
+        };
+        if self.repository != Some(repository) {
+            return Err("Only the configured repository destination may be published".to_owned());
+        }
+        Ok(protected_target)
+    }
 }
 
 #[cfg(not(test))]
@@ -355,29 +416,16 @@ impl Repository {
     }
 
     pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
-        let tool = |name, description, properties: Value| {
-            let required = properties
-                .as_object()
-                .into_iter()
-                .flat_map(|p| p.keys())
-                .collect::<Vec<_>>();
-            json!({"type":"function","function":{"name":name,"description":description,
-                "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
-        };
         tools.push(read_schema());
         if self.writable().await? {
             tools.push(tool(APPLY,"Add, edit or delete ordinary files. This run started from a fresh checkout of the base branch: edits from earlier runs in this conversation, published or not, are not in it. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
-            if let Some(candidate) = self
+            if self
                 .checkout
                 .publish_branch()
                 .filter(|branch| is_candidate_branch(branch))
+                .is_some()
             {
-                tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
-                    "repository":{"type":"string","enum":[self.checkout.remote_url()]},
-                    "branch":{"type":"string","description":format!("Use {candidate}, the configured candidate branch. main/master/develop/trunk/release/* only with a matching trusted release-owner signature")},
-                    "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
-                    "message":{"type":"string","description":format!("Commit message, at most {MAX_COMMIT_MESSAGE_BYTES} bytes")}
-                })));
+                tools.push(PublishDestination::new(&self.checkout).schema());
             }
         }
         Ok(())
@@ -574,24 +622,12 @@ impl Repository {
                 "Only the verified tree {tree} may be published"
             )));
         }
-        let protected_target = if is_candidate_branch(input.branch) {
-            if self.checkout.publish_branch() != Some(input.branch) {
-                return Ok(refused(&format!(
-                    "Only the configured candidate branch {} may be published",
-                    self.checkout.publish_branch().unwrap_or("(none)")
-                )));
-            }
-            None
-        } else if is_protected_branch(input.branch) {
-            Some(input.branch)
-        } else {
-            return Ok(refused(&"Invalid publication destination"));
+        let protected_target = match PublishDestination::new(&self.checkout)
+            .validate(input.repository, input.branch)
+        {
+            Ok(target) => target,
+            Err(reason) => return Ok(refused(&reason)),
         };
-        if self.checkout.remote_url() != Some(input.repository) {
-            return Ok(refused(
-                &"Only the configured repository destination may be published",
-            ));
-        }
         let authorization = self
             .authorize_publication(
                 tree,
@@ -1360,6 +1396,29 @@ fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publish_schema_is_stable_and_destination_validation_remains_strict() {
+        let first = PublishDestination {
+            repository: Some("https://example.invalid/first.git"),
+            branch: Some("scarlett/first"),
+        };
+        let second = PublishDestination {
+            repository: Some("https://example.invalid/second.git"),
+            branch: Some("scarlett/second"),
+        };
+        assert_eq!(first.schema(), second.schema());
+        for destination in [&first, &second] {
+            let repository = destination.repository.expect("configured repository");
+            let branch = destination.branch.expect("configured branch");
+            assert!(
+                destination
+                    .validate("https://example.invalid/wrong.git", branch)
+                    .is_err()
+            );
+            assert!(destination.validate(repository, "scarlett/other").is_err());
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database"]

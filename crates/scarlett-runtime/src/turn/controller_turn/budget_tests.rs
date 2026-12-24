@@ -791,6 +791,30 @@ fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
             "JsonError: invalid type: string \"sk-secret\", expected a map at line 1 column 9",
             "JsonError: invalid type: string … at line 1 column 9",
         ),
+        (
+            "HttpError: Http client error: error sending request for url (http://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
+        ),
+        (
+            "HttpError: Http client error: error decoding response body from http://10.0.0.7:8080/v1",
+            "HttpError: Http client error: error decoding response body from [url]",
+        ),
+        (
+            "HttpError: Invalid status code 401 Unauthorized with message: {\"error\":{\"code\":\"invalid_api_key\"}}",
+            "HttpError: Invalid status code 401 Unauthorized",
+        ),
+        (
+            "HttpError: Invalid status code 500 Internal Server Error with message: gateway down",
+            "HttpError: Invalid status code 500 Internal Server Error",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (https://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (http://user:sk-secret@host/v1) [connection refused]",
+            "connection refused",
+        ),
     ] {
         assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
     }

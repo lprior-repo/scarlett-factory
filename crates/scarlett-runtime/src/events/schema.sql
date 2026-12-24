@@ -21,6 +21,20 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
     evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192)
 );
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_telemetry_drain (
+    run_id text PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    started_at_ms bigint,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted'))
+);
+ALTER TABLE scarlett.kickoff_telemetry_drain ADD COLUMN IF NOT EXISTS started_at_ms bigint;
+CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
+    ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
+
 DO $$
 BEGIN
     IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (

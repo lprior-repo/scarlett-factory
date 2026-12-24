@@ -413,17 +413,34 @@ async fn send_registration_recovers_lost_commit_reply() -> Result<(), DispatchEr
 #[tokio::test]
 async fn failed_registered_child_fails_decision_without_restarting_it() -> Result<(), DispatchError>
 {
+    let exhausted = "Factory provider run exhausted its retries";
+    // Other text can quote a provider, so only the known reason is passed on.
+    for (child, shown) in [
+        (None, exhausted),
+        (Some("provider text"), exhausted),
+        (Some(UNANSWERED_REQUEST), UNANSWERED_REQUEST),
+    ] {
+        failed_child_fails_decision(child, shown).await?;
+    }
+    Ok(())
+}
+
+async fn failed_child_fails_decision(
+    child_error: Option<&str>,
+    shown: &str,
+) -> Result<(), DispatchError> {
     let fixture = Fixture::new(invoke()).await?;
     sqlx::query(
         "INSERT INTO factory_pending_starts
          (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
-          attempts, available_at, created_at, updated_at)
+          attempts, available_at, created_at, updated_at, last_error)
          VALUES (gen_random_uuid(), 'local', $1, $2, $3, 'Test instructions.', 'failed',
-                 1, now(), now(), now())",
+                 1, now(), now(), now(), $4)",
     )
     .bind(PROJECT)
     .bind(BINDING)
     .bind(KEY)
+    .bind(child_error)
     .execute(fixture.pool())
     .await?;
     let child_before = fixture.children().await?;
@@ -437,10 +454,7 @@ async fn failed_registered_child_fails_decision_without_restarting_it() -> Resul
     };
     assert!(failure.terminal);
     assert_eq!(failure.code.as_str(), "run_failed");
-    assert_eq!(
-        failure.last_error,
-        "Factory provider run exhausted its retries"
-    );
+    assert_eq!(failure.last_error, shown);
 
     let state: (String, i32, i32, i32, Option<String>, Option<String>, bool) = sqlx::query_as(
         "SELECT status, delivery_generation, attempts, failure_occurrence,
@@ -458,7 +472,7 @@ async fn failed_registered_child_fails_decision_without_restarting_it() -> Resul
             1,
             1,
             Some("run_failed".into()),
-            Some("Factory provider run exhausted its retries".into()),
+            Some(shown.into()),
             true,
         )
     );

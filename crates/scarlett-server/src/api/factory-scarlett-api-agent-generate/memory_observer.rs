@@ -163,17 +163,27 @@ pub(super) async fn scoped_config(
         return Ok(None);
     };
     let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
-    Ok(with_thresholds(
+    Ok(with_stored_settings(
         defaults,
         &StoredOmRecord::from_json(Some(&stored)),
     ))
 }
 
-fn with_thresholds(defaults: &Value, stored: &StoredOmRecord) -> Option<Value> {
-    if stored.observation_threshold.is_none() && stored.reflection_threshold.is_none() {
+fn with_stored_settings(defaults: &Value, stored: &StoredOmRecord) -> Option<Value> {
+    let observer_model_id = stored
+        .observer_model_id
+        .as_deref()
+        .filter(|model_id| !model_id.is_empty());
+    if observer_model_id.is_none()
+        && stored.observation_threshold.is_none()
+        && stored.reflection_threshold.is_none()
+    {
         return None;
     }
     let mut config = defaults.clone();
+    if let Some(model_id) = observer_model_id {
+        config["observerModelId"] = json!(model_id);
+    }
     if let Some(tokens) = stored.observation_threshold {
         let tokens = tokens.max(MIN_OBSERVATION_THRESHOLD);
         config["observation"]["messageTokens"] = json!(tokens);
@@ -236,8 +246,19 @@ pub(super) async fn prepare(
             .await
             .map_err(|response| Error::Claim(Box::new(response)))?;
         let started = Utc::now();
+        let codex_oauth = run
+            .credential
+            .as_ref()
+            .is_some_and(|credential| credential.label.as_str() == "ChatGPT Plus/Pro");
+        let model_id = observer_provider::observer_model_id(
+            run.provider,
+            &run.model_id,
+            config["observerModelId"].as_str(),
+            codex_oauth,
+        );
         let output =
-            observer_provider::observe(http, wire, run.provider, &run.model_id, request).await?;
+            observer_provider::observe(http, wire, run.provider, model_id.as_ref(), request)
+                .await?;
         run.save(pool, now, None).await?;
         let result = observer_commit::commit(
             pool,
@@ -445,7 +466,7 @@ mod tests {
     fn configured_thresholds_change_observation_and_reflection_windows()
     -> Result<(), Box<dyn std::error::Error>> {
         let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
-        let config = with_thresholds(
+        let config = with_stored_settings(
             defaults,
             &StoredOmRecord {
                 observation_threshold: Some(4_000.0),
@@ -464,7 +485,26 @@ mod tests {
             Some(Threshold::Fixed(13_000.0))
         );
         assert_eq!(config["observation"]["bufferTokens"].as_f64(), Some(800.0));
-        assert!(with_thresholds(defaults, &StoredOmRecord::default()).is_none());
+        assert!(with_stored_settings(defaults, &StoredOmRecord::default()).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stored_observer_model_is_preserved_without_threshold_overrides()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
+        let config = with_stored_settings(
+            defaults,
+            &StoredOmRecord {
+                observer_model_id: Some("anthropic/claude-sonnet-4-5".to_owned()),
+                ..StoredOmRecord::default()
+            },
+        )
+        .ok_or("missing observer model configuration")?;
+        assert_eq!(
+            config["observerModelId"],
+            json!("anthropic/claude-sonnet-4-5")
+        );
         Ok(())
     }
 

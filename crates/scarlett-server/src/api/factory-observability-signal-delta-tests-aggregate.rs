@@ -311,14 +311,15 @@ async fn metrics_aggregate_counts_distinct_dimensions_and_reports_comparison_cos
         StatusCode::OK,
     )
     .await?;
-    // Then mixed units clear the unit, non-null unanimous units survive, and peer rows never count.
+    // Then mixed units, or a cost without one, clear the unit and its comparison, and peer rows
+    // never count.
     assert_eq!(
         distinct,
         json!({"value":2,"estimatedCost":1.5,"costUnit":null})
     );
     assert_eq!(
         comparison,
-        json!({"value":4,"estimatedCost":1,"costUnit":"USD","previousValue":2,"previousEstimatedCost":0.5,"changePercent":100,"costChangePercent":100})
+        json!({"value":4,"estimatedCost":1,"costUnit":null,"previousValue":2,"previousEstimatedCost":0.5,"changePercent":100,"costChangePercent":null})
     );
     assert_eq!(
         empty,
@@ -603,12 +604,12 @@ async fn metric_aggregate_distinguishes_epoch_bound_and_raw_comparison_fallback(
     let from_query = post(&router, path, json!({"name":["latency"],"aggregation":"sum","filters":{"timestamp":window(),"labels":{"region":"eu"}}}), StatusCode::OK).await?;
     assert_eq!(
         from_query,
-        json!({"value":4,"estimatedCost":1,"costUnit":"USD","previousValue":2,"previousEstimatedCost":0.5,"changePercent":100,"costChangePercent":100})
+        json!({"value":4,"estimatedCost":1,"costUnit":null,"previousValue":2,"previousEstimatedCost":0.5,"changePercent":100,"costChangePercent":null})
     );
     let body_wins = post(&router, path, json!({"name":["latency"],"aggregation":"sum","filters":{"timestamp":window(),"labels":{"region":"eu"}},"comparePeriod":"previous_week"}), StatusCode::OK).await?;
     assert_eq!(
         body_wins,
-        json!({"value":4,"estimatedCost":1,"costUnit":"USD","previousValue":null,"previousEstimatedCost":null,"changePercent":null,"costChangePercent":null})
+        json!({"value":4,"estimatedCost":1,"costUnit":null,"previousValue":null,"previousEstimatedCost":null,"changePercent":null,"costChangePercent":null})
     );
     Ok(())
 }

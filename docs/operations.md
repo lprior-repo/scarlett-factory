@@ -202,6 +202,8 @@ You need the project UUID and the repository link UUID from the factory's reposi
    printf 'SCARLETT_CARGO_VENDOR=%s\n' "$state/vendor" | tee -a "$config/native.env" >> "$config/verifier/verifier.env"
    ```
 
+   When a lockfile names a crates.io package that this directory lacks, the server downloads it, checks it against the lockfile's checksum and adds it. This needs write access to the directory. Git dependencies and other registries are not downloaded; vendor them yourself.
+
 8. Restart both services. A running server keeps its old settings until it restarts.
 
    ```bash
@@ -224,7 +226,7 @@ jq --arg url "$repository" --arg revision "$(git -C "$mirror" rev-parse "refs/he
 mv "$map.new" "$map"
 ```
 
-Use a new `publish_branch` for each publication. If dependencies changed, vendor again.
+Use a new `publish_branch` for each publication. If a dependency that is not from crates.io changed, vendor again.
 
 ### Follow a branch and let cards run to a pull request
 
@@ -256,7 +258,7 @@ Instead of pinning a commit by hand, a `repositories.json` entry can follow the 
 - `unattended` lets card runs patch, test and publish without asking a person. The agent then has no tool to ask questions. Permission rules saved as "ask" or "deny" still apply. Chat sessions still ask.
 - To let cards move by themselves, also turn on automatic start for the board's phases and automatic approval for the plan.
 
-Vendor again when the followed branch changes its dependencies.
+Vendor again when the followed branch changes a dependency that is not from crates.io.
 
 ### Review GitLab merge requests
 
@@ -264,8 +266,8 @@ The server polls GitLab for open merge requests, so it needs no webhook. It revi
 
 1. In `native.env`, set `GITLAB_ACCESS_TOKEN` to a token with the `api` scope, and `SCARLETT_GIT_GITLAB` to a token with `read_repository`. One token can do both.
 2. Connect each GitLab project to a Scarlett project and enable intake for it. Turn on automatic start for the board's review phase.
-3. Add a `repositories.json` entry as above, with `"token_env": "SCARLETT_GIT_GITLAB"` and `"unattended": true`. Leave out `publish_branch` for a project that is only reviewed. Without `unattended`, the review stops at its first test run, waits for an approval and fails after ten minutes.
-4. For a Rust project, vendor the crates of the merge request's branch into the `SCARLETT_CARGO_VENDOR` directory. Test runs have no network.
+3. Add a `repositories.json` entry as above, with `"token_env": "SCARLETT_GIT_GITLAB"` and `"unattended": true`. Leave out `publish_branch` for a project that is only reviewed. Without `unattended`, the review stops at its first test run, waits for an approval and fails after ten minutes; the card then says that nobody answered.
+4. For a Rust project, set `SCARLETT_CARGO_VENDOR` (section 4, step 7). Missing crates.io packages are added by themselves; vendor Git dependencies yourself.
 5. Add a spending policy entry for the project (section 5).
 6. To post verdicts on merge requests, list the allowed projects in `native.env`. Everyone who can see the merge request sees the comment. Without this setting nothing is posted.
 
@@ -395,7 +397,7 @@ Rules the server checks:
 - All four prices are required, in micro-USD per million tokens. The maximum is 10,000,000,000. Use 0 for a free class or a local model.
 - The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, all input of that call is billed at the higher of the two input prices. The recorded charge is then an upper bound, and the call's `settled_reason` says so.
 - The cache-write price applies to cache writes. Set it to 0 only if the provider has no cache-write fee. A gateway that charges one without reporting the count is under-billed.
-- `reportedModels` lists other model names the provider may report for this entry, such as the dated snapshot behind an alias. Names that are not listed are not priced.
+- `reportedModels` lists other model names the provider may report for this entry, such as the dated snapshot behind an alias. Names that are not listed are not priced. `"*"` prices every name with this entry, for a router that picks the model. If the router picks a dearer model than these prices, the call counts as cheaper than it was and the spending limits do not catch it, so use the prices of the dearest model it can pick.
 
 A charge stays unknown, and the call stays held, in these cases:
 

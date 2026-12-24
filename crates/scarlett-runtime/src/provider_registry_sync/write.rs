@@ -172,13 +172,12 @@ mod tests {
         let before_link = std::fs::read_link(&current)?;
 
         // Prevent creation of the next generation before the pointer can move.
-        std::fs::remove_dir_all(root.join(".provider-registry-generations"))?;
-        std::fs::write(root.join(".provider-registry-generations"), b"blocked")?;
-        assert!(
-            write_registry_files(&json, &types, &empty_registry(), true)
-                .await
-                .is_err()
-        );
+        use std::os::unix::fs::PermissionsExt;
+        let generations = root.join(".provider-registry-generations");
+        std::fs::set_permissions(&generations, std::fs::Permissions::from_mode(0o500))?;
+        let refused = write_registry_files(&json, &types, &empty_registry(), true).await;
+        std::fs::set_permissions(&generations, std::fs::Permissions::from_mode(0o700))?;
+        assert!(refused.is_err());
         assert_eq!(std::fs::read_link(current)?, before_link);
         assert_eq!(resolve_generation(root)?, before);
         Ok(())

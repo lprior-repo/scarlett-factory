@@ -64,9 +64,8 @@ struct Replay {
 impl Replay {
     fn new(
         provider: &str,
-        stream: impl FnOnce(CapturedModel) -> Result<CompletionStream, ProviderError>,
+        stream: impl FnOnce(CapturedUsage) -> Result<CompletionStream, ProviderError>,
     ) -> Self {
-        let captured_model = Arc::new(Mutex::new(CapturedResponse::default()));
         let samples = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&samples);
         let observer = CompletionObserver::new(provider, move |sample| {
@@ -84,8 +83,8 @@ impl Replay {
                 .push(sample);
         });
         let before = SystemTime::now();
-        let reported_model = Arc::clone(&captured_model);
-        let streamed = stream(Arc::clone(&captured_model))
+        let captured_usage = CapturedUsage::default();
+        let streamed = stream(captured_usage.clone())
             .unwrap_or_else(|error| panic!("fixture stream must open: {error}"));
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -97,10 +96,10 @@ impl Replay {
             stream: RigChatStream::new(
                 runtime.handle().clone(),
                 streamed,
+                captured_usage,
                 Arc::new(AtomicBool::new(false)),
                 Some(observer),
                 Some(interrupted_observer),
-                reported_model,
                 None,
                 None,
             ),
@@ -115,12 +114,12 @@ impl Replay {
         let config = AnthropicConfig::new("fixture-key");
         let sse = sse.into();
         let model = model.to_owned();
-        Self::new("anthropic", move |captured_model| {
+        Self::new("anthropic", move |captured_usage| {
             config
-                .connect(ModelCaptureClient::new(
-                    FixtureTransport(sse),
-                    captured_model,
-                ))
+                .connect(
+                    SessionHeaderClient::new(FixtureTransport(sse))
+                        .with_usage_capture(captured_usage),
+                )
                 .completion(model)
                 .stream(CompletionRequest::new("hello").max_tokens(64))
         })

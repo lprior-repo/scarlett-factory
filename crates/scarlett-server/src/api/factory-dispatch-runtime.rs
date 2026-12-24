@@ -5,7 +5,7 @@ use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
 use super::factory_route_dispatch_supervisor::PumpOutcome;
 use super::factory_scarlett_api_agent_controller::{
     FailureLabel, FleetAdmission, FleetKickoff, FleetPrepareError, Registry, TurnDisposition,
-    TurnMeter, TurnRuntime, failure_label,
+    TurnMeter, TurnRuntime, UNANSWERED_REQUEST, failure_label,
 };
 use super::factory_webhooks::authoring;
 use scarlett_core::admission::{Actor, AdmissionGate, GateDecision, ItemGate, admission};
@@ -320,6 +320,8 @@ impl DecisionEffects for Effects {
                         .to_owned()
                 } else if typed_code == FailureCode::ManualApprovalRequired {
                     typed_code.metadata().label.to_owned()
+                } else if message.as_deref() == Some(UNANSWERED_REQUEST) {
+                    UNANSWERED_REQUEST.to_owned()
                 } else {
                     "Factory provider run exhausted its retries".to_owned()
                 };
@@ -781,7 +783,15 @@ impl Effects {
                 } = failure_label(&error);
                 tracing::warn!(kind, status, sqlstate, transport, kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
                 return match attempt
-                    .settle_unconfirmed_provider(pool, at, meter.interrupted)
+                    .settle_unconfirmed_provider(
+                        pool,
+                        at,
+                        meter.interrupted,
+                        // An uncertain fleet charge wraps the reason in its own text.
+                        error
+                            .contains(UNANSWERED_REQUEST)
+                            .then_some(UNANSWERED_REQUEST),
+                    )
                     .await
                 {
                     Ok(()) => Ok(PendingStartDisposition::Settled),

@@ -34,6 +34,8 @@ struct Call {
     model: String,
     providers: Value,
     order: Value,
+    prompt_cache_key: Value,
+    anthropic_beta: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -41,6 +43,7 @@ struct ScriptedUpstream(Arc<Mutex<Vec<Call>>>, Option<&'static [u8]>);
 
 impl Upstream for ScriptedUpstream {
     async fn send(&self, outbound: Outbound<'_>) -> Result<Reply, Cause> {
+        let anthropic_beta = outbound.anthropic_beta.map(std::borrow::Cow::into_owned);
         let bytes = http_body_util::BodyExt::collect(outbound.body)
             .await
             .map_err(|_| Cause::Stream)?
@@ -56,6 +59,8 @@ impl Upstream for ScriptedUpstream {
             model: field("/model")?,
             providers: body["provider"].take(),
             order: body["provider_order"].take(),
+            prompt_cache_key: body["prompt_cache_key"].take(),
+            anthropic_beta,
         };
         let first = {
             let mut calls = self.0.lock();
@@ -200,6 +205,166 @@ async fn clients_without_session_ids_get_one_session_per_conversation() -> Resul
             ensure!(sessions_after(&router, other, None).await? == 2);
             ensure!(sessions_after(&router, second_turn.clone(), Some("named")).await? == 3);
             ensure!(sessions_after(&router, second_turn, Some("named")).await? == 3);
+            Ok(())
+        } => result,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()> {
+    let upstream = ScriptedUpstream::default();
+    let at = now();
+    let (router, background, _) = app(
+        std::env::temp_dir(),
+        reqwest::Client::new(),
+        upstream.clone(),
+        Tuning {
+            no_local: true,
+            poll: Duration::from_secs(3600),
+            ..Tuning::default()
+        },
+        Some(Heartbeat::new(
+            at,
+            Score::try_from(24.0)?,
+            vec![market("model-a", 50.0, "seller-a", at)?],
+        )),
+    )?;
+    async fn send_and_count(
+        router: &Router,
+        body: Value,
+        session_header: Option<&str>,
+        beta: Option<&str>,
+    ) -> Result<u64> {
+        let mut req = Request::post("/v1/chat/completions")
+            .header(header::AUTHORIZATION, "Bearer test-key")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(session) = session_header {
+            req = req.header("x-ai-deals-session", session);
+        }
+        if let Some(beta) = beta {
+            req = req.header("anthropic-beta", beta);
+        }
+        let bytes = serde_json::to_vec(&body)?;
+        serve(router, req.body(Body::from(bytes))?, 64 * 1024).await?;
+        let status: Value = serde_json::from_slice(
+            &serve(
+                router,
+                Request::get("/status.json").body(Body::empty())?,
+                64 * 1024,
+            )
+            .await?,
+        )?;
+        status
+            .get("sessions")
+            .and_then(Value::as_u64)
+            .context("missing session count")
+    }
+    tokio::select! {
+        () = background => bail!("background stopped"),
+        result = async {
+            let key_64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            // Distinct openings sharing the same 64-char prompt_cache_key reuse 1 session.
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "prompt_cache_key": key_64,
+                        "messages": [{"role": "user", "content": "opening A"}]
+                    }),
+                    None,
+                    Some("prompt-caching-2024-07-31"),
+                )
+                .await?
+                    == 1
+            );
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "prompt_cache_key": key_64,
+                        "messages": [{"role": "user", "content": "opening B"}]
+                    }),
+                    None,
+                    None,
+                )
+                .await?
+                    == 1
+            );
+            // Distinct openings sharing a non-SessionId-character prompt_cache_key reuse 1 hashed session.
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "prompt_cache_key": "org/project:cache/slot-1",
+                        "messages": [{"role": "user", "content": "opening C"}]
+                    }),
+                    None,
+                    None,
+                )
+                .await?
+                    == 2
+            );
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "prompt_cache_key": "org/project:cache/slot-1",
+                        "messages": [{"role": "user", "content": "opening D"}]
+                    }),
+                    None,
+                    None,
+                )
+                .await?
+                    == 2
+            );
+            // ai_deals_session body overrides prompt_cache_key.
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "ai_deals_session": "explicit-body",
+                        "prompt_cache_key": key_64,
+                        "messages": [{"role": "user", "content": "opening E"}]
+                    }),
+                    None,
+                    None,
+                )
+                .await?
+                    == 3
+            );
+            // x-ai-deals-session header overrides both ai_deals_session and prompt_cache_key.
+            ensure!(
+                send_and_count(
+                    &router,
+                    json!({
+                        "model": "auto",
+                        "ai_deals_session": "explicit-body",
+                        "prompt_cache_key": key_64,
+                        "messages": [{"role": "user", "content": "opening F"}]
+                    }),
+                    Some("explicit-header"),
+                    None,
+                )
+                .await?
+                    == 4
+            );
+
+            let calls = upstream.0.lock();
+            // First request got a scripted 429 and retried once, so both first attempt & retry carry prompt_cache_key and anthropic-beta.
+            ensure!(calls.len() == 7, "expected 7 upstream calls, got {}", calls.len());
+            ensure!(calls[0].prompt_cache_key == json!(key_64));
+            ensure!(calls[0].anthropic_beta.as_deref() == Some("prompt-caching-2024-07-31"));
+            ensure!(calls[1].prompt_cache_key == json!(key_64));
+            ensure!(calls[1].anthropic_beta.as_deref() == Some("prompt-caching-2024-07-31"));
+            ensure!(calls[2].prompt_cache_key == json!(key_64));
+            ensure!(calls[2].anthropic_beta.is_none());
+            ensure!(calls[3].prompt_cache_key == json!("org/project:cache/slot-1"));
+            ensure!(calls[6].prompt_cache_key == json!(key_64));
             Ok(())
         } => result,
     }

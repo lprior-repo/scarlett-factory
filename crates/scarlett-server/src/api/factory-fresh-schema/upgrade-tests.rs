@@ -896,6 +896,7 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     let mut files: Vec<PathBuf> = std::fs::read_dir(&work)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()?;
+    files.retain(|file| !file.ends_with(".backup-native.lock"));
     files.sort();
     let [dump, checksum] = files.as_slice() else {
         return Err(format!("expected a dump and its checksum, got {files:?}").into());
@@ -942,9 +943,18 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
         })
         .collect();
     assert_eq!(concurrent_dumps.len(), 2, "{concurrent_files:?}");
+    let concurrent_checksums: Vec<_> = concurrent_files
+        .iter()
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "sha256")
+        })
+        .collect();
+    assert_eq!(concurrent_checksums.len(), 2, "{concurrent_files:?}");
     assert!(
         std::process::Command::new("sha256sum")
             .args(["--check", "--strict"])
+            .args(concurrent_checksums)
             .current_dir(&concurrent_dir)
             .output()?
             .status
@@ -1029,18 +1039,16 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
         })
         .map(|line| line.split_whitespace().last().unwrap_or_default())
         .collect::<Vec<_>>();
-    assert!(
-        !private_list.is_empty(),
-        "restore did not list a private snapshot: {tool_arguments}"
-    );
-    assert!(
-        !private_restore.is_empty(),
+    // The busy and occupied targets were refused after listing, so only two were restored.
+    assert_eq!(
+        private_restore.len(),
+        2,
         "restore did not consume a private snapshot: {tool_arguments}"
     );
     assert!(
-        private_list
+        private_restore
             .iter()
-            .all(|path| private_restore.contains(path)),
+            .all(|path| private_list.contains(path)),
         "list/restore snapshots differ: {tool_arguments}"
     );
     let seen = tool_arguments

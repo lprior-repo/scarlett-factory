@@ -415,6 +415,9 @@ const MAX_STEPS: usize = 24;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Shown on the card when a run's time ends while it waits for a person.
+pub(in crate::units) const UNANSWERED_REQUEST: &str = "Nobody answered the run's approval request in time. Start it again and answer sooner, or set `unattended` for this repository.";
+
 #[derive(Clone, PartialEq, Eq)]
 struct RouteAuthorization {
     provider: String,
@@ -1500,6 +1503,7 @@ impl TurnRuntime {
         ),
         TurnStartError,
     > {
+        let session_id = turn_session_id(address);
         let metadata = sqlx::query_scalar::<_, Option<Value>>(
             r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
         )
@@ -1574,7 +1578,8 @@ impl TurnRuntime {
                     )?
                 } else {
                     RigChatProvider::scoped_chat(&endpoint, &key, &tenant, &transport_policy)?
-                };
+                }
+                .with_session_id(session_id.clone());
                 (client, None, endpoint, None)
             } else if fleet_custom {
                 let custom =
@@ -1602,7 +1607,8 @@ impl TurnRuntime {
                     &transport_policy,
                     Arc::new(move |message| provider_redactor.message(message)),
                     Arc::new(move || Box::new(stream_redactor.streaming())),
-                )?;
+                )?
+                .with_session_id(session_id.clone());
                 (
                     client,
                     Some(custom.redactor),
@@ -1652,7 +1658,8 @@ impl TurnRuntime {
                     &self.api_key,
                     &format!("resource:{}", address.resource),
                     "factory-default:openai:chat:no-proxy:limited-redirects:never-retry",
-                )?,
+                )?
+                .with_session_id(session_id),
                 None,
                 true,
                 RouteAuthorization {
@@ -1739,7 +1746,8 @@ impl TurnRuntime {
                 scope_name,
             );
             let client =
-                RigChatProvider::selected_scoped(wire, &key, thinking, &tenant, &transport_policy)?;
+                RigChatProvider::selected_scoped(wire, &key, thinking, &tenant, &transport_policy)?
+                    .with_session_id(session_id);
             (client, None, endpoint)
         } else {
             let custom =
@@ -1792,7 +1800,8 @@ impl TurnRuntime {
                 &transport_policy,
                 Arc::new(move |message| provider_redactor.message(message)),
                 Arc::new(move || Box::new(stream_redactor.streaming())),
-            )?;
+            )?
+            .with_session_id(session_id);
             (client, Some(custom.redactor), endpoint)
         };
         Ok((
@@ -2625,6 +2634,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
+        let waiting_hub = Arc::clone(&hub);
         let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
         Ok((
             Box::pin(async move {
@@ -2892,14 +2902,20 @@ impl TurnRuntime {
                 };
                 let result = tokio::select! {
                     biased;
-                    result = timeout(TURN_TIMEOUT, work) => match result {
+                    result = within_turn(
+                        TURN_TIMEOUT,
+                        work,
+                        &waiting_hub,
+                        &thread,
+                        &cancellation_run_id,
+                    ) => match result {
                         Ok(result) => {
                             if matches!(&result, TurnDisposition::Complete) {
                                 cancellation.disarm();
                             }
                             return result;
                         }
-                        Err(_) => "controller turn timed out".to_owned(),
+                        Err(reason) => reason.to_owned(),
                     },
                     _ = shutdown.changed() => {
                         metered(Some(&meter), |meter| meter.interrupted = true);
@@ -2940,6 +2956,24 @@ impl TurnRuntime {
     }
 }
 
+/// Runs a turn for at most `limit`. Dropping the work withdraws its open
+/// request, so whether it was waiting for a person is read before that.
+async fn within_turn<T>(
+    limit: Duration,
+    work: impl Future<Output = T>,
+    hub: &ApprovalHub,
+    thread: &str,
+    run: &str,
+) -> Result<T, &'static str> {
+    tokio::pin!(work);
+    timeout(limit, work.as_mut()).await.map_err(|_| {
+        match hub.with_state(|state| state.pending_tool_for(thread, run)) {
+            Ok(Some(_)) => UNANSWERED_REQUEST,
+            _ => "controller turn timed out",
+        }
+    })
+}
+
 fn parse_role_config(raw: &OsStr) -> Result<RoleModelConfig, TurnStartError> {
     raw.to_str()
         .and_then(|value| serde_json::from_str::<RoleModelConfig>(value).ok())
@@ -2953,6 +2987,31 @@ fn retain_role_tools(schemas: &mut Vec<Value>, allowed: &std::collections::BTree
             .as_str()
             .is_some_and(|name| allowed.contains(name))
     });
+}
+
+fn turn_session_id(address: Address<'_>) -> String {
+    let thread = address.thread.trim();
+    if !thread.is_empty()
+        && thread.len() <= 64
+        && thread
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return thread.to_owned();
+    }
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for field in ["turn-session-v1", address.resource, address.thread] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut id = String::with_capacity(5 + 32);
+    id.push_str("turn-");
+    for byte in &digest[..16] {
+        let _ = std::fmt::Write::write_fmt(&mut id, format_args!("{byte:02x}"));
+    }
+    id
 }
 
 async fn own_packages(root: &std::path::Path) -> Vec<String> {
@@ -2975,11 +3034,16 @@ fn locked_packages(lock: &str) -> Vec<String> {
     toml::from_str::<Lock>(lock).map_or_else(
         |_| Vec::new(),
         |lock| {
-            let own = lock
+            let mut own: Vec<String> = lock
                 .package
                 .into_iter()
-                .filter(|package| package.source.is_none());
-            own.map(|package| package.name).take(MOST).collect()
+                .filter(|package| package.source.is_none())
+                .map(|package| package.name)
+                .collect();
+            own.sort();
+            own.dedup();
+            own.truncate(MOST);
+            own
         },
     )
 }
@@ -3301,6 +3365,7 @@ const FAILURE_KINDS: &[&str] = &[
     "provider ended without assistant text or tool calls",
     "controller turn budget exhausted",
     "controller turn timed out",
+    UNANSWERED_REQUEST,
     "controller turn cancelled",
     "controller turn did not confirm completion",
     "controller response exceeds",
@@ -3425,15 +3490,8 @@ pub(in crate::units) fn failure_label(error: &str) -> FailureLabel<'_> {
             .filter(|code| {
                 code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
             }),
-        transport: scarlett_runtime::providers::TRANSPORT_FAILURES
-            .into_iter()
-            .filter(|_| kind == "HttpError")
-            .find(|reason| {
-                error
-                    .strip_suffix(']')
-                    .and_then(|error| error.strip_suffix(reason))
-                    .is_some_and(|error| error.ends_with(" ["))
-            }),
+        transport: scarlett_runtime::providers::named_transport_failure(error)
+            .filter(|_| kind == "HttpError"),
     }
 }
 

@@ -69,26 +69,20 @@ fn is_analysis(text: &str) -> bool {
     serde_json::from_str::<AnalyzeOutput>(text).is_ok()
 }
 
-/// Strip a surrounding markdown code fence so `goal_step`'s strict
-/// `AnalyzeOutput` parse sees the judge object. Providers routinely fence
-/// JSON despite a JSON-only instruction; without this the decision is
-/// discarded as a threw scorer and the goal burns its run budget.
-/// Returns the trimmed input unchanged when no fence is present or the
-/// fence is unterminated, preserving the fail-closed path downstream.
+/// Extract a JSON value from provider text using `rig_core::structured_output::json_in_text`
+/// so `goal_step`'s strict `AnalyzeOutput` parse sees the judge object even when
+/// providers wrap JSON in markdown fences or surrounding prose.
+/// Returns the trimmed input unchanged when it is already valid JSON or contains
+/// no parseable JSON value, preserving the fail-closed path downstream.
 fn normalize_judge_text(text: &str) -> String {
     let trimmed = text.trim();
-    let Some(rest) = trimmed.strip_prefix("```") else {
+    if serde_json::from_str::<Value>(trimmed).is_ok() {
         return trimmed.to_owned();
-    };
-    let body = match rest.find('\n') {
-        Some(idx) => &rest[idx + 1..],
-        None => rest.find('{').map_or(rest, |idx| &rest[idx..]),
-    };
-    let body = body.trim();
-    match body.strip_suffix("```") {
-        Some(inner) => inner.trim().to_owned(),
-        None => trimmed.to_owned(),
     }
+    rig_core::structured_output::json_in_text::<Value>(trimmed)
+        .ok()
+        .and_then(|value| serde_json::to_string(&value).ok())
+        .unwrap_or_else(|| trimmed.to_owned())
 }
 
 async fn inline_text(
@@ -166,5 +160,15 @@ mod tests {
         let normalized = normalize_judge_text(fenced_broken);
         assert_eq!(normalized, "{\"decision\":\"maybe\",\"reason\":\"x\"}");
         assert!(!is_analysis(&normalized));
+    }
+
+    #[test]
+    fn prose_wrapped_json_normalizes_via_rig_core_json_in_text() {
+        let wrapped = "Here is the verdict:\n```json\n{\"decision\":\"done\",\"reason\":\"shipped\"}\n```\nAll checks passed.";
+        let normalized = normalize_judge_text(wrapped);
+        let parsed: AnalyzeOutput =
+            serde_json::from_str(&normalized).expect("prose-wrapped JSON must parse");
+        assert_eq!(parsed.decision, JudgeDecision::Done);
+        assert_eq!(parsed.reason, "shipped");
     }
 }

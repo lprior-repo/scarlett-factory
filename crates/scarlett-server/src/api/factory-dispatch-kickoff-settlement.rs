@@ -47,6 +47,10 @@ pub(super) enum Recovery {
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
+const fn run_failed() -> &'static str {
+    FailureCode::RunFailed.metadata().label
+}
+
 impl Attempt<'_> {
     pub(super) fn run_id(&self) -> String {
         kickoff_run_id(&self.record.id, self.record.attempts)
@@ -256,9 +260,10 @@ impl Attempt<'_> {
         run_attempt: i64,
         now: i64,
         terminal: bool,
+        message: &str,
     ) -> Result<Recovery, Error> {
         let code = FailureCode::RunFailed;
-        self.acknowledge_failure(tx, run_attempt, now, terminal, code, code.metadata().label)
+        self.acknowledge_failure(tx, run_attempt, now, terminal, code, message)
             .await
     }
 
@@ -281,7 +286,7 @@ impl Attempt<'_> {
                         .await?
                 }
                 None => {
-                    self.settle_without_receipt(&mut tx, &run, now, "aborted")
+                    self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed())
                         .await?
                 }
             };
@@ -325,7 +330,7 @@ impl Attempt<'_> {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
         let terminal = end.outcome == RunOutcome::Interrupted || terminal_failure(run.attempt);
-        self.acknowledge_run_failure(tx, run.attempt, now, terminal)
+        self.acknowledge_run_failure(tx, run.attempt, now, terminal, run_failed())
             .await
     }
 
@@ -334,6 +339,7 @@ impl Attempt<'_> {
         pool: &PgPool,
         now: i64,
         interrupted: bool,
+        message: Option<&str>,
     ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
         let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
@@ -345,7 +351,7 @@ impl Attempt<'_> {
         }
         let reason = if interrupted { "aborted" } else { "error" };
         if self
-            .settle_without_receipt(&mut tx, &run, now, reason)
+            .settle_without_receipt(&mut tx, &run, now, reason, message.unwrap_or(run_failed()))
             .await?
             != Recovery::Settled
         {
@@ -361,6 +367,7 @@ impl Attempt<'_> {
         run: &KickoffRun,
         now: i64,
         unknown_reason: &str,
+        message: &str,
     ) -> Result<Recovery, Error> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
@@ -389,18 +396,22 @@ impl Attempt<'_> {
             }
             Some(RunOutcome::Complete) => Ok(Recovery::LegacyComplete),
             Some(RunOutcome::Interrupted) => {
-                self.acknowledge_run_failure(tx, attempt, now, true).await
+                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                    .await
             }
             Some(_)
                 if terminal_failure(attempt)
                     || attempt == self.record.attempts
                     || self.manual_consent_consumed(tx).await? =>
             {
-                self.acknowledge_run_failure(tx, attempt, now, terminal_failure(attempt))
+                self.acknowledge_run_failure(tx, attempt, now, terminal_failure(attempt), message)
                     .await
             }
             Some(_) => Ok(Recovery::Start),
-            None => self.acknowledge_run_failure(tx, attempt, now, true).await,
+            None => {
+                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                    .await
+            }
         }
     }
 }
