@@ -15,7 +15,7 @@ use tokio::sync::watch;
 
 use super::TurnMeter;
 
-const MAX_CALLS: usize = 12;
+const MAX_CALLS: usize = 16;
 const LOCAL: &str = "local";
 const INPUT: &str = "scarlett_model_total_input_tokens";
 const OUTPUT: &str = "scarlett_model_total_output_tokens";
@@ -170,11 +170,12 @@ pub(super) fn capture(meter: &TurnMeter) -> Option<Evidence> {
     if calls.is_empty() && interrupted_calls.is_empty() {
         return None;
     }
+    let retained = calls.len().min(MAX_CALLS);
     Some(Evidence {
-        calls: calls.iter().take(MAX_CALLS).map(Call::from).collect(),
+        calls: calls.iter().take(retained).map(Call::from).collect(),
         interrupted_calls: interrupted_calls
             .iter()
-            .take(MAX_CALLS)
+            .take(MAX_CALLS.saturating_sub(retained))
             .map(InterruptedCall::from)
             .collect(),
         incomplete: overflow

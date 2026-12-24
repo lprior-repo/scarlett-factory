@@ -119,11 +119,6 @@ impl Checkout {
             }
             APPLY => {
                 let patch = argument("patch")?;
-                if self.applied {
-                    return Err(FactoryError::new(
-                        "An existing tree may be repaired only after a completed failed unfiltered test run",
-                    ));
-                }
                 let patch = patch_format::unified(patch, |path| {
                     std::fs::read_to_string(self.root.join(path))
                         .map_err(|error| format!("{path}: {error}"))

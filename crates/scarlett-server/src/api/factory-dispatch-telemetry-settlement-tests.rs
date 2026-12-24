@@ -1088,6 +1088,54 @@ fn kickoff_telemetry_price_requires_one_real_total() {
 }
 
 #[test]
+fn a_full_receipt_fits_its_database_row() -> TestResult {
+    let at = std::time::SystemTime::now();
+    let count = 9_999_999;
+    let mut usage = rig_core::completion::Usage::new();
+    usage.input_tokens = Some(count);
+    usage.output_tokens = Some(count);
+    usage.total_tokens = Some(count);
+    usage.reasoning_tokens = Some(count);
+    usage.cached_input_tokens = Some(count);
+    usage.cache_creation_input_tokens = Some(count);
+    let calls = vec![
+        scarlett_runtime::providers::CompletedUsage {
+            provider: None,
+            model: None,
+            started_at: at,
+            ended_at: at,
+            provider_reported_cost: None,
+            billable: Default::default(),
+            usage,
+        };
+        100
+    ];
+    let evidence = super::Evidence {
+        calls: Vec::new(),
+        interrupted_calls: (0..super::MAX_CALLS)
+            .map(|_| super::InterruptedCall {
+                started_at_ms: Utc::now().timestamp_millis(),
+                interrupted_at_ms: Utc::now().timestamp_millis(),
+                provider: Some(super::Provider::Anthropic),
+                model: Some("m".repeat(32)),
+                input_tokens: Some(count),
+                output_tokens: Some(count),
+                cache_read_tokens: std::num::NonZeroU64::new(count),
+                reasoning_tokens: std::num::NonZeroU64::new(count),
+                price: Some(Price::Complete(0.123_456_789_012_345_6)),
+            })
+            .collect(),
+        incomplete: true,
+        audit_only: true,
+        audit_usage: super::audit_usage(&calls),
+    };
+    let text = serde_json::to_string(&evidence)?;
+    let stored = text.len() + text.matches([',', ':']).count();
+    assert!(stored <= 8192, "{stored}");
+    Ok(())
+}
+
+#[test]
 fn a_receipt_staged_before_the_rename_still_decodes() -> TestResult {
     let evidence: super::Evidence = serde_json::from_value(json!({"calls":[{
         "started_at_ms":1,"ended_at_ms":2,"provider":"mastra","model":null,"input_tokens":3,

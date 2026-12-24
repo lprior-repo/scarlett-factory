@@ -1105,13 +1105,14 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
-    for tokens in 1..=12 {
+    let limit = u64::try_from(super::MAX_METERED_COMPLETIONS).unwrap_or(u64::MAX);
+    for tokens in 1..=limit {
         meter.record_completion(CompletedUsage {
             usage: Usage::new().output_tokens(tokens),
             ..first.clone()
         });
         meter.add(&json!({"total_tokens": tokens, "cost_usd": 0.25}));
-        assert_eq!(meter.completion_overflow(), tokens == 12);
+        assert_eq!(meter.completion_overflow(), tokens == limit);
     }
     let retained = meter.completions();
     assert_eq!(retained.first(), Some(&first));
@@ -1121,9 +1122,9 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
             .skip(1)
             .map(|call| call.usage.output_tokens)
             .collect::<Vec<_>>(),
-        (1..=11).map(Some).collect::<Vec<_>>()
+        (1..limit).map(Some).collect::<Vec<_>>()
     );
-    assert_eq!(meter.tokens(), Some(78));
+    assert_eq!(meter.tokens(), Some((1..=limit).sum()));
     assert_eq!(meter.cost_usd(), None);
 }
 

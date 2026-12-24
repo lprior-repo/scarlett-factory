@@ -411,7 +411,7 @@ struct ResumeTurn {
     authorization: Value,
 }
 
-const MAX_STEPS: usize = 12;
+const MAX_STEPS: usize = 24;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 

@@ -498,16 +498,6 @@ impl Repository {
                     &"This checkout already has successful terminal test evidence and cannot be patched again",
                 ));
             }
-            if self.checkout.applied_tree().is_some()
-                && !self
-                    .checked_tree
-                    .as_ref()
-                    .is_some_and(|checked| matches!(&checked.result, CheckedResult::Failed { .. }))
-            {
-                return Ok(refused(
-                    &"An existing tree may be repaired only after a completed failed unfiltered test run",
-                ));
-            }
             if remaining_rounds == 0 && self.checked_tree.is_some() {
                 return Ok(json!({"status":"failed_repair","isError":true,
                     "content":"Repair refused: no model round remains for a full recheck."}));
@@ -1742,6 +1732,23 @@ mod publication_wait_tests {
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
         let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
+        let added = repository
+            .run(
+                APPLY,
+                &json!({"patch": "*** Begin Patch\n*** Add File: src/extra.rs\n+fn extra() {}\n*** End Patch"}),
+                1,
+            )
+            .await?;
+        assert_eq!(added["status"], "applied", "{added}");
+        assert_ne!(added["tree"], tree);
+        let removed = repository
+            .run(
+                APPLY,
+                &json!({"patch": "*** Begin Patch\n*** Delete File: src/extra.rs\n*** End Patch"}),
+                1,
+            )
+            .await?;
+        assert_eq!(removed["tree"], tree, "{removed}");
         let early = json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
         for (args, reason) in [
             (early.clone(), "requires a successful unfiltered test run"),
