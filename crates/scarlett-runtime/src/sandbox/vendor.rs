@@ -49,32 +49,52 @@ fn is_plain(value: &str) -> bool {
         })
 }
 
+/// A package of a lockfile that comes from outside the workspace. Its name and
+/// version are safe to use in a path.
+pub(crate) struct LockedPackage<'a> {
+    pub(crate) name: &'a str,
+    version: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) checksum: Option<&'a str>,
+}
+
+impl LockedPackage<'_> {
+    pub(crate) fn directory(&self) -> String {
+        format!("{}-{}", self.name, self.version)
+    }
+}
+
+pub(crate) fn locked_packages(lock: &str) -> impl Iterator<Item = LockedPackage<'_>> {
+    lock.split("[[package]]").skip(1).filter_map(|package| {
+        let field = |key: &str| {
+            package.lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix(key)?
+                    .strip_prefix(" = \"")?
+                    .strip_suffix('"')
+            })
+        };
+        let safe = |value: &str| {
+            value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        };
+        let (name, version) = (field("name")?, field("version")?);
+        (safe(name) && version.split('+').all(safe)).then_some(LockedPackage {
+            name,
+            version,
+            source: field("source")?,
+            checksum: field("checksum"),
+        })
+    })
+}
+
 impl LockedSources {
     pub(crate) fn parse(lock: &str) -> Self {
         let mut sources = Self::default();
-        for package in lock.split("[[package]]").skip(1) {
-            let field = |key: &str| {
-                package.lines().find_map(|line| {
-                    line.trim()
-                        .strip_prefix(key)?
-                        .strip_prefix(" = \"")?
-                        .strip_suffix('"')
-                })
-            };
-            let (Some(name), Some(version), Some(source)) =
-                (field("name"), field("version"), field("source"))
-            else {
-                continue;
-            };
-            let safe = |value: &str| {
-                value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-            };
-            if !safe(name) || !version.split('+').all(safe) {
-                continue;
-            }
-            let directory = format!("{name}-{version}");
+        for package in locked_packages(lock) {
+            let directory = package.directory();
+            let source = package.source;
             if source.starts_with("registry+") {
                 sources.registry.insert(directory);
             } else if let Some(git) = GitSource::parse(source) {

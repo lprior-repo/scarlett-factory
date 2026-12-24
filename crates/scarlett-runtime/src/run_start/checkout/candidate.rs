@@ -247,6 +247,7 @@ impl TrustedBuild {
             .prefix("cargo-metadata-")
             .tempdir_in(scratch)
             .map_err(|_| "could not create a private Cargo home")?;
+        crate::sandbox::vendor_fetch::fetch_missing(&root).await;
         let mut mounts: Vec<OsString> = Vec::new();
         if let Some(vendor) =
             std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty())
