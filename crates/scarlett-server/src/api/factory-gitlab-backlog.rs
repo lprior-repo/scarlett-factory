@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 
 /// Repositories linked to a local project that also has a GitLab intake
@@ -29,12 +31,17 @@ const STORED_HEADS: &str = "SELECT s.external_id, b.metadata->>'pullRequestHeadS
 
 const PER_PAGE: usize = 30;
 
+/// How long a merge request that intake ignored is left alone, so it is not
+/// looked up again on every poll but still notices changed settings.
+const REPEAT: Duration = Duration::from_secs(600);
+
 type PollResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Default)]
 struct Cursor {
     repository: String,
     page: u32,
+    handled: HashMap<String, tokio::time::Instant>,
 }
 
 /// Builds the webhook GitLab would have sent for an open, non-draft merge
@@ -69,7 +76,10 @@ fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitL
     attributes.insert("last_commit".into(), json!({"id": sha}));
     Some(ParsedGitLabWebhook {
         event: "Merge Request Hook".into(),
-        delivery_id: format!("backlog:{project}:{iid}:{sha}"),
+        delivery_id: format!(
+            "backlog:{project}:{iid}:{sha}:{}",
+            mr["updated_at"].as_str().unwrap_or_default()
+        ),
         instance_host: Some(host.to_owned()),
         payload: json!({
             "object_kind": "merge_request",
@@ -116,7 +126,8 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Par
             .fetch_optional(pool)
             .await?
     else {
-        *cursor = Cursor::default();
+        cursor.repository.clear();
+        cursor.page = 1;
         return Ok(Vec::new());
     };
     let page = if key == cursor.repository {
@@ -200,15 +211,22 @@ async fn poll(storage: &ProjectReads, feed: &Feed, cursor: &mut Cursor) -> u64 {
             return 0;
         }
     };
+    cursor.handled.retain(|_, at| at.elapsed() < REPEAT);
     let mut accepted = 0;
     for event in events {
+        if cursor.handled.contains_key(&event.delivery_id) {
+            continue;
+        }
         match gitlab_ignored(storage, feed, &event).await {
-            Ok(false) => accepted += 1,
-            Ok(true) => {}
+            Ok(ignored) => accepted += u64::from(!ignored),
             Err(error) => {
                 tracing::warn!(%error, delivery = %event.delivery_id, "GitLab merge request intake failed");
+                continue;
             }
         }
+        cursor
+            .handled
+            .insert(event.delivery_id, tokio::time::Instant::now());
     }
     accepted
 }

@@ -136,6 +136,14 @@ async fn lab() -> TestResult<Lab> {
     })
 }
 
+fn at_working_repository() -> Cursor {
+    Cursor {
+        repository: format!("f4200000-0000-4000-8000-0000000000{WORKING}"),
+        page: 1,
+        ..Cursor::default()
+    }
+}
+
 impl Lab {
     fn serve(&self, mrs: Vec<Value>) {
         self.listings.lock().unwrap().insert(WORKING.into(), mrs);
@@ -143,10 +151,7 @@ impl Lab {
 
     /// One poll of the working repository, starting right at it.
     async fn poll(&self) -> TestResult<Vec<ParsedGitLabWebhook>> {
-        let mut cursor = Cursor {
-            repository: format!("f4200000-0000-4000-8000-0000000000{WORKING}"),
-            page: 1,
-        };
+        let mut cursor = at_working_repository();
         Ok(page(&self.storage, &mut cursor)
             .await
             .map_err(|error| error.to_string())?)
@@ -200,14 +205,24 @@ async fn gitlab_backlog_sends_new_changed_and_unknown_heads_only() -> TestResult
     assert_eq!(
         sent,
         [
-            (1, "open".into(), None, format!("backlog:99:1:{NEW}")),
+            (
+                1,
+                "open".into(),
+                None,
+                format!("backlog:99:1:{NEW}:2026-01-02T00:00:00Z")
+            ),
             (
                 4,
                 "update".into(),
                 Some(OLD.into()),
-                format!("backlog:99:4:{NEW}")
+                format!("backlog:99:4:{NEW}:2026-01-02T00:00:00Z")
             ),
-            (5, "update".into(), None, format!("backlog:99:5:{NEW}")),
+            (
+                5,
+                "update".into(),
+                None,
+                format!("backlog:99:5:{NEW}:2026-01-02T00:00:00Z")
+            ),
         ]
     );
     Ok(())
@@ -263,5 +278,32 @@ async fn gitlab_backlog_leaves_a_disabled_source_alone() -> TestResult {
         .execute(&lab.storage.pool)
         .await?;
     assert!(lab.poll().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_sends_the_same_merge_request_state_only_once() -> TestResult {
+    let lab = lab().await?;
+    // Without a review phase intake ignores merge requests and files no card.
+    sqlx::query("DELETE FROM factory_board_phases WHERE phase_key='pr-review'")
+        .execute(&lab.storage.pool)
+        .await?;
+    lab.serve(vec![merge_request(1, NEW)]);
+    let feed: Arc<Feed> = Arc::default();
+    let mut cursor = at_working_repository();
+    let round = async |cursor: &mut Cursor| {
+        cursor.repository = at_working_repository().repository;
+        cursor.page = 1;
+        poll(&lab.storage, &feed, cursor).await;
+        cursor.handled.clone()
+    };
+    let first = round(&mut cursor).await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(round(&mut cursor).await, first, "it was sent again");
+
+    let mut edited = merge_request(1, NEW);
+    edited["updated_at"] = json!("2026-01-03T00:00:00Z");
+    lab.serve(vec![edited]);
+    assert_eq!(round(&mut cursor).await.len(), 2, "an edit is sent at once");
     Ok(())
 }
