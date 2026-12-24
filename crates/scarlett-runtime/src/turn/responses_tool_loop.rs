@@ -664,6 +664,49 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[tokio::test]
+    async fn each_round_is_numbered_from_one() -> Result<(), FactoryError> {
+        struct Rounds(Mutex<Vec<usize>>);
+        impl Resolver for Rounds {
+            async fn resolve(&self, _: &str, _: &str) -> Resolution {
+                Ok(None)
+            }
+            async fn resolve_for_call(
+                &self,
+                round: usize,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Resolution {
+                if let Ok(mut seen) = self.0.lock() {
+                    seen.push(round);
+                }
+                Ok(None)
+            }
+        }
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([
+                ok(call_reply("c1")),
+                ok(call_reply("c2")),
+                ok(json!({"id":"end","output":[]})),
+            ])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let rounds = Rounds(Mutex::new(Vec::new()));
+        let wire = wire();
+        run_classified(
+            |wire| provider.send(wire),
+            &wire,
+            ok(call_reply("c0")),
+            &rounds,
+            &["ghost_tool"],
+        )
+        .await?;
+        let seen = rounds.0.lock().map(|seen| seen.clone()).unwrap_or_default();
+        assert_eq!(seen, [1, 2, 3]);
+        Ok(())
+    }
+
     proptest::proptest! {
         /// Whichever round the provider or a tool fails in, every earlier
         /// round comes back with the calls it ran, so their history is kept.

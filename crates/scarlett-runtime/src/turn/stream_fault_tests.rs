@@ -5,7 +5,9 @@
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+use crate::turn::anthropic_stream::Message;
 use crate::turn::responses_stream::StreamReducer;
+use crate::turn::responses_tool_loop::has_tool_calls;
 use crate::turn::step_observer::StepObserver;
 use crate::turn::turn_wire::WireKind;
 
@@ -171,4 +173,98 @@ fn a_provider_error_event_is_not_read_as_a_reply() {
     ]);
     let error = reduce(WireKind::Anthropic, &[&bytes]).unwrap_err();
     assert!(error.contains("invalid Anthropic stream"), "{error}");
+}
+
+fn feed(events: &[Value]) -> Result<Option<Value>, String> {
+    let mut message = Message::default();
+    let mut done = None;
+    for event in events {
+        if let Some((reply, _text)) = message
+            .event(event.clone(), |_| {})
+            .map_err(|error| error.to_string())?
+        {
+            done = Some(reply);
+        }
+    }
+    Ok(done)
+}
+
+fn start() -> Value {
+    json!({"type":"message_start","message":{"id":"m","content":[],"usage":{}}})
+}
+
+#[test]
+fn events_that_precede_the_message_leave_no_trace() -> Result<(), String> {
+    let reply = feed(&[
+        json!({"type":"content_block_start","index":5,"content_block":{"type":"text","text":"early"}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"early"},"usage":{"output_tokens":9}}),
+        start(),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"n","input":{}}}),
+        json!({"type":"message_stop"}),
+    ])?;
+    assert_eq!(
+        reply,
+        Some(json!({"id":"m","usage":{},"stop_sequence":null,
+            "content":[{"type":"tool_use","id":"t","name":"n","input":{}}]}))
+    );
+    Ok(())
+}
+
+#[test]
+fn out_of_order_and_repeated_frames_are_rejected() {
+    let delta = json!({"type":"content_block_delta","index":0,
+        "delta":{"type":"text_delta","text":"x"}});
+    for events in [
+        vec![delta],
+        vec![json!({"type":"message_stop"})],
+        vec![start(), start()],
+        vec![json!({"type":"message_start","message":"not an object"})],
+    ] {
+        assert!(feed(&events).is_err(), "{events:?}");
+    }
+}
+
+#[test]
+fn text_length_counts_the_bytes_of_every_text_delta() -> Result<(), String> {
+    let mut message = Message::default();
+    let delta = |text: &str| {
+        json!({"type":"content_block_delta","index":0,
+            "delta":{"type":"text_delta","text":text}})
+    };
+    for event in [start(), delta("héllo"), delta(""), delta("!")] {
+        message.event(event, |_| {}).map_err(|e| e.to_string())?;
+    }
+    assert_eq!(message.text_len(), "héllo!".len());
+    Ok(())
+}
+
+#[test]
+fn a_terminal_event_without_a_response_object_fails() {
+    for kind in ["response.completed", "response.incomplete"] {
+        let bytes = wire(&[json!({"type":kind,"response":"gone"})]);
+        let error = reduce(WireKind::OpenAi, &[&bytes]).unwrap_err();
+        assert!(error.contains("no response object"), "{error}");
+    }
+}
+
+#[test]
+fn nothing_after_the_end_of_the_stream_changes_the_reply() {
+    let done = |id: &str| json!({"type":"response.completed","response":{"id":id}});
+    let second = wire(&[done("first"), done("second")]);
+    assert_eq!(
+        reduce(WireKind::OpenAi, &[&second]),
+        Ok(json!({"id":"first"}))
+    );
+    let mut after_done = b"data: [DONE]\n\n".to_vec();
+    after_done.extend(wire(&[done("late")]));
+    assert!(reduce(WireKind::OpenAi, &[&after_done]).is_err());
+}
+
+#[test]
+fn only_function_calls_count_as_tool_calls() {
+    assert!(has_tool_calls(
+        &json!({"output":[{"type":"function_call"}]})
+    ));
+    assert!(!has_tool_calls(&json!({"output":[{"type":"message"}]})));
+    assert!(!has_tool_calls(&json!({"output":"function_call"})));
 }
