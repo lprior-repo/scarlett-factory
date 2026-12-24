@@ -4,6 +4,67 @@ use std::error::Error;
 
 const REMOTE: &str = "https://github.com/owner/repository.git";
 
+/// Serves a directory over loopback `git://` so fixture fetches have a real
+/// reachable remote; the fake https URL stays unreachable.
+struct LoopbackDaemon {
+    child: std::process::Child,
+}
+
+impl Drop for LoopbackDaemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn loopback_remote(lab: &Path, repo: &str) -> Result<(LoopbackDaemon, String), Box<dyn Error>> {
+    let exec_path = Command::new("git").arg("--exec-path").output()?;
+    if !exec_path.status.success() {
+        return Err("could not resolve Git executable path".into());
+    }
+    let git_daemon = Path::new(std::str::from_utf8(&exec_path.stdout)?.trim())
+        .join("git-daemon");
+    for _ in 0..8 {
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+            listener.local_addr()?.port()
+        };
+        let mut child = Command::new(&git_daemon)
+            .current_dir(lab)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "--listen=127.0.0.1",
+                &format!("--port={port}"),
+                &format!("--base-path={}", lab.display()),
+                "--export-all",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        let url = format!("git://127.0.0.1:{port}/{repo}");
+        for _ in 0..50 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                break;
+            }
+            if Command::new("git")
+                .args(["ls-remote", &url])
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false)
+            {
+                return Ok((LoopbackDaemon { child }, url));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    Err("loopback git daemon never became ready".into())
+}
+
 struct Fixture {
     temp: TempDir,
     mapping: Mapping,
@@ -235,12 +296,128 @@ fn review_change_rejects_unsafe_target_branch_names() -> Result<(), Box<dyn Erro
     let fixture = Fixture::new()?;
     let checkout = fixture.checkout(&fixture.second, None)?;
     let run = tokio::runtime::Runtime::new()?;
-    for branch in ["--upload-pack=x", "a:b", "-o", "..", "head~1"] {
+    for branch in ["a:b", "..", "head~1", ""] {
         assert!(
             run.block_on(checkout.review_change(Some(branch))).is_err(),
             "{branch}"
         );
     }
+    // Option-like names are legal branch names and only ever act as one: the
+    // fetch against the real remote reports a missing branch, nothing executed.
+    let error = run
+        .block_on(checkout.review_change(Some("--upload-pack=x")))
+        .err()
+        .ok_or("expected a missing-branch error")?;
+    assert!(error.contains("could not be fetched"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn review_change_accepts_legal_but_unusual_branch_names() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let seed_path = seed.to_str().ok_or("utf8 path")?;
+    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
+    git.local(&["-C", seed_path, "branch", "release+1", &fixture.first])?;
+    git.local(&["-C", seed_path, "branch", "fix#12", &fixture.first])?;
+    git.local(&["-C", seed_path, "branch", "user@x", &fixture.first])?;
+    git.local(&["-C", seed_path, "branch", "scarlett/like", &fixture.first])?;
+    fixture.push_to_mirror(&["release+1", "fix#12", "user@x", "scarlett/like"])?;
+    let checkout = fixture.checkout(&fixture.second, None)?;
+    let run = tokio::runtime::Runtime::new()?;
+    for branch in ["release+1", "fix#12", "user@x", "scarlett/like"] {
+        let change = run.block_on(checkout.review_change(Some(branch)))?;
+        assert_eq!(change.base, fixture.first, "{branch}");
+    }
+    Ok(())
+}
+
+#[test]
+fn review_change_fails_when_the_target_cannot_be_fetched() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
+    // The mirror keeps an old main while the remote is unreachable.
+    git.local(&[
+        "-C",
+        seed.to_str().ok_or("utf8 path")?,
+        "commit",
+        "-qm",
+        "unreachable",
+        "--allow-empty",
+    ])?;
+    let moved = git.local(&["-C", seed.to_str().ok_or("utf8 path")?, "rev-parse", "HEAD"])?;
+    let checkout = fixture.checkout(&moved, None)?;
+    let error = tokio::runtime::Runtime::new()?
+        .block_on(checkout.review_change(Some("main")))
+        .err()
+        .ok_or("expected a fetch error")?;
+    assert!(error.contains("could not be fetched"), "{error}");
+    assert_ne!(error, moved, "the stale mirror ref must not be used");
+    Ok(())
+}
+
+#[test]
+fn review_change_sees_a_force_pushed_target_again() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let seed_path = seed.to_str().ok_or("utf8 path")?;
+    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
+    fs::write(seed.join("value.txt"), "rework\n")?;
+    git.local(&["-C", seed_path, "add", "value.txt"])?;
+    git.local(&["-C", seed_path, "commit", "-qm", "rework"])?;
+    let reworked = git.local(&["-C", seed_path, "rev-parse", "HEAD"])?;
+    fixture.push_to_mirror(&["--force", "main"])?;
+    let checkout = fixture.checkout(&reworked, None)?;
+    let run = tokio::runtime::Runtime::new()?;
+    let first = run.block_on(checkout.review_change(Some("main")))?;
+    // Force-push main back to the first commit after the first review.
+    git.local(&[
+        "-C",
+        seed_path,
+        "update-ref",
+        "refs/heads/main",
+        &fixture.first,
+    ])?;
+    fixture.push_to_mirror(&["--force", "main"])?;
+    let second = run.block_on(checkout.review_change(Some("main")))?;
+    assert_eq!(second.base, fixture.first, "the new target must be used");
+    assert_eq!(first.head, second.head);
+    Ok(())
+}
+
+#[test]
+fn review_change_leaves_no_target_ref_or_workspace_files() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let checkout = fixture.checkout(&fixture.second, None)?;
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let _ = checkout.review_change(Some("main")).await?;
+        Ok::<(), Box<dyn Error>>(())
+    })?;
+    let mirror = fixture.temp.path().join("trusted.git");
+    let scratch = fixture.scratch();
+    let git = Git::new(&scratch, &scratch)?;
+    let path = mirror.to_str().ok_or("utf8 path")?;
+    let leftover = git.local(&[
+        "--git-dir",
+        path,
+        "for-each-ref",
+        "refs/scarlett/review-target/",
+    ])?;
+    assert_eq!(leftover, "", "no review-target ref may remain");
+    let files: Vec<_> = fs::read_dir(&checkout.roots.worktree)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name())
+        .collect();
+    assert!(!files.is_empty());
+    assert!(
+        files.iter().all(|name| name != "review-target"),
+        "{files:?}"
+    );
+    assert_eq!(
+        git.local(&["--git-dir", path, "for-each-ref", "refs/heads/main"])?,
+        format!("{}\trefs/heads/main", fixture.second)
+    );
     Ok(())
 }
 

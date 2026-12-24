@@ -267,11 +267,11 @@ impl Checkout {
     async fn target_branch_base(&self, branch: &str) -> Result<String, String> {
         validate_branch_name(branch)?;
         let mapping = self.mapping.clone();
-        let workspace = self.workspace.path().to_owned();
+        let scratch = self.roots.temp.clone();
         let head = self.observed_parent.clone();
         let branch = branch.to_owned();
         tokio::task::spawn_blocking(move || {
-            target_branch_base_blocking(&mapping, &workspace, &head, &branch)
+            target_branch_base_blocking(&mapping, &scratch, &head, &branch)
         })
         .await
         .map_err(|error| format!("repository checkout worker failed: {error}"))?
@@ -1676,48 +1676,50 @@ pub fn materialize_local_snapshot(
 }
 
 fn validate_branch_name(branch: &str) -> Result<(), String> {
-    let safe = !branch.is_empty()
-        && branch.len() <= 255
-        && branch
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
-        && !branch.starts_with("scarlett/")
-        && branch
-            .split('/')
-            .all(|component| !component.is_empty() && component != "." && component != "..");
-    if safe {
-        validate_git_branch_ref_format(branch)
-    } else {
-        Err(format!(
-            "merge-request target branch {branch:?} is not a safe branch name"
-        ))
-    }
-}
-
-fn validate_git_branch_ref_format(branch: &str) -> Result<(), String> {
     let workspace = tempfile::tempdir()
         .map_err(|error| format!("private Git home creation failed: {error}"))?;
     let git = Git::new(workspace.path(), workspace.path())?;
-    if git.local(&["check-ref-format", "--branch", branch])? == branch {
-        Ok(())
-    } else {
-        Err(format!(
+    // The name is only ever used after refs/heads/, so it cannot act as an
+    // option or refspec, and check-ref-format refuses ':', '..', '@{' and
+    // control characters.
+    match git.local(&["check-ref-format", &format!("refs/heads/{branch}")]) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(format!(
             "merge-request target branch {branch:?} is not a safe branch name"
-        ))
+        )),
     }
 }
 
 fn target_branch_base_blocking(
     mapping: &Mapping,
-    workspace: &Path,
+    scratch: &Path,
     head: &str,
     branch: &str,
 ) -> Result<String, String> {
     let source = format!("refs/heads/{branch}");
-    // The fetched ref stays in a private namespace and is deleted before
-    // returning, so the mirror never exposes the target branch.
-    let target = format!("refs/scarlett/review-target/{branch}");
-    let _ = fetch_mirror(mapping, workspace, &source, &target);
+    // The fetched ref stays in a private namespace unique to this call, so
+    // concurrent reviews of the same target cannot delete each other's ref,
+    // and it is removed before returning so the mirror never exposes the
+    // target branch.
+    let unique = tempfile::Builder::new()
+        .prefix("review-target-")
+        .tempdir_in(scratch)
+        .map_err(|error| format!("private review scratch creation failed: {error}"))?;
+    let token = unique
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("private review scratch path is not UTF-8")?;
+    let target = format!("refs/scarlett/review-target/{branch}-{token}");
+    let fetched = match fetch_mirror(mapping, scratch, &source, &target, true) {
+        Ok(commit) => Some(commit),
+        Err(error) if mapping.remote_url.is_some() => {
+            return Err(format!(
+                "merge-request target branch {branch:?} could not be fetched: {error}"
+            ));
+        }
+        Err(_) => None,
+    };
     let mirror = mapping
         .mirror_path
         .as_ref()
@@ -1725,7 +1727,7 @@ fn target_branch_base_blocking(
     let mirror = mirror
         .canonicalize()
         .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
-    let git = Git::new(workspace, workspace)?;
+    let git = Git::new(scratch, scratch)?;
     let path = mirror
         .to_str()
         .ok_or("trusted repository mirror path is not UTF-8")?;
@@ -1739,21 +1741,21 @@ fn target_branch_base_blocking(
             &format!("{name}^{{commit}}"),
         ])
     };
-    let target_commit = match resolve(&target) {
-        Ok(commit) => commit,
-        Err(_) => resolve(&source).map_err(|_| {
+    let target_commit = match fetched {
+        Some(commit) => commit,
+        None => resolve(&source).map_err(|_| {
             format!("merge-request target branch {branch:?} is unavailable in the trusted mirror")
         })?,
     };
-    let base = git
-        .local(&["--git-dir", path, "merge-base", &target_commit, head])
-        .map_err(|error| {
-            format!(
-                "merge-request target branch {branch:?} shares no common ancestor with the reviewed change: {error}"
-            )
-        })?;
+    let base = git.local(&["--git-dir", path, "merge-base", &target_commit, head]);
+    // Deleted on every path once the commit id is known: a leftover ref
+    // would block a later non-fast-forward fetch of the same branch.
     let _ = git.local(&["--git-dir", path, "update-ref", "-d", &target]);
-    Ok(base)
+    base.map_err(|error| {
+        format!(
+            "merge-request target branch {branch:?} shares no common ancestor with the reviewed change: {error}"
+        )
+    })
 }
 
 fn followed_branch(mapping: &Mapping) -> Result<Option<&str>, String> {
@@ -1787,10 +1789,10 @@ fn resolve_base(
         (Some(parent), _) if mapping.mirror_path.is_some() && mapping.remote_url.is_some() => {
             validate_revision(&parent)?;
             let pinned = format!("refs/scarlett/pinned/{parent}");
-            fetch_mirror(mapping, scratch, &parent, &pinned)?
+            fetch_mirror(mapping, scratch, &parent, &pinned, false)?
         }
         (Some(parent), _) => parent,
-        (None, Some(branch)) => fetch_mirror(mapping, scratch, branch, branch)?,
+        (None, Some(branch)) => fetch_mirror(mapping, scratch, branch, branch, false)?,
         (None, None) => return Ok(()),
     };
     mapping.revision = revision;
@@ -1804,6 +1806,7 @@ fn fetch_mirror(
     scratch: &Path,
     source: &str,
     target: &str,
+    force: bool,
 ) -> Result<String, String> {
     validate_mapping_source(mapping)?;
     let (Some(mirror), Some(url)) = (&mapping.mirror_path, mapping.remote_url.as_deref()) else {
@@ -1830,7 +1833,8 @@ fn fetch_mirror(
             &format!("{name}^{{commit}}"),
         ])
     };
-    if source != target
+    if !force
+        && source != target
         && let Ok(present) = resolve(source)
     {
         return Ok(present);
