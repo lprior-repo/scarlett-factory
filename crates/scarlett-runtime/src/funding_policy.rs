@@ -67,6 +67,8 @@ pub struct RetryPolicy {
     retry_delay_ms: u64,
 }
 
+const ANY_MODEL: &str = "*";
+
 /// Operator-configured prices in micro-USD per million tokens.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -77,6 +79,7 @@ pub struct ModelPricing {
     cache_write_microusd_per_million: u64,
     /// Model names, besides the entry's own, that the provider may report for
     /// a call these prices cover, such as the dated snapshot behind an alias.
+    /// [`ANY_MODEL`] covers every name, for a router that picks the model.
     #[serde(default)]
     reported_models: Vec<String>,
 }
@@ -536,7 +539,9 @@ impl ModelPricing {
     }
 
     pub fn covers_reported_model(&self, model: &str) -> bool {
-        self.reported_models.iter().any(|covered| covered == model)
+        self.reported_models
+            .iter()
+            .any(|covered| covered == model || covered == ANY_MODEL)
     }
 
     pub fn upper_bound_reason(&self, tokens: &BillableTokens) -> Option<&'static str> {
