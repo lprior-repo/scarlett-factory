@@ -257,6 +257,25 @@ Instead of pinning a commit by hand, a `repositories.json` entry can follow the 
 
 Vendor again when the followed branch changes its dependencies.
 
+### Review GitLab merge requests
+
+The server polls GitLab for open merge requests, so it needs no webhook. It reviews each one that is not a draft, and reviews it again after a push.
+
+1. In `native.env`, set `GITLAB_ACCESS_TOKEN` to a token with the `api` scope, and `SCARLETT_GIT_GITLAB` to a token with `read_repository`. One token can do both.
+2. Connect each GitLab project to a Scarlett project and enable intake for it. Turn on automatic start for the board's review phase.
+3. Add a `repositories.json` entry as above, with `"token_env": "SCARLETT_GIT_GITLAB"` and `"unattended": true`. Leave out `publish_branch` for a project that is only reviewed. Without `unattended`, the review stops at its first test run, waits for an approval and fails after ten minutes.
+4. For a Rust project, vendor the crates of the merge request's branch into the `SCARLETT_CARGO_VENDOR` directory. Test runs have no network.
+5. Add a spending policy entry for the project (section 5).
+6. To post verdicts on merge requests, list the allowed projects in `native.env`. Everyone who can see the merge request sees the comment. Without this setting nothing is posted.
+
+   ```bash
+   SCARLETT_REVIEW_COMMENTS=gitlab:gitlab.com/<project id>,github:<owner>/<repo>
+   ```
+
+7. Restart the server.
+
+Each merge request gets one comment. A later review updates it. To run a review again by hand, move the card to intake and back to the review stage.
+
 ### Verifier settings and limits
 
 - `SCARLETT_VERIFICATION_WAIT_SECONDS` in `native.env`: how long a publish waits for the verifier. Whole seconds from 1 to 540. The default is 300. The wait also ends 30 seconds before the ten-minute turn limit. A package whose clean build and tests take longer cannot be published.
