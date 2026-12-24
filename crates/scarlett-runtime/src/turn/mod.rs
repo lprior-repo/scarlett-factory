@@ -62,11 +62,22 @@ pub mod turn_wire;
 pub use http_endpoint::ResolvedEndpoint;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FactoryError(pub String);
+pub struct FactoryError(pub String, Option<u16>);
 
 impl FactoryError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self(message.into(), None)
+    }
+
+    /// A provider's reply that refused the request, with its HTTP status.
+    pub fn answered(message: impl Into<String>, status: Option<u16>) -> Self {
+        Self(message.into(), status)
+    }
+
+    /// The HTTP status a provider answered with. A status quoted in the text
+    /// never counts.
+    pub fn answered_status(&self) -> Option<u16> {
+        self.1
     }
 
     /// The kind of a database failure and its SQLSTATE. PostgreSQL's own text
@@ -81,7 +92,7 @@ impl FactoryError {
             }),
             _ => None,
         };
-        Self(match (code, error) {
+        Self::new(match (code, error) {
             (Some(code), _) => format!("database error: SQLSTATE {code}"),
             (None, sqlx::Error::Io(_) | sqlx::Error::Tls(_)) => {
                 "database connection failed".to_owned()

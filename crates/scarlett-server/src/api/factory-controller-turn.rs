@@ -2859,6 +2859,8 @@ impl TurnRuntime {
                     if cancel_requested.load(Ordering::Acquire) {
                         metered(Some(&turn_meter), |meter| meter.interrupted = true);
                     }
+                    let class = turn_failure_class(&outcome);
+                    metered(Some(&turn_meter), |meter| meter.failure = class);
                     match outcome {
                         Err(error) => {
                             emit(json!({"type": "error", "error": "controller turn failed"}));
@@ -2866,7 +2868,8 @@ impl TurnRuntime {
                             // The provider answered that it could not serve the request, so how the
                             // attempt ended is known and another may follow, unless this one
                             // has already published.
-                            let retry = answered_status(&error.0)
+                            let retry = error
+                                .answered_status()
                                 .is_some_and(scarlett_runtime::turn::retry::is_retryable)
                                 && !published.load(Ordering::Relaxed);
                             if durable && retry {
@@ -3291,7 +3294,7 @@ fn turn_error(
 }
 
 /// Openings of the turn errors this server and Rig write themselves.
-const FAILURE_KINDS: [&str; 53] = [
+const FAILURE_KINDS: &[&str] = &[
     "provider ended without assistant text or tool calls",
     "controller turn budget exhausted",
     "controller turn timed out",
@@ -3327,7 +3330,11 @@ const FAILURE_KINDS: [&str; 53] = [
     "No custom provider with this name",
     "thread already has blocking run",
     "thread is reserved",
-    "fleet turn charge uncertain",
+    "fleet turn charge uncertain (OwnershipLost)",
+    "fleet turn charge uncertain (RenewalUnconfirmed)",
+    "fleet turn charge uncertain (ProviderOutcomeUncertain)",
+    "fleet turn charge uncertain (CleanupUnconfirmed)",
+    "fleet turn charge uncertain (SupervisorFailed)",
     "funding policy does not authorize",
     "funded work-item dispatch requires a verified checkout",
     "checkout does not match durable attempt lineage",
@@ -3345,14 +3352,49 @@ const FAILURE_KINDS: [&str; 53] = [
     "no trusted local repository mirror",
     "artifact store",
     "Git ",
+    "Kickoff run ownership lost",
+    "Kickoff attempt is already in progress",
+    "Kickoff receipt not found",
+    "Controller model preflight failed",
+    "Factory kickoff lease was lost",
+    "Factory kickoff is waiting on a run",
+    "tenant credential snapshot was invalidated",
+    "credential storage unavailable",
+    "Factory binding ",
+    "conflicting audit identity",
+    "invalid completion receipt",
+    "configured fleet project has no route",
+    "configured fleet provider identity is unsupported",
+    "fleet ledger operation failed",
+    "turn lease supervisor stopped",
+    "turn lease supervisor task failed",
+    "fleet rejected turn admission",
 ];
+
+/// Why a turn that ended in an error failed. A turn whose end is unknown keeps
+/// no class, so other errors stay unnamed.
+fn turn_failure_class(outcome: &Result<TurnTerminalReason, FactoryError>) -> Option<FailureClass> {
+    match outcome {
+        Ok(TurnTerminalReason::BudgetExhausted | TurnTerminalReason::FailedRepair(_)) => {
+            Some(FailureClass::ModelCapability)
+        }
+        Ok(TurnTerminalReason::ProviderError) => Some(FailureClass::EnvFailure),
+        Ok(
+            TurnTerminalReason::Complete
+            | TurnTerminalReason::Aborted
+            | TurnTerminalReason::Detached,
+        ) => None,
+        Err(error) => error.answered_status().map(|_| FailureClass::EnvFailure),
+    }
+}
 
 /// What a turn error may say in the log: one of [`FAILURE_KINDS`] and the HTTP
 /// status from Rig's `status NNN` prefix. No other part of the text is used,
 /// because it can quote a provider's reply.
 fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
     let kind = FAILURE_KINDS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|kind| error.starts_with(kind))
         .unwrap_or("other");
     let status = error
@@ -3360,18 +3402,6 @@ fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
         .and_then(|(_, rest)| rest.get(..3)?.parse().ok())
         .filter(|status| (100..600).contains(status));
     (kind, status)
-}
-
-/// The HTTP status a provider answered with. Rig writes it right after its own
-/// words, so a status quoted from a reply is never taken for one.
-fn answered_status(error: &str) -> Option<u16> {
-    [
-        "ProviderResponseError: status ",
-        "invalid authentication: status ",
-    ]
-    .into_iter()
-    .find_map(|answered| error.strip_prefix(answered))
-    .and_then(|rest| rest.get(..3)?.parse().ok())
 }
 
 /// What the log says about a turn error besides [`failure_kind`].
@@ -3915,7 +3945,10 @@ async fn run_turn(
     match result {
         Ok(completion) => Ok(completion.terminal),
         Err(error) => match redactor {
-            Some(redactor) => Err(FactoryError::new(redactor.message(&error.to_string()))),
+            Some(redactor) => Err(FactoryError::answered(
+                redactor.message(&error.0),
+                error.answered_status(),
+            )),
             None => Err(error),
         },
     }

@@ -29,7 +29,7 @@ pub async fn send_message<R: TurnRunner>(
 ) -> Result<Turn, FactoryError> {
     let thread = session
         .current_thread()
-        .ok_or_else(|| FactoryError("session has no thread to send to".to_owned()))?;
+        .ok_or_else(|| FactoryError::new("session has no thread to send to"))?;
     let _hold = admit(runs, &thread).await?;
     session.begin_turn();
     let _turn = TurnGuard(session);
@@ -48,7 +48,7 @@ async fn admit(runs: &Arc<LiveRunRegistry>, thread: &str) -> Result<Reservation,
             Err(blocking) => blocking,
         };
         if last_blocker.as_deref() == Some(blocking.run_id.as_str()) {
-            return Err(FactoryError(STILL_HELD.to_owned()));
+            return Err(FactoryError::new(STILL_HELD));
         }
         last_blocker = Some(blocking.run_id.clone());
         wait_until_free(runs, thread).await?;
@@ -62,7 +62,7 @@ async fn wait_until_free(runs: &LiveRunRegistry, thread: &str) -> Result<(), Fac
             Some(BlockingRun {
                 suspended: true, ..
             }) => {
-                return Err(FactoryError(PARKED.to_owned()));
+                return Err(FactoryError::new(PARKED));
             }
             Some(_) => tokio::time::sleep(POLL_INTERVAL).await,
         }
