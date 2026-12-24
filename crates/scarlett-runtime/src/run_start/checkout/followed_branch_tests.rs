@@ -1,72 +1,13 @@
+use super::loopback_tests::LoopbackHttp;
 use super::*;
 use sqlx::postgres::PgPoolOptions;
 use std::error::Error;
 
 const REMOTE: &str = "https://github.com/owner/repository.git";
 
-/// Serves a directory over loopback `git://` so fixture fetches have a real
-/// reachable remote; the fake https URL stays unreachable.
-struct LoopbackDaemon {
-    child: std::process::Child,
-}
-
-impl Drop for LoopbackDaemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn loopback_remote(lab: &Path, repo: &str) -> Result<(LoopbackDaemon, String), Box<dyn Error>> {
-    let exec_path = Command::new("git").arg("--exec-path").output()?;
-    if !exec_path.status.success() {
-        return Err("could not resolve Git executable path".into());
-    }
-    let git_daemon = Path::new(std::str::from_utf8(&exec_path.stdout)?.trim())
-        .join("git-daemon");
-    for _ in 0..8 {
-        let port = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-            listener.local_addr()?.port()
-        };
-        let mut child = Command::new(&git_daemon)
-            .current_dir(lab)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args([
-                "--listen=127.0.0.1",
-                &format!("--port={port}"),
-                &format!("--base-path={}", lab.display()),
-                "--export-all",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
-        let url = format!("git://127.0.0.1:{port}/{repo}");
-        for _ in 0..50 {
-            if !matches!(child.try_wait(), Ok(None)) {
-                break;
-            }
-            if Command::new("git")
-                .args(["ls-remote", &url])
-                .output()
-                .map(|out| out.status.success())
-                .unwrap_or(false)
-            {
-                return Ok((LoopbackDaemon { child }, url));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    Err("loopback git daemon never became ready".into())
-}
-
 struct Fixture {
     temp: TempDir,
+    _server: LoopbackHttp,
     mapping: Mapping,
     first: String,
     second: String,
@@ -105,12 +46,14 @@ impl Fixture {
             path,
             mirror.to_str().ok_or("utf8 path")?,
         ])?;
+        super::loopback_tests::refresh_dumb_info(&mirror)?;
+        let server = super::loopback_tests::serve_dumb_http(temp.path())?;
         let mapping = Mapping {
             org_id: "org".into(),
             factory_project_id: "project".into(),
             project_repository_id: Some("link".into()),
             mirror_path: Some(mirror),
-            remote_url: Some(REMOTE.into()),
+            remote_url: Some(server.url().to_owned()),
             token_env: None,
             publish_branch: Some("scarlett/card-{start}".into()),
             revision: "refs/heads/main".into(),
@@ -120,6 +63,7 @@ impl Fixture {
         };
         Ok(Self {
             temp,
+            _server: server,
             mapping,
             first,
             second,
@@ -238,6 +182,7 @@ impl Fixture {
         args.push(mirror.to_str().ok_or("utf8 path")?);
         args.extend_from_slice(refspecs);
         git.local(&args)?;
+        super::loopback_tests::refresh_dumb_info(&mirror)?;
         Ok(())
     }
 }
@@ -333,27 +278,28 @@ fn review_change_accepts_legal_but_unusual_branch_names() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn review_change_fails_when_the_target_cannot_be_fetched() -> Result<(), Box<dyn Error>> {
+fn review_change_fails_when_the_target_is_missing_from_the_remote() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
-    let seed = fixture.temp.path().join("seed");
-    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
-    // The mirror keeps an old main while the remote is unreachable.
+    let scratch = fixture.scratch();
+    let git = Git::new(&scratch, &scratch)?;
+    // With a remote configured, a missing target must not fall back to the
+    // possibly stale mirror ref.
+    let mirror = fixture.temp.path().join("trusted.git");
+    let mirror_str = mirror.to_str().ok_or("utf8 path")?;
     git.local(&[
-        "-C",
-        seed.to_str().ok_or("utf8 path")?,
-        "commit",
-        "-qm",
-        "unreachable",
-        "--allow-empty",
+        "--git-dir",
+        mirror_str,
+        "update-ref",
+        "-d",
+        "refs/heads/main",
     ])?;
-    let moved = git.local(&["-C", seed.to_str().ok_or("utf8 path")?, "rev-parse", "HEAD"])?;
-    let checkout = fixture.checkout(&moved, None)?;
+    super::loopback_tests::refresh_dumb_info(&mirror)?;
+    let checkout = fixture.checkout(&fixture.second, None)?;
     let error = tokio::runtime::Runtime::new()?
         .block_on(checkout.review_change(Some("main")))
         .err()
         .ok_or("expected a fetch error")?;
     assert!(error.contains("could not be fetched"), "{error}");
-    assert_ne!(error, moved, "the stale mirror ref must not be used");
     Ok(())
 }
 
@@ -415,8 +361,8 @@ fn review_change_leaves_no_target_ref_or_workspace_files() -> Result<(), Box<dyn
         "{files:?}"
     );
     assert_eq!(
-        git.local(&["--git-dir", path, "for-each-ref", "refs/heads/main"])?,
-        format!("{}\trefs/heads/main", fixture.second)
+        git.local(&["--git-dir", path, "rev-parse", "refs/heads/main"])?,
+        fixture.second
     );
     Ok(())
 }

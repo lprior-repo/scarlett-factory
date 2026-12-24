@@ -2105,6 +2105,10 @@ mod receipt_gate_tests;
 mod followed_branch_tests;
 
 #[cfg(test)]
+#[path = "checkout/loopback_tests.rs"]
+mod loopback_tests;
+
+#[cfg(test)]
 mod receipt_invalidation_tests {
     use super::*;
 
