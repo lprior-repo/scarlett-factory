@@ -234,8 +234,12 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
     let Some(today) = flows.last() else {
         return Vec::new();
     };
-    let in_use =
-        |board: &BoardFlow| board.completed > 0 || board.phases.iter().any(|p| p.dwell_ms > 0);
+    let in_use = |board: &BoardFlow| {
+        board.completed > 0
+            || board.phases.iter().any(|p| {
+                p.dwell_ms > 0 || (p.kind != PhaseKind::Terminal && p.load > 0)
+            })
+    };
     let boards = today.boards.iter().enumerate();
     boards
         .filter(|(_, board)| in_use(board))
@@ -266,4 +270,94 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod daily_board_cutoff_tests {
+    use super::*;
+    use scarlett_core::flow::{Board, Card, Phase, Stay};
+
+    const CUTOFF: i64 = 100_000;
+
+    fn report(entered: Option<(i64, &str)>) -> FlowReport {
+        let board = Board {
+            key: "work".to_owned(),
+            phases: [
+                ("review", PhaseKind::Resting),
+                ("working", PhaseKind::Working),
+                ("done", PhaseKind::Terminal),
+            ]
+            .into_iter()
+            .map(|(key, kind)| Phase {
+                key: key.to_owned(),
+                kind,
+            })
+            .collect(),
+        };
+        let cards = entered
+            .map(|(entered_ms, stage)| Card {
+                id: "card".to_owned(),
+                board: board.key.clone(),
+                kind: None,
+                history: vec![Stay {
+                    stage: stage.to_owned(),
+                    entered_ms,
+                    exited_ms: None,
+                }],
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        compute_flow(
+            &[board],
+            &cards,
+            &[],
+            Window {
+                since_ms: 0,
+                until_ms: CUTOFF,
+            },
+        )
+    }
+
+    #[test]
+    fn keeps_board_with_card_entering_at_cutoff() {
+        let flow = report(Some((CUTOFF, "review")));
+        assert_eq!(flow.boards[0].phases[0].dwell_ms, 0);
+        assert_eq!(flow.boards[0].phases[0].load, 1);
+        let boards = daily_boards(&[flow]);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0].completed.value, Some(0.0));
+        assert_eq!(
+            boards[0].load,
+            vec![Station {
+                phase: "review".to_owned(),
+                cards: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn retains_board_with_positive_dwell() {
+        let flow = report(Some((CUTOFF - 1, "review")));
+        assert_eq!(flow.boards[0].phases[0].dwell_ms, 1);
+        let boards = daily_boards(&[flow]);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0].load[0].cards, 1);
+    }
+
+    #[test]
+    fn excludes_empty_and_next_window_boards() {
+        assert!(daily_boards(&[report(None)]).is_empty());
+        assert!(daily_boards(&[report(Some((CUTOFF + 1, "review")))]).is_empty());
+        assert!(daily_boards(&[]).is_empty());
+    }
+
+    #[test]
+    fn keeps_completed_board_without_terminal_load() {
+        let flow = report(Some((CUTOFF, "done")));
+        assert_eq!(flow.boards[0].phases[2].load, 0);
+        let boards = daily_boards(&[flow]);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0].completed.value, Some(1.0));
+        assert!(boards[0].load.is_empty());
+    }
 }
