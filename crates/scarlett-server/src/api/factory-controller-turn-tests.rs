@@ -1868,6 +1868,30 @@ fn failure_kind_repeats_only_its_own_words() {
     );
 }
 
+#[tokio::test]
+async fn a_turn_that_ends_waiting_for_a_person_says_so() {
+    use super::{UNANSWERED_REQUEST, within_turn};
+    use scarlett_runtime::turn::approval_park::ParkingApprovalGate;
+    use scarlett_runtime::turn::controller_turn::AsyncApprovalGate;
+
+    let limit = std::time::Duration::from_millis(100);
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "thread", "run");
+    let args = json!({});
+    let waiting = gate.decide("call", "cargo_test", &args);
+    let ended = within_turn(limit, waiting, &hub, "thread", "run").await;
+    assert_eq!(ended.err(), Some(UNANSWERED_REQUEST));
+    let open = hub.with_state(|state| state.pending_tool_for("thread", "run"));
+    assert_eq!(open.unwrap(), None, "the request is withdrawn");
+
+    // Another run's open request is not this run's reason.
+    let mut other = ParkingApprovalGate::new(Arc::clone(&hub), "other", "run");
+    other.arm("call", "cargo_test", &args).await.unwrap();
+    let stuck = std::future::pending::<()>();
+    let ended = within_turn(limit, stuck, &hub, "thread", "run").await;
+    assert_eq!(ended, Err("controller turn timed out"));
+}
+
 #[test]
 fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
     use super::failure_label;
