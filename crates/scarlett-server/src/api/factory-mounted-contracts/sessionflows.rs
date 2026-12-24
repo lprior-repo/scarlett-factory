@@ -177,3 +177,118 @@ async fn a_session_with_no_visibility_does_not_break_the_project_list() -> TestR
     assert_eq!(session["visibility"], "org");
     Ok(())
 }
+
+#[tokio::test]
+async fn visibility_changes_and_deletion_follow_the_session_state() -> TestResult {
+    let fx = fixture().await?;
+    let router = session_router(&fx).await?;
+    let mut failures = Vec::new();
+    for (number, state) in State::all().into_iter().enumerate() {
+        let session_id = insert(&fx, number, state).await?;
+        let path = format!("/web/user-sessions/{session_id}");
+        let visibility_path = format!("{path}/visibility");
+        for target in ["private", "private", "org", "org"] {
+            let (status, body) = send(
+                &router,
+                Method::PUT,
+                &visibility_path,
+                Some(json!({"visibility": target})),
+            )
+            .await?;
+            let expected = if state.owner != "local" {
+                StatusCode::NOT_FOUND
+            } else if state.slack || state.bound {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::OK
+            };
+            if status != expected {
+                failures.push(format!(
+                    "{state:?}: {target} expected {expected}, got {status} {body}"
+                ));
+            } else if status == StatusCode::OK {
+                let (_, read) = detail(&router, &session_id).await?;
+                if read["session"]["visibility"] != target {
+                    failures.push(format!("{state:?}: {target} read back as {read}"));
+                }
+            }
+        }
+        for attempt in [1, 2] {
+            let (status, body) = send(&router, Method::DELETE, &path, None).await?;
+            let expected = if state.owner == "local" && attempt == 1 {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            if status != expected {
+                failures.push(format!(
+                    "{state:?}: delete {attempt} expected {expected}, got {status} {body}"
+                ));
+            }
+        }
+        sqlx::query("DELETE FROM source_control_sessions WHERE session_id = $1")
+            .bind(&session_id)
+            .execute(&fx.pool)
+            .await?;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sharing_and_unsharing_moves_the_session_thread_with_it() -> TestResult {
+    let fx = fixture().await?;
+    let router = session_router(&fx).await?;
+    let state = State {
+        visibility: Some("private"),
+        owner: "local",
+        origin: None,
+        slack: false,
+        bound: false,
+    };
+    let session_id = insert(&fx, 0, state).await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt") VALUES ($1, 'local', 'Flow', now(), now())"#,
+    )
+    .bind(&session_id)
+    .execute(&fx.pool)
+    .await?;
+    for (target, resource) in [
+        ("org", PROJECT_ID),
+        ("private", "local"),
+        ("org", PROJECT_ID),
+    ] {
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            &format!("/web/user-sessions/{session_id}/visibility"),
+            Some(json!({"visibility": target})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{target}: {body}");
+        let moved: String =
+            sqlx::query_scalar(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#)
+                .bind(&session_id)
+                .fetch_one(&fx.pool)
+                .await?;
+        assert_eq!(moved, resource, "{target}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn creating_on_a_branch_another_repository_holds_is_a_conflict() -> TestResult {
+    let fx = fixture().await?;
+    let router = session_router(&fx).await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/web/source-control/projects/5c000000-0000-4000-8000-0000000000e2/sessions",
+        Some(json!({"branch": "feature/one", "baseBranch": "main"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(message.contains("feature/one"), "{body}");
+    Ok(())
+}

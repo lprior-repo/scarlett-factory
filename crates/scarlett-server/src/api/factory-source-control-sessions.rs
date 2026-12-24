@@ -344,6 +344,13 @@ pub(super) async fn create_source_control_session(
                 Err(lookup) => return database_failure(&lookup, headers),
             }
         }
+        Err(error @ (CreateError::BranchHeld { .. } | CreateError::OwnershipMismatch(_))) => {
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({ "error": error.to_string() }),
+                headers,
+            );
+        }
         Err(error) => {
             eprintln!("Native source-control session create failed: {error}");
             return internal_error(headers);

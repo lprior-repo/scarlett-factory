@@ -416,11 +416,14 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
     let result = async {
         let current = load(pool, "local", "local").await?;
         let next = with_default_model(current, model_id);
-        let first = next
+        let default_id = next
+            .get("defaultModelPackId")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        let model = next
             .get("modelPacks")
             .and_then(Value::as_array)
-            .and_then(|packs| packs.first());
-        let model = first
+            .and_then(|packs| packs.iter().find(|pack| pack_has_id(pack, default_id)))
             .and_then(|pack| pack.get("models"))
             .and_then(Value::as_array)
             .and_then(|models| models.first());
@@ -434,10 +437,6 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
             .and_then(|model| model.get("thinkingLevel"))
             .and_then(Value::as_str)
             .unwrap_or("medium");
-        let default_id = next
-            .get("defaultModelPackId")
-            .and_then(Value::as_str)
-            .unwrap_or("default");
         sqlx::query(UPSERT_DEFAULTS)
             .bind(model_id)
             .bind(level)
@@ -557,40 +556,48 @@ fn personal_defaults(record: Option<Record>) -> Value {
 
 fn with_default_model(record: Option<Record>, model_id: &str) -> Value {
     let defaults = personal_defaults(record);
-    let packs = defaults
+    let mut packs = defaults
         .get("modelPacks")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let default_id = defaults
+    let mut default_id = defaults
         .get("defaultModelPackId")
         .and_then(Value::as_str)
-        .unwrap_or("default");
-    let mut next = packs;
-    let selected = next
+        .unwrap_or("default")
+        .to_owned();
+    // A default id that names no saved pack must not discard the saved packs.
+    if !packs.iter().any(|pack| pack_has_id(pack, &default_id)) {
+        "default".clone_into(&mut default_id);
+        if !packs.iter().any(|pack| pack_has_id(pack, &default_id)) {
+            packs.push(json!({"id":"default","name":"Default","models":[]}));
+        }
+    }
+    if let Some(pack) = packs
         .iter_mut()
-        .find(|pack| pack.get("id").and_then(Value::as_str) == Some(default_id));
-    if let Some(pack) = selected {
-        let Some(models) = pack.get_mut("models").and_then(Value::as_array_mut) else {
-            return legacy_pack(model_id);
-        };
+        .find(|pack| pack_has_id(pack, &default_id))
+        .and_then(Value::as_object_mut)
+    {
+        let mut models = pack
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let level = models
             .first()
             .and_then(|model| model.get("thinkingLevel"))
             .and_then(Value::as_str)
             .unwrap_or("medium")
             .to_owned();
-        let replacement = json!({"modelId":model_id,"thinkingLevel":level});
         models.retain(|model| model.get("modelId").and_then(Value::as_str) != Some(model_id));
-        models.insert(0, replacement);
-        json!({"modelPacks":next,"defaultModelPackId":default_id})
-    } else {
-        legacy_pack(model_id)
+        models.insert(0, json!({"modelId":model_id,"thinkingLevel":level}));
+        pack.insert("models".to_owned(), Value::Array(models));
     }
+    json!({"modelPacks":packs,"defaultModelPackId":default_id})
 }
 
-fn legacy_pack(model_id: &str) -> Value {
-    json!({"modelPacks":[{"id":"default","name":"Default","models":[{"modelId":model_id,"thinkingLevel":"medium"}]}],"defaultModelPackId":"default"})
+fn pack_has_id(pack: &Value, id: &str) -> bool {
+    pack.get("id").and_then(Value::as_str) == Some(id)
 }
 
 fn parse_model_id(value: &Value) -> Option<&str> {
