@@ -14,6 +14,10 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const CHROMEDRIVER: &str = "/usr/bin/chromedriver";
 const CHROMIUM: &str = "/usr/bin/chromium";
+const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
+const PALETTE: &str = "dialog[aria-label='Command palette']";
+const PICKER_LINKS: &str = "main[data-testid=factory-picker] a";
+const SESSIONS_NOTE: &str = "aside.session-sidebar .muted";
 
 struct ChromeDriver {
     child: Child,
@@ -69,78 +73,125 @@ fn driver_call(
     Ok(parsed.get("value").cloned().unwrap_or(parsed))
 }
 
-fn verify_onboarding(driver: &ChromeDriver, client: &Client, session_id: &str) -> Res<()> {
-    wait_for_page(
-        driver,
-        client,
-        session_id,
-        "return location.pathname === '/onboarding' && document.querySelector('[data-testid=onboarding]')?.innerText.includes('Create a factory');",
-        json!([]),
-        "Factory onboarding",
-    )
+struct Page<'a> {
+    driver: &'a ChromeDriver,
+    client: &'a Client,
+    session_id: &'a str,
+    base: &'a str,
 }
 
-fn wait_for_page(
-    driver: &ChromeDriver,
-    client: &Client,
-    session_id: &str,
-    script: &str,
-    args: Value,
-    destination: &str,
-) -> Res<()> {
-    let endpoint = format!("/session/{session_id}/execute/sync");
-    let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        let ready = driver_call(
-            driver,
-            client,
+impl Page<'_> {
+    fn call(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        driver_call(
+            self.driver,
+            self.client,
+            method,
+            &format!("/session/{}{path}", self.session_id),
+            body,
+        )
+    }
+
+    fn path(&self) -> Res<String> {
+        let url = self.call(Method::GET, "/url", None)?;
+        let url = url.as_str().ok_or("missing page URL")?;
+        let path = url.strip_prefix(self.base).unwrap_or(url);
+        Ok(path.split(['?', '#']).next().unwrap_or_default().to_owned())
+    }
+
+    fn all(&self, css: &str) -> Res<Vec<String>> {
+        self.call(
             Method::POST,
-            &endpoint,
-            Some(json!({
-                "script": script,
-                "args": args,
-            })),
-        )?;
-        if ready.as_bool() == Some(true) {
-            return Ok(());
+            "/elements",
+            Some(json!({"using": "css selector", "value": css})),
+        )?
+        .as_array()
+        .ok_or("missing element list")?
+        .iter()
+        .map(|element| {
+            element[ELEMENT_KEY]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "missing element reference".into())
+        })
+        .collect()
+    }
+
+    fn property(&self, element: &str, name: &str) -> Res<String> {
+        Ok(self
+            .call(
+                Method::GET,
+                &format!("/element/{element}/property/{name}"),
+                None,
+            )?
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn texts(&self, css: &str) -> Res<Vec<String>> {
+        self.all(css)?
+            .iter()
+            .map(|element| Ok(self.property(element, "textContent")?.trim().to_owned()))
+            .collect()
+    }
+
+    fn first_text_is(&self, css: &str, expected: &str) -> Res<bool> {
+        Ok(self
+            .texts(css)?
+            .first()
+            .is_some_and(|text| text == expected))
+    }
+
+    fn link_to(&self, css: &str, route: &str) -> Res<Option<String>> {
+        let target = format!("{}{route}", self.base);
+        for link in self.all(css)? {
+            if self.property(&link, "href")? == target {
+                return Ok(Some(link));
+            }
         }
-        if Instant::now() >= until {
-            let errors = driver_call(
-                driver,
-                client,
-                Method::POST,
-                &format!("/session/{session_id}/log"),
-                Some(json!({"type": "browser"})),
-            )?;
-            return Err(format!("{destination} did not render: {errors}").into());
+        Ok(None)
+    }
+
+    fn wait(&self, destination: &str, check: impl Fn() -> Res<bool>) -> Res<()> {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match check() {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) if error.to_string().contains("stale element reference") => {}
+                Err(error) => return Err(error),
+            }
+            if Instant::now() >= until {
+                let errors = self.call(Method::POST, "/log", Some(json!({"type": "browser"})))?;
+                return Err(format!("{destination} did not render: {errors}").into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-fn verify_shortcut(driver: &ChromeDriver, client: &Client, session_id: &str) -> Res<()> {
-    let actions = format!("/session/{session_id}/actions");
-    let script = format!("/session/{session_id}/execute/sync");
+fn verify_onboarding(page: &Page) -> Res<()> {
+    page.wait("Factory onboarding", || {
+        if page.path()? != "/onboarding" {
+            return Ok(false);
+        }
+        let Some(onboarding) = page.all("[data-testid=onboarding]")?.into_iter().next() else {
+            return Ok(false);
+        };
+        Ok(page
+            .call(Method::GET, &format!("/element/{onboarding}/text"), None)?
+            .as_str()
+            .is_some_and(|text| text.contains("Create a factory")))
+    })
+}
+
+fn verify_shortcut(page: &Page) -> Res<()> {
     let key = |kind, value| json!({"type": kind, "value": value});
     let send = |keys: &[Value]| {
-        driver_call(
-            driver,
-            client,
+        page.call(
             Method::POST,
-            &actions,
+            "/actions",
             Some(json!({"actions": [{"type": "key", "id": "keyboard", "actions": keys}]})),
-        )
-    };
-    let palette_state = || {
-        driver_call(
-            driver,
-            client,
-            Method::POST,
-            &script,
-            Some(json!({
-                "script": "const dialog = document.querySelector('[role=dialog][aria-label=\"Command palette\"]'); return dialog ? (dialog.contains(document.activeElement) ? 'focused' : 'open') : 'closed';",
-                "args": [],
-            })),
         )
     };
     send(&[
@@ -149,14 +200,13 @@ fn verify_shortcut(driver: &ChromeDriver, client: &Client, session_id: &str) -> 
         key("keyUp", "k"),
         key("keyUp", "\u{e009}"),
     ])?;
-    if palette_state()?.as_str() != Some("focused") {
-        return Err("Ctrl+K did not open and focus the command palette".into());
-    }
+    page.wait("the focused command palette after Ctrl+K", || {
+        Ok(!page.all(&format!("{PALETTE}:focus-within"))?.is_empty())
+    })?;
     send(&[key("keyDown", "\u{e00c}"), key("keyUp", "\u{e00c}")])?;
-    if palette_state()?.as_str() != Some("closed") {
-        return Err("Escape did not close the command palette".into());
-    }
-    Ok(())
+    page.wait("the page without its command palette after Escape", || {
+        Ok(page.all(PALETTE)?.is_empty())
+    })
 }
 
 fn capture_page(
@@ -307,6 +357,12 @@ fn main() -> Res<()> {
     println!("ChromeDriver session: {}", session_id);
 
     let base = format!("http://127.0.0.1:{}", port);
+    let page = Page {
+        driver: &driver,
+        client: &client,
+        session_id,
+        base: &base,
+    };
     let pages = [
         ("home", "/"),
         ("projects", "/projects"),
@@ -329,13 +385,13 @@ fn main() -> Res<()> {
             Some(json!({"url": url})),
         )?;
         if *name == "home" {
-            verify_onboarding(&driver, &client, session_id)?;
-            verify_shortcut(&driver, &client, session_id)?;
+            verify_onboarding(&page)?;
+            verify_shortcut(&page)?;
             let path = std::path::Path::new(output).with_extension("png");
             capture_page(&driver, &client, session_id, &path)?;
             println!("Onboarding rendered: {}", path.display());
         } else if path.starts_with("/settings/") {
-            verify_onboarding(&driver, &client, session_id)?;
+            verify_onboarding(&page)?;
             println!("Empty settings entry {path} opened onboarding");
         } else {
             std::thread::sleep(Duration::from_secs(2));
@@ -378,32 +434,34 @@ fn main() -> Res<()> {
         &format!("/session/{session_id}/url"),
         Some(json!({ "url": format!("{base}/settings/models") })),
     )?;
-    wait_for_page(
-        &driver,
-        &client,
-        session_id,
-        "const picker = document.querySelector('main[data-testid=factory-picker]'); const paths = [...(picker ? picker.querySelectorAll('a') : [])].map(a => new URL(a.href).pathname); const route = id => '/factories/' + id + '/settings/models'; return location.pathname === '/settings/models' && picker?.querySelector('h1')?.textContent?.trim() === 'Choose a factory' && paths.includes(route(arguments[0])) && paths.includes(route(arguments[1]));",
-        json!([first, second]),
+    let first_models = format!("/factories/{first}/settings/models");
+    let second_models = format!("/factories/{second}/settings/models");
+    page.wait(
         "global models factory picker with both project routes",
+        || {
+            Ok(page.path()? == "/settings/models"
+                && page.first_text_is("main[data-testid=factory-picker] h1", "Choose a factory")?
+                && page.link_to(PICKER_LINKS, &first_models)?.is_some()
+                && page.link_to(PICKER_LINKS, &second_models)?.is_some())
+        },
     )?;
-    driver_call(
-        &driver,
-        &client,
+    let link = page
+        .link_to(PICKER_LINKS, &first_models)?
+        .ok_or("the first factory link left the picker")?;
+    page.call(
         Method::POST,
-        &format!("/session/{session_id}/execute/sync"),
-        Some(json!({
-            "script": "const route = '/factories/' + arguments[0] + '/settings/models'; const link = [...document.querySelectorAll('[data-testid=factory-picker] a')].find(a => new URL(a.href).pathname === route); if (!link) return false; link.click(); return true;",
-            "args": [first],
-        })),
+        &format!("/element/{link}/click"),
+        Some(json!({})),
     )?;
-    wait_for_page(
-        &driver,
-        &client,
-        session_id,
-        "return location.pathname === arguments[0] && document.querySelector('main h1#settings-models')?.textContent?.trim() === 'Models' && !!document.querySelector('#settings-model-scope') && [...document.querySelectorAll('main h2')].some(node => node.textContent?.trim() === 'Available models');",
-        json!([format!("/factories/{first}/settings/models")]),
-        "selected first factory Models page",
-    )?;
+    page.wait("selected first factory Models page", || {
+        Ok(page.path()? == first_models
+            && page.first_text_is("main h1#settings-models", "Models")?
+            && !page.all("#settings-model-scope")?.is_empty()
+            && page
+                .texts("main h2")?
+                .iter()
+                .any(|text| text == "Available models"))
+    })?;
     driver_call(
         &driver,
         &client,
@@ -411,13 +469,10 @@ fn main() -> Res<()> {
         &format!("/session/{session_id}/url"),
         Some(json!({ "url": format!("{base}/factories/{first}/work") })),
     )?;
-    wait_for_page(
-        &driver,
-        &client,
-        session_id,
-        "return location.pathname === arguments[0] && document.querySelector('aside.session-sidebar .muted')?.textContent?.trim() === 'No sessions yet.';",
-        json!([format!("/factories/{first}/work")]),
+    let work = format!("/factories/{first}/work");
+    page.wait(
         "first factory Work board with an empty Sessions sidebar",
+        || Ok(page.path()? == work && page.first_text_is(SESSIONS_NOTE, "No sessions yet.")?),
     )?;
     println!("Global models settings offered both factories; the first factory Work board has no sessions");
     capture_page(
@@ -466,13 +521,19 @@ fn main() -> Res<()> {
         &format!("/session/{session_id}/url"),
         Some(json!({ "url": format!("{base}/factories/{first}") })),
     )?;
-    wait_for_page(
-        &driver,
-        &client,
-        session_id,
-        "return location.pathname === arguments[0] && document.querySelector('main h1')?.textContent?.trim() === 'No boards installed.' && !!document.querySelector('aside nav[aria-label=Boards]') && ![...document.querySelectorAll('aside a')].some(a => ['Routing', 'Board settings'].includes(a.textContent.trim())) && document.querySelector('aside.session-sidebar .muted')?.textContent?.trim() === 'No sessions yet.';",
-        json!([format!("/factories/{first}")]),
+    let index = format!("/factories/{first}");
+    page.wait(
         "empty factory index with factory navigation and an empty Sessions sidebar",
+        || {
+            Ok(page.path()? == index
+                && page.first_text_is("main h1", "No boards installed.")?
+                && !page.all("aside nav[aria-label=Boards]")?.is_empty()
+                && !page
+                    .texts("aside a")?
+                    .iter()
+                    .any(|text| text == "Routing" || text == "Board settings")
+                && page.first_text_is(SESSIONS_NOTE, "No sessions yet.")?)
+        },
     )?;
     capture_page(
         &driver,
