@@ -339,3 +339,81 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     assert_eq!(after_clear["defaultModelPackId"], Value::Null);
     Ok(())
 }
+
+#[tokio::test]
+async fn choosing_a_default_model_keeps_saved_packs_that_have_no_default_id()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    crate::units::factory_model_preferences::ensure_schema(&pool).await?;
+    let saved = json!([{"id":"fast","name":"Fast","models":[{"modelId":"openai/a","thinkingLevel":"low"}]}]);
+    sqlx::query(
+        "INSERT INTO user_default_models (id, org_id, user_id, model_id, thinking_level, model_packs, default_model_pack_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', 'openai/a', 'low', $1, NULL, now())",
+    )
+    .bind(&saved)
+    .execute(&pool)
+    .await?;
+
+    let request = Request::builder()
+        .method(Method::PUT)
+        .uri("/web/config/default-model")
+        .header(HOST, "localhost")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"modelId":"openai/b"}"#))?;
+    let response = crate::units::test_app(storage).oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let (packs, default_id): (Value, String) = sqlx::query_as(
+        "SELECT model_packs, default_model_pack_id FROM user_default_models WHERE org_id = 'local' AND user_id = 'local'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(packs[0], saved[0], "{packs}");
+    assert_eq!(default_id, "default");
+    assert_eq!(packs[1]["models"][0]["modelId"], "openai/b", "{packs}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn choosing_a_default_model_saves_that_model_when_the_default_pack_is_not_first()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    crate::units::factory_model_preferences::ensure_schema(&pool).await?;
+    let saved = json!([
+        {"id":"other","name":"Other","models":[{"modelId":"openai/first","thinkingLevel":"low"}]},
+        {"id":"main","name":"Main","models":[{"modelId":"openai/a","thinkingLevel":"high"}]}
+    ]);
+    sqlx::query(
+        "INSERT INTO user_default_models (id, org_id, user_id, model_id, thinking_level, model_packs, default_model_pack_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', 'openai/a', 'high', $1, 'main', now())",
+    )
+    .bind(&saved)
+    .execute(&pool)
+    .await?;
+
+    let request = Request::builder()
+        .method(Method::PUT)
+        .uri("/web/config/default-model")
+        .header(HOST, "localhost")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"modelId":"openai/b"}"#))?;
+    let response = crate::units::test_app(storage).oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), BODY_LIMIT).await?)?;
+    assert_eq!(body["modelId"], "openai/b");
+
+    let (model_id, level): (String, String) = sqlx::query_as(
+        "SELECT model_id, thinking_level FROM user_default_models WHERE org_id = 'local' AND user_id = 'local'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((model_id.as_str(), level.as_str()), ("openai/b", "high"));
+    Ok(())
+}

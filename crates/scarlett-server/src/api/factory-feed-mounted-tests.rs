@@ -1917,3 +1917,127 @@ async fn mounted_feed_delivers_to_uppercase_subscription_without_notifying_other
     );
     Ok(())
 }
+
+/// Every from/to pair, for every list of declared exits a phase can have, moved
+/// through the mounted route. The server must accept exactly the moves the board
+/// page offers (`move_targets` in scarlett-web/src/board.rs).
+#[tokio::test]
+async fn mounted_card_moves_match_the_offered_moves_for_every_exit_list()
+-> Result<(), Box<dyn Error>> {
+    const PHASES: [(&str, &str); 5] = [
+        ("intake", "resting"),
+        ("queued", "resting"),
+        ("busy", "working"),
+        ("check", "working"),
+        ("done", "terminal"),
+    ];
+    let f = TransitionFixture::start(None).await?;
+    let root = format!("/web/factory/projects/{}", f.project);
+    let mut failures = Vec::new();
+    // Bit i of `shape` declares an exit to the i-th other phase; 16 leaves it undeclared.
+    for shape in 0_u8..=16 {
+        let declared = |from: &str| -> Option<Vec<&str>> {
+            (shape < 16).then(|| {
+                PHASES
+                    .iter()
+                    .map(|(key, _)| *key)
+                    .filter(|key| *key != from)
+                    .enumerate()
+                    .filter(|(bit, _)| shape & (1 << bit) != 0)
+                    .map(|(_, key)| key)
+                    .collect()
+            })
+        };
+        let phases: Vec<Value> = PHASES
+            .iter()
+            .map(|(key, kind)| {
+                let mut phase = json!({"key":key,"name":key,"kind":kind});
+                if let Some(next) = declared(key) {
+                    phase["nextPhases"] = json!(next);
+                }
+                phase
+            })
+            .collect();
+        let board = format!("matrix-{shape}");
+        let created = request(
+            &f.router,
+            Method::POST,
+            &format!("{root}/boards"),
+            Some(json!({"key":board,"name":board,"phases":phases})),
+        )
+        .await?;
+        response_json(created, StatusCode::CREATED).await?;
+        let created = request(
+            &f.router,
+            Method::POST,
+            &format!("{root}/work-items"),
+            Some(json!({"board":board,"title":"Matrix card"})),
+        )
+        .await?;
+        let card = response_json(created, StatusCode::OK).await?["workItem"]["id"]
+            .as_str()
+            .ok_or("work item ID missing")?
+            .to_owned();
+        let path = format!("{root}/work-items/{card}/transition");
+        for (from, from_kind) in PHASES {
+            let exits = declared(from).unwrap_or_else(|| {
+                PHASES
+                    .iter()
+                    .map(|(key, _)| *key)
+                    .filter(|key| *key != from && from_kind != "terminal")
+                    .collect()
+            });
+            let parks = |key: &str| {
+                PHASES
+                    .iter()
+                    .any(|(k, kind)| *k == key && *kind != "working")
+            };
+            let opens_parking = from_kind == "working" && !exits.iter().any(|exit| parks(exit));
+            for (to, _) in PHASES {
+                let revision: i32 = sqlx::query_scalar(
+                    "UPDATE factory_board_items SET stages = jsonb_build_array($2::text) \
+                     WHERE id = $1::uuid RETURNING revision",
+                )
+                .bind(&card)
+                .bind(from)
+                .fetch_one(&f.pool)
+                .await?;
+                let response = request(
+                    &f.router,
+                    Method::POST,
+                    &path,
+                    Some(json!({
+                        "board":board,"stage":to,"expectedRevision":revision,
+                        "requestId":uuid::Uuid::new_v4().to_string(),"cause":"Matrix move"
+                    })),
+                )
+                .await?;
+                let status = response.status();
+                let stages: Value = sqlx::query_scalar(
+                    "SELECT stages FROM factory_board_items WHERE id = $1::uuid",
+                )
+                .bind(&card)
+                .fetch_one(&f.pool)
+                .await?;
+                let allowed = from == to || exits.contains(&to) || (opens_parking && parks(to));
+                let expected = if allowed {
+                    (StatusCode::OK, to)
+                } else {
+                    (StatusCode::UNPROCESSABLE_ENTITY, from)
+                };
+                if (status, &stages) != (expected.0, &json!([expected.1])) {
+                    failures.push(format!(
+                        "shape {shape}: {from} -> {to}: got {status} {stages}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures\n{}",
+        failures.len(),
+        failures[..failures.len().min(30)].join("\n")
+    );
+    Ok(())
+}
