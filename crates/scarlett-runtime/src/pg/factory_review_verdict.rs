@@ -252,7 +252,6 @@ fn primary_source(sources: &[Value]) -> Option<&Value> {
     sources
         .iter()
         .find(|source| source["role"].as_str() != Some("attached"))
-        .or_else(|| sources.first())
 }
 
 async fn load_board(
@@ -688,15 +687,13 @@ fn normalize_findings(value: Option<&str>) -> Result<Option<String>, ReviewVerdi
 #[cfg(test)]
 mod tests {
     use super::{
-        CardRow, ReviewVerdictError, contract_work_item, normalize_findings,
+        CardRow, ReviewVerdictError, contract_work_item, normalize_findings, primary_source,
         reviewed_pull_request_number,
     };
     use serde_json::{Value, json};
 
     fn card(metadata: Value, sources: Vec<Value>) -> CardRow {
-        let source_metadata = sources
-            .iter()
-            .find(|source| source["role"] != "attached")
+        let source_metadata = primary_source(&sources)
             .and_then(|source| source.get("metadata"))
             .cloned()
             .unwrap_or_else(|| json!({}));
@@ -745,6 +742,17 @@ mod tests {
             ],
         );
         assert_eq!(reviewed_pull_request_number(&card), Some(12));
+    }
+
+    #[test]
+    fn a_typed_card_records_the_replacement_not_its_closed_first_pull_request() {
+        let mut closed = pull_request(1207, "github", "attached");
+        closed["state"] = json!("closed");
+        let card = card(
+            json!({"openPullRequestNumber": 1208}),
+            vec![closed, pull_request(1208, "github", "attached")],
+        );
+        assert_eq!(reviewed_pull_request_number(&card), Some(1208));
     }
 
     #[test]
