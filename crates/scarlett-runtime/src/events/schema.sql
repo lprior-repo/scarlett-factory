@@ -23,9 +23,9 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
 
 DO $$
 BEGIN
-    IF NOT EXISTS (
+    IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_kind_check'
+        WHERE conrelid = to_regclass('scarlett.event') AND conname = 'event_kind_check'
           AND pg_get_constraintdef(oid) LIKE '%''stage_enter''%'
           AND pg_get_constraintdef(oid) LIKE '%''stage_exit''%'
           AND pg_get_constraintdef(oid) LIKE '%''run_start''%'
@@ -41,9 +41,9 @@ END $$;
 
 DO $$
 BEGIN
-    IF NOT EXISTS (
+    IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_run_id_check'
+        WHERE conrelid = to_regclass('scarlett.event') AND conname = 'event_run_id_check'
           AND pg_get_constraintdef(oid) LIKE '%''publish''%'
     ) THEN
         ALTER TABLE scarlett.event
@@ -53,19 +53,6 @@ BEGIN
                 CHECK ((kind IN ('run_start', 'run_end', 'publish')) = (run_id IS NOT NULL));
     END IF;
 END $$;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'scarlett.kickoff_telemetry_drain'::regclass
-          AND attname = 'started_at_ms' AND NOT attisdropped
-    ) THEN
-        ALTER TABLE scarlett.kickoff_telemetry_drain ADD COLUMN started_at_ms bigint;
-    END IF;
-END $$;
-CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
-    ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
 
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
