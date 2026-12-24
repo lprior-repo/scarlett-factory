@@ -9,7 +9,6 @@ use crate::{
     serve::{self, ReqwestUpstream},
 };
 use ai_deals_core::domain::LOCAL_MODEL;
-use anyhow::{Context, Result, ensure};
 use reqwest::Client;
 use std::{
     io,
@@ -18,8 +17,27 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use thiserror::Error;
 use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
+
+/// Typed error for [`Embedded::start`]: callers can match on the failure kind
+/// instead of parsing flattened strings.
+#[derive(Debug, Error)]
+pub enum EmbeddedError {
+    #[error("the model router must listen on a loopback address, not {0}")]
+    NotLoopback(SocketAddr),
+    #[error("creating {}: {}", .1.display(), .0)]
+    CreateStateDir(#[source] std::io::Error, PathBuf),
+    #[error("model router cannot listen on {}: {}", .1, .0)]
+    Listen(#[source] std::io::Error, SocketAddr),
+    #[error("reading the model router listener address")]
+    LocalAddr(#[from] std::io::Error),
+    #[error("building the model router HTTP client")]
+    Client(#[from] reqwest::Error),
+    #[error("starting the model router server")]
+    Serve(#[from] anyhow::Error),
+}
 
 const SCORES: &str = "benchmarks.json";
 const SCORE_REFRESH: Duration = Duration::from_secs(300);
@@ -43,23 +61,22 @@ pub struct Embedded {
 
 impl Embedded {
     /// Binds before returning, so a taken port fails the host's startup.
-    pub async fn start(config: Config) -> Result<Self> {
+    pub async fn start(config: Config) -> Result<Self, EmbeddedError> {
         let Config {
             listen,
             state_dir,
             tuning,
             grace,
         } = config;
-        ensure!(
-            listen.ip().is_loopback(),
-            "the model router must listen on a loopback address, not {listen}"
-        );
+        if !listen.ip().is_loopback() {
+            return Err(EmbeddedError::NotLoopback(listen));
+        }
         tokio::fs::create_dir_all(&state_dir)
             .await
-            .with_context(|| format!("creating {}", state_dir.display()))?;
+            .map_err(|error| EmbeddedError::CreateStateDir(error, state_dir.clone()))?;
         let listener = TcpListener::bind(listen)
             .await
-            .with_context(|| format!("model router cannot listen on {listen}"))?;
+            .map_err(|error| EmbeddedError::Listen(error, listen))?;
         let addr = listener.local_addr()?;
         let http = client().build()?;
         let (updates, scores) = watch::channel(Arc::new(cached_scores(&state_dir).await));
@@ -121,7 +138,7 @@ impl Embedded {
 async fn cached_scores(dir: &Path) -> Benchmarks {
     let dir = dir.to_owned();
     let loaded = tokio::task::spawn_blocking(move || load(&dir, SCORES)).await;
-    match loaded.map_err(anyhow::Error::from).flatten() {
+    match loaded.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)) {
         Ok(scores) => scores,
         Err(error) => {
             eprintln!("model router: ignoring cached scores: {error:#}");
@@ -136,7 +153,7 @@ async fn refresh_scores(
     surplus: &str,
     updates: &watch::Sender<Arc<Benchmarks>>,
 ) {
-    let catalog = match get(http, &format!("{surplus}/api/markets")).await {
+    let catalog = match get(http, &crate::plan::join_base(surplus, "api/markets")).await {
         Ok(page) => affordable(&page).unwrap_or_default(),
         Err(_) => Default::default(), // The book poll reports catalog failures.
     };
@@ -162,7 +179,7 @@ async fn refresh_scores(
     updates.send_replace(Arc::clone(&scores));
     let dir = dir.to_owned();
     let saved = tokio::task::spawn_blocking(move || save(&dir, SCORES, scores.as_ref())).await;
-    if let Err(error) = saved.map_err(anyhow::Error::from).flatten() {
+    if let Err(error) = saved.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)) {
         eprintln!("model router: scores not saved: {error:#}");
     }
 }
