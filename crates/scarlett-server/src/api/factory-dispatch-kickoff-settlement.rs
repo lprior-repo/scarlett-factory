@@ -1,6 +1,7 @@
 use scarlett_core::contracts::factory_dispatch_errors::{
     FailureCode, is_terminal_failure, retry_at_ms,
 };
+use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
 use scarlett_runtime::pg::factory_dispatch_leases::{
     LeaseIdentity, PendingClaimUpdate, begin_claim_transaction, update_pending_claim,
@@ -174,11 +175,12 @@ impl Attempt<'_> {
         Ok(())
     }
 
+    /// Ends an attempt that never reached a model, so its failure says nothing
+    /// about the model or the card's contract.
     pub(super) async fn refuse_before_provider(
         &self,
         pool: &PgPool,
         now: i64,
-        end: &RunEnd<'_>,
         code: FailureCode,
         message: &str,
     ) -> Result<(), Error> {
@@ -192,8 +194,9 @@ impl Attempt<'_> {
                 return Err(Error::OwnershipLost);
             }
             lock_settling_binding(&mut tx, run).await?;
+            let end = failed_end(FailureClass::EnvFailure);
             record_unmetered_end(&mut tx, run, now, history_reason(end.outcome)).await?;
-            apply_end(&mut tx, run, self.record.attempts, now, end).await?;
+            apply_end(&mut tx, run, self.record.attempts, now, &end).await?;
         }
         self.acknowledge_failure(&mut tx, self.record.attempts, now, true, code, message)
             .await?;
@@ -398,7 +401,8 @@ impl Attempt<'_> {
 
 /// Ends the run of an attempt retired in this transaction. Its worker no longer
 /// holds the start, so nobody else can: left open, the run would fail the
-/// successor as a call of unknown outcome, or hold its card for good.
+/// successor as a call of unknown outcome, or hold its card for good. Attempts
+/// are retired only because the branch they were built on moved.
 pub(in crate::units) async fn end_retired_run(
     tx: &mut Tx<'_>,
     attempt: &crate::units::factory_run_outcome::AttemptIdentity,
@@ -421,7 +425,8 @@ pub(in crate::units) async fn end_retired_run(
     .await?
     .filter(|run| run.run.kickoff_id == attempt.run_id)
     .ok_or(Error::OwnershipLost)?;
-    apply_end(tx, &run, run.attempt, at, &bare_end(RunOutcome::Error)).await
+    let end = failed_end(FailureClass::MergeConflict);
+    apply_end(tx, &run, run.attempt, at, &end).await
 }
 
 pub(super) async fn persist_kickoff_completion(
@@ -685,6 +690,13 @@ fn parse_positive_counter(value: &str) -> Option<i64> {
         return None;
     }
     value.parse::<i64>().ok().filter(|number| *number > 0)
+}
+
+fn failed_end(class: FailureClass) -> RunEnd<'static> {
+    RunEnd {
+        failure: Some(class),
+        ..bare_end(RunOutcome::Error)
+    }
 }
 
 fn bare_end(outcome: RunOutcome) -> RunEnd<'static> {

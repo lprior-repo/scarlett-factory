@@ -269,6 +269,18 @@ async fn assert_moved(pool: &PgPool) -> TestResult {
         (2, parent.as_str()),
         "{attempts:?}"
     );
+    let ends: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT outcome, failure_class FROM scarlett.event WHERE kind='run_end' ORDER BY attempt",
+    )
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(
+        ends,
+        [
+            ("error".to_owned(), Some("merge_conflict".to_owned())),
+            ("complete".to_owned(), None)
+        ]
+    );
     assert_only_unknown_calls_are_reserved(pool, 2).await
 }
 

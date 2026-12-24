@@ -693,10 +693,8 @@ impl Effects {
             }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::FundingExhausted(message))) => {
                 tracing::warn!(pending_start_id = %attempt.record.id, attempts = attempt.record.attempts, reason = message, "Funded start ended");
-                let meter = TurnMeter::default();
-                let end = metered_end(&meter, RunOutcome::Error);
                 return match attempt.refuse_before_provider(
-                    pool, SystemClock::now_ms(), &end, FailureCode::RunFailed, message,
+                    pool, SystemClock::now_ms(), FailureCode::RunFailed, message,
                 ).await {
                     Ok(()) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),
@@ -712,10 +710,8 @@ impl Effects {
                     let code = FailureCode::ManualApprovalRequired;
                     (code, code.metadata().label)
                 };
-                let meter = TurnMeter::default();
-                let end = metered_end(&meter, RunOutcome::Error);
                 return match attempt.refuse_before_provider(
-                    pool, SystemClock::now_ms(), &end, code, message,
+                    pool, SystemClock::now_ms(), code, message,
                 ).await {
                     Ok(()) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),
@@ -804,13 +800,10 @@ async fn reject_nonretryable_setup(
     attempt: &Attempt<'_>,
     pool: &PgPool,
 ) -> Result<PendingStartDisposition, StartError> {
-    let meter = TurnMeter::default();
-    let end = metered_end(&meter, RunOutcome::Error);
     match attempt
         .refuse_before_provider(
             pool,
             SystemClock::now_ms(),
-            &end,
             FailureCode::RunConfigurationInvalid,
             "controller turn configuration unavailable",
         )
@@ -826,13 +819,10 @@ async fn refuse_build_repository(
     pool: &PgPool,
     reason: &str,
 ) -> Result<PendingStartDisposition, StartError> {
-    let meter = TurnMeter::default();
-    let end = metered_end(&meter, RunOutcome::Error);
     match attempt
         .refuse_before_provider(
             pool,
             SystemClock::now_ms(),
-            &end,
             FailureCode::RunConfigurationInvalid,
             reason,
         )
