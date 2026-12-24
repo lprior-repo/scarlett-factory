@@ -30,6 +30,7 @@ impl Unit {
                     format!("{}h {}m", (minutes / 60.0).floor(), minutes % 60.0)
                 }
             }
+            Self::Dollars if value > 0.0 && value < 0.0001 => "<$0.0001".to_owned(),
             Self::Dollars if value > 0.0 && value < 0.01 => format!("${value:.4}"),
             Self::Dollars => format!("${value:.2}"),
         }
@@ -252,5 +253,22 @@ mod tests {
             "+88.9 points since the day before"
         );
         assert_eq!(change(None, Some(1.0), Unit::Count), None);
+    }
+
+    #[test]
+    fn distinguishes_positive_sub_precision_costs_from_zero() {
+        assert_eq!(Unit::Dollars.show(0.0), "$0.00");
+        assert_eq!(Unit::Dollars.show(0.000001), "<$0.0001");
+        assert_eq!(Unit::Dollars.show(0.000099), "<$0.0001");
+        assert_eq!(Unit::Dollars.show(0.0001), "$0.0001");
+        assert_eq!(Unit::Dollars.show(0.000829), "$0.0008");
+        assert_eq!(Unit::Dollars.show(0.01), "$0.01");
+    }
+    #[test]
+    fn preserves_small_positive_and_negative_cost_changes() {
+        assert_eq!(Unit::Dollars.change(0.000001, 0.0), "+<$0.0001 since the day before");
+        assert_eq!(Unit::Dollars.change(0.0, 0.000001), "−<$0.0001 since the day before");
+        assert_eq!(Unit::Dollars.change(0.0, 0.0), "Same as the day before");
+        assert_eq!(Unit::Dollars.change(2.5, 1.0), "+$1.50 since the day before");
     }
 }
