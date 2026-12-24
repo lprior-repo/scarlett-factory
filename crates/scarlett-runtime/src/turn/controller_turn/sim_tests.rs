@@ -97,6 +97,9 @@ enum Round {
         chunks: usize,
         size: usize,
     },
+    /// The user cancels while the request is opening; the provider reports
+    /// the cancellation as its error.
+    UserCancel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -226,7 +229,7 @@ fn round_chunks(round: &Round) -> Vec<Result<Value, FactoryError>> {
             out.push(Ok(finish("stop")));
             out
         }
-        Round::Status(_) | Round::ConnectError => Vec::new(),
+        Round::Status(_) | Round::ConnectError | Round::UserCancel => Vec::new(),
     }
 }
 
@@ -234,7 +237,7 @@ impl AsyncChatProvider for SimProvider {
     fn stream<'a>(
         &'a self,
         body: &'a Value,
-        _cancel: &'a CancelFlag,
+        cancel: &'a CancelFlag,
     ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
         Box::pin(async move {
             let index = {
@@ -256,6 +259,10 @@ impl AsyncChatProvider for SimProvider {
                     body: json!({"error":{"message":"scripted","code":"x"}}).to_string(),
                 }),
                 Round::ConnectError => Err(FactoryError::new("transport: connection refused")),
+                Round::UserCancel => {
+                    cancel.store(true, Ordering::Relaxed);
+                    Err(FactoryError::new("chat stream cancelled"))
+                }
                 other => Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(
                     round_chunks(&other),
                 )))),
@@ -285,11 +292,16 @@ struct SimTools {
     log: Shared,
     cancel: CancelFlag,
     cancel_in_tool: Option<usize>,
+    failed_repair: Option<FailedRepairEvidence>,
 }
 
 impl AsyncToolRunner for SimTools {
     fn tool_permission<'a>(&'a mut self, name: &'a str) -> TurnFuture<'a, ToolPermission> {
         Box::pin(async move { ToolKind::permission(name) })
+    }
+
+    fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
+        self.failed_repair.take()
     }
 
     fn interactive<'a>(
@@ -586,6 +598,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
         log: Arc::clone(&log),
         cancel: Arc::clone(&cancel),
         cancel_in_tool: scenario.cancel_in_tool,
+        failed_repair: None,
     };
     let mut events = SimEvents {
         log: Arc::clone(&log),
@@ -656,6 +669,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
             log: Arc::clone(&log),
             cancel: Arc::clone(&cancel),
             cancel_in_tool: None,
+            failed_repair: None,
         };
         let mut events = SimEvents {
             log: Arc::clone(&log),
@@ -1164,4 +1178,418 @@ fn streamed_response_is_capped_at_four_mebibytes() {
         .result
         .expect_err("an oversized reply fails the turn");
     assert!(error.0.contains("controller response exceeds"), "{error:?}");
+}
+
+/// A gate that keeps every default of `AsyncApprovalGate` and approves.
+struct DefaultGate;
+
+impl AsyncApprovalGate for DefaultGate {
+    fn arm<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn decide<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async { Ok(ApprovalDecision::Approved) })
+    }
+}
+
+/// A durable gate that records each checkpoint's rows and detaches.
+#[derive(Default)]
+struct RecordingGate {
+    checkpoint_rows: Vec<Vec<Value>>,
+}
+
+impl AsyncApprovalGate for RecordingGate {
+    fn durable(&self) -> bool {
+        true
+    }
+
+    fn checkpoint<'a>(
+        &'a mut self,
+        _call: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+        _kind: WaitKind,
+        state: TurnCheckpoint,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            self.checkpoint_rows.push(state.rows().to_vec());
+            Ok(())
+        })
+    }
+
+    fn arm<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn decide<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async { Ok(ApprovalDecision::Detached) })
+    }
+}
+
+enum Entry<'s> {
+    Plain,
+    Signal(InitialSignal<'s>),
+}
+
+struct Quick {
+    result: Result<TurnCompletion, FactoryError>,
+    log: Log,
+}
+
+/// Cancels at the first event of one type.
+struct TypedCancel {
+    log: Shared,
+    cancel: CancelFlag,
+    on: Option<&'static str>,
+}
+
+impl AsyncEventSink for TypedCancel {
+    fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            if self.on.is_some_and(|kind| event["type"] == kind) {
+                self.cancel.store(true, Ordering::Relaxed);
+                self.on = None;
+            }
+            let mut log = self.log.lock().expect("log");
+            if event["type"] == "tool_start" {
+                log.current_call = event["toolCallId"].as_str().unwrap_or_default().to_owned();
+            }
+            log.events.push(event);
+            Ok(())
+        })
+    }
+}
+
+/// Runs one turn with the simulation's fakes and a chosen gate and entry.
+fn quick(
+    config: &TurnConfig,
+    rounds: Vec<Round>,
+    gate: &mut dyn AsyncApprovalGate,
+    entry: Entry<'_>,
+    cancel_on: Option<&'static str>,
+    failed_repair: Option<FailedRepairEvidence>,
+) -> Quick {
+    let log: Shared = Arc::default();
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = SimProvider {
+        rounds,
+        log: Arc::clone(&log),
+    };
+    let mut tools = SimTools {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_in_tool: None,
+        failed_repair,
+    };
+    let mut sink = SimSink {
+        log: Arc::clone(&log),
+    };
+    let mut events = TypedCancel {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        on: cancel_on,
+    };
+    let history = SimHistory {
+        follow_ups: Mutex::new(0),
+    };
+    let mut ids = SimIds(0);
+    let deps = AsyncTurnDeps {
+        provider: &provider,
+        ids: &mut ids,
+        clock: &SimClock,
+        tools: &mut tools,
+        approval: gate,
+        cancel,
+        history: &history,
+        sink: &mut sink,
+    };
+    let result = match entry {
+        Entry::Plain => futures_executor::block_on(send_async_streaming(
+            config,
+            "do the work",
+            deps,
+            &mut events,
+        )),
+        Entry::Signal(signal) => futures_executor::block_on(send_signal_async_streaming(
+            config,
+            "do the work",
+            signal,
+            None,
+            deps,
+            &mut events,
+        )),
+    };
+    drop((provider, tools, sink, events));
+    let log = Arc::try_unwrap(log)
+        .ok()
+        .expect("handles")
+        .into_inner()
+        .expect("log");
+    Quick { result, log }
+}
+
+fn sim_config(max_steps: usize, yolo: bool) -> TurnConfig {
+    TurnConfig {
+        model: "sim-model".to_owned(),
+        provider: "sim".to_owned(),
+        instructions: "be careful".to_owned(),
+        logical_turn_id: "sim-turn".to_owned(),
+        thread_id: "sim-thread".to_owned(),
+        resource_id: "sim-resource".to_owned(),
+        tools: tool_specs(),
+        max_steps,
+        yolo,
+    }
+}
+
+fn text(text: &str) -> Round {
+    Round::Text {
+        text: text.to_owned(),
+        pieces: 1,
+    }
+}
+
+fn one_call(tool: ToolKind) -> Round {
+    Round::Calls {
+        text: String::new(),
+        calls: vec![SimCall {
+            id: "call-1".to_owned(),
+            tool,
+            args: Some(json!({"call": "call-1"}).to_string()),
+            pieces: 1,
+        }],
+    }
+}
+
+fn terminal(result: &Result<TurnCompletion, FactoryError>) -> Option<&TurnTerminalReason> {
+    result.as_ref().ok().map(|completion| &completion.terminal)
+}
+
+#[test]
+fn logical_turn_ids_are_validated_before_any_work() {
+    for (id, valid) in [
+        (String::new(), false),
+        ("t".repeat(256), true),
+        ("t".repeat(257), false),
+        ("bad\0id".to_owned(), false),
+        ("ok-id".to_owned(), true),
+    ] {
+        let mut config = sim_config(1, false);
+        config.logical_turn_id = id.clone();
+        let run = quick(
+            &config,
+            vec![text("hi")],
+            &mut DefaultGate,
+            Entry::Plain,
+            None,
+            None,
+        );
+        assert_eq!(run.result.is_ok(), valid, "id of {} bytes", id.len());
+        if !valid {
+            assert_eq!(run.log.provider_calls, 0);
+            assert!(run.log.events.is_empty());
+        }
+    }
+}
+
+/// A cancel that lands between rounds ends the turn as aborted, with its
+/// rows saved, not as an error.
+#[test]
+fn cancel_between_rounds_aborts_cleanly() {
+    let config = sim_config(3, false);
+    // The first message_end is the user message's, before round one.
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Echo), text("never sent")],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("message_end"),
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Aborted));
+    assert_eq!(run.log.provider_calls, 0);
+    assert!(!run.log.saves.is_empty());
+    // A cancel while the step's calls stream in runs none of them.
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Echo), text("never sent")],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("tool_input_end"),
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Aborted));
+    assert_eq!(run.log.provider_calls, 1, "no round after the cancel");
+    assert!(run.log.runs.is_empty(), "the cancelled step runs no tool");
+}
+
+/// A provider that reports the user's cancellation as its error ends the
+/// turn as aborted, not as a provider failure.
+#[test]
+fn provider_cancellation_error_is_an_abort() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![Round::UserCancel],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Aborted));
+    let ends: Vec<_> = run
+        .log
+        .events
+        .iter()
+        .filter(|event| event["type"] == "agent_end")
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["reason"], "aborted");
+}
+
+/// A usage report mid-stream does not end the reply.
+#[test]
+fn usage_chunks_are_reported_and_the_reply_continues() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![Round::UsageThenText],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert!(run.log.events.iter().any(|event| event["type"] == "usage"));
+    let rows = &run.result.as_ref().expect("complete").rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.to_string().contains("after usage"))
+    );
+}
+
+/// A turn started from a signal keeps the signal's own id and time, and its
+/// row comes first.
+#[test]
+fn signal_turn_records_the_signal_row_first() {
+    let config = sim_config(1, false);
+    let payload = json!({"kind": "webhook"});
+    let signal = InitialSignal {
+        id: "signal-7",
+        created_at: "2025-12-31T23:59:59.000Z",
+        payload: &payload,
+    };
+    let expected = signal.row("do the work", &config.thread_id, &config.resource_id);
+    assert_eq!(expected["id"], "signal-7");
+    let run = quick(
+        &config,
+        vec![text("hi")],
+        &mut DefaultGate,
+        Entry::Signal(signal),
+        None,
+        None,
+    );
+    let rows = &run.result.as_ref().expect("complete").rows;
+    assert_eq!(rows.first(), Some(&expected));
+}
+
+/// When the budget runs out after a failed repair, the turn ends as a failed
+/// repair and records the evidence.
+#[test]
+fn failed_repair_is_reported_with_its_evidence() {
+    let config = sim_config(1, true);
+    let evidence = FailedRepairEvidence {
+        tree: "tree-1".to_owned(),
+        package: "app".to_owned(),
+        exit_code: 101,
+        stdout_tail: "out".to_owned(),
+        stderr_tail: "err".to_owned(),
+    };
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Echo)],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        Some(evidence.clone()),
+    );
+    assert_eq!(
+        terminal(&run.result),
+        Some(&TurnTerminalReason::FailedRepair(evidence))
+    );
+    let end = run.log.events.last().expect("agent_end");
+    assert_eq!(end["reason"], "failed_repair");
+    assert_eq!(end["evidence"]["package"], "app");
+    assert_eq!(end["evidence"]["exit_code"], 101);
+    let rows = &run.result.as_ref().expect("ended").rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.to_string().contains("FailedRepairError"))
+    );
+}
+
+/// A gate that keeps the trait's defaults is not durable and cannot suspend
+/// an interactive tool, so such a call fails the turn instead of hanging.
+#[test]
+fn default_gate_is_not_durable_and_refuses_interactive_tools() {
+    assert!(!DefaultGate.durable());
+    let config = sim_config(2, true);
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Pick)],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let error = run
+        .result
+        .expect_err("an interactive call needs a real gate");
+    assert!(
+        error.0.contains("interactive gate unavailable"),
+        "{error:?}"
+    );
+}
+
+/// A durable checkpoint carries the rows written so far: the user's row.
+#[test]
+fn checkpoint_carries_the_rows_so_far() {
+    let config = sim_config(2, false);
+    let mut gate = RecordingGate::default();
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Ask)],
+        &mut gate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Detached));
+    let [rows] = gate.checkpoint_rows.as_slice() else {
+        panic!("one checkpoint, got {}", gate.checkpoint_rows.len());
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["role"], "signal");
+    assert_eq!(rows[0]["id"], "sim-1", "the user message row");
 }
