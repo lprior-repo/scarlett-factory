@@ -6,7 +6,7 @@ use crate::workspace_sandbox::local_command::{self, CommandOptions, CommandResul
 use crate::workspace_sandbox::local_sandbox::LocalSandboxSpec;
 use base64::Engine as _;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RepoPlan {
     pub clone_url: String,
     pub default_branch: String,
@@ -15,6 +15,20 @@ pub struct RepoPlan {
     pub username: String,
     pub token: String,
     pub setup_command: Option<String>,
+}
+
+impl std::fmt::Debug for RepoPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepoPlan")
+            .field("clone_url", &self.clone_url)
+            .field("default_branch", &self.default_branch)
+            .field("branch", &self.branch)
+            .field("base_branch", &self.base_branch)
+            .field("username", &self.username)
+            .field("token", &"[redacted]")
+            .field("setup_command", &self.setup_command)
+            .finish()
+    }
 }
 
 #[derive(Debug)]

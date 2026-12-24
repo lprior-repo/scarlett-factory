@@ -159,19 +159,19 @@ pub(super) async fn github(
         }
         Err(error) => {
             eprintln!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
-            let message = match &error {
-                OrderError::Database(sqlx::Error::Database(database)) => {
-                    database.message().to_owned()
-                }
-                other => other.to_string(),
-            };
-            response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "internal_error", "message": message}),
-                &parts.headers,
-            )
+            github_routing_failed(&parts.headers)
         }
     }
+}
+
+/// The reply leaves this machine and is kept in GitHub's delivery log, so it
+/// names no database detail. The cause is in the server log.
+fn github_routing_failed(headers: &HeaderMap) -> Response {
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "internal_error", "message": "GitHub webhook routing failed"}),
+        headers,
+    )
 }
 
 async fn linked_projects(
@@ -1274,6 +1274,20 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{gitlab_note_decision, owns_gitlab_branch};
+
+    #[tokio::test]
+    async fn github_routing_failure_reply_names_no_database_detail() {
+        let reply = super::github_routing_failed(&axum::http::HeaderMap::new());
+        assert_eq!(
+            reply.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error": "internal_error", "message": "GitHub webhook routing failed"}),
+        );
+    }
 
     #[test]
     fn github_log_matches_installed_webhook_metadata() -> serde_json::Result<()> {

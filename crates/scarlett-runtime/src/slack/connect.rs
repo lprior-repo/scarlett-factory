@@ -72,12 +72,23 @@ pub struct DeleteAccountLink {
     pub external_user_id: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OidcConfig {
     pub client_id: String,
     pub client_secret: String,
     pub redirect_base_url: String,
     pub ui_origin: Option<String>,
+}
+
+impl std::fmt::Debug for OidcConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"[redacted]")
+            .field("redirect_base_url", &self.redirect_base_url)
+            .field("ui_origin", &self.ui_origin)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
