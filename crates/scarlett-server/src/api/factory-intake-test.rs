@@ -69,6 +69,7 @@ fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
 async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<Reply, OrderError> {
     let pool = &storage.pool;
     let snapshot = registry_snapshot(pool, LOCAL, project).await?;
+    let synthetic_review = !snapshot.review_target_available();
     let keeps_review = snapshot.keeps_review_placements();
     let (names, boards): (Vec<_>, Vec<_>) = snapshot
         .compile()
@@ -110,8 +111,12 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
         (Some(_), Some(id)) => events(pool, LOCAL, project, id).await?,
         _ => Vec::new(),
     };
-    let (placement, reason, trace) =
+    let (mut placement, mut reason, trace) =
         trace_arrival(routes, active_keys, &boards, &names, &item.facts);
+    if synthetic_review && placement["boardKey"] == "review" {
+        placement = Value::Null;
+        reason = Some("The Review board is not installed, so this placement is unavailable.".to_owned());
+    }
     let evaluator = forced_evaluator()
         .or(order.project_evaluator.as_deref())
         .unwrap_or("route-list");
