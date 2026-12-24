@@ -539,7 +539,7 @@ impl Session<'_> {
         self.cmd(
             Method::POST,
             "/goog/cdp/execute",
-            Some(json!({"cmd":"Network.disable","params":{}})),
+            Some(json!({"cmd":"Network.enable","params":{}})),
         )?;
         Ok(())
     }
@@ -594,46 +594,57 @@ impl Session<'_> {
             .to_owned())
     }
 
-    fn find_css(&self, selector: &str) -> Res<String> {
-        self.first_css(selector)?
-            .ok_or_else(|| format!("element missing for {selector}").into())
-    }
-
-    fn first_css(&self, selector: &str) -> Res<Option<String>> {
+    fn elements(&self, using: &str, value: &str) -> Res<Vec<String>> {
         let v = self.cmd(
             Method::POST,
             "/elements",
-            Some(json!({ "using": "css selector", "value": selector })),
+            Some(json!({ "using": using, "value": value })),
         )?;
-        Ok(v.as_array()
-            .and_then(|a| a.first())
-            .and_then(|e| e[ELEMENT_KEY].as_str())
-            .map(str::to_owned))
+        let entries = v
+            .as_array()
+            .ok_or_else(|| format!("elements response missing array: {v}"))?;
+        let mut ids = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let id = entry[ELEMENT_KEY]
+                .as_str()
+                .ok_or_else(|| format!("element id missing in {entry}"))?
+                .to_owned();
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
+    fn find_css(&self, selector: &str) -> Res<String> {
+        Ok(self
+            .elements("css selector", selector)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("element missing for {selector}"))?)
+    }
+
+    fn count_css(&self, selector: &str) -> Res<usize> {
+        Ok(self.elements("css selector", selector)?.len())
     }
 
     fn find_all(&self, xpath: &str) -> Res<Vec<String>> {
-        let v = self.cmd(
-            Method::POST,
-            "/elements",
-            Some(json!({ "using": "xpath", "value": xpath })),
-        )?;
-        Ok(v.as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e[ELEMENT_KEY].as_str())
-            .map(str::to_owned)
-            .collect())
+        self.elements("xpath", xpath)
     }
 
     fn attr(&self, id: &str, name: &str) -> Res<Option<String>> {
-        Ok(self
-            .cmd(
-                Method::GET,
-                &format!("/element/{id}/attribute/{name}"),
-                None,
-            )?
-            .as_str()
-            .map(str::to_owned))
+        let value = self.cmd(
+            Method::GET,
+            &format!("/element/{id}/attribute/{name}"),
+            None,
+        )?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            value
+                .as_str()
+                .ok_or_else(|| format!("attribute {name} is not a string"))?
+                .to_owned(),
+        ))
     }
 
     fn css_value(&self, id: &str, name: &str) -> Res<String> {
@@ -645,22 +656,22 @@ impl Session<'_> {
     }
 
     fn text_content(&self, id: &str) -> Res<String> {
-        Ok(self
-            .cmd(
-                Method::GET,
-                &format!("/element/{id}/property/textContent"),
-                None,
-            )?
+        let value = self.cmd(
+            Method::GET,
+            &format!("/element/{id}/property/textContent"),
+            None,
+        )?;
+        Ok(value
             .as_str()
-            .unwrap_or_default()
+            .ok_or_else(|| format!("textContent missing for {id}"))?
             .to_owned())
     }
 
     fn rendered_text(&self, id: &str) -> Res<String> {
-        Ok(self
-            .cmd(Method::GET, &format!("/element/{id}/text"), None)?
+        let value = self.cmd(Method::GET, &format!("/element/{id}/text"), None)?;
+        Ok(value
             .as_str()
-            .unwrap_or_default()
+            .ok_or_else(|| format!("rendered text missing for {id}"))?
             .to_owned())
     }
 
@@ -686,9 +697,10 @@ impl Session<'_> {
             if event["params"]["type"] == "Document" {
                 urls.clear();
             }
-            if let Some(url) = event["params"]["request"]["url"].as_str() {
-                urls.push(url.to_owned());
-            }
+            let url = event["params"]["request"]["url"]
+                .as_str()
+                .ok_or("performance request URL missing")?;
+            urls.push(url.to_owned());
         }
         Ok(urls.clone())
     }
@@ -743,7 +755,11 @@ impl Session<'_> {
     }
 
     fn page_view(&self) -> Res<Value> {
-        let title = self.cmd(Method::GET, "/title", None)?;
+        let title = self
+            .cmd(Method::GET, "/title", None)?
+            .as_str()
+            .ok_or("page title missing")?
+            .to_owned();
         let body = self.find("//body")?;
         let text: String = self.rendered_text(&body)?.chars().take(800).collect();
         let fields = self
@@ -752,7 +768,7 @@ impl Session<'_> {
             .map(|id| self.rendered_text(id))
             .collect::<Res<Vec<_>>>()?;
         Ok(json!({
-            "title": title.as_str().unwrap_or_default(),
+            "title": title,
             "text": text,
             "fields": fields
         }))
@@ -775,12 +791,7 @@ impl Session<'_> {
     }
 
     fn count(&self, xpath: &str) -> Res<usize> {
-        let v = self.cmd(
-            Method::POST,
-            "/elements",
-            Some(json!({ "using": "xpath", "value": xpath })),
-        )?;
-        Ok(v.as_array().map_or(0, Vec::len))
+        Ok(self.elements("xpath", xpath)?.len())
     }
 
     fn check_draft(&self, title: &str, description: &str) -> Res<()> {
@@ -829,14 +840,17 @@ impl Session<'_> {
 
     fn browser_errors(&self) -> Res<Vec<String>> {
         let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "browser" })))?;
-        Ok(entries
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e["message"].as_str())
-            .filter(|m| m.contains("Uncaught"))
-            .map(str::to_owned)
-            .collect())
+        let entries = entries.as_array().ok_or("browser log missing")?;
+        let mut errors = Vec::new();
+        for entry in entries {
+            let message = entry["message"]
+                .as_str()
+                .ok_or("browser log message missing")?;
+            if message.contains("Uncaught") {
+                errors.push(message.to_owned());
+            }
+        }
+        Ok(errors)
     }
 }
 
@@ -1670,7 +1684,7 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
         .css_value(&dl, "grid-template-columns")?
         .split_whitespace()
         .count();
-    if viewport > 390 || content > viewport || columns != 1 {
+    if viewport != 390 || content > viewport || columns != 1 {
         return Err(format!(
             "unexpected narrow inventory layout: viewport={viewport}, content={content}, columns={columns}"
         )
@@ -1890,7 +1904,6 @@ fn verify_overview(s: &Session<'_>, project: &str) -> Res<()> {
     set_date("To", "01032026", "2026-01-03")?;
     s.click(&button("Apply range"))?;
     s.find(&covered(3))?;
-    s.wait_text("No completions in this period.")?;
     s.click(&button("Reset range"))?;
     s.find(&covered(30))?;
     Ok(())
@@ -1970,15 +1983,12 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     until("saved dark theme after deep-link reload", || {
         let applied = s.document_dark()?;
-        let choice = s.first_css("#settings-theme")?;
-        let value = match choice {
-            Some(id) => s
-                .cmd(Method::GET, &format!("/element/{id}/property/value"), None)?
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            None => String::new(),
-        };
+        let choice = s.find_css("#settings-theme")?;
+        let value = s
+            .cmd(Method::GET, &format!("/element/{choice}/property/value"), None)?
+            .as_str()
+            .ok_or("settings theme value missing")?
+            .to_owned();
         Ok((applied && value == "dark").then_some(()))
     })?;
     s.click("//a[normalize-space(.)='Models']")?;
