@@ -1316,6 +1316,12 @@ mod tests {
     }
 
     async fn held_comment() -> Result<HeldComment, Box<dyn std::error::Error>> {
+        held_comment_on(std::sync::Arc::default()).await
+    }
+
+    async fn held_comment_on(
+        live_runs: std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
+    ) -> Result<HeldComment, Box<dyn std::error::Error>> {
         use super::{GitlabMessage, authoring};
         use scarlett_runtime::session_runtime::SessionSpec;
 
@@ -1419,7 +1425,7 @@ mod tests {
             _pause: pause_dir,
             pause_file,
             storage,
-            live_runs: std::sync::Arc::default(),
+            live_runs,
         })
     }
 
@@ -1449,7 +1455,9 @@ mod tests {
     > {
         use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_gitlab_authoring};
 
-        std::fs::remove_file(&held.pause_file)?;
+        if held.pause_file.exists() {
+            std::fs::remove_file(&held.pause_file)?;
+        }
         let now_ms = chrono::Utc::now().timestamp_millis();
         let claim = LeaseClaim {
             owner_id: "authoring",
@@ -1462,6 +1470,57 @@ mod tests {
             .pop()
             .ok_or("the held comment was not claimable")?;
         Ok(super::authoring::retry(&held.live_runs, &held.storage, &row).await)
+    }
+
+    /// A follow-up whose card's thread holds a running or parked turn is not
+    /// delivered: it stays queued, then the next pass delivers it exactly once.
+    #[tokio::test]
+    async fn a_follow_up_waits_while_a_turn_blocks_the_thread()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
+
+        let registry = std::sync::Arc::new(
+            scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default(),
+        );
+        let held = held_comment_on(std::sync::Arc::clone(&registry))
+            .await
+            .map_err(|e| format!("fixture: {e}"))?;
+        let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM factory_deferred_decisions")
+            .fetch_one(&held.storage.pool)
+            .await
+            .map_err(|e| format!("attempts: {e}"))?;
+        assert_eq!(attempts, 0, "the pause already released its claim");
+        let reservation = registry.begin_run("c4000000-0000-4000-8000-000000000003", "run-1", true);
+        let outcome = resume(&held).await.map_err(|e| format!("resume: {e}"))?;
+        assert!(
+            matches!(
+                &outcome,
+                Err(AttemptError::Postponed {
+                    available_at_ms: None
+                })
+            ),
+            "a blocked thread must postpone without an attempt: {outcome:?}"
+        );
+        drop(reservation);
+        // What the retry worker's settle step does with a postponement.
+        let postponed_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "UPDATE factory_deferred_decisions SET status='pending', attempts=0,
+                 lease_owner=NULL, lease_expires_at=NULL
+             RETURNING available_at",
+        )
+        .fetch_one(&held.storage.pool)
+        .await?;
+        assert!(
+            postponed_at > chrono::Utc::now() - chrono::Duration::seconds(1),
+            "a postponement schedules a later attempt: {postponed_at}"
+        );
+        assert_eq!(resume(&held).await?, Ok(()));
+        let delivered: Vec<(String,)> =
+            sqlx::query_as("SELECT status FROM scarlett_notifications WHERE kind = 'rule-message'")
+                .fetch_all(&held.storage.pool)
+                .await?;
+        assert_eq!(delivered, [("delivered".to_owned(),)]);
+        Ok(())
     }
 
     #[tokio::test]
