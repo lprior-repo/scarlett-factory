@@ -286,6 +286,33 @@ impl DirectGitLab {
         Ok((&self.endpoint_host, path, issues))
     }
 
+    pub(super) async fn open_merge_requests(
+        &self,
+        project_id: &str,
+        page: u32,
+        per_page: usize,
+    ) -> Result<Vec<Value>, String> {
+        let listed = self
+            .read_required_project(
+                project_id,
+                &["merge_requests"],
+                &[
+                    ("state", "opened"),
+                    ("scope", "all"),
+                    ("order_by", "created_at"),
+                    ("sort", "asc"),
+                    ("page", &page.to_string()),
+                    ("per_page", &per_page.to_string()),
+                ],
+            )
+            .await
+            .map_err(StatusResponse::message)?;
+        let Some(Value::Array(listed)) = listed else {
+            return Err("GitLab merge requests response is not an array".to_owned());
+        };
+        Ok(listed)
+    }
+
     async fn read_project(
         &self,
         project_id: &str,

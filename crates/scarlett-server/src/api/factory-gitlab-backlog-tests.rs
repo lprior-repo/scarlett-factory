@@ -1,0 +1,267 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use replay_db_rs::{ReplayDb, ToolPaths};
+use tower::ServiceExt as _;
+
+use super::*;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type Listings = Arc<Mutex<HashMap<String, Vec<Value>>>>;
+
+const OLD: &str = "1111111111111111111111111111111111111111";
+const NEW: &str = "2222222222222222222222222222222222222222";
+/// The repository ids sort 98 before 99, so the failing one is polled first.
+const BROKEN: &str = "98";
+const WORKING: &str = "99";
+
+struct Lab {
+    storage: ProjectReads,
+    listings: Listings,
+    host: String,
+    project: String,
+    server: tokio::task::JoinHandle<()>,
+    _db: ReplayDb,
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+fn merge_request(iid: u64, sha: &str) -> Value {
+    json!({
+        "iid": iid, "title": format!("Change {iid}"), "description": "Fixes #4", "state": "opened",
+        "draft": false, "sha": sha, "web_url": format!("https://gitlab.example/octo/repo/-/merge_requests/{iid}"),
+        "source_branch": format!("feature-{iid}"), "target_branch": "main",
+        "source_project_id": 99, "target_project_id": 99,
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
+        "author": {"id": 5, "username": "alice"}, "labels": ["bug"], "assignees": [], "reviewers": []
+    })
+}
+
+async fn list(
+    State(listings): State<Listings>,
+    Path(project): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> (StatusCode, axum::Json<Value>) {
+    assert_eq!(query["state"], "opened");
+    let size: usize = query["per_page"].parse().unwrap();
+    let page: usize = query["page"].parse().unwrap();
+    match listings.lock().unwrap().get(&project) {
+        Some(all) => {
+            let page: Vec<_> = all.iter().skip((page - 1) * size).take(size).collect();
+            (StatusCode::OK, axum::Json(json!(page)))
+        }
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"message":"broken"})),
+        ),
+    }
+}
+
+async fn lab() -> TestResult<Lab> {
+    let listings: Listings = Arc::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    let router = axum::Router::new()
+        .route("/api/v4/projects/{project}/merge_requests", get(list))
+        .with_state(Arc::clone(&listings));
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    storage.integrations = &["gitlab"];
+    storage.native_features = true;
+    storage.gitlab = Some(Arc::new(crate::units::gitlab::DirectGitLab::new(
+        &format!("http://{host}"),
+        "fixture",
+    )?));
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    let (_shutdown, shutdown) = tokio::sync::watch::channel(false);
+    let app = crate::units::router(
+        storage.clone(),
+        Arc::default(),
+        Arc::default(),
+        crate::units::Original::Disabled,
+        crate::units::DispatchRuntime::new(pool.clone(), shutdown),
+    );
+    let created = app
+        .oneshot(
+            axum::http::Request::post("/web/factory/projects")
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"name":"GitLab polling"}"#))?,
+        )
+        .await?;
+    let created: Value = serde_json::from_slice(&to_bytes(created.into_body(), 65_536).await?)?;
+    let project = created["project"]["id"]
+        .as_str()
+        .ok_or("project id missing")?
+        .to_owned();
+    crate::units::factory_intake_init::ensure_schema(&pool)
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    let mut sources = Vec::new();
+    for repository in [BROKEN, WORKING] {
+        let source = encode_canonical_source_id(&host, repository);
+        let id = |kind: u8| format!("f4{kind}00000-0000-4000-8000-0000000000{repository}");
+        sqlx::query("INSERT INTO source_control_installations (id,integration_id,org_id,connected_by_user_id,external_id,account_name,account_type,provider_metadata,created_at) VALUES ($1::uuid,'gitlab','local','local',$2,'octo','Group',$3::jsonb,now())")
+            .bind(id(1)).bind(repository).bind(json!({"host":host}).to_string()).execute(&pool).await?;
+        sqlx::query("INSERT INTO source_control_repositories (id,installation_id,external_id,slug,provider_metadata,created_at,updated_at) VALUES ($1::uuid,$2,$3,$4,'{}',now(),now())")
+            .bind(id(2)).bind(id(1)).bind(repository).bind(format!("octo/repo-{repository}")).execute(&pool).await?;
+        sqlx::query("INSERT INTO factory_project_source_control_connections (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at) VALUES ($1::uuid,$2,'gitlab',$3,'local',now())")
+            .bind(id(3)).bind(&project).bind(id(1)).execute(&pool).await?;
+        sqlx::query("INSERT INTO factory_project_repositories (id,connection_id,repository_id,created_at,updated_at) VALUES ($1::uuid,$2,$3,now(),now())")
+            .bind(id(4)).bind(id(3)).bind(id(2)).execute(&pool).await?;
+        sqlx::query("INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at) VALUES ($1::uuid,'local','gitlab',$2,$3,now(),now())")
+            .bind(id(5)).bind(&source).bind(&project).execute(&pool).await?;
+        sources.push(source);
+    }
+    sqlx::query("INSERT INTO intake_org_settings (id,org_id,config,created_at,updated_at) VALUES (gen_random_uuid(),'local',$1::jsonb,now(),now()) ON CONFLICT (org_id) DO UPDATE SET config=EXCLUDED.config")
+        .bind(json!({"gitlab":{"enabled":true,"sourceIds":sources}}).to_string()).execute(&pool).await?;
+    Ok(Lab {
+        storage,
+        listings,
+        host,
+        project,
+        server,
+        _db: db,
+    })
+}
+
+impl Lab {
+    fn serve(&self, mrs: Vec<Value>) {
+        self.listings.lock().unwrap().insert(WORKING.into(), mrs);
+    }
+
+    /// One poll of the working repository, starting right at it.
+    async fn poll(&self) -> TestResult<Vec<ParsedGitLabWebhook>> {
+        let mut cursor = Cursor {
+            repository: format!("f4200000-0000-4000-8000-0000000000{WORKING}"),
+            page: 1,
+        };
+        Ok(page(&self.storage, &mut cursor)
+            .await
+            .map_err(|error| error.to_string())?)
+    }
+
+    async fn card(&self, iid: u64, metadata: Value) -> TestResult {
+        let event = opened(&merge_request(iid, OLD), &self.host, 99, "octo/repo-99").unwrap();
+        let (key, _) = gitlab_mr_target(&event, &self.host).unwrap();
+        sqlx::query("WITH work AS (INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at)
+              VALUES (gen_random_uuid(),'local',$1,'Card',1,now(),now()) RETURNING id),
+            origin AS (INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,labels,metadata,role,revision,created_at,updated_at)
+              SELECT gen_random_uuid(),'local',$1,id::text,'gitlab','gitlab','pull-request','pull-request:' || $2,'gitlab:pull-request:' || $2,'[]','{}','origin',1,now(),now() FROM work RETURNING work_item_id)
+            INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at)
+              SELECT gen_random_uuid(),'local',$1,work_item_id,'work','[\"intake\"]','[]','{}',$3::jsonb,1,'local',now(),now(),now() FROM origin")
+            .bind(&self.project).bind(key).bind(metadata.to_string()).execute(&self.storage.pool).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn gitlab_backlog_sends_new_changed_and_unknown_heads_only() -> TestResult {
+    let lab = lab().await?;
+    let mut draft = merge_request(3, NEW);
+    draft["draft"] = json!(true);
+    lab.serve(vec![
+        merge_request(1, NEW),
+        merge_request(2, NEW),
+        draft,
+        merge_request(4, NEW),
+        merge_request(5, NEW),
+    ]);
+    lab.card(2, json!({"pullRequestHeadSha": NEW.to_uppercase()}))
+        .await?;
+    lab.card(4, json!({"pullRequestHeadSha": OLD})).await?;
+    lab.card(5, json!({})).await?;
+
+    let sent: Vec<_> = lab
+        .poll()
+        .await?
+        .into_iter()
+        .map(|event| {
+            let mr = &event.payload["object_attributes"];
+            (
+                mr["iid"].as_u64().unwrap(),
+                mr["action"].as_str().unwrap().to_owned(),
+                mr["oldrev"].as_str().map(str::to_owned),
+                event.delivery_id.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (1, "open".into(), None, format!("backlog:99:1:{NEW}")),
+            (
+                4,
+                "update".into(),
+                Some(OLD.into()),
+                format!("backlog:99:4:{NEW}")
+            ),
+            (5, "update".into(), None, format!("backlog:99:5:{NEW}")),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_event_is_read_by_the_webhook_intake() -> TestResult {
+    let lab = lab().await?;
+    lab.serve(vec![merge_request(1, NEW)]);
+    let events = lab.poll().await?;
+    let [event] = events.as_slice() else {
+        return Err(format!("expected one event, got {}", events.len()).into());
+    };
+    let (host, repository, username) = gitlab_repository(event).ok_or("event not recognised")?;
+    assert_eq!(
+        (host.as_str(), repository.as_str(), username),
+        (lab.host.as_str(), WORKING, "alice")
+    );
+    let arrival = untrusted_arrival(event, &host, username, "identity").ok_or("no arrival")?;
+    assert_eq!(arrival["source"], "gitlab-pr");
+    assert_eq!(arrival["metadata"]["author"], "alice");
+    assert_eq!(arrival["metadata"]["headBranch"], "feature-1");
+    assert_eq!(arrival["metadata"]["baseBranch"], "main");
+    assert_eq!(arrival["metadata"]["labels"], json!(["bug"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_continues_past_a_failing_repository_and_reads_every_page() -> TestResult {
+    let lab = lab().await?;
+    lab.serve((1..=31).map(|iid| merge_request(iid, NEW)).collect());
+    let mut cursor = Cursor::default();
+    assert!(page(&lab.storage, &mut cursor).await.is_err());
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        sizes.push(
+            page(&lab.storage, &mut cursor)
+                .await
+                .map_err(|error| error.to_string())?
+                .len(),
+        );
+    }
+    assert_eq!(sizes, [30, 1, 0]);
+    assert!(cursor.repository.is_empty(), "the next round starts over");
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_leaves_a_disabled_source_alone() -> TestResult {
+    let lab = lab().await?;
+    lab.serve(vec![merge_request(1, NEW)]);
+    sqlx::query("UPDATE intake_org_settings SET config=jsonb_set(config::jsonb,'{gitlab,enabled}','false') WHERE org_id='local'")
+        .execute(&lab.storage.pool)
+        .await?;
+    assert!(lab.poll().await?.is_empty());
+    Ok(())
+}
