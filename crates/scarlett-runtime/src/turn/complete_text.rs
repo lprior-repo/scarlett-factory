@@ -14,6 +14,8 @@ use crate::turn::rig_http::RigHttp;
 const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
+/// Requests one Google answer may take, counting the first.
+const MAX_GOOGLE_ROUNDS: usize = 16;
 
 pub async fn complete_text(
     provider: &str,
@@ -168,7 +170,7 @@ async fn google_text(
     )?;
     let mut text = String::new();
     let mut continuation: Option<String> = None;
-    loop {
+    for _ in 0..MAX_GOOGLE_ROUNDS {
         let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
         let body = send_json(&http, &wire).await?;
         let candidate = &body["candidates"][0];
@@ -182,6 +184,9 @@ async fn google_text(
             return Ok(text);
         }
     }
+    Err(FactoryError::new(format!(
+        "Google continuation limit exceeded after {MAX_GOOGLE_ROUNDS} rounds"
+    )))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -541,6 +546,69 @@ mod tests {
         assert!(request.body.get("systemInstruction").is_none());
         assert_eq!(request.body["contents"][0]["parts"][0]["text"], "sys\n\n");
         assert_eq!(request.body["contents"][0]["parts"][1]["text"], "hi");
+    }
+
+    /// Answers `rounds` requests with "a", asking to continue on all but the
+    /// last when `finishes`. Returns the reply and how many requests arrived.
+    async fn google_rounds(
+        rounds: usize,
+        finishes: bool,
+    ) -> (Result<String, crate::turn::FactoryError>, usize) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let seen = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&seen);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback listener");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                // The request ends with its JSON body.
+                let mut request = Vec::new();
+                while !request.ends_with(b"}") {
+                    if stream.read_buf(&mut request).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                }
+                let round = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                let reason = if finishes && round == rounds {
+                    "STOP"
+                } else {
+                    "CONTINUATION"
+                };
+                let body = json!({"candidates": [{
+                    "content": {"parts": [{"text": "a"}]},
+                    "finishReason": reason,
+                    "continuationToken": "tok"
+                }]})
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        let turns = [turn(Speaker::User, &["hi"])];
+        let reply = super::google_text("k", &base, "gemini-2.5-flash", &turns, "t", "p").await;
+        server.abort();
+        (reply, seen.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn google_continuation_stops_at_the_round_limit() {
+        let limit = super::MAX_GOOGLE_ROUNDS;
+        let (reply, requests) = google_rounds(limit, false).await;
+        let error = reply.expect_err("an endless continuation must fail").0;
+        assert!(error.contains("continuation limit exceeded"), "{error}");
+        assert_eq!(requests, limit);
+
+        let (reply, requests) = google_rounds(limit, true).await;
+        assert_eq!(reply, Ok("a".repeat(limit)));
+        assert_eq!(requests, limit);
     }
 
     #[test]

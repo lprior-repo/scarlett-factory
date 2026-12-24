@@ -28,6 +28,7 @@ const DEFAULT_BUFFERED_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SCOPED_CLIENTS: usize = 64;
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 2;
+const MAX_REDIRECTS: usize = 20;
 
 pub struct StreamReply {
     pub status: u16,
@@ -164,9 +165,28 @@ pub(crate) fn pooled_transport_client(
     )
 }
 
+/// Follows redirects only within the origin that was first asked. reqwest drops
+/// `Authorization` on a change of host but keeps `x-api-key`, `x-goog-api-key`
+/// and the prompt, so a redirect elsewhere comes back as its own 3xx reply.
+pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
     base_client_builder()
-        .redirect(reqwest::redirect::Policy::limited(20))
+        .redirect(same_origin_redirects())
         .default_headers(fetch_default_headers())
         .connect_timeout(connect_timeout)
         .build()
