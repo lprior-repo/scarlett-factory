@@ -100,6 +100,8 @@ enum Round {
     /// The user cancels while the request is opening; the provider reports
     /// the cancellation as its error.
     UserCancel,
+    /// An HTTP error status with this JSON body.
+    StatusBody(u16, Value),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -229,7 +231,9 @@ fn round_chunks(round: &Round) -> Vec<Result<Value, FactoryError>> {
             out.push(Ok(finish("stop")));
             out
         }
-        Round::Status(_) | Round::ConnectError | Round::UserCancel => Vec::new(),
+        Round::Status(_) | Round::StatusBody(..) | Round::ConnectError | Round::UserCancel => {
+            Vec::new()
+        }
     }
 }
 
@@ -259,6 +263,12 @@ impl AsyncChatProvider for SimProvider {
                     body: json!({"error":{"message":"scripted","code":"x"}}).to_string(),
                 }),
                 Round::ConnectError => Err(FactoryError::new("transport: connection refused")),
+                Round::StatusBody(status, body) => Ok(AsyncChatReply::Status {
+                    status,
+                    url: "http://provider.test/v1/chat/completions".to_owned(),
+                    headers: BTreeMap::from([("retry-after".to_owned(), "3".to_owned())]),
+                    body: body.to_string(),
+                }),
                 Round::UserCancel => {
                     cancel.store(true, Ordering::Relaxed);
                     Err(FactoryError::new("chat stream cancelled"))
@@ -1592,4 +1602,153 @@ fn checkpoint_carries_the_rows_so_far() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["role"], "signal");
     assert_eq!(rows[0]["id"], "sim-1", "the user message row");
+}
+
+/// A reply cancelled mid-stream keeps the text that already arrived, both
+/// as a part and as the row's text.
+#[test]
+fn cancelled_reply_keeps_its_partial_text() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![Round::Text {
+            text: "hello world".to_owned(),
+            pieces: 2,
+        }],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("message_update"),
+        None,
+    );
+    let completion = run.result.as_ref().expect("an abort is not an error");
+    assert_eq!(completion.terminal, TurnTerminalReason::Aborted);
+    let reply = completion
+        .rows
+        .iter()
+        .find(|row| row["role"] == "assistant")
+        .expect("the partial reply is saved");
+    assert_eq!(reply["content"]["content"], "hello ");
+    assert!(
+        reply["content"]["parts"]
+            .as_array()
+            .expect("parts")
+            .iter()
+            .any(|part| part["type"] == "text" && part["text"] == "hello ")
+    );
+}
+
+fn part_indexes(events: &[Value], kind: &str) -> Vec<u64> {
+    events
+        .iter()
+        .filter(|event| event["type"] == "message_update" && event["event"]["type"] == "part")
+        .filter(|event| event["event"]["part"]["type"] == kind)
+        .filter_map(|event| event["event"]["index"].as_u64())
+        .collect()
+}
+
+/// Tool parts follow the step's text in the live message: with text they sit
+/// at index 1, without text the message opens with the call at index 0.
+#[test]
+fn tool_parts_are_indexed_after_the_step_text() {
+    let config = sim_config(2, false);
+    let with_text = quick(
+        &config,
+        vec![
+            Round::Calls {
+                text: "plan".to_owned(),
+                calls: vec![echo_call("call-1")],
+            },
+            text("done"),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(
+        terminal(&with_text.result),
+        Some(&TurnTerminalReason::Complete)
+    );
+    let indexes = part_indexes(&with_text.log.events, "tool-invocation");
+    assert!(!indexes.is_empty());
+    assert!(indexes.iter().all(|index| *index == 1), "{indexes:?}");
+
+    let without_text = quick(
+        &config,
+        vec![one_call(ToolKind::Echo), text("done")],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let indexes = part_indexes(&without_text.log.events, "tool-invocation");
+    assert!(!indexes.is_empty());
+    assert!(indexes.iter().all(|index| *index == 0), "{indexes:?}");
+    let opened = without_text
+        .log
+        .events
+        .iter()
+        .filter(|event| event["type"] == "message_start")
+        .nth(1)
+        .expect("the assistant message starts");
+    assert_eq!(
+        opened["message"]["content"]["parts"][0]["type"],
+        "tool-invocation"
+    );
+}
+
+/// An HTTP error from the provider ends the turn as a provider error, emits
+/// the error with its status and retryability, and stores it with each
+/// distinct error code once.
+#[test]
+fn provider_status_errors_are_reported_and_stored() {
+    let config = sim_config(1, false);
+    for (body, codes) in [
+        (
+            json!({"error": {"message": "slow down", "code": "rate_limit", "type": "rate_limit"}}),
+            json!(["rate_limit"]),
+        ),
+        (
+            json!({"error": {"message": "slow down", "code": "too_many", "type": "rate_limit"}}),
+            json!(["too_many", "rate_limit"]),
+        ),
+    ] {
+        let run = quick(
+            &config,
+            vec![Round::StatusBody(429, body)],
+            &mut DefaultGate,
+            Entry::Plain,
+            None,
+            None,
+        );
+        assert_eq!(
+            terminal(&run.result),
+            Some(&TurnTerminalReason::ProviderError)
+        );
+        let error = run
+            .log
+            .events
+            .iter()
+            .find(|event| event["type"] == "error")
+            .expect("an error event");
+        assert_eq!(error["error"]["statusCode"], 429);
+        assert_eq!(error["error"]["isRetryable"], true);
+        assert_eq!(error["error"]["message"], "slow down");
+        assert_eq!(error["error"]["responseHeaders"]["retry-after"], "3");
+        let rows = &run.result.as_ref().expect("ended").rows;
+        let stored = rows
+            .iter()
+            .flat_map(|row| {
+                row["content"]["parts"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .find(|part| part["type"] == "error")
+            .expect("the error is stored");
+        assert_eq!(stored["error"]["name"], "AI_APICallError");
+        assert_eq!(stored["error"]["statusCode"], 429);
+        assert_eq!(stored["error"]["codes"], codes);
+        assert_eq!(run.log.saves.len(), 1);
+    }
 }
