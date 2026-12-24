@@ -797,7 +797,19 @@ fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
         ),
         (
             "HttpError: Http client error: error decoding response body from http://10.0.0.7:8080/v1",
-            "no transport reason",
+            "HttpError: Http client error: error decoding response body from [url]",
+        ),
+        (
+            "HttpError: Invalid status code 401 Unauthorized with message: {\"error\":{\"code\":\"invalid_api_key\"}}",
+            "HttpError: Invalid status code 401 Unauthorized",
+        ),
+        (
+            "HttpError: Invalid status code 500 Internal Server Error with message: gateway down",
+            "HttpError: Invalid status code 500 Internal Server Error",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (https://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
         ),
     ] {
         assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
