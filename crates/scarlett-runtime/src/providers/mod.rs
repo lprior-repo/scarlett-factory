@@ -471,34 +471,6 @@ impl RigChatProvider {
         })
     }
 
-    pub fn scoped(
-        base_url: &str,
-        api_key: &str,
-        tenant: &str,
-        policy: &str,
-        build_client: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
-    ) -> Result<Self, FactoryError> {
-        let base_url = normalize_base_url(base_url)?;
-        let client = crate::turn::rig_http::pooled_transport_client(
-            &base_url,
-            tenant,
-            api_key,
-            policy,
-            "rig-chat-v1:no-proxy:limited-redirects:never-retry",
-            build_client,
-        )?
-        .as_ref()
-        .clone();
-        Ok(Self {
-            base_url,
-            api_key: api_key.to_owned(),
-            client,
-            route: RigChatRoute::Chat,
-            completion_observer: None,
-            interrupted_completion_observer: None,
-        })
-    }
-
     fn pooled_scoped(
         base_url: &str,
         api_key: &str,
