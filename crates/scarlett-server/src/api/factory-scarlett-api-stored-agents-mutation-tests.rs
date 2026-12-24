@@ -1218,3 +1218,196 @@ async fn create_and_patch_roll_back_when_publish_fails() -> Result<(), TestError
     )
     .await
 }
+
+#[tokio::test]
+async fn draft_agent_is_patchable_deletable_and_publishable() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let (status, created) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"drafted","name":"Drafted","autoPublish":false,
+                "instructions":"draft instructions",
+                "model":{"provider":"openai","name":"gpt-4o-mini"}
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["status"], "draft");
+
+    let (status, patched) = app
+        .send(
+            Method::PATCH,
+            "/api/stored/agents/drafted",
+            Some(json!({"instructions":"draft instructions v2"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["status"], "draft", "patch must not publish");
+    assert_eq!(patched["instructions"], "draft instructions v2");
+
+    let version_id = patched["resolvedVersionId"]
+        .as_str()
+        .ok_or("missing resolved version")?
+        .to_owned();
+    let (status, activated) = app
+        .send(
+            Method::POST,
+            &format!("/api/stored/agents/drafted/versions/{version_id}/activate"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    assert_eq!(activated["activeVersionId"], version_id);
+    let (status, published) = app
+        .send(Method::GET, "/api/stored/agents/drafted", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["status"], "published");
+
+    let (status, deleted) = app
+        .send(Method::DELETE, "/api/stored/agents/drafted", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_agent_can_be_deleted_directly() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let (status, created) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"draft-only","name":"Draft Only","autoPublish":false,
+                "instructions":"never published",
+                "model":{"provider":"openai","name":"gpt-4o-mini"}
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, deleted) = app
+        .send(Method::DELETE, "/api/stored/agents/draft-only", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_agents WHERE id='draft-only'")
+            .fetch_one(&app.pool)
+            .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_referenced_agent_returns_conflict_with_dependents() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let (status, target) = app
+        .send(Method::POST, AGENTS, Some(agent_body("ref-target")))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{target}");
+    let (status, user) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"ref-user","name":"Ref User",
+                "instructions":"delegates",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "agents":{"ref-target":{"id":"ref-target","name":"Agent"}}
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    let (status, refused) = app
+        .send(Method::DELETE, "/api/stored/agents/ref-target", None)
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("ref-user")),
+        "{refused}"
+    );
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_agents WHERE id='ref-target'")
+            .fetch_one(&app.pool)
+            .await?;
+    assert_eq!(remaining, 1, "referenced agent must survive");
+    let (status, removed) = app
+        .send(Method::DELETE, "/api/stored/agents/ref-user", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    let (status, deleted) = app
+        .send(Method::DELETE, "/api/stored/agents/ref-target", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_rejects_unknown_model_provider() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let (status, rejected) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"bad-provider","name":"Bad Provider",
+                "instructions":"x",
+                "model":{"provider":"nonexistent-provider-xyz","name":"gpt-4o-mini"}
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert!(
+        rejected["issues"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("nonexistent-provider-xyz")),
+        "{rejected}"
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_agents WHERE id='bad-provider'")
+            .fetch_one(&app.pool)
+            .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_accepts_custom_and_gateway_providers() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    sqlx::query(
+        "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,models,created_at,updated_at) \
+         VALUES ('e1000000-0000-4000-8000-0000000000c1','local','local','local','edge-relay','Edge Relay','https://edge.example','sk-test','bearer','[\"fast\"]'::jsonb,now(),now()) \
+         ON CONFLICT (org_id,user_id,provider_id) DO NOTHING",
+    )
+    .execute(&app.pool)
+    .await?;
+    let (status, created) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"custom-provider","name":"Custom Provider",
+                "instructions":"x",
+                "model":{"provider":"edge-relay","name":"fast"}
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, patched) = app
+        .send(
+            Method::PATCH,
+            "/api/stored/agents/custom-provider",
+            Some(json!({"model":{"provider":"also-missing","name":"m"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{patched}");
+    let (status, deleted) = app
+        .send(Method::DELETE, "/api/stored/agents/custom-provider", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    Ok(())
+}

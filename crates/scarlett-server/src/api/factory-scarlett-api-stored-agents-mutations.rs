@@ -60,6 +60,8 @@ enum WriteError {
     ActiveVersion,
     #[error("agent already exists")]
     DuplicateAgent,
+    #[error("agent is referenced by other stored agents")]
+    ReferencedBy(Vec<Value>),
     #[error("stored version configuration is invalid")]
     InvalidSnapshot,
     #[error(transparent)]
@@ -104,6 +106,17 @@ impl Target {
                 StatusCode::CONFLICT,
                 format!("Agent with id {id} already exists"),
             ),
+            WriteError::ReferencedBy(dependents) => (
+                StatusCode::CONFLICT,
+                format!(
+                    "Agent {id} is referenced by other stored agents: {}. Remove those references first.",
+                    dependents
+                        .iter()
+                        .filter_map(|dependent| dependent.get("id").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
             WriteError::InvalidSnapshot => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Stored version configuration is invalid".into(),
@@ -127,12 +140,12 @@ impl<'a> AgentWrite<'a> {
     async fn lock(pool: &PgPool, id: &'a str) -> Result<Self, WriteError> {
         let mut tx = pool.begin_with(BEGIN).await?;
         let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
-            r#"SELECT "activeVersionId", "authorId" FROM scarlett_agents WHERE id=$1 AND status='published' FOR UPDATE"#,
+            r#"SELECT "activeVersionId", "authorId" FROM scarlett_agents WHERE id=$1 AND "authorId"=$2 FOR UPDATE"#,
         )
         .bind(id)
+        .bind(LOCAL_USER_ID)
         .fetch_optional(&mut *tx)
         .await?
-        .filter(|(_, author_id)| author_id.as_deref() == Some(LOCAL_USER_ID))
         .ok_or(WriteError::MissingAgent)?;
         Ok(Self {
             tx,
@@ -331,6 +344,19 @@ pub(super) async fn create_from_body(pool: &PgPool, body: &Value, headers: &Head
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
     }
+    let provider_issues = match super::model_provider_issues(pool, body).await {
+        Ok(issues) => issues,
+        Err(_) => {
+            return super::response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !provider_issues.is_empty() {
+        return super::invalid_issues(provider_issues, headers);
+    }
     let id = body.get("id").and_then(Value::as_str).map_or_else(
         || {
             name.to_lowercase()
@@ -386,6 +412,19 @@ pub(super) async fn update(
     }
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
+    }
+    let provider_issues = match super::model_provider_issues(pool, &body).await {
+        Ok(issues) => issues,
+        Err(_) => {
+            return super::response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !provider_issues.is_empty() {
+        return super::invalid_issues(provider_issues, headers);
     }
     super::normalize_patch_change_message(&mut body);
     Target::Agent.reply(update_agent(pool, id, &body).await, id, headers)
@@ -517,15 +556,22 @@ pub(super) async fn agent_delete(pool: &PgPool, id: &str, headers: &HeaderMap) -
 
 async fn delete_agent(pool: &PgPool, id: &str) -> Result<Value, WriteError> {
     let mut tx = pool.begin_with(BEGIN).await?;
-    let deleted = sqlx::query(
-        "DELETE FROM scarlett_agents WHERE id=$1 AND \"authorId\"=$2 AND status='published'",
-    )
-    .bind(id)
-    .bind(LOCAL_USER_ID)
-    .execute(&mut *tx)
-    .await?;
+    let deleted = sqlx::query("DELETE FROM scarlett_agents WHERE id=$1 AND \"authorId\"=$2")
+        .bind(id)
+        .bind(LOCAL_USER_ID)
+        .execute(&mut *tx)
+        .await?;
     if deleted.rows_affected() != 1 {
         return Err(WriteError::MissingAgent);
+    }
+    let dependents = super::referencing_dependents(&mut *tx, id).await?;
+    if !dependents.is_empty() {
+        return Err(WriteError::ReferencedBy(
+            dependents
+                .into_iter()
+                .map(|dependent| json!({"id": dependent.id, "name": dependent.name}))
+                .collect(),
+        ));
     }
     sqlx::query(r#"DELETE FROM scarlett_favorites WHERE "entityType"='agent' AND "entityId"=$1"#)
         .bind(id)

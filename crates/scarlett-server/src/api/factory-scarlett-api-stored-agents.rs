@@ -31,7 +31,10 @@ pub(super) mod models;
 mod mutation_tests;
 #[path = "factory-scarlett-api-stored-agents-mutations.rs"]
 mod mutations;
+#[path = "factory-scarlett-api-stored-agents-provider-validation.rs"]
+pub(crate) mod provider_validation;
 pub(super) use agent_clone::handle as clone_agent;
+pub(crate) use provider_validation::model_provider_issues;
 #[path = "factory-scarlett-api-stored-tool-policy.rs"]
 pub(super) mod tool_policy;
 
@@ -708,6 +711,43 @@ async fn versions(
     response(StatusCode::NOT_FOUND, "Not Found", headers)
 }
 
+pub(super) struct Dependent {
+    pub(super) id: Value,
+    pub(super) name: Value,
+}
+
+pub(super) async fn referencing_dependents(
+    executor: impl sqlx::Executor<'_, Database = Postgres>,
+    id: &str,
+) -> sqlx::Result<Vec<Dependent>> {
+    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM scarlett_agents a LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND (a.\"authorId\"=$1 OR a.visibility='public') ORDER BY a.\"createdAt\" DESC")
+        .bind(LOCAL_USER_ID)
+        .fetch_all(executor)
+        .await?;
+    let mut dependents = Vec::new();
+    for row in rows {
+        let mut record: Value = row.get("parent");
+        let version: Option<Value> = row.get("version");
+        merged(&mut record, version.as_ref());
+        if record.get("id").and_then(Value::as_str) == Some(id) {
+            continue;
+        }
+        if !references_target(record.get("agents").unwrap_or(&Value::Null), id) {
+            continue;
+        }
+        let record_id = record.get("id").cloned().unwrap_or(Value::Null);
+        let name = match record.get("name") {
+            Some(name) if !name.is_null() => name.clone(),
+            _ => record_id.clone(),
+        };
+        dependents.push(Dependent {
+            id: record_id,
+            name,
+        });
+    }
+    Ok(dependents)
+}
+
 async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
     let (exists, public_target) = match sqlx::query_as::<_, (bool, bool)>(
         "SELECT EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND (\"authorId\"=$2 OR (status='published' AND visibility='public'))), EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND status='published' AND visibility='public')",
@@ -733,12 +773,11 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
             headers,
         );
     }
-    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM scarlett_agents a LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND (a.\"authorId\"=$1 OR a.visibility='public') ORDER BY a.\"createdAt\" DESC")
-        .bind(LOCAL_USER_ID)
-        .fetch_all(pool)
-        .await
-    {
-        Ok(rows) => rows,
+    let dependents = match referencing_dependents(pool, id).await {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|dependent| json!({"id": dependent.id, "name": dependent.name}))
+            .collect::<Vec<_>>(),
         Err(_) => {
             return response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -747,24 +786,6 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
             );
         }
     };
-    let mut dependents = Vec::new();
-    for row in rows {
-        let mut record: Value = row.get("parent");
-        let version: Option<Value> = row.get("version");
-        merged(&mut record, version.as_ref());
-        if record.get("id").and_then(Value::as_str) == Some(id) {
-            continue;
-        }
-        if !references_target(record.get("agents").unwrap_or(&Value::Null), id) {
-            continue;
-        }
-        let record_id = record.get("id").cloned().unwrap_or(Value::Null);
-        let name = match record.get("name") {
-            Some(name) if !name.is_null() => name.clone(),
-            _ => record_id.clone(),
-        };
-        dependents.push(json!({"id": record_id, "name": name}));
-    }
     let hidden_count = if public_target {
         let hidden_agents = match sqlx::query_scalar::<_, Option<Value>>(
             "SELECT v.agents FROM scarlett_agents a JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\" IS DISTINCT FROM $1 AND a.visibility IS DISTINCT FROM 'public'",
