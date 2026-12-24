@@ -1,5 +1,6 @@
 use axum::http::HeaderMap;
 use chrono::{DateTime, SecondsFormat, Utc};
+use scarlett_runtime::agents::phase_runner::WorkItemFacts;
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
 use scarlett_runtime::pg::work_item_funding::end_attempts_in;
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ macro_rules! run_active {
     };
 }
 
+/// `$7` is whether a person restarts a review, see [`Move::restarts_review`].
 /// `$5` is the reporting run's binding, `$6` whether the move starts a run. A person's move that
 /// starts no run only needs the card; `commit_once` settles its queued starts itself.
 macro_rules! card_query {
@@ -46,8 +48,9 @@ macro_rules! card_query {
            AND (($5::text IS NULL AND NOT $6) OR (
              NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
                AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
-               AND NOT coalesce(s.role = 'attached' AND s.source_type = 'pull-request'
-                   AND s.metadata::jsonb -> 'factoryAuthored' = 'true'::jsonb, false)
+               AND NOT coalesce(s.source_type = 'pull-request' AND (($7 AND s.role = 'origin')
+                   OR (s.role = 'attached'
+                       AND s.metadata::jsonb -> 'factoryAuthored' = 'true'::jsonb)), false)
                HAVING count(*) > 1 OR count(*) <> count(*) FILTER (WHERE
                    s.provider = 'beads' AND s.integration_id = 'beads' AND s.source_type = 'issue'
                    AND s.role = 'origin' AND s.external_id LIKE 'issue:beads:%'
@@ -76,6 +79,17 @@ pub(super) struct Move<'a> {
     pub(super) reenter: bool,
     pub(super) runner: Option<&'a Value>,
     pub(super) headers: Option<&'a HeaderMap>,
+}
+
+impl Move<'_> {
+    /// A person may have the change a card was filed for reviewed again. Such a run only reads the
+    /// change, so an outside author does not stop it as it would a build.
+    fn restarts_review(&self, binding_id: Option<&str>) -> bool {
+        binding_id.is_none()
+            && self
+                .runner
+                .is_some_and(|runner| runner["context"] == "review")
+    }
 }
 
 #[derive(FromRow)]
@@ -408,6 +422,7 @@ async fn commit_once(
             .bind(request.board)
             .bind(binding_id)
             .bind(request.runner.is_some())
+            .bind(request.restarts_review(binding_id))
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
@@ -488,6 +503,7 @@ async fn commit_once(
     .bind(request.board)
     .bind(binding_id)
     .bind(request.runner.is_some())
+    .bind(request.restarts_review(binding_id))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(Card {
@@ -618,7 +634,12 @@ async fn commit_once(
         .execute(&mut *tx)
         .await?;
     }
-    let result = accepted(&transition, &id, next_revision, from, request, &title);
+    let facts = if request.restarts_review(binding_id) {
+        reviewed_change(&mut tx, request, &title).await?
+    } else {
+        local_facts(&title)
+    };
+    let result = accepted(&transition, &id, next_revision, from, request, facts);
     if !request.revoke_binding(&mut tx, binding_id).await? {
         return Ok(Outcome::OutsideContract);
     }
@@ -1105,7 +1126,7 @@ pub(super) fn phase_decisions(
     stage: &str,
     from: &str,
     ingress: &str,
-    item: scarlett_runtime::agents::phase_runner::WorkItemFacts,
+    item: WorkItemFacts,
 ) -> Value {
     use scarlett_runtime::agents::phase_runner::{
         Board, BoardPhase, EntryRule, PhaseRunner, phase_run_decision,
@@ -1130,13 +1151,51 @@ pub(super) fn phase_decisions(
     json!(phase_run_decision(&board, stage, &rule, Default::default()).as_slice())
 }
 
+fn local_facts(title: &str) -> WorkItemFacts {
+    WorkItemFacts {
+        title: title.into(),
+        url: None,
+        source: "local".into(),
+        metadata: None,
+    }
+}
+
+/// Names the change a card was filed for, as the review that intake starts does.
+async fn reviewed_change(
+    tx: &mut PgConnection,
+    request: &Move<'_>,
+    title: &str,
+) -> Result<WorkItemFacts, sqlx::Error> {
+    let origin: Option<(String, Option<String>, Option<Value>)> = sqlx::query_as(
+        "SELECT s.integration_id || '-pr', s.url, b.metadata::jsonb
+         FROM factory_board_items b JOIN factory_work_item_sources s ON s.org_id = b.org_id
+             AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid
+           AND s.role = 'origin' AND s.source_type = 'pull-request'",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_optional(tx)
+    .await?;
+    Ok(match origin {
+        Some((source, url, metadata)) => WorkItemFacts {
+            title: title.into(),
+            url,
+            source,
+            metadata,
+        },
+        None => local_facts(title),
+    })
+}
+
 fn accepted(
     transition: &str,
     card: &str,
     revision: i32,
     from: &str,
     request: &Move<'_>,
-    title: &str,
+    facts: WorkItemFacts,
 ) -> Value {
     let human = request.ingress.starts_with("human:");
     let message = format!(
@@ -1146,18 +1205,7 @@ fn accepted(
     let decisions = if human && from == request.stage && !request.reenter {
         json!([])
     } else if let Some(runner) = request.runner {
-        let mut decisions = phase_decisions(
-            runner,
-            request.stage,
-            from,
-            request.ingress,
-            scarlett_runtime::agents::phase_runner::WorkItemFacts {
-                title: title.into(),
-                url: None,
-                source: "local".into(),
-                metadata: None,
-            },
-        );
+        let mut decisions = phase_decisions(runner, request.stage, from, request.ingress, facts);
         if human && decisions.get(0).is_some() {
             decisions[0]["precedingMessage"] = json!(message);
         }
@@ -2031,6 +2079,63 @@ mod tests {
             Outcome::Evaluated { result, changed: true, queued: true, .. }
                 if result["status"] == "accepted"
         ));
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn a_person_can_restart_the_review_of_an_outside_change_but_not_build_it()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_restart_review").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        sqlx::query(
+            "INSERT INTO factory_work_item_sources
+                (id, org_id, factory_project_id, work_item_id, provider, integration_id,
+                 source_type, external_id, source_key, url, key, state, labels, metadata, role,
+                 revision, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'gitlab', 'gitlab', 'pull-request',
+                 'pull-request:gitlab-pr:2', 'gitlab:pull-request:gitlab-pr:2',
+                 'https://gitlab.com/o/r/-/merge_requests/2', 'o/r!2', 'open', '[]'::jsonb,
+                 '{}'::jsonb, 'origin', 1, now(), now())",
+        )
+        .bind(PROJECT)
+        .bind(WORK)
+        .execute(&lab.pool)
+        .await?;
+        let build = json!({"skill": "factory-build", "context": "work"});
+        let building = Move {
+            runner: Some(&build),
+            ..request("outside-change-builds", 1, 3)
+        };
+        assert!(matches!(
+            commit_manual(&lab.pool, &building, ManualMove::Working, |_| Some(
+                Allowance::Allowed
+            ))
+            .await?,
+            Outcome::OutsideContract
+        ));
+        let review = json!({"skill": "factory-review", "context": "review"});
+        let reviewing = Move {
+            runner: Some(&review),
+            ..request("outside-change-review", 1, 3)
+        };
+        let Outcome::Evaluated {
+            result,
+            queued: true,
+            ..
+        } = commit_manual(&lab.pool, &reviewing, ManualMove::Working, |_| {
+            Some(Allowance::Allowed)
+        })
+        .await?
+        else {
+            return Err("the review was not queued".into());
+        };
+        assert_eq!(
+            result["decisions"][0]["arguments"],
+            "Work item (https://gitlab.com/o/r/-/merge_requests/2)"
+        );
         lab.finish().await
     }
 
