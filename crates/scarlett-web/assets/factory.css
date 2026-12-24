@@ -317,6 +317,12 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
   .cards a { padding-inline: var(--md); }
   .cards a .icon { margin: 0; }
 }
+.review-badge { --signal: var(--muted); flex: none; color: var(--signal); background: color-mix(in srgb, var(--signal) 12%, var(--panel)); border-radius: 1rem; padding: .1rem .55rem; font-size: var(--caption); }
+.review-badge[data-verdict="approved"] { --signal: var(--success); }
+.review-badge[data-verdict="changes"] { --signal: var(--warning); }
+.card-review { margin-block: var(--lg); }
+.card-review-status { display: flex; gap: var(--md); align-items: center; }
+[data-layout="columns"] .cards a:has(.review-badge) { flex-wrap: wrap; }
 .card-detail, .card-editor { padding: 1rem; margin-block: 1rem; }
 .description { white-space: pre-wrap; }
 .card-editor, .card-metadata, .center form { display: grid; gap: .65rem; }

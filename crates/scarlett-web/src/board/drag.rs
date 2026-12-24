@@ -2,6 +2,7 @@ use super::{
     Icon, MAX_WINDOW, MoveStatus, ViewActions, api, board_route, feed, move_status, move_targets,
     phase_kind_label, render_queue_badge,
 };
+use crate::card_review::{Review, ReviewBadge};
 use dioxus::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
@@ -161,6 +162,7 @@ pub(super) fn phases(
                                                         Link { draggable: "false", to: board_route(project, board_id, Some(card.id.clone())),
                                                             {Icon::Item.draw()}
                                                             span { "{card.title}" }
+                                                            if let Some(review) = Review::of(card) { ReviewBadge { verdict: review.verdict, number: review.number } }
                                                             if let Some(position) = positions.get(card.id.as_str()) { {render_queue_badge(*position)} }
                                                         }
                                                     }

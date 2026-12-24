@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use crate::{
     ErrorNotice, FactoryShellData, api, board_route, board_run_queue,
     card_metadata::CardMetadataEditor,
+    card_review::CardReview,
     feed, form_text,
     ui::{Button, Icon, LiveStatus},
 };
@@ -306,6 +307,19 @@ fn render_view(
     }
 }
 
+fn stage_names(stages: &[String], phases: &[api::Phase]) -> String {
+    stages
+        .iter()
+        .map(|stage| {
+            phases
+                .iter()
+                .find(|phase| phase.key == *stage)
+                .map_or(stage.as_str(), |phase| phase.name.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
     match kind {
         api::PhaseKind::Resting => "resting",
@@ -496,11 +510,13 @@ fn CardDetails(
         return rsx! {};
     }
     let submitting = matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_));
+    let stage = stage_names(&card.read().stages, &phases);
     rsx! {
         article { class: "card-detail", "data-testid": "card-detail",
             Link { to: board_route(&project_id, &board_id, None), "Back to board" }
             h2 { "{card.read().title}" }
-            p { class: "muted", "Stage: {card.read().stages.join(\", \")}" }
+            p { class: "muted", "Stage: {stage}" }
+            CardReview { card }
             if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
             board_start::StartWork {
                 project_id: project_id.clone(), card: card.read().clone(), phases: phases.clone(),
