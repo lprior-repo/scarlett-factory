@@ -156,7 +156,7 @@ impl InteractiveTools {
                 "parameters":{"type":"object","required":["name","content"],"additionalProperties":false,
                     "properties":{"name":{"type":"string","description":"One filename stem (without .md)"},"content":{"type":"string","minLength":1}}}
             }})),
-            name => scarlett_runtime::harness::request::controller_tool_schema(name),
+            name => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name),
         })
     }
 

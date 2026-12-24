@@ -5,7 +5,6 @@ use scarlett_core::contracts::{
 };
 use scarlett_runtime::boards::semantics::board_for_work_item;
 use scarlett_runtime::boards::{Board, StoredBoard, board_flow, compile_stored_board};
-use scarlett_runtime::live_sessions::live_sessions::LiveSession;
 use scarlett_runtime::pg::factory_dispatch_leases::DeferredDecisionRow;
 use scarlett_runtime::processors::{
     phase,
@@ -138,8 +137,6 @@ pub(super) async fn target(
     };
     if live.owner_id() != owner
         || live.resource_id() != resource
-        || live.is_running()
-        || !live.pending_suspensions().is_empty()
         || live.current_thread().is_some_and(|t| t != *thread)
         || !matches_scope("factoryOrgId", org)
         || !matches_scope("factoryProjectId", project)

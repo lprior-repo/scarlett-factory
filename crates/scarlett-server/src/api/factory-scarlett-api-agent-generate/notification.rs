@@ -13,11 +13,8 @@ use scarlett_core::contracts::model_selection::CredentialScope;
 use scarlett_runtime::auth::credentials::credential_label;
 use scarlett_runtime::gitlab::subscriptions::SubscriptionFields;
 use scarlett_runtime::turn::{
-    provider_endpoint::provider_http,
-    reply_credential::RunCredential,
-    reply_source::{ReplySource, Streamed},
-    step_observer::StepObserver,
-    turn_wire::WireKind,
+    provider_endpoint::provider_http, reply_credential::RunCredential, reply_source::Streamed,
+    step_observer::StepObserver, turn_wire::WireKind,
 };
 use serde_json::{Value, json};
 

@@ -12,7 +12,7 @@ const DEFAULT_FILTER: &str = "info";
 
 /// Dependency targets that can log provider replies, credentials, headers or
 /// URLs, with the most each may log. A target matches by prefix, so `rig`
-/// covers `rig_core`, `rig_agent` and `rig::completions`. The limits hold
+/// covers `rig_core`, `rig_reqwest` and `rig::completions`. The limits hold
 /// under every filter that does not name the target itself.
 const LIMITS: [(&str, LevelFilter); 10] = [
     // Logs the raw text of provider stream errors at warn.

@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use serde_json::json;
 
 use crate::turn::FactoryError;
-use crate::turn::provider::{AsyncProvider, BodyStream, WireRequest};
+use crate::turn::provider::{BodyStream, WireRequest};
 use crate::turn::rig_http::RigHttp;
 
 use super::{BoundedStream, MAX_BODY_BYTES};
@@ -316,24 +316,6 @@ fn raw_success_receipt_preserves_status_headers_and_body() -> TestResult {
             .and_then(|value| value.to_str().ok()),
         Some("application/json")
     );
-    peer.join().map_err(|_| "peer thread panicked")??;
-    Ok(())
-}
-
-#[test]
-fn async_provider_parses_the_bounded_raw_body() -> TestResult {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let base_url = format!("http://{}", listener.local_addr()?);
-    let payload = br#"{"status":"completed","output":[]}"#.to_vec();
-    let peer_payload = payload.clone();
-    let peer = thread::spawn(move || {
-        status_reply_peer(listener, "200 OK", "application/json", peer_payload, false)
-    });
-    let http = RigHttp::new(base_url)?;
-    let reply = current_thread_runtime()?.block_on(AsyncProvider::send(&http, &wire()))?;
-    assert_eq!(reply.status, 200);
-    assert_eq!(reply.body, json!({"status": "completed", "output": []}));
-    assert_eq!(reply.raw, r#"{"status":"completed","output":[]}"#);
     peer.join().map_err(|_| "peer thread panicked")??;
     Ok(())
 }

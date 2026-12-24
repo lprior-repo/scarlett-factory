@@ -1,41 +1,24 @@
 use futures_util::StreamExt;
 use serde_json::Value;
 
-use crate::turn::provider::{
-    AsyncProvider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
-};
+use crate::turn::provider::{ProviderReply, StreamedReply, StreamingProvider, WireRequest};
 use crate::turn::responses_stream::StreamReducer;
 use crate::turn::step_observer::StepObserver;
 use crate::turn::{FactoryError, turn_wire::WireKind};
 
-pub trait ReplySource {
-    fn reply(
-        &self,
-        request: &WireRequest,
-    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send;
-}
-
-impl<P: AsyncProvider> ReplySource for P {
-    fn reply(
-        &self,
-        request: &WireRequest,
-    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
-        self.send(request)
-    }
-}
-
+/// One provider call read as a stream and reduced to its final body.
 pub struct Streamed<'a, S, O> {
     pub kind: WireKind,
     pub provider: &'a S,
     pub observer: &'a O,
 }
 
-impl<S, O> ReplySource for Streamed<'_, S, O>
+impl<S, O> Streamed<'_, S, O>
 where
     S: StreamingProvider + Sync,
     O: StepObserver + Sync,
 {
-    async fn reply(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+    pub async fn reply(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
         let StreamedReply { status, mut body } = self.provider.send_stream(request).await?;
         if !(200..300).contains(&status) {
             let mut bytes = Vec::new();

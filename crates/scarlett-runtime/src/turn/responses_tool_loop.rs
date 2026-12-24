@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
 use crate::turn::round_driver::{self, RoundControl};
-use crate::turn::turn_tools::unknown_tool_message;
 
 pub const MAX_STEPS: usize = 5;
 
@@ -335,6 +334,13 @@ async fn answer_calls(
         });
     }
     Ok(calls)
+}
+
+fn unknown_tool_message(name: &str, available: &[&str]) -> String {
+    format!(
+        "Tool \"{name}\" not found. Available tools: {}. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+        available.join(", ")
+    )
 }
 
 fn append_turn(body: &Value, calls: &[ToolCall]) -> Result<Value, FactoryError> {

@@ -15,7 +15,7 @@ pub use crate::turn::provider::BodyStream;
 mod bounded;
 pub mod once;
 use crate::turn::provider::{
-    AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
+    Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
 use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize, read_bounded};
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
@@ -479,12 +479,6 @@ fn provider_reply(reply: &RawReply) -> Result<ProviderReply, FactoryError> {
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
         provider_reply(&self.send_raw_blocking(request)?)
-    }
-}
-
-impl AsyncProvider for RigHttp {
-    async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        provider_reply(&self.send_raw(request).await?)
     }
 }
 

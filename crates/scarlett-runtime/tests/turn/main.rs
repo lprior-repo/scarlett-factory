@@ -1,7 +1,4 @@
-mod agent_run_driver;
 mod approval_park;
-mod dyn_tools;
-mod replay_anthropic_wire;
 mod replay_approval_classes;
 mod replay_controller_title;
 mod replay_controller_turn_tool_failure;
@@ -10,10 +7,8 @@ mod replay_reply_credential;
 mod replay_rig_boundary;
 mod replay_rig_http;
 mod replay_rig_sse;
-mod resume_parked_turn;
 mod rig_http_stream;
 mod sandbox_runner_cancel;
 mod task_state_oracle;
 mod thread_history;
-mod turn_loop_sim;
 mod usage_report;

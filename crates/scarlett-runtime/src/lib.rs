@@ -1,5 +1,4 @@
 pub mod environment;
-pub mod live_run_lifecycle;
 pub mod provider_registry_sync;
 pub mod session_runtime;
 pub mod workflow;
@@ -29,7 +28,6 @@ pub mod funding_policy;
 pub mod github;
 pub mod gitlab;
 pub mod goals;
-pub mod harness;
 pub mod health;
 pub mod integration_core;
 pub mod js_date;

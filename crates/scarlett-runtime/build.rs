@@ -47,7 +47,7 @@ fn json_value(node: &Yaml<'_>) -> Result<serde_json::Value, String> {
 }
 
 fn main() {
-    let source = "src/harness/data/builtin-tools.yaml";
+    let source = "src/turn/data/builtin-tools.yaml";
     println!("cargo:rerun-if-changed={source}");
     let text = fs::read_to_string(source).unwrap_or_else(|error| {
         panic!("failed to read YAML asset {source}: {error}");
