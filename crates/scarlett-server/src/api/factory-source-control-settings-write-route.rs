@@ -14,6 +14,13 @@ pub(super) async fn handle(
     repository_id: &str,
     request: Request,
 ) -> Response {
+    if let Some(message) = super::factory_projects::pg_uuid_syntax_error(repository_id) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_request","message":message}),
+            request.headers(),
+        );
+    }
     let repository_id = match settings_write::lookup(&storage.pool, LOCAL_ORG, repository_id).await
     {
         Ok(settings_write::Lookup::Found(id)) => id,

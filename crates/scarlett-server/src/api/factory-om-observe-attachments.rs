@@ -221,7 +221,10 @@ async fn put(
     }
     let (parts, body) = request.into_parts();
     let body = match to_bytes(body, BODY_LIMIT).await {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_or(JsonBody::Malformed, JsonBody::Parsed),
+        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) if !value.is_null() => JsonBody::Parsed(value),
+            _ => JsonBody::Malformed,
+        },
         Err(_) => JsonBody::Malformed,
     };
     match route.parse(&body) {

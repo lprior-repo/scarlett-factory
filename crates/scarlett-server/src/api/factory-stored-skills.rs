@@ -246,7 +246,7 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
     let skills = rows.into_iter().map(skill_record).collect::<Vec<_>>();
     native_json(
         StatusCode::OK,
-        json!({"skills":skills,"total":total,"page":page,"perPage":per_page,"hasMore":(page+1)*per_page<total}),
+        json!({"skills":skills,"total":total,"page":page,"perPage":per_page,"hasMore":page.saturating_add(1).saturating_mul(per_page)<total}),
         headers,
     )
 }
