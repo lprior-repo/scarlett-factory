@@ -300,7 +300,7 @@ impl DecisionEffects for Effects {
 
     async fn execute(&self, row: &DeferredDecisionRow, now: i64) -> Result<(), AttemptError> {
         if authoring::is_follow_up(row) {
-            return authoring::retry(&self.storage, row).await;
+            return authoring::retry(&self.runtime.live_runs, &self.storage, row).await;
         }
         let status = self.registered_child(row).await?;
         match status.as_ref().map(|(status, _, _, _)| status.as_str()) {

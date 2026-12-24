@@ -1312,6 +1312,7 @@ mod tests {
         _pause: tempfile::TempDir,
         pause_file: std::path::PathBuf,
         storage: super::ProjectReads,
+        live_runs: std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
     }
 
     async fn held_comment() -> Result<HeldComment, Box<dyn std::error::Error>> {
@@ -1418,6 +1419,7 @@ mod tests {
             _pause: pause_dir,
             pause_file,
             storage,
+            live_runs: std::sync::Arc::default(),
         })
     }
 
@@ -1459,7 +1461,7 @@ mod tests {
             .await?
             .pop()
             .ok_or("the held comment was not claimable")?;
-        Ok(super::authoring::retry(&held.storage, &row).await)
+        Ok(super::authoring::retry(&held.live_runs, &held.storage, &row).await)
     }
 
     #[tokio::test]

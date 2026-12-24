@@ -401,10 +401,11 @@ pub(in crate::units) fn is_follow_up(row: &DeferredDecisionRow) -> bool {
 /// fails, where a person sees it and can retry it: GitLab will not send it
 /// again. An assessment that no longer fits the card is dropped.
 pub(in crate::units) async fn retry(
+    live_runs: &std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
     storage: &ProjectReads,
     row: &DeferredDecisionRow,
 ) -> Result<(), AttemptError> {
-    match deliver_follow_up(storage, row).await {
+    match deliver_follow_up(live_runs, storage, row).await {
         Err(AttemptError::Superseded) => {}
         outcome => return outcome,
     }
@@ -428,6 +429,7 @@ pub(in crate::units) async fn retry(
 }
 
 async fn deliver_follow_up(
+    live_runs: &std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
     storage: &ProjectReads,
     row: &DeferredDecisionRow,
 ) -> Result<(), AttemptError> {
@@ -492,6 +494,13 @@ async fn deliver_follow_up(
         }
         None => return Err(AttemptError::Superseded),
     };
+    // The controller turn holds a blocking reservation while it runs or is
+    // parked; a follow-up sent into that turn would interleave with it or be
+    // dropped. Wait for the thread to go idle instead, without spending an
+    // attempt.
+    if live_runs.blocking_run_on(&active.binding.thread_id).is_some() {
+        return Err(AttemptError::Postponed { available_at_ms: None });
+    }
     let delivered = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT FROM scarlett_notifications WHERE "sourceId"=$1 AND source='factory'
             AND kind='rule-message' AND status='delivered' AND "dedupeKey"=$2)"#,
