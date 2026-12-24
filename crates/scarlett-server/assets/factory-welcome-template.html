@@ -150,22 +150,6 @@
         color: #a1a1aa;
       }
 
-      .copy-btn {
-        background: none;
-        border: 1px solid #3f3f46;
-        border-radius: 4px;
-        color: #a1a1aa;
-        font-size: 0.7rem;
-        padding: 2px 8px;
-        cursor: pointer;
-        font-family: inherit;
-        transition: all 0.15s;
-      }
-
-      .copy-btn:hover {
-        background: #27272a;
-        color: #e4e4e7;
-      }
 
       .curl-code {
         padding: 0.75rem 1rem;
@@ -241,7 +225,7 @@
         <p>Your server is running. Use the endpoints below to get started.</p>
         <div class="status-bar">
           <span class="status-dot"></span>
-          <span id="base-url"></span>
+          <span>Set <code>SCARLETT_URL</code> to this server's address</span>
         </div>
       </header>
 
@@ -251,25 +235,22 @@
         <div class="curl-block">
           <div class="curl-label">
             <span>Check server health</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
-          <pre class="curl-code" data-tpl="curl <base>/health"><span class="c-cmd">curl</span> <span class="c-url" data-url="health"></span></pre>
+          <pre class="curl-code"><span class="c-cmd">curl</span> <span class="c-url">"$SCARLETT_URL/health"</span></pre>
         </div>
 
         <div class="curl-block">
           <div class="curl-label">
             <span>List your agents</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
-          <pre class="curl-code" data-tpl="curl <base>/api/agents"><span class="c-cmd">curl</span> <span class="c-url" data-url="api/agents"></span></pre>
+          <pre class="curl-code"><span class="c-cmd">curl</span> <span class="c-url">"$SCARLETT_URL/api/agents"</span></pre>
         </div>
 
         <div class="curl-block">
           <div class="curl-label">
             <span>Chat with an agent</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
-          <pre class="curl-code" data-tpl="curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'"><span class="c-cmd">curl</span> <span class="c-flag">-X POST</span> <span class="c-url" data-url="api/agents/:agent-id/generate"></span> \
+          <pre class="curl-code"><span class="c-cmd">curl</span> <span class="c-flag">-X POST</span> <span class="c-url">"$SCARLETT_URL/api/agents/:agent-id/generate"</span> \
   <span class="c-flag">-H</span> <span class="c-str">'Content-Type: application/json'</span> \
   <span class="c-flag">-d</span> <span class="c-str">'{"messages":[{"role":"user","content":"Hello"}]}'</span></pre>
         </div>
@@ -277,9 +258,8 @@
         <div class="curl-block">
           <div class="curl-label">
             <span>Stream an agent response</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
-          <pre class="curl-code" data-tpl="curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'"><span class="c-cmd">curl</span> <span class="c-flag">-N -X POST</span> <span class="c-url" data-url="api/agents/:agent-id/stream"></span> \
+          <pre class="curl-code"><span class="c-cmd">curl</span> <span class="c-flag">-N -X POST</span> <span class="c-url">"$SCARLETT_URL/api/agents/:agent-id/stream"</span> \
   <span class="c-flag">-H</span> <span class="c-str">'Content-Type: application/json'</span> \
   <span class="c-flag">-d</span> <span class="c-str">'{"messages":[{"role":"user","content":"Hello"}]}'</span></pre>
         </div>
@@ -373,39 +353,5 @@
         Powered by <span style="color:#71717a;">Scarlett</span>
       </footer>
     </div>
-
-    <script>
-      (function() {
-        var base = location.origin;
-        document.getElementById('base-url').textContent = base;
-
-        var els = document.querySelectorAll('[data-url]');
-        for (var i = 0; i < els.length; i++) {
-          els[i].textContent = base + '/' + els[i].getAttribute('data-url');
-        }
-
-        var tpls = document.querySelectorAll('[data-tpl]');
-        for (var i = 0; i < tpls.length; i++) {
-          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));
-        }
-      })();
-
-      function copyCode(btn) {
-        var pre = btn.closest('.curl-block').querySelector('.curl-code');
-        var text = pre.getAttribute('data-tpl');
-        if (!navigator.clipboard || !navigator.clipboard.writeText) {
-          btn.textContent = 'Unavailable';
-          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
-          return;
-        }
-        navigator.clipboard.writeText(text).then(function() {
-          btn.textContent = 'Copied!';
-          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
-        }).catch(function() {
-          btn.textContent = 'Failed';
-          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
-        });
-      }
-    </script>
   </body>
 </html>
