@@ -85,10 +85,7 @@ pub(super) async fn handle(
                     return invalid("Invalid JSON body");
                 };
                 if value.is_null() {
-                    return internal_error(
-                        &parts.headers,
-                        "Cannot read properties of null (reading 'kind')",
-                    );
+                    return invalid("Invalid JSON body");
                 }
                 input = value;
                 match parse_token(&input) {

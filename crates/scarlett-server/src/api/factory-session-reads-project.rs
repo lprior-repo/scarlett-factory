@@ -323,8 +323,8 @@ pub(super) async fn handle(
     };
     if let Some(message) = super::factory_projects::pg_uuid_syntax_error(&id) {
         return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"internal_error","message":message}),
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_request","message":message}),
             request.headers(),
         );
     }

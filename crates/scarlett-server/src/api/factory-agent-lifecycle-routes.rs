@@ -43,6 +43,9 @@ pub(super) async fn handle(
     let Some(Value::String(run_id)) = input.remove("runId") else {
         return invalid("runId", "Expected string", headers);
     };
+    if run_id.contains('\0') {
+        return invalid("runId", "Must not contain NUL characters", headers);
+    }
     let offset = match parse_offset(input.get("offset")) {
         Ok(offset) => offset,
         Err(message) => return invalid("offset", message, headers),

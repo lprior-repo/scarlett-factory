@@ -23,6 +23,7 @@ pub(super) mod agent;
 mod provider;
 
 const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
+const MAX_SETTINGS_BODY_BYTES: usize = 65_536;
 pub(super) const VOICE_REQUESTS_PER_MINUTE: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const LOCAL: &str = "local";
@@ -489,7 +490,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
     let (factory_id, body) = if method == Method::GET {
         (query_factory_id(&request), None)
     } else {
-        let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+        let bytes = match axum::body::to_bytes(request.into_body(), MAX_SETTINGS_BODY_BYTES).await {
             Ok(bytes) => bytes,
             Err(_) => return bad_voice_body(&headers),
         };

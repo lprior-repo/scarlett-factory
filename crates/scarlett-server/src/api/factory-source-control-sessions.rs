@@ -131,9 +131,9 @@ pub(super) fn internal_error(headers: &HeaderMap) -> Response {
 
 pub(super) fn malformed_id(id: &str, headers: &HeaderMap) -> Response {
     native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::BAD_REQUEST,
         json!({
-            "error": "internal_error",
+            "error": "invalid_request",
             "message": format!("invalid input syntax for type uuid: \"{id}\""),
         }),
         headers,
