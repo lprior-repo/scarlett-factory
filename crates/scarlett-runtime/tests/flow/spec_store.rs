@@ -9,10 +9,80 @@ use scarlett_runtime::flow::*;
 use sqlx::PgPool;
 
 async fn schema(pool: &PgPool) {
-    sqlx::raw_sql(include_str!("fixtures/schema.sql"))
+    for sql in [
+        include_str!("fixtures/schema.sql"),
+        include_str!("../../src/events/schema.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(pool).await.unwrap();
+    }
+}
+
+async fn run_event(
+    pool: &PgPool,
+    project: &str,
+    run: &str,
+    card: &str,
+    at_ms: i64,
+    end: Option<&str>,
+) {
+    let kind = if end.is_some() {
+        "run_end"
+    } else {
+        "run_start"
+    };
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, outcome) \
+         VALUES ($1 || $2, $2, to_timestamp($3::bigint / 1000.0), 'org', $4, $5, $1, $6)",
+    )
+    .bind(run).bind(kind).bind(at_ms).bind(project).bind(card).bind(end)
+    .execute(pool).await.unwrap();
+}
+
+async fn tracked_run(pool: &PgPool, run: &str, closed_ms: Option<i64>) {
+    sqlx::query("INSERT INTO factory_open_runs (kickoff_id, closed_at) VALUES ($1, $2)")
+        .bind(run)
+        .bind(closed_ms)
         .execute(pool)
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn every_started_run_is_loaded_with_the_best_known_end(pool: PgPool) {
+    schema(&pool).await;
+    let t = 1_797_120_000_000;
+    for (run, card) in [
+        ("ok", "c1"),
+        ("closed", "c1"),
+        ("open", "c2"),
+        ("lost", "c2"),
+    ] {
+        run_event(&pool, "p1", run, card, t, None).await;
+    }
+    run_event(&pool, "p2", "elsewhere", "c3", t, None).await;
+    run_event(&pool, "p1", "ok", "c1", t + 1500, Some("complete")).await;
+    tracked_run(&pool, "ok", Some(t + 9000)).await;
+    tracked_run(&pool, "closed", Some(t + 2500)).await;
+    tracked_run(&pool, "open", None).await;
+
+    let runs: Vec<(String, i64, RunEnd)> = load(&pool, "org", "p1")
+        .await
+        .unwrap()
+        .runs
+        .into_iter()
+        .map(|r| (r.card_id, r.started_ms, r.end))
+        .collect();
+    let at = |ended_ms, outcome| RunEnd::At { ended_ms, outcome };
+    assert_eq!(
+        runs,
+        [
+            ("c1".to_owned(), t, at(t + 1500, RunOutcome::Complete)),
+            ("c1".to_owned(), t, at(t + 2500, RunOutcome::Unknown)),
+            ("c2".to_owned(), t, RunEnd::Open),
+            ("c2".to_owned(), t, RunEnd::Lost),
+        ]
+    );
 }
 
 async fn phase(pool: &PgPool, project: &str, board: &str, key: &str, position: i32, kind: &str) {

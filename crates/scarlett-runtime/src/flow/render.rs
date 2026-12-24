@@ -1,5 +1,5 @@
 use chrono::{DateTime, SecondsFormat};
-use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind};
+use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind, RunFlow, percent};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -37,6 +37,32 @@ fn kind_name(kind: PhaseKind) -> &'static str {
     }
 }
 
+fn runs_block(runs: &RunFlow) -> String {
+    let success = runs.success_rate.map_or_else(
+        || "n/a".to_owned(),
+        |rate| {
+            format!(
+                "{} ({} of {} finished)",
+                percent(rate),
+                runs.complete,
+                runs.started.saturating_sub(runs.running)
+            )
+        },
+    );
+    format!(
+        "{:<13}{} started: {} complete, {} error, {} interrupted, {} unknown, {} running\n{:<13}{}\n",
+        "runs",
+        runs.started,
+        runs.complete,
+        runs.error,
+        runs.interrupted,
+        runs.unknown,
+        runs.running,
+        "run success",
+        success
+    )
+}
+
 fn board_block(board: &BoardFlow) -> String {
     let mut out = String::new();
     out.push_str(&format!("board {}\n", board.board));
@@ -65,8 +91,9 @@ fn board_block(board: &BoardFlow) -> String {
         || "n/a".to_owned(),
         |e| {
             format!(
-                "{} (upper bound)",
-                scarlett_core::flow::efficiency_upper_bound_percent(e)
+                "{} of flow time in runs  (n={})",
+                percent(e),
+                board.efficiency_count
             )
         },
     );
@@ -111,6 +138,7 @@ pub fn render(report: &FlowReport, malformed: &[String], json: bool) -> String {
         instant(report.window.since_ms),
         instant(report.window.until_ms)
     );
+    out.push_str(&runs_block(&report.runs));
     for board in &report.boards {
         out.push('\n');
         out.push_str(&board_block(board));
