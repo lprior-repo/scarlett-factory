@@ -630,7 +630,7 @@ struct IntakePlan<'a> {
     org: &'a str,
     project: &'a str,
     decision: Value,
-    proposal: Option<Value>,
+    proposal: Option<(Value, &'static str)>,
     resolution: Resolution,
     evaluator: &'static str,
 }
@@ -667,19 +667,15 @@ async fn gitlab_plan<'a>(
     if site.board != "work" || site.initial != "intake" {
         return Ok(None);
     }
-    let proposal = if site.cold && site.destination == site.initial {
+    let merge_request = decision["source"] == "gitlab-pr";
+    let proposal = if site.destination == site.initial && (site.cold || merge_request) {
         None
-    } else if site.destination == "pr-review" && decision["source"] == "gitlab-pr" {
-        let runner: Option<Value> = sqlx::query_scalar("SELECT b.runner FROM factory_board_phases b JOIN factory_projects p ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
-                WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work' AND b.phase_key='pr-review'
-                AND b.kind='working' AND NOT b.auto_start AND NOT p.auto_run_enabled AND b.runner IS NOT NULL")
-                .bind(org).bind(project).fetch_optional(pool).await?;
-        if runner.as_ref().is_none_or(|runner| {
-            !super::factory_work_item_transition_store::supported_runner(runner)
-        }) {
+    } else if site.destination == "pr-review" && merge_request {
+        let Some(start) = review_start(&mut *pool.acquire().await?, org, project).await? else {
             return Ok(None);
-        }
-        runner
+        };
+        let status = start.status(&decision["metadata"]);
+        Some((start.runner, status))
     } else {
         return Ok(None);
     };
@@ -700,6 +696,17 @@ async fn gitlab_plan<'a>(
 struct ReviewStart {
     runner: Value,
     automatic: bool,
+}
+
+impl ReviewStart {
+    /// Only a review of a trusted author's change starts without a person's consent.
+    fn status(&self, metadata: &Value) -> &'static str {
+        if self.automatic && metadata["authorTrusted"] == true {
+            "pending"
+        } else {
+            "proposed"
+        }
+    }
 }
 
 /// How the work board starts a merge request review; `None` when it has no
@@ -1041,6 +1048,11 @@ async fn gitlab_intake_requires_original(
     if let Some(name @ ("mergeRequestClosed" | "mergeRequestUpdated" | "mergeRequestMerged")) =
         event_name(event)
     {
+        if name == "mergeRequestUpdated"
+            && origin::updated(storage, feed, &targets, &host, &identity, event).await?
+        {
+            return Ok(false);
+        }
         return attached::apply(
             storage,
             feed,
@@ -1073,13 +1085,6 @@ async fn gitlab_intake_requires_original(
         return Ok(true);
     };
     let arrival = arrival.value();
-    if arrival["source"] == "gitlab-pr"
-        && event.payload["object_attributes"]["description"]
-            .as_str()
-            .is_some_and(|body| body.contains('#'))
-    {
-        return Ok(true);
-    }
     let mut plans = Vec::new();
     for (org, project) in &targets {
         let Some(plan) = gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
@@ -1185,7 +1190,7 @@ async fn apply_intake(
                 initial: &site.initial,
                 destination: &site.destination,
                 arrival,
-                proposal: proposal.as_ref(),
+                proposal: proposal.as_ref().map(|(runner, status)| (runner, *status)),
             },
             now,
         )
@@ -1211,6 +1216,8 @@ mod attached;
 pub(super) mod authoring;
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
+#[path = "factory-gitlab-origin.rs"]
+mod origin;
 pub(crate) use delivery::run as run_notifications;
 #[path = "factory-github-backlog.rs"]
 mod backlog;

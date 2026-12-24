@@ -17,7 +17,8 @@ pub(super) struct Filing<'a> {
     pub(super) initial: &'a str,
     pub(super) destination: &'a str,
     pub(super) arrival: &'a Value,
-    pub(super) proposal: Option<&'a Value>,
+    /// The runner the destination phase starts, and the status its run is queued with.
+    pub(super) proposal: Option<(&'a Value, &'static str)>,
 }
 
 pub(super) struct Filed {
@@ -185,8 +186,9 @@ pub(super) async fn insert_receipt(
     let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
         .fetch_one(&mut *connection)
         .await?;
-    let decisions = match input.proposal.filter(|_| step == "destination") {
-        Some(runner) => super::factory_work_item_transition_store::phase_decisions(
+    let proposal = input.proposal.filter(|_| step == "destination");
+    let decisions = match proposal {
+        Some((runner, _)) => super::factory_work_item_transition_store::phase_decisions(
             runner,
             phase,
             input.initial,
@@ -221,25 +223,53 @@ pub(super) async fn insert_receipt(
     .bind(now)
     .fetch_one(&mut *connection)
     .await?;
-    if let Some(decision) = decisions.get(0) {
-        sqlx::query(
-            "INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,
-                work_item_id,idempotency_key,causal_chain,decision,status,attempts,
-                delivery_generation,failure_occurrence,available_at,created_at,updated_at)
-             VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,'proposed',0,0,0,$8,$8,$8)",
+    if let (Some(decision), Some((_, status))) = (decisions.get(0), proposal) {
+        queue_run(
+            connection,
+            input.org,
+            input.project,
+            &evaluation,
+            card_id,
+            json!([{"ingressId":input.attempt,"decisionType":"upsertLinkedWorkItem"}]),
+            decision,
+            status,
+            now,
         )
-        .bind(input.org)
-        .bind(input.project)
-        .bind(evaluation)
-        .bind(card_id)
-        .bind(required_text(decision, "idempotencyKey")?)
-        .bind(json!([{"ingressId":input.attempt,"decisionType":"upsertLinkedWorkItem"}]))
-        .bind(decision)
-        .bind(now)
-        .execute(connection)
         .await?;
     }
     Ok(transition)
+}
+
+#[expect(clippy::too_many_arguments, reason = "one argument per stored column")]
+pub(super) async fn queue_run(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    evaluation: &str,
+    card: &str,
+    chain: Value,
+    decision: &Value,
+    status: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,
+            work_item_id,idempotency_key,causal_chain,decision,status,attempts,
+            delivery_generation,failure_occurrence,available_at,created_at,updated_at)
+         VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$9,0,0,0,$8,$8,$8)",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(evaluation)
+    .bind(card)
+    .bind(required_text(decision, "idempotencyKey")?)
+    .bind(chain)
+    .bind(decision)
+    .bind(now)
+    .bind(status)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 fn split_metadata<'a>(
     metadata: &'a Map<String, Value>,
