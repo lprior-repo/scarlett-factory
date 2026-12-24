@@ -593,12 +593,143 @@ impl Session<'_> {
             .to_owned())
     }
 
-    fn exec(&self, script: &str) -> Res<Value> {
-        self.cmd(
+    fn find_css(&self, selector: &str) -> Res<String> {
+        self.first_css(selector)?
+            .ok_or_else(|| format!("element missing for {selector}").into())
+    }
+
+    fn first_css(&self, selector: &str) -> Res<Option<String>> {
+        let v = self.cmd(
             Method::POST,
-            "/execute/sync",
-            Some(json!({ "script": script, "args": [] })),
-        )
+            "/elements",
+            Some(json!({ "using": "css selector", "value": selector })),
+        )?;
+        Ok(v.as_array()
+            .and_then(|a| a.first())
+            .and_then(|e| e[ELEMENT_KEY].as_str())
+            .map(str::to_owned))
+    }
+
+    fn find_all(&self, xpath: &str) -> Res<Vec<String>> {
+        let v = self.cmd(
+            Method::POST,
+            "/elements",
+            Some(json!({ "using": "xpath", "value": xpath })),
+        )?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e[ELEMENT_KEY].as_str())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn attr(&self, id: &str, name: &str) -> Res<Option<String>> {
+        Ok(self
+            .cmd(
+                Method::GET,
+                &format!("/element/{id}/attribute/{name}"),
+                None,
+            )?
+            .as_str()
+            .map(str::to_owned))
+    }
+
+    fn css_value(&self, id: &str, name: &str) -> Res<String> {
+        Ok(self
+            .cmd(Method::GET, &format!("/element/{id}/css/{name}"), None)?
+            .as_str()
+            .ok_or_else(|| -> String { format!("css {name} missing") })?
+            .to_owned())
+    }
+
+    fn text_content(&self, id: &str) -> Res<String> {
+        Ok(self
+            .cmd(
+                Method::GET,
+                &format!("/element/{id}/property/textContent"),
+                None,
+            )?
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn rendered_text(&self, id: &str) -> Res<String> {
+        Ok(self
+            .cmd(Method::GET, &format!("/element/{id}/text"), None)?
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn document_dark(&self) -> Res<bool> {
+        let id = self.find_css("html")?;
+        Ok(self
+            .attr(&id, "class")?
+            .is_some_and(|c| c.split_whitespace().any(|t| t == "dark")))
+    }
+
+    fn performance_urls(&self) -> Res<Vec<String>> {
+        let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "performance" })))?;
+        Ok(entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["message"].as_str())
+            .filter_map(|m| serde_json::from_str::<Value>(m).ok())
+            .filter_map(|m| {
+                let m = &m["message"];
+                match m["method"].as_str()? {
+                    "Network.requestWillBeSent" => m["params"]["request"]["url"].as_str(),
+                    "Network.responseReceived" => m["params"]["response"]["url"].as_str(),
+                    _ => None,
+                }
+                .map(str::to_owned)
+            })
+            .collect())
+    }
+
+    fn query_of(url: &str) -> Option<&str> {
+        let rest = url.split_once("//")?.1;
+        let path = rest.split(['?', '#']).next()?;
+        if !path.ends_with("/session-rows") {
+            return None;
+        }
+        rest.split_once('?')
+            .map(|(_, q)| q.split('&').next().unwrap_or(q))
+    }
+
+    fn layout_metrics(&self) -> Res<(u64, u64)> {
+        let metrics = self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({ "cmd": "Page.getLayoutMetrics", "params": {} })),
+        )?;
+        Ok((
+            metrics["cssLayoutViewport"]["clientWidth"]
+                .as_u64()
+                .ok_or("missing viewport")?,
+            metrics["cssContentSize"]["width"]
+                .as_u64()
+                .ok_or("missing content width")?,
+        ))
+    }
+
+    fn page_view(&self) -> Res<Value> {
+        let title = self.cmd(Method::GET, "/title", None)?;
+        let body = self.find("//body")?;
+        let text: String = self.rendered_text(&body)?.chars().take(800).collect();
+        let fields = self
+            .find_all("//label")?
+            .iter()
+            .map(|id| self.rendered_text(id))
+            .collect::<Res<Vec<_>>>()?;
+        Ok(json!({
+            "title": title.as_str().unwrap_or_default(),
+            "text": text,
+            "fields": fields
+        }))
     }
 
     fn find(&self, xpath: &str) -> Res<String> {
@@ -746,14 +877,9 @@ fn assert_stale_card_patch_rejected(
 
 fn verify_wasm(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     let wasm_url = until("WASM resource entry", || {
-        let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
-        Ok(names
-            .as_array()
+        Ok(s.performance_urls()?
             .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find(|n| n.starts_with(&format!("{base}/")) && is_wasm(n))
-            .map(str::to_owned))
+            .find(|n| n.starts_with(&format!("{base}/")) && is_wasm(n)))
     })?;
     let resp = http.get(&wasm_url).send()?;
     let content_type = resp
@@ -1268,10 +1394,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.wait_text("Color scheme for the interface.")?;
     s.click(&format!("{}//option[@value='dark']", field("Theme")))?;
     refresh()?;
-    until("saved dark theme", || {
-        let dark = s.exec("return document.documentElement.classList.contains('dark');")?;
-        Ok((dark.as_bool() == Some(true)).then_some(()))
-    })?;
+    until("saved dark theme", || Ok(s.document_dark()?.then_some(())))?;
     s.click(&link("//nav[@aria-label='Settings sections']", "Models"))?;
     model_settings::verify_model_packs(http, s, base, project)?;
     verify_connections(http, s, base)?;
@@ -1455,8 +1578,13 @@ fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     }
     s.wait_text("No sessions match these filters.")?;
     until("real filtered sessions read", || {
-        let received = s.exec("return performance.getEntriesByType('resource').some(({name}) => { const u = new URL(name); return u.pathname.endsWith('/session-rows') && u.searchParams.get('sort') === 'created' && u.searchParams.get('groupBy') === 'status' && u.searchParams.get('owner') === 'mine' && u.searchParams.get('status') === 'waiting'; });")?;
-        Ok((received.as_bool() == Some(true)).then_some(()))
+        Ok(s.performance_urls()?
+            .into_iter()
+            .any(|url| {
+                Session::query_of(&url)
+                    == Some("sort=created&groupBy=status&owner=mine&status=waiting")
+            })
+            .then_some(()))
     })?;
     s.click(reset)?;
     s.wait_text("No sessions yet.")?;
@@ -1496,14 +1624,30 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
         return Err("repository without visible metadata rendered an environment toggle".into());
     }
     verify_repository_environment_toggle(s, base, project)?;
-    let layout = s.exec("const list = document.querySelector('.repository-inventory'); return { columns: getComputedStyle(list.querySelector('dl')).gridTemplateColumns.split(' ').length, excluded: getComputedStyle(list.querySelector('[data-membership=Excluded]')).borderTopStyle };")?;
-    if layout != json!({"columns": 2, "excluded": "dashed"}) {
-        return Err(format!("unexpected desktop inventory layout: {layout}").into());
+    let dl = s.find_css(".repository-inventory dl")?;
+    let excluded = s.find_css(".repository-inventory [data-membership=Excluded]")?;
+    let columns = s
+        .css_value(&dl, "grid-template-columns")?
+        .split_whitespace()
+        .count();
+    let border = s.css_value(&excluded, "border-top-style")?;
+    if columns != 2 || border != "dashed" {
+        return Err(format!(
+            "unexpected desktop inventory layout: columns={columns}, excluded border {border}"
+        )
+        .into());
     }
     s.viewport(390, 844)?;
-    let width = s.exec("const root = document.documentElement; const info = document.querySelector('.repository-inventory dl'); return {viewport: window.innerWidth, overflow: root.scrollWidth > root.clientWidth, columns: getComputedStyle(info).gridTemplateColumns.split(' ').length};")?;
-    if width != json!({"viewport": 390, "overflow": false, "columns": 1}) {
-        return Err(format!("unexpected narrow inventory layout: {width}").into());
+    let (viewport, content) = s.layout_metrics()?;
+    let columns = s
+        .css_value(&dl, "grid-template-columns")?
+        .split_whitespace()
+        .count();
+    if viewport != 390 || content > viewport || columns != 1 {
+        return Err(format!(
+            "unexpected narrow inventory layout: viewport={viewport}, content={content}, columns={columns}"
+        )
+        .into());
     }
     verify_factory_switcher(s, base, project)?;
     println!(
@@ -1776,29 +1920,44 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     let project = "a1000000-0000-4000-8000-000000000002";
     // The dx client router is mounted under base_path /dioxus; the studio fallback serves
     // the shell for unprefixed paths but the router only matches prefixed ones on origin/main.
-    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/preferences"))?;
+    s.navigate(&format!(
+        "{base}/dioxus/factories/{project}/settings/preferences"
+    ))?;
     verify_wasm(http, s, base)?;
     s.find("//h1[@id='settings-preferences']")?;
     s.click("//select[@id='settings-theme']/option[@value='dark']")?;
     until("dark theme applied by the control", || {
-        let applied = s.exec("return document.documentElement.classList.contains('dark');")?;
-        Ok((applied.as_bool() == Some(true)).then_some(()))
+        Ok(s.document_dark()?.then_some(()))
     })?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     until("saved dark theme after deep-link reload", || {
-        let applied = s.exec(
-            "return document.documentElement.classList.contains('dark') && document.querySelector('#settings-theme')?.value === 'dark';",
-        )?;
-        Ok((applied.as_bool() == Some(true)).then_some(()))
+        let applied = s.document_dark()?;
+        let choice = s.first_css("#settings-theme")?;
+        let value = match choice {
+            Some(id) => s
+                .attr(&id, "value")
+                .or_else(|_| {
+                    let prop =
+                        s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+                    Ok::<_, Box<dyn std::error::Error>>(prop.as_str().map(str::to_owned))
+                })?
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        Ok((applied && value == "dark").then_some(()))
     })?;
     s.click("//a[normalize-space(.)='Models']")?;
     s.find("//h1[@id='settings-models']")?;
     s.find("//select[@id='settings-model-scope' and not(@disabled)]")?;
     s.find("//code[normalize-space(.)='alpha-oracle/alpha']")?;
-    let org_model_visible = s.exec(
-        "return Array.from(document.querySelectorAll('code')).some(node => node.textContent === 'org-oracle/shared');",
-    )?;
-    if org_model_visible.as_bool() != Some(false) {
+    let org_model_visible = s
+        .find_all("//code")?
+        .iter()
+        .map(|id| s.text_content(id))
+        .collect::<Res<Vec<_>>>()?
+        .iter()
+        .any(|t| t == "org-oracle/shared");
+    if org_model_visible {
         return Err("organization model appeared in the personal-scope catalog".into());
     }
     model_settings::verify_personal_packs(http, s, base, project)?;
@@ -1825,17 +1984,18 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
 fn verify_memory_settings(s: &Session<'_>) -> Res<()> {
     s.click("//a[normalize-space(.)='Memory']")?;
     s.find("//h1[@id='settings-memory']")?;
-    let not_found = s.exec("return document.body.innerText.includes('Settings section not found');")?;
-    if not_found.as_bool() == Some(true) {
+    let body = s.find("//body")?;
+    let body_text = s.rendered_text(&body)?;
+    let not_found = body_text.contains("Settings section not found");
+    if not_found {
         return Err("memory settings section did not resolve".into());
     }
     // The section must resolve (the red baseline died on "Settings section not found").
     s.wait_text("Observational memory settings for this factory.")?;
     // It then renders honestly per state: catalog-unavailable when /web/config/models 503s,
     // otherwise model cards whose attachment controls stay disabled until the native route mounts.
-    let catalog_unavailable =
-        s.exec("return document.body.innerText.includes('Model catalog unavailable');")?;
-    if catalog_unavailable.as_bool() == Some(true) {
+    let catalog_unavailable = body_text.contains("Model catalog unavailable");
+    if catalog_unavailable {
         s.find("//p[contains(normalize-space(.),'Model catalog unavailable')]")?;
         return Ok(());
     }
@@ -1856,8 +2016,10 @@ fn create_intake_rule(s: &Session<'_>, name: &str, event: &str) -> Res<()> {
 }
 
 fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
-    let names = s.exec("return Array.from(document.querySelectorAll('[data-testid=\"intake-route\"] > strong'), el => el.textContent.trim());")?;
-    Ok(serde_json::from_value(names)?)
+    s.find_all("//*[@data-testid='intake-route']/strong")?
+        .iter()
+        .map(|id| s.text_content(id).map(|t| t.trim().to_owned()))
+        .collect()
 }
 
 fn fixture_db() -> Command {
@@ -2015,8 +2177,12 @@ fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
             .map(|n| format!("Transcript fixture {n:03}"))
             .collect();
         until("ordered transcript page", || {
-            let observed = s.exec("return Array.from(document.querySelectorAll('.transcript .message-text'), node => node.textContent);")?;
-            Ok((observed == json!(expected)).then_some(()))
+            let observed = s
+                .find_all("//*[contains(concat(' ', normalize-space(@class), ' '), ' transcript ')]//*[contains(concat(' ', normalize-space(@class), ' '), ' message-text ')]")?
+                .iter()
+                .map(|id| s.text_content(id))
+                .collect::<Res<Vec<_>>>()?;
+            Ok((observed == expected).then_some(()))
         })
     };
     let route = format!("{base}/factories/{project}/user/threads");
@@ -2064,7 +2230,7 @@ fn main() -> Res<()> {
                         "--window-size=1200,900"
                     ]
                 },
-                "goog:loggingPrefs": { "browser": "SEVERE" }
+                "goog:loggingPrefs": { "browser": "SEVERE", "performance": "ALL" }
             }
         }
     });
@@ -2116,10 +2282,7 @@ fn main() -> Res<()> {
     };
     if result.is_err() && shot.as_deref() != Some("--tool-decision-fixture") {
         eprintln!("Page URL: {:?}", session.current_url());
-        eprintln!(
-            "Page view: {:?}",
-            session.exec("return {title: document.title, text: document.body.innerText.slice(0, 800), fields: Array.from(document.querySelectorAll('label'), label => label.innerText)};")
-        );
+        eprintln!("Page view: {:?}", session.page_view());
         eprintln!("Browser errors: {:?}", session.browser_errors());
     }
     let _ = raw(
