@@ -495,6 +495,7 @@ async fn attach_source(
     let metadata = json!({
         "githubRepositoryId": pull.repository_id,
         "githubPullRequestNumber": pull.number,
+        "factoryAuthored": true,
         "state": "open",
         "merged": false,
         "draft": false,

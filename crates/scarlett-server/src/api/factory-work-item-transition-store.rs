@@ -46,6 +46,8 @@ macro_rules! card_query {
            AND (($5::text IS NULL AND NOT $6) OR (
              NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
                AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
+               AND NOT coalesce(s.role = 'attached' AND s.source_type = 'pull-request'
+                   AND s.metadata::jsonb -> 'factoryAuthored' = 'true'::jsonb, false)
                HAVING count(*) > 1 OR count(*) <> count(*) FILTER (WHERE
                    s.provider = 'beads' AND s.integration_id = 'beads' AND s.source_type = 'issue'
                    AND s.role = 'origin' AND s.external_id LIKE 'issue:beads:%'
@@ -1981,6 +1983,54 @@ mod tests {
                 .fetch_one(&lab.pool)
                 .await?;
         assert_eq!(receipts, 0);
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn only_a_pull_request_opened_by_the_factory_lets_its_card_start_a_run()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_own_pull_request").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        sqlx::query(
+            "INSERT INTO factory_work_item_sources
+                (id, org_id, factory_project_id, work_item_id, provider, integration_id,
+                 source_type, external_id, source_key, url, key, state, labels, metadata, role,
+                 revision, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'github', 'github', 'pull-request',
+                 'pull-request:github-pr:7', 'github:pull-request:github-pr:7',
+                 'https://github.com/o/r/pull/7', '#7', 'open', '[]'::jsonb, '{}'::jsonb,
+                 'attached', 1, now(), now())",
+        )
+        .bind(PROJECT)
+        .bind(WORK)
+        .execute(&lab.pool)
+        .await?;
+        let runner = json!({"skill": "factory-review", "context": "review"});
+        let starting = Move {
+            runner: Some(&runner),
+            ..request("own-pull-request-starts", 1, 3)
+        };
+        assert!(matches!(
+            commit_manual(&lab.pool, &starting, ManualMove::Working, |_| Some(
+                Allowance::Allowed
+            ))
+            .await?,
+            Outcome::OutsideContract
+        ));
+        sqlx::query("UPDATE factory_work_item_sources SET metadata = '{\"factoryAuthored\":true}'")
+            .execute(&lab.pool)
+            .await?;
+        assert!(matches!(
+            commit_manual(&lab.pool, &starting, ManualMove::Working, |_| Some(
+                Allowance::Allowed
+            ))
+            .await?,
+            Outcome::Evaluated { result, changed: true, queued: true, .. }
+                if result["status"] == "accepted"
+        ));
         lab.finish().await
     }
 
