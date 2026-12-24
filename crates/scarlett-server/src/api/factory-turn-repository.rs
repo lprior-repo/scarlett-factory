@@ -10,6 +10,7 @@ use super::factory_run_outcome::AttemptIdentity;
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
+use scarlett_runtime::events::{Publish as PublishEvent, Run, record_publish};
 use scarlett_runtime::funding_policy::FundingAuthorization;
 use scarlett_runtime::pg::factory_attempt_archive::{
     AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome,
@@ -127,6 +128,35 @@ impl Repository {
     /// Set once this attempt has published, or was retired while publishing.
     pub(super) fn published(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.published)
+    }
+
+    /// The push has already happened, so a failed write is logged and never
+    /// reported to the agent as a failed publish.
+    async fn record_published(
+        &self,
+        kind: &str,
+        authorization: &TrustedPublicationAuthorization,
+        commit: &str,
+    ) {
+        let run = Run {
+            run_id: &self.attempt.run_id,
+            org_id: &self.attempt.org_id,
+            factory_project_id: &self.attempt.factory_project_id,
+            work_item_id: &self.attempt.work_item_id,
+            role: &self.attempt.role,
+            attempt: self.attempt.attempt_ordinal,
+        };
+        let publish = PublishEvent {
+            kind,
+            repository: &authorization.repository,
+            branch: &authorization.branch,
+            commit,
+            tree: &authorization.tree,
+        };
+        let at_ms = chrono::Utc::now().timestamp_millis();
+        if let Err(error) = record_publish(&self.pool, &run, at_ms, &publish).await {
+            tracing::error!(run = %self.run, %commit, reason = ?error, "a verified publish was not recorded and will count as unpublished");
+        }
     }
 
     async fn authorize_publication(
@@ -630,6 +660,8 @@ impl Repository {
         } else {
             "candidate_branch"
         };
+        self.record_published(publication_kind, &authorization, &commit)
+            .await;
         let release_owner = authorization
             .protected
             .as_ref()

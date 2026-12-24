@@ -416,6 +416,8 @@ mod factory_workflow_live_catalog;
 #[path = "factory-workflow-preflight.rs"]
 mod factory_workflow_preflight;
 
+#[path = "factory-goals-route.rs"]
+mod factory_goals_route;
 #[path = "factory-metrics-route.rs"]
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]

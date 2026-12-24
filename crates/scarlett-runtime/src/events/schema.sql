@@ -72,7 +72,7 @@ CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,
-    kind text NOT NULL CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end')),
+    kind text NOT NULL CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end', 'publish')),
     at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT now(),
     org_id text NOT NULL,
@@ -97,8 +97,25 @@ CREATE TABLE IF NOT EXISTS scarlett.event (
     CHECK ((kind = 'run_end') = (outcome IS NOT NULL)),
     CHECK (failure_class IS NULL OR outcome = 'error'),
     CHECK ((kind IN ('stage_enter', 'stage_exit')) = (phase IS NOT NULL)),
-    CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))
+    CONSTRAINT event_run_id_check
+        CHECK ((kind IN ('run_start', 'run_end', 'publish')) = (run_id IS NOT NULL))
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_run_id_check'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_kind_check,
+            DROP CONSTRAINT IF EXISTS event_check3,
+            ADD CONSTRAINT event_kind_check
+                CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end', 'publish')),
+            ADD CONSTRAINT event_run_id_check
+                CHECK ((kind IN ('run_start', 'run_end', 'publish')) = (run_id IS NOT NULL));
+    END IF;
+END $$;
 
 DO $$
 BEGIN

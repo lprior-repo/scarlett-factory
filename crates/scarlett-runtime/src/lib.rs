@@ -28,6 +28,7 @@ pub mod flow;
 pub mod funding_policy;
 pub mod github;
 pub mod gitlab;
+pub mod goals;
 pub mod harness;
 pub mod health;
 pub mod integration_core;

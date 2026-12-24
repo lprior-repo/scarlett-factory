@@ -59,6 +59,18 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
         json!([{"source":"manual","count":1}])
     );
 
+    for (project, expected) in [
+        (PROJECT, StatusCode::OK),
+        (FOREIGN_PROJECT, StatusCode::NOT_FOUND),
+    ] {
+        let uri = format!("/web/factory/projects/{project}/goals");
+        let (status, goals) = send(&router, Method::GET, &uri, None).await?;
+        assert_eq!(status, expected, "{goals}");
+        if status == StatusCode::OK {
+            assert_eq!(goals, json!({"goals": []}));
+        }
+    }
+
     let (status, thresholds) = send(
         &router,
         Method::GET,
