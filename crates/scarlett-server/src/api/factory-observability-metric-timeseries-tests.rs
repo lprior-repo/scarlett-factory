@@ -556,11 +556,13 @@ async fn grouped_labels_with_delimiters_remain_distinct() -> TestResult<()> {
     assert_eq!(series.len(), 2);
     assert!(series.iter().any(|group| {
         group["name"] == r"east\|blue|green"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
     }));
     assert!(series.iter().any(|group| {
         group["name"] == r"east|blue\|green"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
     }));
     Ok(())
 }
@@ -590,11 +592,13 @@ async fn grouped_numeric_null_and_literal_null_marker_remain_distinct() -> TestR
     assert_eq!(series.len(), 2);
     assert!(series.iter().any(|group| {
         group["name"] == r"\N|\\N"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
     }));
     assert!(series.iter().any(|group| {
         group["name"] == r"0|\\N"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":0}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":0}])
     }));
     Ok(())
 }
@@ -624,12 +628,18 @@ async fn grouped_timestamps_in_the_same_second_remain_distinct() -> TestResult<(
     assert_eq!(series.len(), 2);
     let whole = series
         .iter()
-        .find(|group| group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}]))
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+        })
         .and_then(|group| group["name"].as_str())
         .ok_or("missing whole-second group")?;
     let fractional = series
         .iter()
-        .find(|group| group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}]))
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+        })
         .and_then(|group| group["name"].as_str())
         .ok_or("missing fractional group")?;
     assert_eq!(fractional, format!("{whole} [001 ms]"));
@@ -667,15 +677,18 @@ async fn grouped_nullable_text_empty_and_literal_marker_remain_distinct() -> Tes
     assert_eq!(series.len(), 3);
     assert!(series.iter().any(|group| {
         group["name"] == r"\N"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
     }));
     assert!(series.iter().any(|group| {
         group["name"] == ""
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
     }));
     assert!(series.iter().any(|group| {
         group["name"] == r"\\N"
-            && group["points"] == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":4,"estimatedCost":null}])
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":4,"estimatedCost":null}])
     }));
     Ok(())
 }
