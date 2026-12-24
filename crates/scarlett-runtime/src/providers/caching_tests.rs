@@ -212,6 +212,30 @@ fn with_session_id_trims_and_derives_bounded_ascii_prompt_cache_keys() {
 }
 
 #[test]
+fn chat_completions_wire_carries_the_session_cache_key() {
+    let body = json!({
+        "model": "gpt-5.4",
+        "messages": [{"role": "user", "content": "Hello."}],
+        "stream": true
+    });
+    let (request, model_name) = match rig_request(&body) {
+        Ok(result) => result,
+        Err(error) => panic!("rig_request failed: {error}"),
+    };
+    let request = chat_session_request(request, Some("sess_abc-123"));
+
+    let wire = OpenAIConfig::new("test-key").chat(model_name);
+    let encoded = match wire.encode(request, Mode::Streaming) {
+        Ok(encoded) => encoded,
+        Err(error) => panic!("chat wire encode failed: {error}"),
+    };
+    assert_eq!(
+        decode_encoded_json(encoded)["prompt_cache_key"],
+        json!(prompt_cache_key("sess_abc-123"))
+    );
+}
+
+#[test]
 fn anthropic_wire_encodes_one_hour_prefix_and_top_level_ephemeral_without_tools() {
     let body = json!({
         "model": "claude-sonnet-4-6",

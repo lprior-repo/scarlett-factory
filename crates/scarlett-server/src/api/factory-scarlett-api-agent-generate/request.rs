@@ -402,7 +402,8 @@ pub(super) fn apply_openai_cache(model_id: &str, cache_key: Option<&str>, body: 
     {
         object.insert("prompt_cache_key".to_owned(), Value::String(key));
     }
-    if object.contains_key("prompt_cache_options") || object.contains_key("prompt_cache_retention") {
+    if object.contains_key("prompt_cache_options") || object.contains_key("prompt_cache_retention")
+    {
         return;
     }
     let bare_model = model_id
@@ -1198,9 +1199,21 @@ mod cache_tests {
             body["messages"][1]["content"][0]["cache_control"],
             json!({"type": "ephemeral"})
         );
-        assert!(body["messages"][1]["content"][1].get("cache_control").is_none());
-        assert!(body["messages"][1]["content"][2].get("cache_control").is_none());
-        assert!(body["messages"][2]["content"][0].get("cache_control").is_none());
+        assert!(
+            body["messages"][1]["content"][1]
+                .get("cache_control")
+                .is_none()
+        );
+        assert!(
+            body["messages"][1]["content"][2]
+                .get("cache_control")
+                .is_none()
+        );
+        assert!(
+            body["messages"][2]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
         assert_eq!(count_anthropic_breakpoints(&body), 3);
     }
 
@@ -1235,7 +1248,11 @@ mod cache_tests {
             json!({"type": "ephemeral", "ttl": "1h"})
         );
         assert!(body["tools"][0].get("cache_control").is_none());
-        assert!(body["messages"][1]["content"][0].get("cache_control").is_none());
+        assert!(
+            body["messages"][1]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1296,7 +1313,10 @@ mod cache_tests {
             },
             &mut responses_56,
         );
-        assert_eq!(responses_56["prompt_cache_key"], json!("scarlett:res-1:thread-1"));
+        assert_eq!(
+            responses_56["prompt_cache_key"],
+            json!("scarlett:res-1:thread-1")
+        );
         assert_eq!(responses_56["prompt_cache_options"], json!({"ttl": "12h"}));
         assert!(responses_56.get("prompt_cache_retention").is_none());
 

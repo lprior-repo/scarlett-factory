@@ -260,7 +260,8 @@ fn truncate_cargo_stdout(stdout: &str, max_bytes: usize) -> String {
         return truncate_head_tail(stdout, max_bytes);
     }
     let head_end = stdout.floor_char_boundary(available / 3);
-    let tail_start = stdout.ceil_char_boundary(stdout.len().saturating_sub(available - available / 3));
+    let tail_start =
+        stdout.ceil_char_boundary(stdout.len().saturating_sub(available - available / 3));
     if head_end >= tail_start {
         return stdout.to_owned();
     }

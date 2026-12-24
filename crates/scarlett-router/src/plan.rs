@@ -59,9 +59,9 @@ pub(crate) fn join_base(base: &str, path: &str) -> String {
 fn valid_anthropic_beta(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_ANTHROPIC_BETA
-        && value.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b',' | b' ')
-        })
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b',' | b' '))
         && value.bytes().any(|b| b.is_ascii_alphanumeric())
 }
 
@@ -538,7 +538,12 @@ fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> an
         "messages": messages,
     }))?;
     let cache_req = Request::parse(&cache_raw)?;
-    let arr = arrival(RequestId::new(2), &empty_headers, &cache_req, cache_raw.len());
+    let arr = arrival(
+        RequestId::new(2),
+        &empty_headers,
+        &cache_req,
+        cache_raw.len(),
+    );
     assert_eq!(
         arr.session.as_ref().map(SessionId::as_str),
         Some("cache-session-key")
@@ -602,7 +607,10 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
 
     // Absent
     let empty = HeaderMap::new();
-    assert_eq!(outbound(&cloud_dispatch, &empty, &tuning, &req).anthropic_beta, None);
+    assert_eq!(
+        outbound(&cloud_dispatch, &empty, &tuning, &req).anthropic_beta,
+        None
+    );
 
     // Valid single value (trimmed)
     let mut single = HeaderMap::new();
@@ -662,7 +670,8 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
 }
 
 #[tokio::test]
-async fn outbound_preserves_prompt_cache_fields_for_single_and_split_bodies() -> anyhow::Result<()> {
+async fn outbound_preserves_prompt_cache_fields_for_single_and_split_bodies() -> anyhow::Result<()>
+{
     use ai_deals_core::{
         book::{Pick, Route},
         domain::{Floor, Micro, ModelId, Score},
@@ -726,7 +735,10 @@ async fn outbound_preserves_prompt_cache_fields_for_single_and_split_bodies() ->
             parsed["prompt_cache_retention"],
             input["prompt_cache_retention"]
         );
-        assert_eq!(parsed["prompt_cache_options"], input["prompt_cache_options"]);
+        assert_eq!(
+            parsed["prompt_cache_options"],
+            input["prompt_cache_options"]
+        );
         assert_eq!(parsed["cache_control"], input["cache_control"]);
         assert_eq!(parsed["messages"], input["messages"]);
         assert_eq!(parsed["tools"], input["tools"]);

@@ -298,7 +298,7 @@ impl ReviewTools {
                     "parameters":{"type":"object","properties":{
                         "verdict":{"type":"string","enum":["approve","request changes"]},
                         "findings":{"type":"string","minLength":1,"description":"What must change, each with file, line and how to fix it. The next build reads only this. For an approval, what you checked."},
-                        "reviewedHeadSha":{"type":"string","enum":[self.change.head]}},
+                        "reviewedHeadSha":{"type":"string","description":"The head commit SHA returned by factory_get_review_source."}},
                         "required":["verdict","findings","reviewedHeadSha"],"additionalProperties":false}
                 }})
             }
@@ -376,6 +376,37 @@ impl ReviewTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn review_tools(head: &str) -> ReviewTools {
+        ReviewTools {
+            pool: PgPool::connect_lazy("postgres://localhost/review_schema_test")
+                .expect("lazy PostgreSQL pool is valid"),
+            binding: RunBinding {
+                id: "binding".into(),
+                thread_id: "thread".into(),
+                session_id: "session".into(),
+                resource_id: "project".into(),
+            },
+            project: "project".into(),
+            card: "card".into(),
+            offered: vec![VERDICT.to_owned()],
+            change: ReviewChange {
+                base: "base".into(),
+                head: head.into(),
+                diff: String::new(),
+                truncated: false,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn review_verdict_schema_is_stable_across_head_commits() {
+        let first = review_tools("1111111111111111111111111111111111111111");
+        let second = review_tools("2222222222222222222222222222222222222222");
+        let first_schema = first.schemas().collect::<Vec<_>>();
+        let second_schema = second.schemas().collect::<Vec<_>>();
+        assert_eq!(first_schema, second_schema);
+    }
 
     #[test]
     fn pull_request_uses_the_commit_subject_as_title_and_keeps_the_details() {

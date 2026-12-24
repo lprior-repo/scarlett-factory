@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use rig_core::completion::CompletionRequest;
+use rig_core::completion::message::{Message as RigMessage, UserContent};
+use rig_core::providers::openai::OpenAIConfig;
+use rig_core::providers::openai::responses_api::wire::Responses;
+use rig_core::wire::Mode;
 use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
@@ -13,7 +18,8 @@ use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::anthropic_max_output_tokens;
 use crate::turn::rig_http::{RawReply, RigHttp};
 use crate::turn::turn_wire::{
-    ANTHROPIC_VERSION, attach_anthropic_system_cache, static_system_cache_key,
+    ANTHROPIC_VERSION, anthropic_wire, attach_anthropic_system_cache, encode_request,
+    static_system_cache_key,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,24 +98,53 @@ fn structured_headers(provider: &str, extra: &[(&str, &str)]) -> BTreeMap<String
     headers
 }
 
-fn openai_responses_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
-    let mut body = json!({
-        "model": model_id,
-        "input": [
-            {"role":"system","content":system},
-            {"role":"user","content":[{"type":"input_text","text":user}]}
-        ],
-        "text": {"format": {
-            "type":"json_schema",
-            "strict":true,
-            "name":"response",
-            "schema":openai_strict_schema(schema)
-        }}
-    });
-    if let Some(key) = static_system_cache_key("scarlett-structured", [system]) {
-        body["prompt_cache_key"] = json!(key);
-    }
-    body
+fn openai_responses_body(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<Value, StructuredError> {
+    let wire = Responses::new(
+        OpenAIConfig::new("").with_system_instructions_as_messages(),
+        model_id,
+    );
+    let request = CompletionRequest::new(UserContent::text(user))
+        .messages([RigMessage::System {
+            content: system.to_owned(),
+        }])
+        .output_schema(to_output_schema(adapt_schema(
+            schema,
+            Dialect::OpenAiStrict,
+        )));
+    let encoded = encode_request(&wire, request, Mode::Unary, |body| {
+        // Strip rig-core's per-item wrapper and collapse the system text to a
+        // plain string, matching the shape the hand-rolled body sent.
+        if let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) {
+            for item in items {
+                let Some(object) = item.as_object_mut() else {
+                    continue;
+                };
+                object.remove("type");
+                object.remove("id");
+                object.remove("status");
+                if object.get("role").and_then(Value::as_str) == Some("system")
+                    && let Some(text) = object
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .and_then(|parts| parts.first())
+                        .and_then(|part| part.get("text"))
+                        .and_then(Value::as_str)
+                {
+                    object.insert("content".to_owned(), Value::String(text.to_owned()));
+                }
+            }
+        }
+        if let Some(key) = static_system_cache_key("scarlett-structured", [system]) {
+            body["prompt_cache_key"] = json!(key);
+        }
+    })
+    .map_err(|_| StructuredError::InvalidResponse)?;
+    Ok(encoded.body)
 }
 
 pub async fn structured_output_text(
@@ -126,7 +161,7 @@ pub async fn structured_output_text(
         });
     }
     if provider == "openai" {
-        let body = openai_responses_body(model_id, system, user, schema);
+        let body = openai_responses_body(model_id, system, user, schema)?;
         let response = rig_json(post_responses(body).await)?;
         return Ok(output_text(&response).map(str::to_owned));
     }
@@ -141,7 +176,7 @@ pub async fn structured_output_text(
     let body = if provider == "deepseek" {
         deepseek_chat_body(model_id, system, user, schema)
     } else {
-        json_schema_chat_body(model_id, system, user, schema)
+        json_schema_chat_body(model_id, system, user, schema)?
     };
     post_chat_completions(provider, &base_url, &api_key, &body).await
 }
@@ -366,19 +401,54 @@ fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) 
     })
 }
 
-fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
-    json!({
-        "model": model_id,
-        "messages": [
-            {"role":"system","content":system},
-            {"role":"user","content":user}
-        ],
-        "response_format": {"type":"json_schema","json_schema":{
-            "schema":openai_strict_schema(schema),
-            "strict":true,
-            "name":"response"
-        }}
-    })
+fn json_schema_chat_body(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<Value, StructuredError> {
+    let wire = OpenAIConfig::new("").chat(model_id);
+    let request = CompletionRequest::new(UserContent::text(user))
+        .messages([RigMessage::System {
+            content: system.to_owned(),
+        }])
+        .output_schema(to_output_schema(adapt_schema(
+            schema,
+            Dialect::OpenAiStrict,
+        )));
+    let encoded = encode_request(&wire, request, Mode::Unary, flatten_chat_text_content)
+        .map_err(|_| StructuredError::InvalidResponse)?;
+    Ok(encoded.body)
+}
+
+/// Collapses rig-core's text part arrays back to plain strings for `system`
+/// and `user` messages, matching the hand-rolled chat body's shape.
+fn flatten_chat_text_content(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages.iter_mut() {
+        let is_text_role = message
+            .get("role")
+            .and_then(Value::as_str)
+            .is_some_and(|role| matches!(role, "system" | "user"));
+        if !is_text_role || !message.get("content").is_some_and(Value::is_array) {
+            continue;
+        }
+        let parts = message["content"].as_array().expect("checked array above");
+        let all_text = !parts.is_empty()
+            && parts
+                .iter()
+                .all(|part| part.get("type").and_then(Value::as_str) == Some("text"));
+        if !all_text {
+            continue;
+        }
+        let joined: String = parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect();
+        message["content"] = json!(joined);
+    }
 }
 
 const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
@@ -389,19 +459,17 @@ fn anthropic_messages_body(
     system: &str,
     user: &str,
     schema: &Value,
-) -> Value {
-    let mut body = json!({
-        "model": model_id,
-        "max_tokens": max_tokens,
-        "system": [{"type":"text","text":system}],
-        "messages": [{"role":"user","content":[{"type":"text","text":user}]}],
-        "output_config": {"format": {
-            "type":"json_schema",
-            "schema": anthropic_schema(schema)
-        }}
-    });
-    attach_anthropic_system_cache(&mut body);
-    body
+) -> Result<Value, StructuredError> {
+    let wire = anthropic_wire("", false, model_id);
+    let request = CompletionRequest::new(UserContent::text(user))
+        .messages([RigMessage::System {
+            content: system.to_owned(),
+        }])
+        .max_tokens(Some(max_tokens))
+        .output_schema(to_output_schema(adapt_schema(schema, Dialect::Anthropic)));
+    let encoded = encode_request(&wire, request, Mode::Unary, attach_anthropic_system_cache)
+        .map_err(|_| StructuredError::InvalidResponse)?;
+    Ok(encoded.body)
 }
 
 async fn anthropic_messages(
@@ -415,7 +483,7 @@ async fn anthropic_messages(
         anthropic_max_output_tokens(model_id).ok_or(StructuredError::ProviderFailed)?;
     let base_url =
         models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_owned());
-    let body = anthropic_messages_body(model_id, max_tokens, system, user, schema);
+    let body = anthropic_messages_body(model_id, max_tokens, system, user, schema)?;
     let http = structured_http(safe_provider_base(&base_url)?, "anthropic", api_key)?;
     let wire = WireRequest {
         path: "/messages".to_owned(),
@@ -448,12 +516,19 @@ enum Dialect {
     OpenAiStrict,
 }
 
-fn anthropic_schema(schema: &Value) -> Value {
-    adapt_schema(schema, Dialect::Anthropic)
-}
-
-fn openai_strict_schema(schema: &Value) -> Value {
-    adapt_schema(schema, Dialect::OpenAiStrict)
+/// Converts an adapted JSON Schema into rig-core's `schemars::Schema` for
+/// `CompletionRequest::output_schema`. rig-core re-exports schemars 1.2.3, so
+/// no direct dependency is needed. A schema that is neither an object nor a
+/// boolean falls back to a generic object shape, matching rig-core's own
+/// degraded-schema behavior.
+fn to_output_schema(schema: Value) -> rig_core::schemars::Schema {
+    rig_core::schemars::Schema::try_from(schema).unwrap_or_else(|_| {
+        rig_core::schemars::Schema::try_from(json!({
+            "type": "object",
+            "properties": {"output": {"type": "string"}}
+        }))
+        .expect("fallback output schema is a valid object")
+    })
 }
 
 fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {
@@ -525,7 +600,7 @@ mod tests {
             "items":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}}}},
             "open":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}
         }});
-        let strict = openai_strict_schema(&schema);
+        let strict = adapt_schema(&schema, Dialect::OpenAiStrict);
         assert_eq!(strict["additionalProperties"], false);
         assert_eq!(
             strict["properties"]["items"]["items"]["additionalProperties"],
@@ -536,7 +611,7 @@ mod tests {
             json!({"type":"string"})
         );
         assert!(
-            anthropic_schema(&schema)
+            adapt_schema(&schema, Dialect::Anthropic)
                 .get("additionalProperties")
                 .is_none()
         );
@@ -586,7 +661,8 @@ mod tests {
     }
 
     #[test]
-    fn static_system_prompt_caching_applies_at_threshold_for_anthropic_and_openai() {
+    fn static_system_prompt_caching_applies_at_threshold_for_anthropic_and_openai()
+    -> Result<(), StructuredError> {
         use crate::turn::turn_wire::STATIC_SYSTEM_CACHE_MIN_BYTES;
 
         let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}}});
@@ -594,11 +670,11 @@ mod tests {
         let long_system = "rubric ".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 7 + 1);
 
         let short_anthropic =
-            anthropic_messages_body("claude-sonnet-4-6", 128_000, short_system, "u", &schema);
+            anthropic_messages_body("claude-sonnet-4-6", 128_000, short_system, "u", &schema)?;
         assert!(short_anthropic["system"][0].get("cache_control").is_none());
 
         let long_anthropic =
-            anthropic_messages_body("claude-sonnet-4-6", 128_000, &long_system, "u", &schema);
+            anthropic_messages_body("claude-sonnet-4-6", 128_000, &long_system, "u", &schema)?;
         assert_eq!(
             long_anthropic["system"][0]["cache_control"],
             json!({"type": "ephemeral"})
@@ -609,15 +685,16 @@ mod tests {
                 .is_none()
         );
 
-        let short_openai = openai_responses_body("gpt-5", short_system, "u", &schema);
+        let short_openai = openai_responses_body("gpt-5", short_system, "u", &schema)?;
         assert!(short_openai.get("prompt_cache_key").is_none());
 
-        let long_openai = openai_responses_body("gpt-5", &long_system, "u", &schema);
+        let long_openai = openai_responses_body("gpt-5", &long_system, "u", &schema)?;
         let key = long_openai["prompt_cache_key"]
             .as_str()
             .expect("long OpenAI system prompt must set prompt_cache_key");
         assert!(key.starts_with("scarlett-structured-"));
         assert!(key.len() <= 64);
+        Ok(())
     }
 
     #[tokio::test]

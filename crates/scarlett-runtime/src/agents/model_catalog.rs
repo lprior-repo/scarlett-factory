@@ -163,7 +163,10 @@ fn lookup_rig_provider_model(
         return Some(resolved.spec);
     }
     let reference = format!("{vendor}/{model}");
-    catalog.resolve(&reference).ok().map(|resolved| resolved.spec)
+    catalog
+        .resolve(&reference)
+        .ok()
+        .map(|resolved| resolved.spec)
 }
 
 /// Resolve a Scarlett or rig-core model identifier against `rig_core::catalog::Catalog::builtin()`.
@@ -537,10 +540,9 @@ mod tests {
         assert_eq!(fast.provider.vendor(), "openai");
         assert_eq!(fast.id, "gpt-5.4");
 
-        let bedrock_us = resolve_rig_model_spec(
-            "amazon-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        )
-        .expect("bedrock us");
+        let bedrock_us =
+            resolve_rig_model_spec("amazon-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+                .expect("bedrock us");
         assert_eq!(bedrock_us.provider.vendor(), "aws_bedrock");
         assert_eq!(bedrock_us.id, "anthropic.claude-sonnet-4-5-20250929-v1:0");
 

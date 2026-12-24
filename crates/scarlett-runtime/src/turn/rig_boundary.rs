@@ -552,7 +552,10 @@ mod chat_tests {
     fn anthropic_max_output_tokens_uses_builtin_catalog_and_fallbacks() {
         // Built-in catalog models (including models absent from legacy substring list
         // and dated snapshots resolved by rig-core's catalog).
-        assert_eq!(anthropic_max_output_tokens("claude-fable-5-2"), Some(128_000));
+        assert_eq!(
+            anthropic_max_output_tokens("claude-fable-5-2"),
+            Some(128_000)
+        );
         assert_eq!(
             anthropic_max_output_tokens("claude-sonnet-4-6-20260501"),
             Some(128_000)

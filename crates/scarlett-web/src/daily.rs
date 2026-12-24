@@ -275,10 +275,19 @@ mod tests {
     }
     #[test]
     fn preserves_small_positive_and_negative_cost_changes() {
-        assert_eq!(Unit::Dollars.change(0.000001, 0.0), "+<$0.0001 since the day before");
-        assert_eq!(Unit::Dollars.change(0.0, 0.000001), "−<$0.0001 since the day before");
+        assert_eq!(
+            Unit::Dollars.change(0.000001, 0.0),
+            "+<$0.0001 since the day before"
+        );
+        assert_eq!(
+            Unit::Dollars.change(0.0, 0.000001),
+            "−<$0.0001 since the day before"
+        );
         assert_eq!(Unit::Dollars.change(0.0, 0.0), "Same as the day before");
-        assert_eq!(Unit::Dollars.change(2.5, 1.0), "+$1.50 since the day before");
+        assert_eq!(
+            Unit::Dollars.change(2.5, 1.0),
+            "+$1.50 since the day before"
+        );
     }
 
     #[test]
@@ -295,7 +304,10 @@ mod tests {
             Unit::Percent.change(previous, current),
             "−<0.1 points since the day before"
         );
-        assert_eq!(Unit::Percent.change(current, current), "Same as the day before");
+        assert_eq!(
+            Unit::Percent.change(current, current),
+            "Same as the day before"
+        );
     }
 
     #[test]
@@ -310,8 +322,14 @@ mod tests {
             Unit::Duration.change(29_999.0, 30_001.0),
             "−<1m since the day before"
         );
-        assert_eq!(Unit::Duration.change(30_001.0, 30_001.0), "Same as the day before");
-        assert_eq!(change(Some(30_001.0), None, Unit::Duration), Some("No value the day before".to_owned()));
+        assert_eq!(
+            Unit::Duration.change(30_001.0, 30_001.0),
+            "Same as the day before"
+        );
+        assert_eq!(
+            change(Some(30_001.0), None, Unit::Duration),
+            Some("No value the day before".to_owned())
+        );
     }
 
     #[test]
@@ -321,5 +339,4 @@ mod tests {
         assert_eq!(Unit::Count.change(2.0, 1.0), "+1 since the day before");
         assert_eq!(Unit::Count.change(1.0, 1.0), "Same as the day before");
     }
-
 }

@@ -164,8 +164,7 @@ mod tests {
 
     #[test]
     fn prose_wrapped_json_normalizes_via_rig_core_json_in_text() {
-        let wrapped =
-            "Here is the verdict:\n```json\n{\"decision\":\"done\",\"reason\":\"shipped\"}\n```\nAll checks passed.";
+        let wrapped = "Here is the verdict:\n```json\n{\"decision\":\"done\",\"reason\":\"shipped\"}\n```\nAll checks passed.";
         let normalized = normalize_judge_text(wrapped);
         let parsed: AnalyzeOutput =
             serde_json::from_str(&normalized).expect("prose-wrapped JSON must parse");

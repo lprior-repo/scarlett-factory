@@ -1,5 +1,6 @@
 #[path = "controller_turn_batch.rs"]
 mod batch;
+mod compaction;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rig_core::completion::Usage as RigUsage;
 use rig_core::conversation::MessageId as RigMessageId;
-use rig_memory::{Anchor as RigUsageAnchor, CompactionSettings as RigCompactionSettings};
+use rig_memory::Anchor as RigUsageAnchor;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -26,7 +27,7 @@ use crate::turn::controller_rows::{
 };
 use crate::turn::retry::is_retryable;
 use crate::turn::round_driver::{self, RoundControl};
-use crate::turn::thread_history::{ThreadHistory, evaluate_context_budget};
+use crate::turn::thread_history::ThreadHistory;
 use futures::StreamExt;
 
 pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
@@ -302,7 +303,7 @@ pub async fn send_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools: None,
         usage_anchor: None,
-        compaction: RigCompactionSettings::default(),
+        compaction: compaction::Compaction::default(),
     }
     .run(text, None, None)
     .await
@@ -327,7 +328,7 @@ pub async fn send_role_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools: Some(allowed_tools),
         usage_anchor: None,
-        compaction: RigCompactionSettings::default(),
+        compaction: compaction::Compaction::default(),
     }
     .run(text, None, None)
     .await
@@ -352,7 +353,7 @@ pub async fn send_authenticated_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools: None,
         usage_anchor: None,
-        compaction: RigCompactionSettings::default(),
+        compaction: compaction::Compaction::default(),
     }
     .run(text, Some(authenticated), None)
     .await
@@ -390,7 +391,7 @@ pub async fn send_signal_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools,
         usage_anchor: None,
-        compaction: RigCompactionSettings::default(),
+        compaction: compaction::Compaction::default(),
     }
     .run(text, None, Some(signal))
     .await
@@ -429,7 +430,7 @@ pub async fn resume_async_streaming<'a>(
         call_ids: state.call_ids,
         permitted_tools: state.allowed_tools.as_ref(),
         usage_anchor: None,
-        compaction: RigCompactionSettings::default(),
+        compaction: compaction::Compaction::default(),
     };
     turn.emit(json!({"type":"agent_start"})).await?;
     let parts = turn
@@ -481,7 +482,7 @@ struct AsyncTurn<'config, 'a, 'sink> {
     call_ids: BTreeSet<String>,
     permitted_tools: Option<&'config BTreeSet<String>>,
     usage_anchor: Option<RigUsageAnchor>,
-    compaction: RigCompactionSettings,
+    compaction: compaction::Compaction,
 }
 
 impl AsyncTurn<'_, '_, '_> {
@@ -685,22 +686,7 @@ impl AsyncTurn<'_, '_, '_> {
                 FactoryError::new("controller turn cancelled"),
             )));
         }
-        let context_report = evaluate_context_budget(
-            chat,
-            &self.config.tools,
-            CONTROLLER_REQUEST_TOKEN_BUDGET as u64,
-            self.compaction,
-            self.usage_anchor,
-        );
-        if context_report.should_compact {
-            tracing::debug!(
-                estimated_tokens = context_report.estimated_tokens,
-                context_window = context_report.context_window,
-                anchored_input_tokens = ?context_report.anchored_input_tokens,
-                model = %self.config.model,
-                "controller turn context approaching compaction threshold"
-            );
-        }
+        self.compact(chat, request, remaining).await?;
         request["messages"] = Value::Array(std::mem::take(chat));
         let bytes = crate::turn::thread_history::serialized_size(request)
             .map_err(ControllerRoundError::Direct)?;
@@ -1402,15 +1388,17 @@ fn parse_wire_usage(usage: &Value) -> Option<RigUsage> {
 }
 
 #[cfg(test)]
-mod context_tests {
+pub(super) mod context_tests {
     use std::sync::Mutex;
 
     use super::*;
     use crate::turn::thread_history::{
         WIRE_TOOL_RESULT_MAX_BYTES, chat_history, estimate_wire_chat_tokens,
+        evaluate_context_budget,
     };
+    use rig_memory::CompactionSettings as RigCompactionSettings;
 
-    struct StaticIds(usize);
+    pub(super) struct StaticIds(pub(super) usize);
     impl IdSource for StaticIds {
         fn next_id(&mut self) -> String {
             self.0 += 1;
@@ -1418,21 +1406,21 @@ mod context_tests {
         }
     }
 
-    struct StaticClock;
+    pub(super) struct StaticClock;
     impl Clock for StaticClock {
         fn now(&self) -> String {
             "2026-12-09T00:00:00.000Z".to_owned()
         }
     }
 
-    struct EmptyHistory;
+    pub(super) struct EmptyHistory;
     impl ThreadHistory for EmptyHistory {
         fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
             Ok(Vec::new())
         }
     }
 
-    struct ApproveAll;
+    pub(super) struct ApproveAll;
     impl AsyncApprovalGate for ApproveAll {
         fn arm<'a>(
             &'a mut self,
@@ -1453,7 +1441,7 @@ mod context_tests {
         }
     }
 
-    struct MemorySink;
+    pub(super) struct MemorySink;
     impl AsyncRowSink for MemorySink {
         fn save<'a>(&'a mut self, _rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
             Box::pin(async { Ok(()) })
@@ -1469,7 +1457,7 @@ mod context_tests {
         }
     }
 
-    struct CaptureEvents(Vec<Value>);
+    pub(super) struct CaptureEvents(pub(super) Vec<Value>);
     impl AsyncEventSink for CaptureEvents {
         fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>> {
             self.0.push(event);
@@ -1477,8 +1465,8 @@ mod context_tests {
         }
     }
 
-    struct BigOutputTool {
-        payload: Value,
+    pub(super) struct BigOutputTool {
+        pub(super) payload: Value,
     }
     impl AsyncToolRunner for BigOutputTool {
         fn run<'a>(
@@ -1491,9 +1479,9 @@ mod context_tests {
         }
     }
 
-    struct ScriptedProvider {
-        rounds: Vec<Vec<Value>>,
-        requests: Mutex<Vec<Value>>,
+    pub(super) struct ScriptedProvider {
+        pub(super) rounds: Vec<Vec<Value>>,
+        pub(super) requests: Mutex<Vec<Value>>,
     }
     impl AsyncChatProvider for ScriptedProvider {
         fn stream<'a>(
@@ -1522,7 +1510,8 @@ mod context_tests {
     }
 
     #[tokio::test]
-    async fn wire_tool_arguments_are_canonicalized_and_oversized_tool_output_is_bounded_while_stored_row_is_full() {
+    async fn wire_tool_arguments_are_canonicalized_and_oversized_tool_output_is_bounded_while_stored_row_is_full()
+     {
         let noisy_stdout = format!(
             "HEAD-MARKER\n{}\nTAIL-ERROR: assertion failed",
             "x".repeat(80_000)
@@ -1565,7 +1554,9 @@ mod context_tests {
             logical_turn_id: "turn-1".to_owned(),
             thread_id: "thread-1".to_owned(),
             resource_id: "resource-1".to_owned(),
-            tools: vec![json!({"type":"function","function":{"name":"run_cargo_test","description":"run tests","parameters":{"type":"object"}}})],
+            tools: vec![
+                json!({"type":"function","function":{"name":"run_cargo_test","description":"run tests","parameters":{"type":"object"}}}),
+            ],
             max_steps: 4,
             yolo: true,
         };
@@ -1622,7 +1613,9 @@ mod context_tests {
         assert_eq!(parsed_wire["stderr"], "STDERR-TAIL: error[E0308]");
         assert_eq!(
             wire_content,
-            reprojected[2]["content"].as_str().expect("reprojected content"),
+            reprojected[2]["content"]
+                .as_str()
+                .expect("reprojected content"),
             "in-turn wire tool result and next-turn reprojection must be byte-identical"
         );
 
@@ -1672,8 +1665,7 @@ mod context_tests {
 
         let unanchored = estimate_wire_chat_tokens(&messages, &tools);
         assert!(unanchored > 100);
-        let unanchored_report =
-            evaluate_context_budget(&messages, &tools, 64_000, settings, None);
+        let unanchored_report = evaluate_context_budget(&messages, &tools, 64_000, settings, None);
         assert_eq!(unanchored_report.anchored_input_tokens, None);
         assert_eq!(unanchored_report.estimated_tokens, unanchored);
         assert!(!unanchored_report.should_compact);

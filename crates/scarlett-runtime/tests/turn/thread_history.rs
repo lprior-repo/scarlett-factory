@@ -249,9 +249,15 @@ fn truncate_wire_tool_result_preserves_valid_json_and_error_tails() {
     let big_array: Value = Value::Array((0..2_000).map(|i| json!({"item": i})).collect());
     let bounded_arr = truncate_wire_tool_result(&big_array, 2 * 1024);
     assert!(bounded_arr.len() <= 2 * 1024);
-    let parsed_arr: Value = serde_json::from_str(&bounded_arr).expect("array envelope is valid JSON");
+    let parsed_arr: Value =
+        serde_json::from_str(&bounded_arr).expect("array envelope is valid JSON");
     assert_eq!(parsed_arr["truncated"], true);
-    assert!(parsed_arr["preview"].as_str().expect("preview").contains("... [truncated "));
+    assert!(
+        parsed_arr["preview"]
+            .as_str()
+            .expect("preview")
+            .contains("... [truncated ")
+    );
 }
 
 #[test]
@@ -274,7 +280,10 @@ fn rig_memory_context_budget_helper_estimates_tokens_and_compaction() {
         }
     })];
     let estimated = estimate_wire_chat_tokens(&messages, &tools);
-    assert!(estimated >= 2_000, "expected >= 2000 tokens, got {estimated}");
+    assert!(
+        estimated >= 2_000,
+        "expected >= 2000 tokens, got {estimated}"
+    );
 
     let settings = CompactionSettings {
         enabled: true,
@@ -299,7 +308,9 @@ async fn controller_turn_canonicalizes_wire_args_and_bounds_wire_tool_output_whi
     use rig_core::conversation::MessageId as RigMessageId;
     use rig_memory::{Anchor as RigAnchor, CompactionSettings};
     use scarlett_runtime::turn::FactoryError;
-    use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture};
+    use scarlett_runtime::turn::controller_chat::{
+        AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture,
+    };
     use scarlett_runtime::turn::controller_turn::{
         ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner,
         AsyncTurnDeps, Clock, IdSource, RequestBudget, TurnConfig, send_async_streaming,
@@ -448,7 +459,9 @@ async fn controller_turn_canonicalizes_wire_args_and_bounds_wire_tool_output_whi
         logical_turn_id: "turn-1".to_owned(),
         thread_id: "thread-1".to_owned(),
         resource_id: "resource-1".to_owned(),
-        tools: vec![json!({"type":"function","function":{"name":"run_cargo_test","description":"run tests","parameters":{"type":"object"}}})],
+        tools: vec![
+            json!({"type":"function","function":{"name":"run_cargo_test","description":"run tests","parameters":{"type":"object"}}}),
+        ],
         max_steps: 4,
         yolo: true,
     };
@@ -497,7 +510,9 @@ async fn controller_turn_canonicalizes_wire_args_and_bounds_wire_tool_output_whi
     assert!(wire_stdout.contains("TAIL-ERROR: assertion failed"));
     assert_eq!(
         wire_content,
-        reprojected[2]["content"].as_str().expect("reprojected content")
+        reprojected[2]["content"]
+            .as_str()
+            .expect("reprojected content")
     );
 
     // Durable stored_tool_part preserves the full untruncated payload.

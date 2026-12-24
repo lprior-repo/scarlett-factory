@@ -516,15 +516,14 @@ pub fn wire_message_to_rig(message: &Value) -> Message {
                     let name = fallback_tool_name(
                         func.and_then(|f| f.get("name")).and_then(Value::as_str),
                     );
-                    let arguments = func
-                        .and_then(|f| f.get("arguments"))
-                        .map(|raw| match raw {
-                            Value::String(text) => {
-                                serde_json::from_str::<Value>(text).unwrap_or_else(|_| raw.clone())
-                            }
-                            other => other.clone(),
-                        })
-                        .unwrap_or_else(|| json!({}));
+                    let arguments =
+                        func.and_then(|f| f.get("arguments"))
+                            .map(|raw| match raw {
+                                Value::String(text) => serde_json::from_str::<Value>(text)
+                                    .unwrap_or_else(|_| raw.clone()),
+                                other => other.clone(),
+                            })
+                            .unwrap_or_else(|| json!({}));
                     parts.push(AssistantContent::tool_call(id, name, arguments));
                 }
             }

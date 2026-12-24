@@ -8,7 +8,8 @@ use crate::turn::models_dev;
 use crate::turn::provider::WireRequest;
 use crate::turn::provider_endpoint::is_safe_provider_base;
 use crate::turn::rig_boundary::{
-    Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, responses_body,
+    ChatProvider, Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, chat_body,
+    responses_body,
 };
 use crate::turn::rig_http::RigHttp;
 use crate::turn::turn_wire::{attach_anthropic_system_cache, static_system_cache_key};
@@ -294,7 +295,7 @@ async fn models_dev_text(
         Wire::GenerateContent => {
             google_text(&api_key, &base, model_id, turns, tenant, policy).await
         }
-        Wire::Chat => chat_text(&api_key, &base, model_id, turns, tenant, policy).await,
+        Wire::Chat => chat_text(provider, &api_key, &base, model_id, turns, tenant, policy).await,
         Wire::VercelGateway => Err(FactoryError::new(format!(
             "complete_text does not yet speak the {provider} gateway wire"
         ))),
@@ -302,6 +303,7 @@ async fn models_dev_text(
 }
 
 async fn chat_text(
+    provider: &str,
     api_key: &str,
     base: &str,
     model_id: &str,
@@ -309,7 +311,7 @@ async fn chat_text(
     tenant: &str,
     policy: &str,
 ) -> Result<String, FactoryError> {
-    let wire = chat_request(api_key, model_id, turns);
+    let wire = chat_request(provider, api_key, model_id, turns)?;
     let base = validate_provider_base(base)?;
     let http = RigHttp::with_pool_scope(
         base.trim_end_matches('/').to_owned(),
@@ -401,29 +403,26 @@ fn chat_content(body: &Value) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
 }
 
-fn chat_request(api_key: &str, model_id: &str, turns: &[Turn<'_>]) -> WireRequest {
-    let messages: Vec<Value> = turns
-        .iter()
-        .map(|turn| {
-            json!({
-                "role": speaker_role(turn.speaker),
-                "content": turn.parts.concat()
-            })
-        })
-        .collect();
-    WireRequest {
-        path: "/chat/completions".to_owned(),
-        headers: json_headers(&[("authorization", &format!("Bearer {api_key}"))]),
-        body: json!({"model": model_id, "messages": messages}),
-    }
-}
-
-fn speaker_role(speaker: Speaker) -> &'static str {
-    match speaker {
-        Speaker::System => "system",
-        Speaker::User => "user",
-        Speaker::Assistant => "assistant",
-    }
+fn chat_request(
+    provider: &str,
+    api_key: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<WireRequest, FactoryError> {
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: None,
+        turns,
+    };
+    // Providers rig-core knows get their own dialect's encoding; everything
+    // else falls back to the OpenAI-compatible dialect.
+    let chat_provider = ChatProvider::from_id(provider).unwrap_or(ChatProvider::Custom);
+    let mut wire = chat_body(chat_provider, api_key, &exchange, Mode::Unary)?;
+    // Keep the chat-completions path the hand-rolled request used. `chat_body`
+    // emits a `/v1/...` path that would double the base URL's trailing `/v1`
+    // for providers whose models.dev base already ends in one.
+    wire.path = "/chat/completions".to_owned();
+    Ok(wire)
 }
 
 fn json_headers(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -703,17 +702,21 @@ mod tests {
     }
 
     #[test]
-    fn plain_chat_sends_every_turn_as_a_string() {
+    fn plain_chat_sends_every_turn_as_a_string() -> Result<(), crate::turn::FactoryError> {
         let turns = [
             turn(Speaker::System, &["sys"]),
             turn(Speaker::Assistant, &["a", "b"]),
         ];
-        let request = chat_request("key", "m", &turns);
+        // "perplexity" has no rig-core ChatProvider id, so it falls back to the
+        // OpenAI-compatible dialect whose system content flattens to a string.
+        let request = chat_request("perplexity", "key", "m", &turns)?;
+        assert_eq!(request.path, "/chat/completions");
         assert_eq!(request.body["messages"][0]["content"], "sys");
         assert_eq!(
             request.body["messages"][1],
             json!({"role": "assistant", "content": "ab"})
         );
+        Ok(())
     }
 
     #[test]

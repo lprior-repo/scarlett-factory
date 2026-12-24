@@ -168,7 +168,10 @@ mod tests {
     #[test]
     fn static_system_cache_key_is_deterministic_and_bounded() {
         let short = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES - 1);
-        assert_eq!(static_system_cache_key("scarlett-text", [short.as_str()]), None);
+        assert_eq!(
+            static_system_cache_key("scarlett-text", [short.as_str()]),
+            None
+        );
 
         let long = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
         let key_a = static_system_cache_key("scarlett-structured", [long.as_str()])
@@ -177,7 +180,10 @@ mod tests {
             .expect("long system prompt must produce a cache key");
         assert_eq!(key_a, key_b);
         assert!(key_a.starts_with("scarlett-structured-"));
-        assert!(key_a.len() <= 64, "OpenAI prompt_cache_key limit is 64 chars");
+        assert!(
+            key_a.len() <= 64,
+            "OpenAI prompt_cache_key limit is 64 chars"
+        );
 
         let different = "y".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
         let key_c = static_system_cache_key("scarlett-structured", [different.as_str()])

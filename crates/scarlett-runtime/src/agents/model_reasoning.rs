@@ -408,8 +408,14 @@ mod tests {
             {"type": "effort", "values": ["low", "medium", "high", "xhigh"]},
             {"type": "toggle"}
         ]);
-        assert_eq!(catalog.reasoning_options("openai/gpt-5.4"), Some(expected.clone()));
-        assert_eq!(catalog.reasoning_options("openai/gpt-5.4:fast"), Some(expected));
+        assert_eq!(
+            catalog.reasoning_options("openai/gpt-5.4"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            catalog.reasoning_options("openai/gpt-5.4:fast"),
+            Some(expected)
+        );
         Ok(())
     }
 

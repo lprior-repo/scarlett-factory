@@ -418,8 +418,7 @@ mod tests {
         }
 
         let drop_idx = first_drop_turn.expect("budget must trigger at least one chunk drop");
-        let anchor_bytes =
-            serde_json::to_vec(&snapshots[drop_idx][0]).expect("anchor serializes");
+        let anchor_bytes = serde_json::to_vec(&snapshots[drop_idx][0]).expect("anchor serializes");
         for offset in 0..5 {
             let turn_chat = &snapshots[drop_idx + offset];
             let head_bytes = serde_json::to_vec(&turn_chat[0]).expect("head serializes");

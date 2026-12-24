@@ -1100,15 +1100,18 @@ mod tests {
         assert_eq!(direct.session.as_ref().map(SessionId::as_str), Some(key_64));
 
         // Non-SessionId characters (e.g. '/', ':') and >160-byte keys hash deterministically.
-        let special =
-            Body::parse(br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#)
-                .unwrap();
-        let special_again =
-            Body::parse(br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#)
-                .unwrap();
-        let special_other =
-            Body::parse(br#"{"model":"auto","prompt_cache_key":"org/proj:session/43","messages":[]}"#)
-                .unwrap();
+        let special = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#,
+        )
+        .unwrap();
+        let special_again = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#,
+        )
+        .unwrap();
+        let special_other = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/43","messages":[]}"#,
+        )
+        .unwrap();
         let special_id = special.session.as_ref().map(SessionId::as_str).unwrap();
         assert!(special_id.starts_with("cache-"), "{special_id}");
         assert_eq!(special_id.len(), 22);
@@ -1201,7 +1204,10 @@ mod tests {
                 parsed["prompt_cache_retention"],
                 input["prompt_cache_retention"]
             );
-            assert_eq!(parsed["prompt_cache_options"], input["prompt_cache_options"]);
+            assert_eq!(
+                parsed["prompt_cache_options"],
+                input["prompt_cache_options"]
+            );
             assert_eq!(parsed["cache_control"], input["cache_control"]);
             assert_eq!(parsed["messages"], input["messages"]);
             assert_eq!(parsed["tools"], input["tools"]);

@@ -1237,8 +1237,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reqwest_upstream_forwards_anthropic_beta_and_prompt_cache_fields()
-    -> anyhow::Result<()> {
+    async fn reqwest_upstream_forwards_anthropic_beta_and_prompt_cache_fields() -> anyhow::Result<()>
+    {
         let captured = Arc::new(Mutex::new(Vec::<(Option<String>, serde_json::Value)>::new()));
         let sink = Arc::clone(&captured);
         let upstream_app = Router::new().route(
@@ -1301,7 +1301,10 @@ mod tests {
 
         // 1. Valid anthropic-beta is forwarded
         let mut with_beta = HeaderMap::new();
-        with_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
+        with_beta.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer key"),
+        );
         with_beta.insert(
             "anthropic-beta",
             HeaderValue::from_static("prompt-caching-2024-07-31, extended-cache-ttl-2025-04-11"),
@@ -1314,7 +1317,10 @@ mod tests {
 
         // 2. Absent anthropic-beta is omitted
         let mut without_beta = HeaderMap::new();
-        without_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
+        without_beta.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer key"),
+        );
         let reply = upstream
             .send(plan::outbound(&dispatch, &without_beta, &tuning, &req))
             .await
@@ -1323,11 +1329,11 @@ mod tests {
 
         // 3. Invalid/oversized anthropic-beta is omitted
         let mut bad_beta = HeaderMap::new();
-        bad_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
         bad_beta.insert(
-            "anthropic-beta",
-            HeaderValue::from_str(&"x".repeat(600))?,
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer key"),
         );
+        bad_beta.insert("anthropic-beta", HeaderValue::from_str(&"x".repeat(600))?);
         let reply = upstream
             .send(plan::outbound(&dispatch, &bad_beta, &tuning, &req))
             .await
@@ -1351,7 +1357,10 @@ mod tests {
                 body["prompt_cache_retention"],
                 payload["prompt_cache_retention"]
             );
-            assert_eq!(body["prompt_cache_options"], payload["prompt_cache_options"]);
+            assert_eq!(
+                body["prompt_cache_options"],
+                payload["prompt_cache_options"]
+            );
             assert_eq!(body["cache_control"], payload["cache_control"]);
             assert_eq!(body["messages"], payload["messages"]);
             assert_eq!(body["tools"], payload["tools"]);

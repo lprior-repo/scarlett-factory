@@ -247,7 +247,12 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
         let bytes = serde_json::to_vec(&body)?;
         serve(router, req.body(Body::from(bytes))?, 64 * 1024).await?;
         let status: Value = serde_json::from_slice(
-            &serve(router, Request::get("/status.json").body(Body::empty())?, 64 * 1024).await?,
+            &serve(
+                router,
+                Request::get("/status.json").body(Body::empty())?,
+                64 * 1024,
+            )
+            .await?,
         )?;
         status
             .get("sessions")
