@@ -17,6 +17,15 @@ use std::sync::{Arc, Mutex};
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
 /// What the tool runner does when a tool runs.
+fn block_on<F: Future>(turn: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .expect("a current thread runtime")
+        .block_on(turn)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToolKind {
     /// `echo`: saved permission Default, returns its input.
@@ -642,7 +651,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
         sink: &mut sink,
     };
     let mut result = if scenario.role_limited {
-        futures_executor::block_on(send_role_async_streaming(
+        block_on(send_role_async_streaming(
             &config,
             "do the work",
             &allowed,
@@ -650,7 +659,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
             &mut events,
         ))
     } else {
-        futures_executor::block_on(send_async_streaming(
+        block_on(send_async_streaming(
             &config,
             "do the work",
             deps,
@@ -713,7 +722,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
             history: &history,
             sink: &mut sink,
         };
-        result = futures_executor::block_on(resume_async_streaming(
+        result = block_on(resume_async_streaming(
             state,
             kind,
             answer,
@@ -1357,20 +1366,20 @@ fn quick(
         sink: &mut sink,
     };
     let result = match entry {
-        Entry::Plain => futures_executor::block_on(send_async_streaming(
+        Entry::Plain => block_on(send_async_streaming(
             config,
             "do the work",
             deps,
             &mut events,
         )),
-        Entry::Role(allowed) => futures_executor::block_on(send_role_async_streaming(
+        Entry::Role(allowed) => block_on(send_role_async_streaming(
             config,
             "do the work",
             allowed,
             deps,
             &mut events,
         )),
-        Entry::Signal(signal) => futures_executor::block_on(send_signal_async_streaming(
+        Entry::Signal(signal) => block_on(send_signal_async_streaming(
             config,
             "do the work",
             signal,
@@ -1847,7 +1856,7 @@ fn resume(
         history: &history,
         sink: &mut sink,
     };
-    let result = futures_executor::block_on(resume_async_streaming(
+    let result = block_on(resume_async_streaming(
         state,
         kind,
         answer,
@@ -2068,7 +2077,7 @@ fn interactive_answer_respects_a_permission_revoked_while_waiting() {
         follow_ups: Mutex::new(0),
     };
     let mut ids = SimIds(0);
-    let result = futures_executor::block_on(send_async_streaming(
+    let result = block_on(send_async_streaming(
         &config,
         "do the work",
         AsyncTurnDeps {
@@ -2178,7 +2187,7 @@ fn live_approval_respects_a_permission_revoked_while_waiting() {
     };
     let mut ids = SimIds(0);
     let mut gate = DefaultGate;
-    let result = futures_executor::block_on(send_async_streaming(
+    let result = block_on(send_async_streaming(
         &config,
         "do the work",
         AsyncTurnDeps {

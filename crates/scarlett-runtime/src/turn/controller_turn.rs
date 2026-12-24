@@ -451,7 +451,7 @@ pub async fn resume_async_streaming<'a>(
     .await
 }
 
-const MAX_EMPTY_REPLIES: usize = 2;
+const MAX_EMPTY_REPLIES: usize = 4;
 const MAX_BROKEN_REPLIES: usize = 4;
 const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 const EMPTY_REPLY_NOTICE: &str = "Your last reply had no text and no tool call. Continue the task: call the next tool, or answer in text if the task is finished.";
@@ -717,6 +717,8 @@ impl AsyncTurn<'_, '_, '_> {
                 let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
                 let mut message: Option<String> = self.open.as_ref().map(|open| open.mid.clone());
                 let mut text_part_started = false;
+                let mut thinking_bytes = 0;
+                let mut ending = None;
                 if let Some(open) = self.open.as_mut() {
                     open.parts.push(json!({"type":"step-start","createdAt":self.deps.clock.now(),"model":format!("{}/{}",self.config.provider,self.config.model)}));
                 }
@@ -752,6 +754,8 @@ impl AsyncTurn<'_, '_, '_> {
                     let delta = parse_chunk(&chunk)
                         .map_err(StepFailure::provider)
                         .map_err(ControllerRoundError::Persist)?;
+                    thinking_bytes += thinking_len(&chunk);
+                    ending = delta.finish_reason.or(ending);
                     if let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) {
                         if self.open.is_some() && !text_part_started {
                             if let Some(open) = &self.open {
@@ -919,7 +923,10 @@ impl AsyncTurn<'_, '_, '_> {
                     }
                     if response.is_empty() {
                         if self.ask_again(remaining, MAX_EMPTY_REPLIES) {
-                            tracing::warn!(model = %self.config.model, "model reply was empty; asking again");
+                            let wait =
+                                std::time::Duration::from_secs((1 << self.empty_replies) - 2);
+                            tracing::warn!(model = %self.config.model, ?ending, thinking_bytes, wait_s = wait.as_secs(), "model reply was empty; asking again");
+                            pause(&self.deps.cancel, wait).await;
                             if chat
                                 .last()
                                 .is_none_or(|last| last["content"] != EMPTY_REPLY_NOTICE)
@@ -1196,6 +1203,14 @@ fn reply_fault(error: &FactoryError) -> String {
         Some(_) => head,
         None => format!("{head}…{position}"),
     }
+}
+
+fn thinking_len(chunk: &Value) -> usize {
+    let delta = &chunk["choices"][0]["delta"];
+    ["reasoning_content", "reasoning"]
+        .into_iter()
+        .find_map(|key| delta[key].as_str())
+        .map_or(0, str::len)
 }
 
 fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {

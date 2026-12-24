@@ -711,8 +711,8 @@ async fn empty_stream_never_reports_a_completed_coding_turn() {
     }
 }
 
-#[tokio::test]
-async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(), FactoryError> {
+#[tokio::test(start_paused = true)]
+async fn empty_reply_is_asked_again_and_gives_up_after_four_retries() -> Result<(), FactoryError> {
     let empty = || vec![json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})];
     let tool = || vec![tool_chunk("c0", "{}")];
     let answer = || vec![text_chunk("done")];
@@ -725,8 +725,16 @@ async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(
             None,
         ),
         (
-            vec![tool(), empty(), empty(), empty(), answer()],
-            4,
+            vec![
+                tool(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                answer(),
+            ],
+            6,
             1,
             Some("provider ended without assistant text or tool calls"),
         ),
@@ -759,11 +767,13 @@ async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(
         );
         assert_eq!((provider.calls(), tools.runs), (calls, runs));
         let bodies = provider.bodies();
-        let last = bodies.len().saturating_sub(1);
-        assert_eq!(messages_of(&bodies[last]), messages_of(&bodies[last - 1]));
-        assert_ne!(
-            messages_of(&bodies[last - 1]),
-            messages_of(&bodies[last - 2])
+        let last = bodies.last().map(messages_of).unwrap_or_default();
+        assert_eq!(
+            last.iter()
+                .rev()
+                .take_while(|message| message["content"] == super::EMPTY_REPLY_NOTICE)
+                .count(),
+            1
         );
         assert_eq!(end_reason(&events) == Some("complete"), outcome.is_none());
     }
