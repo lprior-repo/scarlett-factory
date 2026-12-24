@@ -587,7 +587,10 @@ mod factory_web_provider_key;
 pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
-pub(crate) use factory_webhooks::{run_github_backlog, run_notifications};
+pub(crate) use factory_webhooks::{run_github_backlog, run_gitlab_backlog, run_notifications};
+#[path = "factory-review-comments.rs"]
+mod factory_review_comments;
+pub(crate) use factory_review_comments::run as run_review_comments;
 #[path = "factory-work-item-card-update.rs"]
 mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]

@@ -235,7 +235,7 @@ impl ReviewTools {
             project,
             card,
             offered,
-            change: checkout.review_change()?,
+            change: checkout.review_change(None).await?,
         }))
     }
 

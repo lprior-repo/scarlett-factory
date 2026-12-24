@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use super::{API_BASE, reqwest};
 
+#[path = "github-comments.rs"]
+mod comments;
+
 pub(in crate::units) struct WriteAccess<'a> {
     token: Cow<'a, str>,
     client: &'a reqwest::Client,

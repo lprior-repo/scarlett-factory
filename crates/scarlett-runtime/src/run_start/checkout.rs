@@ -231,7 +231,10 @@ impl Checkout {
         remote_token(&self.mapping)
     }
 
-    pub fn review_change(&self) -> Result<ReviewChange, String> {
+    pub async fn review_change(
+        &self,
+        _target_branch: Option<&str>,
+    ) -> Result<ReviewChange, String> {
         let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let head = &self.observed_parent;
         let base = git.local(&["rev-parse", "--verify", &format!("{head}^1^{{commit}}")])?;
@@ -1548,6 +1551,23 @@ fn load_mapping(
     repository_id: Option<&str>,
 ) -> Result<Mapping, String> {
     find_mapping(map_path, org_id, project_id, repository_id)?.ok_or_else(missing_mapping)
+}
+
+/// The remote and credential the trusted repository map holds for this scope.
+pub fn mapped_remote(
+    org_id: &str,
+    project_id: &str,
+    repository_id: Option<&str>,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let Some(path) = std::env::var_os(MAP_ENV) else {
+        return Ok(None);
+    };
+    let Some(mapping) = find_mapping(PathBuf::from(path), org_id, project_id, repository_id)?
+    else {
+        return Ok(None);
+    };
+    let token = remote_token(&mapping)?;
+    Ok(mapping.remote_url.map(|url| (url, token)))
 }
 
 fn missing_mapping() -> String {

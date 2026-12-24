@@ -697,6 +697,34 @@ async fn gitlab_plan<'a>(
     }))
 }
 
+struct ReviewStart {
+    runner: Value,
+    automatic: bool,
+}
+
+/// How the work board starts a merge request review; `None` when it has no
+/// review phase with a runner Scarlett supports.
+async fn review_start(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> sqlx::Result<Option<ReviewStart>> {
+    let row: Option<(Value, bool)> = sqlx::query_as(
+        "SELECT b.runner, b.auto_start OR COALESCE(p.auto_run_enabled, false)
+         FROM factory_board_phases b JOIN factory_projects p
+           ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
+         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work'
+           AND b.phase_key='pr-review' AND b.kind='working' AND b.runner IS NOT NULL",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row
+        .filter(|(runner, _)| super::factory_work_item_transition_store::supported_runner(runner))
+        .map(|(runner, automatic)| ReviewStart { runner, automatic }))
+}
+
 async fn gitlab_ignored(
     storage: &ProjectReads,
     feed: &Feed,
@@ -1187,6 +1215,9 @@ pub(crate) use delivery::run as run_notifications;
 #[path = "factory-github-backlog.rs"]
 mod backlog;
 pub(crate) use backlog::run as run_github_backlog;
+#[path = "factory-gitlab-backlog.rs"]
+mod gitlab_backlog;
+pub(crate) use gitlab_backlog::run as run_gitlab_backlog;
 
 fn github_log(metadata: &Metadata) -> String {
     let mut fields = json!({

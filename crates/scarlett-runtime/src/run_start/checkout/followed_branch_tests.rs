@@ -171,7 +171,8 @@ fn a_followed_branch_may_move_but_a_pinned_commit_may_not() -> Result<(), Box<dy
 #[test]
 fn review_change_is_the_diff_of_the_commit_checked_out() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
-    let change = fixture.checkout(&fixture.second, None)?.review_change()?;
+    let change = tokio::runtime::Runtime::new()?
+        .block_on(fixture.checkout(&fixture.second, None)?.review_change(None))?;
     assert_eq!(change.base, fixture.first);
     assert_eq!(change.head, fixture.second);
     assert!(change.diff.contains("-before\n+after"), "{}", change.diff);

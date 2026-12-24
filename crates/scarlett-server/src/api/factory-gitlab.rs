@@ -12,6 +12,8 @@ mod issue_result;
 mod mr_read;
 #[path = "factory-gitlab-mr-result.rs"]
 mod mr_result;
+#[path = "factory-gitlab-notes.rs"]
+mod notes;
 #[path = "factory-gitlab-projects.rs"]
 mod projects;
 #[path = "factory-gitlab-registration.rs"]
