@@ -4,6 +4,7 @@ pub mod limits;
 pub mod paths;
 pub mod supervisor;
 pub(crate) mod vendor;
+pub(crate) mod vendor_fetch;
 
 use std::path::PathBuf;
 use std::time::Duration;

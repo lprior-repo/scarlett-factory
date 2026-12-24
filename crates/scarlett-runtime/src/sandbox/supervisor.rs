@@ -217,6 +217,11 @@ async fn run_with_toolchain_store(
         Some(directory) => scope.cargo_directory(directory)?,
         None => scope.worktree().to_path_buf(),
     };
+    tokio::select! {
+        biased;
+        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
+        () = crate::sandbox::vendor_fetch::fetch_missing(&cargo_directory) => {}
+    }
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
     let plan = match &toolchain {
         JobToolchain::Cached { .. } => {

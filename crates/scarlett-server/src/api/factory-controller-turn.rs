@@ -415,6 +415,9 @@ const MAX_STEPS: usize = 24;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Shown on the card when a run's time ends while it waits for a person.
+pub(in crate::units) const UNANSWERED_REQUEST: &str = "Nobody answered the run's approval request in time. Start it again and answer sooner, or set `unattended` for this repository.";
+
 #[derive(Clone, PartialEq, Eq)]
 struct RouteAuthorization {
     provider: String,
@@ -2631,6 +2634,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
+        let waiting_hub = Arc::clone(&hub);
         let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
         Ok((
             Box::pin(async move {
@@ -2898,14 +2902,20 @@ impl TurnRuntime {
                 };
                 let result = tokio::select! {
                     biased;
-                    result = timeout(TURN_TIMEOUT, work) => match result {
+                    result = within_turn(
+                        TURN_TIMEOUT,
+                        work,
+                        &waiting_hub,
+                        &thread,
+                        &cancellation_run_id,
+                    ) => match result {
                         Ok(result) => {
                             if matches!(&result, TurnDisposition::Complete) {
                                 cancellation.disarm();
                             }
                             return result;
                         }
-                        Err(_) => "controller turn timed out".to_owned(),
+                        Err(reason) => reason.to_owned(),
                     },
                     _ = shutdown.changed() => {
                         metered(Some(&meter), |meter| meter.interrupted = true);
@@ -2944,6 +2954,24 @@ impl TurnRuntime {
             initial,
         ))
     }
+}
+
+/// Runs a turn for at most `limit`. Dropping the work withdraws its open
+/// request, so whether it was waiting for a person is read before that.
+async fn within_turn<T>(
+    limit: Duration,
+    work: impl Future<Output = T>,
+    hub: &ApprovalHub,
+    thread: &str,
+    run: &str,
+) -> Result<T, &'static str> {
+    tokio::pin!(work);
+    timeout(limit, work.as_mut()).await.map_err(|_| {
+        match hub.with_state(|state| state.pending_tool_for(thread, run)) {
+            Ok(Some(_)) => UNANSWERED_REQUEST,
+            _ => "controller turn timed out",
+        }
+    })
 }
 
 fn parse_role_config(raw: &OsStr) -> Result<RoleModelConfig, TurnStartError> {
@@ -3337,6 +3365,7 @@ const FAILURE_KINDS: &[&str] = &[
     "provider ended without assistant text or tool calls",
     "controller turn budget exhausted",
     "controller turn timed out",
+    UNANSWERED_REQUEST,
     "controller turn cancelled",
     "controller turn did not confirm completion",
     "controller response exceeds",
@@ -3461,15 +3490,8 @@ pub(in crate::units) fn failure_label(error: &str) -> FailureLabel<'_> {
             .filter(|code| {
                 code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
             }),
-        transport: scarlett_runtime::providers::TRANSPORT_FAILURES
-            .into_iter()
-            .filter(|_| kind == "HttpError")
-            .find(|reason| {
-                error
-                    .strip_suffix(']')
-                    .and_then(|error| error.strip_suffix(reason))
-                    .is_some_and(|error| error.ends_with(" ["))
-            }),
+        transport: scarlett_runtime::providers::named_transport_failure(error)
+            .filter(|_| kind == "HttpError"),
     }
 }
 

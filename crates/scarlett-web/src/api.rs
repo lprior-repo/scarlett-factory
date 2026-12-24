@@ -379,6 +379,7 @@ pub(super) struct CardSource {
 #[serde(rename_all = "camelCase")]
 pub(super) struct CardSourceMetadata {
     pub github_pull_request_number: Option<u64>,
+    pub gitlab_merge_request_iid: Option<u64>,
 }
 
 fn deserialize_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>

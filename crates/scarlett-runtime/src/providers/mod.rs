@@ -1641,7 +1641,7 @@ impl Iterator for RigChatStream {
 }
 
 /// Every reason [`provider_error_text`] can append.
-pub const TRANSPORT_FAILURES: [&str; 6] = [
+const TRANSPORT_FAILURES: [&str; 6] = [
     "DNS lookup failed",
     "TLS failed",
     "connection refused",
@@ -1649,6 +1649,15 @@ pub const TRANSPORT_FAILURES: [&str; 6] = [
     "timed out",
     "unreachable",
 ];
+
+/// The reason [`provider_error_text`] appended to `text`, if it appended one.
+pub fn named_transport_failure(text: &str) -> Option<&'static str> {
+    let text = text.strip_suffix(']')?;
+    TRANSPORT_FAILURES.into_iter().find(|reason| {
+        text.strip_suffix(reason)
+            .is_some_and(|text| text.ends_with(" ["))
+    })
+}
 
 /// Why a request got no reply, from the causes beneath the client's own error,
 /// whose text stops at the URL.

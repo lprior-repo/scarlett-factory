@@ -42,12 +42,18 @@ impl<'a> Review<'a> {
             .work_item
             .sources
             .iter()
-            .find(|source| source.metadata.github_pull_request_number == Some(number))
+            .find(|source| {
+                source.metadata.github_pull_request_number == Some(number)
+                    || source.metadata.gitlab_merge_request_iid == Some(number)
+            })
             .and_then(|source| source.url.as_deref())
             .filter(|url| url.starts_with("https://"));
-        let current = metadata.reviewed_pull_request_number == Some(number)
-            && metadata.reviewed_head_sha.is_some()
-            && metadata.reviewed_head_sha == metadata.pull_request_head_sha;
+        let heads_match = match (&metadata.reviewed_head_sha, &metadata.pull_request_head_sha) {
+            (Some(reviewed), Some(head)) => reviewed.eq_ignore_ascii_case(head),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let current = metadata.reviewed_pull_request_number == Some(number) && heads_match;
         let verdict = match metadata.review_verdict.as_deref() {
             Some("approve") if current => Verdict::Approved,
             Some("request changes") if current => Verdict::ChangesRequested,
@@ -141,6 +147,68 @@ mod tests {
                 })
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_verdict_counts_when_the_recorded_head_matches_ignoring_case()
+    -> Result<(), serde_json::Error> {
+        const URL: &str = "https://github.com/o/r/pull/8";
+        let card = card(
+            json!({"openPullRequestNumber":8,"pullRequestHeadSha":"ABC123","reviewVerdict":"approve",
+                "reviewedPullRequestNumber":8,"reviewedHeadSha":"abc123","reviewFindings":"why"}),
+            URL,
+        )?;
+        let review = Review::of(&card).expect("review present");
+        assert_eq!(review.verdict, Verdict::Approved);
+        Ok(())
+    }
+
+    #[test]
+    fn a_verdict_survives_a_new_working_pull_request_with_no_recorded_head()
+    -> Result<(), serde_json::Error> {
+        const URL: &str = "https://github.com/o/r/pull/8";
+        let card = card(
+            json!({"openPullRequestNumber":8,"reviewVerdict":"request changes",
+                "reviewedPullRequestNumber":8,"reviewedHeadSha":"abc123","reviewFindings":"why"}),
+            URL,
+        )?;
+        let review = Review::of(&card).expect("review present");
+        assert_eq!(review.verdict, Verdict::ChangesRequested);
+        assert_eq!(review.findings, Some("why"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_verdict_counts_only_for_the_pull_request_it_reviewed() -> Result<(), serde_json::Error> {
+        const URL: &str = "https://github.com/o/r/pull/8";
+        let card = card(
+            json!({"openPullRequestNumber":8,"reviewVerdict":"approve",
+                "reviewedPullRequestNumber":7,"reviewedHeadSha":"abc123","reviewFindings":"why"}),
+            URL,
+        )?;
+        assert_eq!(
+            Review::of(&card).map(|review| review.verdict),
+            Some(Verdict::Waiting)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_gitlab_merge_request_link_still_shows() -> Result<(), serde_json::Error> {
+        let card = serde_json::from_value(json!({
+            "id":"card","title":"Card","stages":["pr-review"],"revision":1,
+            "metadata":{"openPullRequestNumber":21},
+            "workItem":{"sources":[
+                {"url":"https://gitlab.com/o/r/-/merge_requests/21","metadata":{"gitlabMergeRequestIid":21}}
+            ]}
+        }))?;
+        let review = Review::of(&card).expect("review present");
+        assert_eq!(review.number, 21);
+        assert_eq!(
+            review.url,
+            Some("https://gitlab.com/o/r/-/merge_requests/21")
+        );
         Ok(())
     }
 

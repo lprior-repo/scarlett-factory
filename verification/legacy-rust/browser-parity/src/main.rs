@@ -484,6 +484,7 @@ struct Session<'a> {
     http: &'a Client,
     driver: &'a str,
     id: String,
+    logs: std::cell::RefCell<Vec<String>>,
 }
 
 fn lit(s: &str) -> String {
@@ -538,7 +539,7 @@ impl Session<'_> {
         self.cmd(
             Method::POST,
             "/goog/cdp/execute",
-            Some(json!({"cmd":"Network.disable","params":{}})),
+            Some(json!({"cmd":"Network.enable","params":{}})),
         )?;
         Ok(())
     }
@@ -593,12 +594,184 @@ impl Session<'_> {
             .to_owned())
     }
 
-    fn exec(&self, script: &str) -> Res<Value> {
-        self.cmd(
+    fn elements(&self, using: &str, value: &str) -> Res<Vec<String>> {
+        let v = self.cmd(
             Method::POST,
-            "/execute/sync",
-            Some(json!({ "script": script, "args": [] })),
+            "/elements",
+            Some(json!({ "using": using, "value": value })),
+        )?;
+        let entries = v
+            .as_array()
+            .ok_or_else(|| format!("elements response missing array: {v}"))?;
+        let mut ids = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let id = entry[ELEMENT_KEY]
+                .as_str()
+                .ok_or_else(|| format!("element id missing in {entry}"))?
+                .to_owned();
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
+    fn find_css(&self, selector: &str) -> Res<String> {
+        Ok(self
+            .elements("css selector", selector)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("element missing for {selector}"))?)
+    }
+
+    fn count_css(&self, selector: &str) -> Res<usize> {
+        Ok(self.elements("css selector", selector)?.len())
+    }
+
+    fn find_all(&self, xpath: &str) -> Res<Vec<String>> {
+        self.elements("xpath", xpath)
+    }
+
+    fn attr(&self, id: &str, name: &str) -> Res<Option<String>> {
+        let value = self.cmd(
+            Method::GET,
+            &format!("/element/{id}/attribute/{name}"),
+            None,
+        )?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            value
+                .as_str()
+                .ok_or_else(|| format!("attribute {name} is not a string"))?
+                .to_owned(),
+        ))
+    }
+
+    fn css_value(&self, id: &str, name: &str) -> Res<String> {
+        Ok(self
+            .cmd(Method::GET, &format!("/element/{id}/css/{name}"), None)?
+            .as_str()
+            .ok_or_else(|| -> String { format!("css {name} missing") })?
+            .to_owned())
+    }
+
+    fn text_content(&self, id: &str) -> Res<String> {
+        let value = self.cmd(
+            Method::GET,
+            &format!("/element/{id}/property/textContent"),
+            None,
+        )?;
+        Ok(value
+            .as_str()
+            .ok_or_else(|| format!("textContent missing for {id}"))?
+            .to_owned())
+    }
+
+    fn rendered_text(&self, id: &str) -> Res<String> {
+        let value = self.cmd(Method::GET, &format!("/element/{id}/text"), None)?;
+        Ok(value
+            .as_str()
+            .ok_or_else(|| format!("rendered text missing for {id}"))?
+            .to_owned())
+    }
+
+    fn document_dark(&self) -> Res<bool> {
+        let id = self.find_css("html")?;
+        Ok(self
+            .attr(&id, "class")?
+            .is_some_and(|c| c.split_whitespace().any(|t| t == "dark")))
+    }
+
+    fn performance_urls(&self) -> Res<Vec<String>> {
+        let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "performance" })))?;
+        let mut urls = self.logs.borrow_mut();
+        for entry in entries.as_array().ok_or("performance log missing")? {
+            let text = entry["message"]
+                .as_str()
+                .ok_or("performance log message missing")?;
+            let entry: Value = serde_json::from_str(text)?;
+            let event = &entry["message"];
+            if event["method"] != "Network.requestWillBeSent" {
+                continue;
+            }
+            if event["params"]["type"] == "Document" {
+                urls.clear();
+            }
+            let url = event["params"]["request"]["url"]
+                .as_str()
+                .ok_or("performance request URL missing")?;
+            urls.push(url.to_owned());
+        }
+        Ok(urls.clone())
+    }
+
+    fn query_of(url: &str) -> Option<Vec<(&str, &str)>> {
+        let rest = url.split_once("//")?.1;
+        let path = rest.split(['?', '#']).next()?;
+        if !path.ends_with("/session-rows") {
+            return None;
+        }
+        let query = rest.split_once('?')?.1.split('#').next()?;
+        Some(
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .collect(),
         )
+    }
+
+    fn session_rows_filters(urls: &[String]) -> bool {
+        urls.iter().any(|url| {
+            let query = match Session::query_of(url) {
+                Some(q) => q,
+                None => return false,
+            };
+            let expected = [
+                ("sort", "created"),
+                ("groupBy", "status"),
+                ("owner", "mine"),
+                ("status", "waiting"),
+            ];
+            expected
+                .iter()
+                .all(|(k, v)| query.iter().any(|(a, b)| a == k && b == v))
+        })
+    }
+
+    fn layout_metrics(&self) -> Res<(u64, u64)> {
+        let metrics = self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({ "cmd": "Page.getLayoutMetrics", "params": {} })),
+        )?;
+        Ok((
+            metrics["cssLayoutViewport"]["clientWidth"]
+                .as_u64()
+                .ok_or("missing viewport")?,
+            metrics["cssContentSize"]["width"]
+                .as_u64()
+                .ok_or("missing content width")?,
+        ))
+    }
+
+    fn page_view(&self) -> Res<Value> {
+        let title = self
+            .cmd(Method::GET, "/title", None)?
+            .as_str()
+            .ok_or("page title missing")?
+            .to_owned();
+        let body = self.find("//body")?;
+        let text: String = self.rendered_text(&body)?.chars().take(800).collect();
+        let fields = self
+            .find_all("//label")?
+            .iter()
+            .map(|id| self.rendered_text(id))
+            .collect::<Res<Vec<_>>>()?;
+        Ok(json!({
+            "title": title,
+            "text": text,
+            "fields": fields
+        }))
     }
 
     fn find(&self, xpath: &str) -> Res<String> {
@@ -618,12 +791,7 @@ impl Session<'_> {
     }
 
     fn count(&self, xpath: &str) -> Res<usize> {
-        let v = self.cmd(
-            Method::POST,
-            "/elements",
-            Some(json!({ "using": "xpath", "value": xpath })),
-        )?;
-        Ok(v.as_array().map_or(0, Vec::len))
+        Ok(self.elements("xpath", xpath)?.len())
     }
 
     fn check_draft(&self, title: &str, description: &str) -> Res<()> {
@@ -672,14 +840,17 @@ impl Session<'_> {
 
     fn browser_errors(&self) -> Res<Vec<String>> {
         let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "browser" })))?;
-        Ok(entries
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e["message"].as_str())
-            .filter(|m| m.contains("Uncaught"))
-            .map(str::to_owned)
-            .collect())
+        let entries = entries.as_array().ok_or("browser log missing")?;
+        let mut errors = Vec::new();
+        for entry in entries {
+            let message = entry["message"]
+                .as_str()
+                .ok_or("browser log message missing")?;
+            if message.contains("Uncaught") {
+                errors.push(message.to_owned());
+            }
+        }
+        Ok(errors)
     }
 }
 
@@ -746,14 +917,9 @@ fn assert_stale_card_patch_rejected(
 
 fn verify_wasm(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     let wasm_url = until("WASM resource entry", || {
-        let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
-        Ok(names
-            .as_array()
+        Ok(s.performance_urls()?
             .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find(|n| n.starts_with(&format!("{base}/")) && is_wasm(n))
-            .map(str::to_owned))
+            .find(|n| n.starts_with(&format!("{base}/")) && is_wasm(n)))
     })?;
     let resp = http.get(&wasm_url).send()?;
     let content_type = resp
@@ -960,7 +1126,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     )?;
     let seeded_multi = work_item(http, &cards, "Server concurrent edit")?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: intake, planning")?;
+    s.wait_text("Stage: Intake, Planning")?;
     s.find("//*[normalize-space(.)='Moving a work item requires a single active stage.']")?;
     if s.count("//label[normalize-space(.)='Move to']")? != 0 {
         return Err("multi-stage card still offers a move control".into());
@@ -994,11 +1160,11 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         "stage_history - (jsonb_array_length(stage_history)-1)",
     )?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: intake")?;
+    s.wait_text("Stage: Intake")?;
 
     s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
     s.click(&button("Move work item"))?;
-    s.wait_text("Stage: canceled")?;
+    s.wait_text("Stage: Canceled")?;
     let verify_history = || -> Res<()> {
         s.find(&format!("{history}/li[1][@data-stage='intake'][@data-state='exited']//p[@data-testid='card-timeline-exited']/time[@datetime]"))?;
         s.find(&format!("{history}/li[2][@data-stage='canceled'][@data-state='current']//*[@data-testid='card-timeline-current']"))?;
@@ -1006,7 +1172,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     };
     verify_history()?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: canceled")?;
+    s.wait_text("Stage: Canceled")?;
     verify_history()?;
 
     verify_project_controls(http, s, base, &project)?;
@@ -1045,10 +1211,15 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.click(&link(sidebar, "Board settings"))?;
     s.fill(&field("Board name"), "Renamed Work")?;
     s.click(&button("Save changes"))?;
-    s.find(&link(sidebar, "Renamed Work"))?;
+    let board_name = |name| {
+        s.find(&format!(
+            "//main[@data-testid='board-settings-page']//h1[.='{name}']"
+        ))
+    };
+    board_name("Renamed Work")?;
     s.click(&button("Reset to default"))?;
     s.click(&button("Reset"))?;
-    s.find(&link(sidebar, "Work"))?;
+    board_name("Work")?;
 
     s.click(&link(sidebar, "Routing"))?;
     s.wait_text("Intake routing")?;
@@ -1241,9 +1412,9 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.click(&link(sidebar, "Board settings"))?;
     s.find("//*[@data-testid='board-phases']//*[@data-phase='intake']")?;
 
-    verify_overview(s)?;
+    verify_overview(s, project)?;
 
-    s.click(&link(sidebar, "Attention"))?;
+    s.click(&link(sidebar, "Needs Attention"))?;
     s.wait_text("Live")?;
     s.click(&format!("{}//option[@value='archived']", field("View")))?;
     s.find("//*[@data-testid='factory-attention']")?;
@@ -1265,13 +1436,10 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
             .ends_with("/settings/preferences")
             .then_some(()))
     })?;
-    s.wait_text("Color scheme for the interface.")?;
+    s.find("//p[starts-with(., 'Color scheme for the interface.')]")?;
     s.click(&format!("{}//option[@value='dark']", field("Theme")))?;
     refresh()?;
-    until("saved dark theme", || {
-        let dark = s.exec("return document.documentElement.classList.contains('dark');")?;
-        Ok((dark.as_bool() == Some(true)).then_some(()))
-    })?;
+    until("saved dark theme", || Ok(s.document_dark()?.then_some(())))?;
     s.click(&link("//nav[@aria-label='Settings sections']", "Models"))?;
     model_settings::verify_model_packs(http, s, base, project)?;
     verify_connections(http, s, base)?;
@@ -1401,7 +1569,7 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
         s.cmd(Method::POST, "/refresh", Some(json!({})))?;
         check(true, true)?;
         s.click("//button[@data-pat-remove='default']")?;
-        s.click("//*[@data-pat-confirm='default']/button[.='Cancel']")?;
+        s.click("//*[@data-pat-confirm='default']//button[.='Cancel']")?;
         check(true, true)?;
         for kind in ["default", "reviewer"] {
             s.click(&format!(
@@ -1442,6 +1610,8 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
 
 fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     let reset = "//button[@data-testid='session-filter-reset']";
+    s.click("//details[@class='recent-sessions' and not(@open)]/summary")?;
+    s.click("//details[@class='session-filter-disclosure' and not(@open)]/summary")?;
     s.find(&format!("{reset}[@disabled]"))?;
     for (control, value) in [
         ("sort", "created"),
@@ -1455,8 +1625,7 @@ fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     }
     s.wait_text("No sessions match these filters.")?;
     until("real filtered sessions read", || {
-        let received = s.exec("return performance.getEntriesByType('resource').some(({name}) => { const u = new URL(name); return u.pathname.endsWith('/session-rows') && u.searchParams.get('sort') === 'created' && u.searchParams.get('groupBy') === 'status' && u.searchParams.get('owner') === 'mine' && u.searchParams.get('status') === 'waiting'; });")?;
-        Ok((received.as_bool() == Some(true)).then_some(()))
+        Ok(Session::session_rows_filters(&s.performance_urls()?).then_some(()))
     })?;
     s.click(reset)?;
     s.wait_text("No sessions yet.")?;
@@ -1496,14 +1665,30 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
         return Err("repository without visible metadata rendered an environment toggle".into());
     }
     verify_repository_environment_toggle(s, base, project)?;
-    let layout = s.exec("const list = document.querySelector('.repository-inventory'); return { columns: getComputedStyle(list.querySelector('dl')).gridTemplateColumns.split(' ').length, excluded: getComputedStyle(list.querySelector('[data-membership=Excluded]')).borderTopStyle };")?;
-    if layout != json!({"columns": 2, "excluded": "dashed"}) {
-        return Err(format!("unexpected desktop inventory layout: {layout}").into());
+    let dl = s.find_css(".repository-inventory dl")?;
+    let excluded = s.find_css(".repository-inventory [data-membership=Excluded]")?;
+    let columns = s
+        .css_value(&dl, "grid-template-columns")?
+        .split_whitespace()
+        .count();
+    let border = s.css_value(&excluded, "border-top-style")?;
+    if columns != 2 || border != "dashed" {
+        return Err(format!(
+            "unexpected desktop inventory layout: columns={columns}, excluded border {border}"
+        )
+        .into());
     }
     s.viewport(390, 844)?;
-    let width = s.exec("const root = document.documentElement; const info = document.querySelector('.repository-inventory dl'); return {viewport: window.innerWidth, overflow: root.scrollWidth > root.clientWidth, columns: getComputedStyle(info).gridTemplateColumns.split(' ').length};")?;
-    if width != json!({"viewport": 390, "overflow": false, "columns": 1}) {
-        return Err(format!("unexpected narrow inventory layout: {width}").into());
+    let (viewport, content) = s.layout_metrics()?;
+    let columns = s
+        .css_value(&dl, "grid-template-columns")?
+        .split_whitespace()
+        .count();
+    if viewport != 390 || content > viewport || columns != 1 {
+        return Err(format!(
+            "unexpected narrow inventory layout: viewport={viewport}, content={content}, columns={columns}"
+        )
+        .into());
     }
     verify_factory_switcher(s, base, project)?;
     println!(
@@ -1545,8 +1730,9 @@ fn verify_repository_environment_toggle(s: &Session<'_>, base: &str, project: &s
 }
 
 fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    s.viewport(1200, 900)?;
     s.navigate(&format!("{base}/factories/{project}/work"))?;
-    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Legacy default']")?;
+    s.find("//aside[contains(@class, 'sidebar')]//button[@data-testid='factory-switcher-toggle' and contains(., 'Legacy default')]")?;
     let toggle = "//button[@data-testid='factory-switcher-toggle']";
     let item =
         |id: &str| format!("//button[@data-testid='factory-option'][@data-project-id='{id}']");
@@ -1565,7 +1751,7 @@ fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()
     until("other factory board", || {
         Ok(s.current_url()?.starts_with(&expected).then_some(()))
     })?;
-    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Model packs']")?;
+    s.find("//aside[contains(@class, 'sidebar')]//button[@data-testid='factory-switcher-toggle' and contains(., 'Model packs')]")?;
     Ok(())
 }
 
@@ -1588,6 +1774,7 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     )?;
     s.click(&format!("{row}//option[@value='terminal']"))?;
     s.check_narrow_layout()?;
+    s.viewport(1200, 900)?;
     s.click(&button("Create board"))?;
     let route = format!("{base}/factories/{project}/boards/parity-order");
     until("new custom board route", || {
@@ -1653,7 +1840,7 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     until("return to a remaining board", || {
         Ok((work_project(&s.current_url()?, base).as_deref() == Some(project)).then_some(()))
     })?;
-    s.find(&link("//nav[@aria-label='Boards']", "Work"))?;
+    s.find(&link("//nav[@aria-label='Workspace']", "Work"))?;
     if http.get(&board).send()?.status().as_u16() != 404
         || s.count(&link(
             "//nav[@aria-label='Boards']",
@@ -1665,14 +1852,28 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     Ok(())
 }
 
-fn verify_overview(s: &Session<'_>) -> Res<()> {
-    s.click(&link("//nav[@aria-label='Factory']", "Overview"))?;
-    s.find("//*[@data-testid='factory-overview']//h1[normalize-space(.)='Overview']")?;
-    s.wait_text("No completions in this window.")?;
-    s.find("//tr[th='Median']/td[normalize-space(.)='No data']")?;
+fn verify_overview(s: &Session<'_>, project: &str) -> Res<()> {
+    s.click(&link("//nav[@aria-label='Workspace']", "Operations"))?;
+    s.wait_text("No delivery metrics were recorded for this period.")?;
+    load_fixture(&format!(
+        r#"UPDATE factory_board_items SET stages='["planning"]'::jsonb,
+            stage_history=stage_history || jsonb_build_array(jsonb_build_object('stage','planning','enteredAt',clock_timestamp(),'by','local')),
+            sessions='{{"planning":"parity-overview-session"}}'::jsonb, created_at='2025-11-01T00:00:00Z',
+            revision=revision+1, updated_at=clock_timestamp(), changed_at=clock_timestamp()
+         WHERE org_id='local' AND factory_project_id='{project}' AND stages='["intake"]'::jsonb"#
+    ))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find("//*[@data-testid='factory-operations']//h1[normalize-space(.)='Operations']")?;
+    s.wait_text("No completions in this period.")?;
+    s.find("//div[dt='Median lead time']/dd[@class='unmeasured']")?;
     s.find("//tr[th='Threshold 1']/td[normalize-space(.)='14400']")?;
 
-    let throughput = "//section[@aria-labelledby='overview-throughput-title']//tbody";
+    let covered = |days: u32| {
+        format!(
+            "//section[@aria-labelledby='overview-summary-title'][.//div[dt='Completed work items']/dd='0']/p[starts-with(., '{days} days covered')]"
+        )
+    };
+    s.find(&covered(30))?;
     let set_date = |label, digits, expected: &str| -> Res<()> {
         let element = s.find(&field(label))?;
         s.cmd(
@@ -1702,13 +1903,9 @@ fn verify_overview(s: &Session<'_>) -> Res<()> {
     set_date("From", "01012026", "2026-01-01")?;
     set_date("To", "01032026", "2026-01-03")?;
     s.click(&button("Apply range"))?;
-    s.find(&format!("{throughput}/tr[1][th='2026-01-01'][td='0']"))?;
-    s.find(&format!("{throughput}/tr[3][th='2026-01-03'][td='0']"))?;
-    if s.count(&format!("{throughput}/tr"))? != 3 {
-        return Err("custom overview range must cover exactly three UTC days".into());
-    }
-    s.click(&button("Clear range"))?;
-    s.find(&format!("{throughput}/tr[30]"))?;
+    s.find(&covered(3))?;
+    s.click(&button("Reset range"))?;
+    s.find(&covered(30))?;
     Ok(())
 }
 
@@ -1750,9 +1947,7 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     {
         return Err(format!("factory details did not persist after Save: {record}").into());
     }
-    s.navigate(&format!(
-        "{base}/dioxus/factories/{project}/settings/factory-details"
-    ))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     let loaded = s.find(&description)?;
     if s.cmd(
         Method::GET,
@@ -1776,29 +1971,38 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     let project = "a1000000-0000-4000-8000-000000000002";
     // The dx client router is mounted under base_path /dioxus; the studio fallback serves
     // the shell for unprefixed paths but the router only matches prefixed ones on origin/main.
-    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/preferences"))?;
+    s.navigate(&format!(
+        "{base}/dioxus/factories/{project}/settings/preferences"
+    ))?;
     verify_wasm(http, s, base)?;
     s.find("//h1[@id='settings-preferences']")?;
     s.click("//select[@id='settings-theme']/option[@value='dark']")?;
     until("dark theme applied by the control", || {
-        let applied = s.exec("return document.documentElement.classList.contains('dark');")?;
-        Ok((applied.as_bool() == Some(true)).then_some(()))
+        Ok(s.document_dark()?.then_some(()))
     })?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     until("saved dark theme after deep-link reload", || {
-        let applied = s.exec(
-            "return document.documentElement.classList.contains('dark') && document.querySelector('#settings-theme')?.value === 'dark';",
-        )?;
-        Ok((applied.as_bool() == Some(true)).then_some(()))
+        let applied = s.document_dark()?;
+        let choice = s.find_css("#settings-theme")?;
+        let value = s
+            .cmd(Method::GET, &format!("/element/{choice}/property/value"), None)?
+            .as_str()
+            .ok_or("settings theme value missing")?
+            .to_owned();
+        Ok((applied && value == "dark").then_some(()))
     })?;
     s.click("//a[normalize-space(.)='Models']")?;
     s.find("//h1[@id='settings-models']")?;
     s.find("//select[@id='settings-model-scope' and not(@disabled)]")?;
     s.find("//code[normalize-space(.)='alpha-oracle/alpha']")?;
-    let org_model_visible = s.exec(
-        "return Array.from(document.querySelectorAll('code')).some(node => node.textContent === 'org-oracle/shared');",
-    )?;
-    if org_model_visible.as_bool() != Some(false) {
+    let org_model_visible = s
+        .find_all("//code")?
+        .iter()
+        .map(|id| s.text_content(id))
+        .collect::<Res<Vec<_>>>()?
+        .iter()
+        .any(|t| t == "org-oracle/shared");
+    if org_model_visible {
         return Err("organization model appeared in the personal-scope catalog".into());
     }
     model_settings::verify_personal_packs(http, s, base, project)?;
@@ -1825,24 +2029,29 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
 fn verify_memory_settings(s: &Session<'_>) -> Res<()> {
     s.click("//a[normalize-space(.)='Memory']")?;
     s.find("//h1[@id='settings-memory']")?;
-    let not_found = s.exec("return document.body.innerText.includes('Settings section not found');")?;
-    if not_found.as_bool() == Some(true) {
+    let body = s.find("//body")?;
+    if s.rendered_text(&body)?
+        .contains("Settings section not found")
+    {
         return Err("memory settings section did not resolve".into());
     }
     // The section must resolve (the red baseline died on "Settings section not found").
     s.wait_text("Observational memory settings for this factory.")?;
-    // It then renders honestly per state: catalog-unavailable when /web/config/models 503s,
-    // otherwise model cards whose attachment controls stay disabled until the native route mounts.
-    let catalog_unavailable =
-        s.exec("return document.body.innerText.includes('Model catalog unavailable');")?;
-    if catalog_unavailable.as_bool() == Some(true) {
+    let catalog_unavailable = s
+        .rendered_text(&body)?
+        .contains("Model catalog unavailable");
+    if catalog_unavailable {
         s.find("//p[contains(normalize-space(.),'Model catalog unavailable')]")?;
         return Ok(());
     }
     s.find("//div[@class='memory-card']//span[normalize-space(.)='Observe attachments']")?;
-    s.find("//button[normalize-space(.)='Auto' and @disabled]")?;
-    // The note carries the reason inline ("Editing unavailable: {code}"), so match on contains.
-    s.find("//p[contains(normalize-space(.),'Editing unavailable')]")?;
+    let always = "(//div[@class='memory-card'])[1]//div[@aria-label='Observe attachments']/button[normalize-space(.)='Always observe']";
+    s.click(&format!(
+        "{always}[@aria-pressed='false' and not(@disabled)]"
+    ))?;
+    s.find(&format!("{always}[@aria-pressed='true']"))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find(&format!("{always}[@aria-pressed='true']"))?;
     Ok(())
 }
 
@@ -1856,8 +2065,10 @@ fn create_intake_rule(s: &Session<'_>, name: &str, event: &str) -> Res<()> {
 }
 
 fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
-    let names = s.exec("return Array.from(document.querySelectorAll('[data-testid=\"intake-route\"] > strong'), el => el.textContent.trim());")?;
-    Ok(serde_json::from_value(names)?)
+    s.find_all("//*[@data-testid='intake-route']/strong")?
+        .iter()
+        .map(|id| s.text_content(id).map(|t| t.trim().to_owned()))
+        .collect()
 }
 
 fn fixture_db() -> Command {
@@ -2015,8 +2226,12 @@ fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
             .map(|n| format!("Transcript fixture {n:03}"))
             .collect();
         until("ordered transcript page", || {
-            let observed = s.exec("return Array.from(document.querySelectorAll('.transcript .message-text'), node => node.textContent);")?;
-            Ok((observed == json!(expected)).then_some(()))
+            let observed = s
+                .find_all("//*[contains(concat(' ', normalize-space(@class), ' '), ' transcript ')]//*[contains(concat(' ', normalize-space(@class), ' '), ' message-text ')]")?
+                .iter()
+                .map(|id| s.text_content(id))
+                .collect::<Res<Vec<_>>>()?;
+            Ok((observed == expected).then_some(()))
         })
     };
     let route = format!("{base}/factories/{project}/user/threads");
@@ -2064,7 +2279,7 @@ fn main() -> Res<()> {
                         "--window-size=1200,900"
                     ]
                 },
-                "goog:loggingPrefs": { "browser": "SEVERE" }
+                "goog:loggingPrefs": { "browser": "SEVERE", "performance": "ALL" }
             }
         }
     });
@@ -2082,6 +2297,7 @@ fn main() -> Res<()> {
         http: &http,
         driver: &driver.url,
         id,
+        logs: std::cell::RefCell::new(Vec::new()),
     };
 
     let result = match shot.as_deref() {
@@ -2116,10 +2332,7 @@ fn main() -> Res<()> {
     };
     if result.is_err() && shot.as_deref() != Some("--tool-decision-fixture") {
         eprintln!("Page URL: {:?}", session.current_url());
-        eprintln!(
-            "Page view: {:?}",
-            session.exec("return {title: document.title, text: document.body.innerText.slice(0, 800), fields: Array.from(document.querySelectorAll('label'), label => label.innerText)};")
-        );
+        eprintln!("Page view: {:?}", session.page_view());
         eprintln!("Browser errors: {:?}", session.browser_errors());
     }
     let _ = raw(

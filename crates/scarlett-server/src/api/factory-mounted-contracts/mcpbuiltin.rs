@@ -58,7 +58,7 @@ async fn discovery_challenges_only_when_protected_and_never_accepts_another_orig
         let mut request = Request::builder()
             .method(Method::POST)
             .uri("/api/mcp")
-            .header(header::HOST, "localhost")
+            .header(header::HOST, "localhost:4111")
             .header(header::ORIGIN, origin)
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(secret) = token {

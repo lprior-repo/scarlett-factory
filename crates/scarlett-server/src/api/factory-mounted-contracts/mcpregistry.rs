@@ -249,7 +249,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
         let req = Request::builder()
             .method(Method::POST)
             .uri(format!("/api/mcp/scarlett/tools/{name}/execute?readonly=0"))
-            .header(header::HOST, "localhost")
+            .header(header::HOST, "localhost:4111")
             .header(header::ORIGIN, origin)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::CONTENT_TYPE, "application/json")

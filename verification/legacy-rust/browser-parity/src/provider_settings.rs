@@ -140,7 +140,27 @@ fn make_success_provider(s: &Session<'_>, http: &Client, base: &str) -> Res<()> 
 fn edit_endpoint(s: &Session<'_>, url: &str, has_header: bool) -> Res<()> {
     s.click(&format!("{}{}[not(@disabled)]", row(), button("Edit")))?;
     s.find(DIALOG)?;
-    let blanks = s.exec("return [document.querySelector('#provider-key')?.value, document.querySelector('#header-0-value')?.value];")?;
+    let key = s.find_css("#provider-key")?;
+    let header = if s.count_css("#header-0-value")? == 0 {
+        None
+    } else {
+        Some(s.find_css("#header-0-value")?)
+    };
+    let blank = |id: Option<String>| -> Res<Option<String>> {
+        match id {
+            Some(id) => {
+                let value = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+                Ok(Some(
+                    value
+                        .as_str()
+                        .ok_or("provider secret field value missing")?
+                        .to_owned(),
+                ))
+            }
+            None => Ok(None),
+        }
+    };
+    let blanks = json!([blank(Some(key))?, blank(header)?]);
     if blanks != json!(["", has_header.then_some("")]) {
         return Err("edit form exposed saved secret values instead of blank secret fields".into());
     }

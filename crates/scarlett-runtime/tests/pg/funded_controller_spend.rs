@@ -410,19 +410,23 @@ async fn a_failed_reply_settles_only_when_its_usage_is_complete() -> TestResult 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
 async fn operator_listed_reported_model_settles_at_the_entry_price() -> TestResult {
-    factory_schema::with_factory_pool("alias", |pool, _| async move {
-        schema_setup(&pool).await?;
-        let identity = setup(&pool, 1, GRANT).await?;
-        reserve_initial_attempt(&pool, &identity, GRANT).await?;
-        let mut pricing = unit_pricing();
-        pricing["reportedModels"] = json!(["model-2026"]);
-        let reply = completion("model-2026", Some(ten_microusd()));
-        let provider = funded(&pool, &identity, GRANT, Some(pricing), vec![reply]).await?;
-        assert_eq!(call(&provider).await, None);
-        assert_eq!(ledger(&pool).await?, (90, 10, 90));
-        Ok(())
-    })
-    .await
+    // "*" is for a router that reports whichever model it picked.
+    for listed in ["model-2026", "*"] {
+        factory_schema::with_factory_pool("alias", |pool, _| async move {
+            schema_setup(&pool).await?;
+            let identity = setup(&pool, 1, GRANT).await?;
+            reserve_initial_attempt(&pool, &identity, GRANT).await?;
+            let mut pricing = unit_pricing();
+            pricing["reportedModels"] = json!([listed]);
+            let reply = completion("model-2026", Some(ten_microusd()));
+            let provider = funded(&pool, &identity, GRANT, Some(pricing), vec![reply]).await?;
+            assert_eq!(call(&provider).await, None);
+            assert_eq!(ledger(&pool).await?, (90, 10, 90));
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

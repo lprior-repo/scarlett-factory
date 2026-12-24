@@ -1797,7 +1797,8 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
             "{name}: {}",
             capture.text()
         );
-        for _ in 0..600 {
+        // A provider that cannot be reached is asked again after 2, 4, 8 and 16 seconds.
+        for _ in 0..1800 {
             if capture.text().contains("controller turn failed") {
                 return Ok(capture.text());
             }
@@ -1866,6 +1867,30 @@ fn failure_kind_repeats_only_its_own_words() {
         failure_kind("database error: SQLSTATE 55P03"),
         ("database error", None)
     );
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_waiting_for_a_person_says_so() {
+    use super::{UNANSWERED_REQUEST, within_turn};
+    use scarlett_runtime::turn::approval_park::ParkingApprovalGate;
+    use scarlett_runtime::turn::controller_turn::AsyncApprovalGate;
+
+    let limit = std::time::Duration::from_millis(100);
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "thread", "run");
+    let args = json!({});
+    let waiting = gate.decide("call", "cargo_test", &args);
+    let ended = within_turn(limit, waiting, &hub, "thread", "run").await;
+    assert_eq!(ended.err(), Some(UNANSWERED_REQUEST));
+    let open = hub.with_state(|state| state.pending_tool_for("thread", "run"));
+    assert_eq!(open.unwrap(), None, "the request is withdrawn");
+
+    // Another run's open request is not this run's reason.
+    let mut other = ParkingApprovalGate::new(Arc::clone(&hub), "other", "run");
+    other.arm("call", "cargo_test", &args).await.unwrap();
+    let stuck = std::future::pending::<()>();
+    let ended = within_turn(limit, stuck, &hub, "thread", "run").await;
+    assert_eq!(ended, Err("controller turn timed out"));
 }
 
 #[test]

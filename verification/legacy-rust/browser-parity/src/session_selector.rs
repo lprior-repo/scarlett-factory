@@ -1,4 +1,4 @@
-use super::{is_uuid, json, Client, Res, Session, Value};
+use super::{is_uuid, json, Client, Method, Res, Session, Value};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -61,9 +61,8 @@ fn save(s: &Session<'_>, http: &Client, base: &str, fixture: &Fixture, expected:
 }
 
 fn assert_value(s: &Session<'_>, expected: &str) -> Res<()> {
-    let value = s.exec(
-        "return document.querySelector('[data-testid=\"session-model-choice\"]')?.value ?? null;",
-    )?;
+    let id = s.find_css("[data-testid='session-model-choice']")?;
+    let value = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
     if value.as_str() != Some(expected) {
         return Err(
             format!("session model selector value was {value}, expected {expected:?}").into(),

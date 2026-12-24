@@ -238,13 +238,28 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
     if is_pull_request_card(item) {
         return Some(standalone_change_request(item));
     }
+    let tracked = item
+        .get("metadata")
+        .and_then(|m| m.get("openPullRequestNumber"))
+        .and_then(Value::as_i64);
     let sources = item
         .get("workItem")
         .and_then(|wi| wi.get("sources"))
         .and_then(Value::as_array)?;
-    sources
+    let mut pull_request_sources = sources
         .iter()
-        .find(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"))
+        .filter(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"));
+    pull_request_sources
+        .clone()
+        .find(|source| {
+            tracked.is_none_or(|number| pull_request_source_number(source) == Some(number))
+        })
+        .or_else(|| {
+            pull_request_sources
+                .clone()
+                .find(|source| is_open_pull_request_source(source))
+        })
+        .or_else(|| pull_request_sources.next())
         .map(sourced_change_request)
 }
 
@@ -636,4 +651,60 @@ fn flow_value(flow: &crate::boards::flow::BoardFlow) -> Value {
         result["buildRole"] = json!(role);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reviewed_change_request;
+
+    use serde_json::json;
+
+    fn attached_source(number: i64) -> serde_json::Value {
+        json!({
+            "sourceType": "pull-request",
+            "role": "attached",
+            "provider": "github",
+            "integrationId": "github",
+            "externalId": format!("pull-request:github:9901:pull-request:{number}"),
+            "url": format!("https://github.com/octo/repo/pull/{number}"),
+            "state": "open",
+            "metadata": {"githubPullRequestNumber": number}
+        })
+    }
+
+    #[test]
+    fn stale_pointer_still_reviews_the_only_attached_pull_request() {
+        let item = json!({
+            "board": "work",
+            "stages": ["review"],
+            "metadata": {"openPullRequestNumber": 11},
+            "workItem": {"sources": [attached_source(12)]}
+        });
+        let change = reviewed_change_request(&item).expect("a valid PR source must be reviewed");
+        assert_eq!(change["number"], json!(12));
+    }
+
+    #[test]
+    fn pointer_mismatch_still_reviews_the_other_open_source() {
+        let item = json!({
+            "board": "work",
+            "stages": ["review"],
+            "metadata": {"openPullRequestNumber": 11},
+            "workItem": {"sources": [attached_source(12), attached_source(13)]}
+        });
+        let change = reviewed_change_request(&item).expect("a valid PR source must be reviewed");
+        assert_eq!(change["number"], json!(12));
+    }
+
+    #[test]
+    fn pointer_selects_its_own_source_when_present() {
+        let item = json!({
+            "board": "work",
+            "stages": ["review"],
+            "metadata": {"openPullRequestNumber": 13},
+            "workItem": {"sources": [attached_source(12), attached_source(13)]}
+        });
+        let change = reviewed_change_request(&item).expect("the tracked source must be reviewed");
+        assert_eq!(change["number"], json!(13));
+    }
 }

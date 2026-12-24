@@ -109,7 +109,7 @@ use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
 pub(in crate::units) use turn::{
     FailureLabel, FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
-    FleetPrepareError, TurnStartError, failure_label,
+    FleetPrepareError, TurnStartError, UNANSWERED_REQUEST, failure_label,
 };
 pub(super) use turn::{
     TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message,
