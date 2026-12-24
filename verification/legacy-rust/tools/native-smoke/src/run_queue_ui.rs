@@ -81,8 +81,12 @@ fn queue_flow(browser: &Browser, ui_base: &str) -> Result<(), String> {
         "the run-queue trigger did not render for a project with claimed and waiting runs",
         || {
             let trigger = browser.one(TRIGGER)?;
-            let label = browser.attribute(&trigger, "aria-label")?;
-            Ok((browser.rendered_text(&trigger)?, label))
+            let text = browser.rendered_text(&trigger)?;
+            let label = browser
+                .attribute(&trigger, "aria-label")?
+                .ok_or(Fault::NotReady)?;
+            ready(!text.trim().is_empty())?;
+            Ok((text, label))
         },
     )?;
     if !text.contains("4 queued") {
@@ -90,7 +94,7 @@ fn queue_flow(browser: &Browser, ui_base: &str) -> Result<(), String> {
             "trigger text did not report the four queued runs: {text:?}"
         ));
     }
-    if label.as_deref() != Some(POPULATED_QUEUE_LABEL) {
+    if label != POPULATED_QUEUE_LABEL {
         return Err(format!(
             "trigger aria-label did not report just the project queue and claims: {label:?}"
         ));
@@ -104,10 +108,11 @@ fn queue_flow(browser: &Browser, ui_base: &str) -> Result<(), String> {
     )?;
     check_menu(&menu)?;
 
-    browser.navigate(&format!(
+    let card_url = format!(
         "{ui_base}/factories/{QUEUE_PROJECT}/work?item={QUEUE_CARD}"
-    ))?;
-    check_metadata_refresh(browser)?;
+    );
+    browser.navigate(&card_url)?;
+    check_metadata_refresh(browser, &card_url)?;
     check_queue_read_recovery(browser, &work_url)
 }
 
@@ -118,15 +123,14 @@ fn read_menu(browser: &Browser) -> Read<MenuState> {
         .iter()
         .map(|heading| browser.text_content(heading))
         .collect::<Read<Vec<_>>>()?;
-    let [replies, automated, claimed, ..] = headings.as_slice() else {
-        return Err(Fault::Failed(format!(
-            "the run-queue popover has fewer than three sections: {titles:?}"
-        )));
-    };
-    let replies = browser.children(&browser.next_sibling(replies)?)?;
-    let automated = browser.children(&browser.next_sibling(automated)?)?;
-    let claimed = browser.children(&browser.next_sibling(claimed)?)?;
-    let claimed_reply = match claimed.as_slice() {
+    let sections = headings
+        .iter()
+        .map(|heading| section_runs(browser, heading))
+        .collect::<Read<Vec<_>>>()?;
+    let replies = section_rows(&sections, 0);
+    let automated = section_rows(&sections, 1);
+    let claimed = section_rows(&sections, 2);
+    let claimed_reply = match claimed {
         [run] => {
             browser.text_content(run)?.contains("Reply from a person")
                 && position(browser, run)?.is_none()
@@ -148,7 +152,8 @@ fn read_menu(browser: &Browser) -> Read<MenuState> {
     let checks = [
         (
             "sections in order",
-            titles.iter().map(String::as_str).take(3).eq(SECTIONS),
+            sections.iter().take(3).all(Option::is_some)
+                && titles.iter().map(String::as_str).take(3).eq(SECTIONS),
         ),
         (
             "two fallback titles, for the claimed run and the missing-card run",
@@ -165,11 +170,25 @@ fn read_menu(browser: &Browser) -> Read<MenuState> {
         ("expired lease waiting second", expired_lease),
         (
             "positions by lane",
-            positions(browser, &replies)? == ["#1"]
-                && positions(browser, &automated)? == ["#1", "#2", "#3"],
+            positions(browser, replies)? == ["#1"]
+                && positions(browser, automated)? == ["#1", "#2", "#3"],
         ),
     ];
     Ok(MenuState { text, checks })
+}
+
+fn section_runs(browser: &Browser, heading: &Element) -> Read<Option<Vec<Element>>> {
+    match browser.next_sibling(heading)? {
+        Some(list) => browser.children(&list).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn section_rows(sections: &[Option<Vec<Element>>], index: usize) -> &[Element] {
+    sections
+        .get(index)
+        .and_then(Option::as_ref)
+        .map_or(&[], Vec::as_slice)
 }
 
 fn position(browser: &Browser, run: &Element) -> Read<Option<String>> {
@@ -207,7 +226,7 @@ fn read_queue_status(browser: &Browser) -> Read<QueueStatus> {
         Some(trigger) => Some(
             browser
                 .attribute(trigger, "aria-label")?
-                .unwrap_or_default(),
+                .ok_or(Fault::NotReady)?,
         ),
         None => None,
     };
@@ -260,19 +279,41 @@ fn check_queue_read_recovery(browser: &Browser, work_url: &str) -> Result<(), St
     )
 }
 
-fn check_metadata_refresh(browser: &Browser) -> Result<(), String> {
+fn check_metadata_refresh(browser: &Browser, card_url: &str) -> Result<(), String> {
     watch(ATTEMPTS, "the initial queue did not load", || {
         browser.one(TRIGGER)
     })?;
+    let original = watch(
+        ATTEMPTS,
+        "the card title input did not load",
+        || {
+            let input = browser.one("#card-title")?;
+            let title = browser.value(&input)?;
+            ready(!title.is_empty())?;
+            Ok(title)
+        },
+    )?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| format!("clock is before the epoch: {error}"))?
         .as_millis();
     let title = format!("Queue refresh {stamp}");
+    let result = update_title_and_check(browser, &title);
+    let restore = restore_title(browser, card_url, &original, &title);
+    match (result, restore) {
+        (Err(error), Err(restore_error)) => {
+            Err(format!("{error}; title restoration also failed: {restore_error}"))
+        }
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn update_title_and_check(browser: &Browser, title: &str) -> Result<(), String> {
     watch(ATTEMPTS, "the card title input did not load", || {
         let input = browser.one("#card-title")?;
-        ready(!browser.value(&input)?.is_empty())?;
-        browser.replace_text(&input, &title)?;
+        browser.replace_text(&input, title)?;
         ready(browser.value(&input)? == title)
     })?;
     click(browser, ".card-metadata button[type=submit]")?;
@@ -296,6 +337,45 @@ fn check_metadata_refresh(browser: &Browser) -> Result<(), String> {
             ready(browser.all_by_xpath(&rows)?.len() == 2)
         },
     )
+}
+
+fn restore_title(
+    browser: &Browser,
+    card_url: &str,
+    original: &str,
+    updated: &str,
+) -> Result<(), String> {
+    browser.navigate(card_url)?;
+    let save = watch(
+        ATTEMPTS,
+        "the card title input did not reload for restoration",
+        || {
+            let input = browser.one("#card-title")?;
+            let current = browser.value(&input)?;
+            if current == original {
+                return Ok(false);
+            }
+            ready(current == updated)?;
+            browser.replace_text(&input, original)?;
+            ready(browser.value(&input)? == original)?;
+            Ok(true)
+        },
+    )?;
+    if save {
+        watch(ATTEMPTS, "the card title restore save was not clickable", || {
+            let button = browser.one(".card-metadata button[type=submit]")?;
+            browser.click(&button)
+        })?;
+        watch(ATTEMPTS, "the card title restoration was not confirmed", || {
+            for status in browser.all(".card-metadata [role=status]")? {
+                if browser.text_content(&status)? == "Saved" {
+                    return Ok(());
+                }
+            }
+            ready(false)
+        })?;
+    }
+    Ok(())
 }
 
 fn click(browser: &Browser, selector: &str) -> Result<(), String> {

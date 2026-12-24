@@ -195,12 +195,15 @@ impl Browser {
         self.lookup(&format!("/element/{}", parent.0), "xpath", "./*")
     }
 
-    pub(crate) fn next_sibling(&self, element: &Element) -> Read<Element> {
-        first(self.lookup(
-            &format!("/element/{}", element.0),
-            "xpath",
-            "following-sibling::*[1]",
-        )?)
+    pub(crate) fn next_sibling(&self, element: &Element) -> Read<Option<Element>> {
+        Ok(self
+            .lookup(
+                &format!("/element/{}", element.0),
+                "xpath",
+                "following-sibling::*[1]",
+            )?
+            .into_iter()
+            .next())
     }
 
     fn lookup(&self, scope: &str, using: &str, value: &str) -> Read<Vec<Element>> {
@@ -226,29 +229,38 @@ impl Browser {
     }
 
     pub(crate) fn rendered_text(&self, element: &Element) -> Read<String> {
-        self.string(element, "text")
-            .map(|text| text.unwrap_or_default())
+        self.required_string(element, "text")
     }
 
     pub(crate) fn text_content(&self, element: &Element) -> Read<String> {
-        self.string(element, "property/textContent")
-            .map(|text| text.unwrap_or_default())
+        self.required_string(element, "property/textContent")
     }
 
     pub(crate) fn value(&self, element: &Element) -> Read<String> {
-        self.string(element, "property/value")
-            .map(|text| text.unwrap_or_default())
+        self.required_string(element, "property/value")
     }
 
     pub(crate) fn attribute(&self, element: &Element, name: &str) -> Read<Option<String>> {
-        self.string(element, &format!("attribute/{name}"))
+        self.nullable_string(element, &format!("attribute/{name}"))
     }
 
-    fn string(&self, element: &Element, what: &str) -> Read<Option<String>> {
-        Ok(self
-            .request("GET", &format!("/element/{}/{what}", element.0), None)?
-            .as_str()
-            .map(str::to_owned))
+    fn required_string(&self, element: &Element, what: &str) -> Read<String> {
+        match self.request("GET", &format!("/element/{}/{what}", element.0), None)? {
+            Value::String(text) => Ok(text),
+            other => Err(Fault::Failed(format!(
+                "driver element {what} response was not a string: {other}"
+            ))),
+        }
+    }
+
+    fn nullable_string(&self, element: &Element, what: &str) -> Read<Option<String>> {
+        match self.request("GET", &format!("/element/{}/{what}", element.0), None)? {
+            Value::String(text) => Ok(Some(text)),
+            Value::Null => Ok(None),
+            other => Err(Fault::Failed(format!(
+                "driver element {what} response was not a string or null: {other}"
+            ))),
+        }
     }
 
     pub(crate) fn click(&self, element: &Element) -> Read<()> {
@@ -293,16 +305,17 @@ fn call(driver: &Client, method: &str, path: &str, body: Option<&Value>) -> Read
     let response = driver.request(method, path, body)?;
     let mut parsed: Value = serde_json::from_slice(&response.body)
         .map_err(|error| format!("driver {path} returned invalid JSON: {error}"))?;
+    if let Some(error) = parsed.pointer("/value/error") {
+        return Err(match error.as_str() {
+            Some("stale element reference" | "no such element") => Fault::NotReady,
+            _ => Fault::Failed(format!("driver {path} returned error {error}: {parsed}")),
+        });
+    }
     if !(200..300).contains(&response.status) {
-        return Err(
-            match parsed.pointer("/value/error").and_then(Value::as_str) {
-                Some("stale element reference" | "no such element") => Fault::NotReady,
-                _ => Fault::Failed(format!(
-                    "driver {path} returned HTTP {}: {parsed}",
-                    response.status
-                )),
-            },
-        );
+        return Err(Fault::Failed(format!(
+            "driver {path} returned HTTP {}: {parsed}",
+            response.status
+        )));
     }
     parsed
         .get_mut("value")
