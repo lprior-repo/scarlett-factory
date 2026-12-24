@@ -596,3 +596,40 @@ async fn grouped_numeric_null_and_literal_null_marker_remain_distinct() -> TestR
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn grouped_timestamps_in_the_same_second_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "whole-second",
+        "2026-02-10T10:00:00.000Z",
+        json!({"name":"latency","value":2}),
+    )
+    .await?;
+    f.metric(
+        "one-millisecond-later",
+        "2026-02-10T10:00:00.001Z",
+        json!({"name":"latency","value":3}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["timestamp"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    let whole = series
+        .iter()
+        .find(|group| group["points"][0]["value"] == 2)
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing whole-second group")?;
+    let fractional = series
+        .iter()
+        .find(|group| group["points"][0]["value"] == 3)
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing fractional group")?;
+    assert_eq!(fractional, format!("{whole} [001 ms]"));
+    Ok(())
+}

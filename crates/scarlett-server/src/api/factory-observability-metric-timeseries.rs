@@ -445,7 +445,7 @@ async fn fetch(
                             ));
                         }
                     };
-                    name_parts.push(label);
+                    name_parts.push(timestamp_series_label(label, millis));
                     raw_tuple.push(json!(millis));
                 }
                 DimKind::Numeric => {
@@ -538,6 +538,46 @@ fn record_cost_unit(
 
 fn escape_series_label(label: &str) -> String {
     label.replace('\\', "\\\\").replace('|', "\\|")
+}
+
+fn timestamp_series_label(label: String, millis: i64) -> String {
+    match millis.rem_euclid(1_000) {
+        0 => label,
+        fraction => format!("{label} [{fraction:03} ms]"),
+    }
+}
+
+#[cfg(test)]
+mod timestamp_series_label_tests {
+    use super::timestamp_series_label;
+    const LABEL: &str = "Tue Feb 10 2026 10:00:00 GMT+0000 (Coordinated Universal Time)";
+    #[test]
+    fn all_millisecond_offsets_have_unique_names() {
+        let names: std::collections::HashSet<_> = (0..1000)
+            .map(|ms| timestamp_series_label(LABEL.to_owned(), ms))
+            .collect();
+        assert_eq!(names.len(), 1000);
+    }
+    #[test]
+    fn whole_seconds_unchanged() {
+        assert_eq!(timestamp_series_label(LABEL.to_owned(), 0), LABEL);
+        assert_eq!(timestamp_series_label(LABEL.to_owned(), -1000), LABEL);
+    }
+    #[test]
+    fn exact_positive_and_negative_fraction() {
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), 1),
+            format!("{LABEL} [001 ms]")
+        );
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), -1),
+            format!("{LABEL} [999 ms]")
+        );
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), -999),
+            format!("{LABEL} [001 ms]")
+        );
+    }
 }
 
 #[cfg(test)]
