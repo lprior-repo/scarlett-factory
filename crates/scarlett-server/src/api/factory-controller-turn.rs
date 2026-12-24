@@ -66,6 +66,7 @@ use crate::units::factory_model_credential_reads::{
 use crate::units::factory_model_projection::get_auth_provider_id;
 use crate::units::factory_session_model_policy::{self as policy, Address};
 use crate::units::factory_turn_repository::{self as repository, Repository};
+use crate::units::factory_turn_review::{self as review, ReviewTools};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
 struct Dispatch<'a> {
@@ -2099,13 +2100,20 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))
             })
             .transpose()?;
-        let pinned_parent = match server_attempt.as_ref() {
+        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        let is_review = dispatched_skill == Some(review::SKILL);
+        let mut pinned_parent = match server_attempt.as_ref() {
             Some(attempt) if self.funding_policy.is_some() => {
                 pinned_parent(&self.pool, attempt).await?
             }
             _ => None,
         };
-        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        if pinned_parent.is_none()
+            && is_review
+            && let Some(job) = &dispatch
+        {
+            pinned_parent = review::pull_request_head(&self.pool, job.binding).await?;
+        }
         let repository_optional = dispatched_skill.is_some_and(|skill| {
             scarlett_runtime::run_start::checkout::REPOSITORY_OPTIONAL_SKILLS.contains(&skill)
         });
@@ -2174,8 +2182,21 @@ impl TurnRuntime {
         let is_fleet_dispatch = fleet_route.is_some();
         let funding_logical_turn_id = dispatch.as_ref().map(|job| job.claim.logical_turn_id());
         let dispatched = dispatch.is_some();
-        let (outcome, feed) = match dispatch {
+        let unattended = dispatched
+            && checkout
+                .as_ref()
+                .is_some_and(|checkout| checkout.unattended());
+        let (outcome, review_tools, feed) = match dispatch {
             Some(job) => {
+                let review_tools = match &checkout {
+                    Some(checkout) if is_review => {
+                        ReviewTools::prepare(&self.pool, job.binding, checkout)
+                            .await
+                            .map_err(TurnStartError::Failed)?
+                            .map(|tools| (tools, Arc::clone(job.feed)))
+                    }
+                    _ => None,
+                };
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
                     .await
                     .map_err(TurnStartError::Failed)?
@@ -2187,10 +2208,11 @@ impl TurnRuntime {
                     });
                 (
                     outcome,
+                    review_tools,
                     Some((Arc::clone(job.feed), job.project.to_owned())),
                 )
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         let mut schemas = Vec::new();
         let sandbox = if let Some(roots) = roots {
@@ -2198,9 +2220,10 @@ impl TurnRuntime {
             schemas.push(cargo_schema(RUN_CARGO_CHECK));
             let roots = roots.clone();
             let sandbox_cancel = Arc::clone(&cancel);
+            let toolchain = checkout.as_ref().and_then(|checkout| checkout.toolchain());
             Some(
                 tokio::task::spawn_blocking(move || {
-                    SandboxToolRunner::new_with_cancel(roots, sandbox_cancel)
+                    SandboxToolRunner::for_repository(roots, toolchain, sandbox_cancel)
                 })
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
@@ -2225,6 +2248,9 @@ impl TurnRuntime {
         };
         if let Some(report) = &outcome {
             schemas.push(report.tool.schema());
+        }
+        if let Some((tools, _)) = &review_tools {
+            schemas.extend(tools.schemas());
         }
         let funding_route = match (
             funding_logical_turn_id.as_deref(),
@@ -2398,11 +2424,16 @@ impl TurnRuntime {
                 .sessions
                 .get_session(session_id)
                 .filter(|session| session.resource_id() == resource),
-            dispatched,
+            origin: match (dispatched, unattended) {
+                (false, _) => tool_permissions::Origin::Chat,
+                (true, false) => tool_permissions::Origin::Dispatched,
+                (true, true) => tool_permissions::Origin::Unattended,
+            },
         };
         let interactive_tools = interactive::InteractiveTools::new(
             workspace,
             role.as_ref().map(|role| &role.allowed_tools),
+            unattended,
         );
         if outcome
             .as_ref()
@@ -2428,7 +2459,7 @@ impl TurnRuntime {
                 self.pool.clone(),
                 run_id,
                 Arc::clone(&cancel),
-                repository_optional,
+                repository_optional || is_review,
                 server_attempt,
                 funding_identity,
                 funding_authorization,
@@ -2453,6 +2484,7 @@ impl TurnRuntime {
             sandbox,
             outcome,
             repository,
+            review: review_tools,
         };
         let (provider, mut model, _client, redactor, local_default, authorization) = route;
         let (instructions, allowed_tools) = match role {
@@ -3937,6 +3969,62 @@ struct TurnTools {
     sandbox: Option<SandboxToolRunner>,
     outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
+    review: Option<(ReviewTools, Arc<Feed>)>,
+}
+
+impl TurnTools {
+    async fn settle_interactive(&mut self, name: &str, payload: Value, answer: Value) -> Value {
+        if name == "submit_plan"
+            && answer["action"] == "approved"
+            && let Some(report) = &mut self.outcome
+            && let Err(error) = report
+                .tool
+                .approve_plan(&report.storage, &report.feed, &report.claim)
+                .await
+        {
+            tracing::warn!(%error, "failed to save approved plan phase exit");
+            return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
+        }
+        interactive::result(name, payload, answer)
+    }
+
+    async fn attach_pull_request(&mut self, args: &Value, result: &mut Value) {
+        let (Some(repository), Some(report)) = (&self.repository, &mut self.outcome) else {
+            return;
+        };
+        if result["status"] != "published" || result["publication_kind"] != "candidate_branch" {
+            return;
+        }
+        let (Some(branch), Some(commit)) = (result["branch"].as_str(), result["commit"].as_str())
+        else {
+            return;
+        };
+        let message = args["message"].as_str().unwrap_or_default();
+        let opened = review::open_pull_request(
+            repository.checkout(),
+            report.tool.card_id(),
+            branch,
+            commit,
+            message,
+        )
+        .await;
+        let attached = match opened {
+            Ok(None) => return,
+            Ok(Some(pull)) => report
+                .tool
+                .attach_pull_request(&report.storage, &report.feed, &report.claim, &pull, commit)
+                .await
+                .map(|()| json!({"number":pull.number,"url":pull.url})),
+            Err(reason) => Err(reason),
+        };
+        match attached {
+            Ok(pull) => result["pull_request"] = pull,
+            Err(reason) => {
+                tracing::warn!(%reason, "published branch has no pull request on its card");
+                result["pull_request_error"] = Value::String(reason);
+            }
+        }
+    }
 }
 
 struct AuthorizedTools<'a> {
@@ -3958,7 +4046,26 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
         args: &'a Value,
     ) -> ControllerTurnFuture<'a, Option<scarlett_runtime::turn::controller_turn::InteractiveTool>>
     {
-        Box::pin(self.tools.interactive.prepare(name, args))
+        Box::pin(async move {
+            use scarlett_runtime::turn::controller_turn::InteractiveTool;
+            let prepared = self.tools.interactive.prepare(name, args).await?;
+            let InteractiveTool::Suspend(payload) = prepared else {
+                return Some(prepared);
+            };
+            let approves = match &self.tools.outcome {
+                Some(report) if name == "submit_plan" => {
+                    report.tool.auto_approves_plan(&report.storage).await
+                }
+                _ => false,
+            };
+            if !approves {
+                return Some(InteractiveTool::Suspend(payload));
+            }
+            let answer = json!({"action":"approved"});
+            Some(InteractiveTool::Result(
+                self.tools.settle_interactive(name, payload, answer).await,
+            ))
+        })
     }
 
     fn resume_interactive<'a>(
@@ -3969,20 +4076,7 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
     ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
             self.provider.authorized_client().await?;
-            if name == "submit_plan"
-                && answer["action"] == "approved"
-                && let Some(report) = &mut self.tools.outcome
-                && let Err(error) = report
-                    .tool
-                    .approve_plan(&report.storage, &report.feed, &report.claim)
-                    .await
-            {
-                tracing::warn!(%error, "failed to save approved plan phase exit");
-                return Ok(
-                    json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."}),
-                );
-            }
-            Ok(interactive::result(name, payload, answer))
+            Ok(self.tools.settle_interactive(name, payload, answer).await)
         })
     }
 
@@ -4031,7 +4125,16 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 repository::READ | repository::APPLY | repository::PUBLISH
             ) && let Some(repository) = &mut tools.repository
             {
-                return repository.run(name, args, remaining_rounds).await;
+                let mut result = repository.run(name, args, remaining_rounds).await?;
+                if name == repository::PUBLISH {
+                    tools.attach_pull_request(args, &mut result).await;
+                }
+                return Ok(result);
+            }
+            if let Some((review, feed)) = &tools.review
+                && review.offers(name)
+            {
+                return Ok(review.run(feed, name, args).await);
             }
             let Some(sandbox) = tools.sandbox.as_mut() else {
                 return Ok(json!({"toolId":name,"isError":true,"content":format!(

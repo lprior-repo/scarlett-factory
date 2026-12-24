@@ -340,18 +340,19 @@ async fn refused_plan_exit(
     );
     let feed = Arc::new(Feed::default());
     let live = TurnTools {
-        interactive: interactive::InteractiveTools::new(None, None),
+        interactive: interactive::InteractiveTools::new(None, None, false),
         policies: tool_permissions::Scoped {
             pool: pool.clone(),
             hub: Arc::new(ApprovalHub::default()),
             thread: SESSION.into(),
             resource: PROJECT.into(),
             session: None,
-            dispatched: true,
+            origin: tool_permissions::Origin::Dispatched,
         },
         cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         sandbox: None,
         repository: None,
+        review: None,
         outcome: Some(ReportOutcome {
             tool,
             storage: storage.clone(),

@@ -18,6 +18,7 @@ use super::{
 };
 use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
 use crate::artifacts::rejection::RejectionCode;
+use crate::sandbox::Toolchain;
 
 const REQUESTS_ENV: &str = "SCARLETT_VERIFICATION_REQUESTS";
 pub(super) const POLICY_ENV: &str = "SCARLETT_VERIFIER_POLICY";
@@ -319,7 +320,8 @@ impl Checkout {
         }
         // A receipt that could never be accepted is not worth waiting for.
         self.verifier_public_key(&receipts)?;
-        super::verified_toolchain()?;
+        self.toolchain_version()
+            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
         let lease = self
             .publication_lease
             .as_ref()
@@ -423,6 +425,8 @@ pub struct VerifiedRepository {
     repository: String,
     mirror_path: PathBuf,
     trusted_ref: String,
+    #[serde(default)]
+    toolchain: Option<Toolchain>,
     packages: Vec<VerifiedPackage>,
 }
 
@@ -524,6 +528,10 @@ impl VerifierPolicy {
 impl VerifiedRepository {
     pub fn mirror_path(&self) -> &Path {
         &self.mirror_path
+    }
+
+    pub fn toolchain(&self) -> Option<&Toolchain> {
+        self.toolchain.as_ref()
     }
 
     pub fn trusted_ref(&self) -> &str {

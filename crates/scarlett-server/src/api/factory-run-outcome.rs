@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{FromRow, Postgres, Transaction};
 
 use super::ProjectReads;
+use super::factory_dispatch_runtime::plan_auto_approved;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_board_compile::compile;
 use super::factory_intake_registry::registry_snapshot;
@@ -17,6 +18,7 @@ use super::factory_work_item_transition::allows_destination;
 use super::factory_work_item_transition_store::{
     Allowance, Move, Outcome, commit_with_binding, replay, stage, supported_runner,
 };
+use super::github_collaborator::PullRequest;
 
 const LOCAL: &str = "local";
 
@@ -335,7 +337,7 @@ impl OutcomeTool {
             "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
             "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
         self.card.revision = self
-            .persist(storage, claim, json!({"phaseOutcome":stamp}))
+            .persist(storage, claim, json!({"phaseOutcome":stamp}), None)
             .await?;
         feed.touch(&self.card.project);
         let target = self
@@ -376,10 +378,42 @@ impl OutcomeTool {
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
             let update = json!({"phaseExit":stamp});
-            self.card.revision = self.persist(storage, claim, update.clone()).await?;
+            self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].clone();
             feed.touch(&self.card.project);
         }
+        Ok(())
+    }
+
+    pub(super) fn card_id(&self) -> &str {
+        &self.card.id
+    }
+
+    pub(super) async fn auto_approves_plan(&self, storage: &ProjectReads) -> bool {
+        self.plan_exit()
+            && plan_auto_approved(&storage.pool, LOCAL, &self.card.project, &self.card.id)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "plan approval rule could not be read");
+                    false
+                })
+    }
+
+    pub(super) async fn attach_pull_request(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        pull: &PullRequest,
+        head: &str,
+    ) -> Result<(), String> {
+        let update = json!({
+            "openPullRequestNumber": pull.number,
+            "pullRequestHeadSha": head,
+            "pullRequestHeadAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        });
+        self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
+        feed.touch(&self.card.project);
         Ok(())
     }
 
@@ -388,6 +422,7 @@ impl OutcomeTool {
         storage: &ProjectReads,
         claim: &OutcomeClaim,
         stamp: Value,
+        pull: Option<&PullRequest>,
     ) -> Result<i32, String> {
         let card = &self.card;
         let mut tx = begin_claim_transaction(&storage.pool)
@@ -429,6 +464,11 @@ impl OutcomeTool {
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "The bound Factory card, board or session changed".to_owned())?;
+        if let Some(pull) = pull {
+            attach_source(&mut tx, card, pull)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         bump_board_version(&mut *tx, LOCAL, &card.project)
             .await
             .map_err(|error| error.to_string())?;
@@ -438,6 +478,48 @@ impl OutcomeTool {
         tx.commit().await.map_err(|error| error.to_string())?;
         Ok(updated)
     }
+}
+
+async fn attach_source(
+    tx: &mut Transaction<'_, Postgres>,
+    card: &Card,
+    pull: &PullRequest,
+) -> Result<(), sqlx::Error> {
+    let external = match pull.repository_id {
+        Some(repository) => format!(
+            "pull-request:github:{repository}:pull-request:{}",
+            pull.number
+        ),
+        None => format!("pull-request:github-pr:{}", pull.number),
+    };
+    let metadata = json!({
+        "githubRepositoryId": pull.repository_id,
+        "githubPullRequestNumber": pull.number,
+        "state": "open",
+        "merged": false,
+        "draft": false,
+    });
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources
+            (id, org_id, factory_project_id, work_item_id, provider, integration_id,
+             source_type, external_id, source_key, url, key, state, labels, metadata, role,
+             revision, created_at, updated_at)
+         SELECT gen_random_uuid(), org_id, factory_project_id, work_item_id, 'github', 'github',
+             'pull-request', $3, 'github:' || $3, $4, $5, 'open', '[]'::jsonb, $6, 'attached',
+             1, now(), now()
+         FROM factory_board_items
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&card.project)
+    .bind(&card.id)
+    .bind(external)
+    .bind(&pull.url)
+    .bind(format!("#{}", pull.number))
+    .bind(metadata)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub(super) enum Finished {

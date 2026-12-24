@@ -3,6 +3,7 @@ pub mod compiler_image;
 pub mod limits;
 pub mod paths;
 pub mod supervisor;
+pub(crate) mod vendor;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -34,7 +35,8 @@ pub enum JobRequest {
     Probe(Probe),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Toolchain {
     pub cargo: PathBuf,
     pub rustc: PathBuf,

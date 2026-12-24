@@ -125,6 +125,10 @@ impl Repository {
         }
     }
 
+    pub(super) fn checkout(&self) -> &Checkout {
+        &self.checkout
+    }
+
     /// Set once this attempt has published, or was retired while publishing.
     pub(super) fn published(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.published)

@@ -14,26 +14,39 @@ pub(in crate::units) struct WriteAccess<'a> {
     git: &'a str,
 }
 
+#[derive(Debug)]
+pub(in crate::units) struct PullRequest {
+    pub(in crate::units) url: String,
+    pub(in crate::units) number: u64,
+    pub(in crate::units) repository_id: Option<u64>,
+}
+
+impl super::GithubTokenAuth {
+    pub(in crate::units) fn write_access(&self) -> WriteAccess<'_> {
+        #[cfg(test)]
+        let (api, git) = if self.api_base.starts_with("http://127.0.0.1:") {
+            (self.api_base.as_str(), self.api_base.as_str())
+        } else {
+            (API_BASE, "https://github.com")
+        };
+        #[cfg(not(test))]
+        let (api, git) = (API_BASE, "https://github.com");
+        WriteAccess {
+            token: Cow::Borrowed(&self.token),
+            client: &self.client,
+            api,
+            git,
+        }
+    }
+}
+
 impl crate::units::ProjectReads {
     pub(in crate::units) async fn github_write_access(
         &self,
         installation: Option<u64>,
     ) -> Option<WriteAccess<'_>> {
         if let Some(auth) = &self.github_token {
-            #[cfg(test)]
-            let (api, git) = if auth.api_base.starts_with("http://127.0.0.1:") {
-                (auth.api_base.as_str(), auth.api_base.as_str())
-            } else {
-                (API_BASE, "https://github.com")
-            };
-            #[cfg(not(test))]
-            let (api, git) = (API_BASE, "https://github.com");
-            return Some(WriteAccess {
-                token: Cow::Borrowed(&auth.token),
-                client: &auth.client,
-                api,
-                git,
-            });
+            return Some(auth.write_access());
         }
         let app = self.github_app.as_ref()?;
         let token = app.installation_access_token(installation? as f64).await?;
@@ -116,7 +129,7 @@ impl WriteAccess<'_> {
         branch: &str,
         base: &str,
         oid: &str,
-    ) -> Option<(String, u64)> {
+    ) -> Option<PullRequest> {
         if !valid_slug(slug) {
             return None;
         }
@@ -149,7 +162,11 @@ impl WriteAccess<'_> {
                 && pr["base"]["ref"] == base
                 && pr["head"]["sha"] == oid
                 && pr["head"]["repo"]["full_name"] == slug)
-                .then_some((url, number))
+                .then(|| PullRequest {
+                    url,
+                    number,
+                    repository_id: pr["base"]["repo"]["id"].as_u64(),
+                })
         });
         let result = matching.next()?;
         matching.next().is_none().then_some(result)
@@ -160,7 +177,7 @@ impl WriteAccess<'_> {
         slug: &str,
         payload: &Value,
         oid: &str,
-    ) -> Option<(String, u64)> {
+    ) -> Option<PullRequest> {
         if !valid_slug(slug) {
             return None;
         }
@@ -181,6 +198,10 @@ impl WriteAccess<'_> {
         let number = body["number"].as_u64().filter(|n| *n > 0)?;
         let url = body["html_url"].as_str()?;
         (body["head"]["sha"] == oid && url == format!("https://github.com/{slug}/pull/{number}"))
-            .then(|| (url.to_owned(), number))
+            .then(|| PullRequest {
+                url: url.to_owned(),
+                number,
+                repository_id: body["base"]["repo"]["id"].as_u64(),
+            })
     }
 }

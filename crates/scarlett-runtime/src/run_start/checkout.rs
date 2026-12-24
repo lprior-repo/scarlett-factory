@@ -10,7 +10,7 @@ use crate::artifacts::rejection::{
 };
 use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::run_start::session::RunBinding;
-use crate::sandbox::AllowedRoots;
+use crate::sandbox::{AllowedRoots, Toolchain};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
@@ -49,7 +49,9 @@ pub async fn check_build_repository(
             .ok_or_else(|| format!("Set {MAP_ENV} to the trusted local repository map"))?;
         let check = || {
             let mapping = load_mapping(PathBuf::from(path), &org, &project, repository.as_deref())?;
-            validate_revision(&mapping.revision)?;
+            if followed_branch(&mapping)?.is_none() {
+                validate_revision(&mapping.revision)?;
+            }
             validate_mapping_source(&mapping)?;
             if mapping
                 .mirror_path
@@ -138,6 +140,28 @@ struct Mapping {
     publish_branch: Option<String>,
     token_env: Option<String>,
     revision: String,
+    #[serde(default)]
+    toolchain: Option<RepositoryToolchain>,
+    #[serde(default)]
+    unattended: bool,
+    #[serde(skip)]
+    base_branch: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReviewChange {
+    pub base: String,
+    pub head: String,
+    pub diff: String,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepositoryToolchain {
+    cargo: PathBuf,
+    rustc: PathBuf,
+    version: String,
 }
 
 struct GitAuth {
@@ -193,6 +217,56 @@ impl Checkout {
 
     pub fn publish_branch(&self) -> Option<&str> {
         self.mapping.publish_branch.as_deref()
+    }
+
+    pub fn base_branch(&self) -> Option<&str> {
+        self.mapping.base_branch.as_deref()
+    }
+
+    pub fn unattended(&self) -> bool {
+        self.mapping.unattended
+    }
+
+    pub fn remote_token(&self) -> Result<Option<String>, String> {
+        remote_token(&self.mapping)
+    }
+
+    pub fn review_change(&self) -> Result<ReviewChange, String> {
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        let head = &self.observed_parent;
+        let base = git.local(&["rev-parse", "--verify", &format!("{head}^1^{{commit}}")])?;
+        let mut diff = git.local(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            &base,
+            head,
+            "--",
+        ])?;
+        let truncated = diff.len() > REVIEW_DIFF_LIMIT;
+        diff.truncate(diff.floor_char_boundary(REVIEW_DIFF_LIMIT));
+        Ok(ReviewChange {
+            base,
+            head: head.clone(),
+            diff,
+            truncated,
+        })
+    }
+
+    pub fn toolchain(&self) -> Option<Toolchain> {
+        self.mapping.toolchain.as_ref().map(|toolchain| Toolchain {
+            cargo: toolchain.cargo.clone(),
+            rustc: toolchain.rustc.clone(),
+        })
+    }
+
+    fn toolchain_version(&self) -> Option<String> {
+        match &self.mapping.toolchain {
+            Some(toolchain) => Some(toolchain.version.clone()),
+            None => std::env::var("SCARLETT_VERIFIED_TOOLCHAIN").ok(),
+        }
+        .filter(|value| !value.trim().is_empty())
     }
 
     pub fn repository_id(&self) -> Option<&str> {
@@ -456,11 +530,15 @@ impl Checkout {
         let fixed = candidate::FixedPaths::read(&self.roots.worktree, tracked)?;
         fixed.check(changes)?;
         let environment = |name| std::env::var_os(name).map(PathBuf::from);
-        let (Some(policy), Some(cargo), Some(rustc)) = (
-            environment(exchange::POLICY_ENV),
-            environment("SCARLETT_CARGO"),
-            environment("SCARLETT_RUSTC"),
-        ) else {
+        let toolchain = self.toolchain().or_else(|| {
+            Some(Toolchain {
+                cargo: environment("SCARLETT_CARGO")?,
+                rustc: environment("SCARLETT_RUSTC")?,
+            })
+        });
+        let (Some(policy), Some(Toolchain { cargo, rustc })) =
+            (environment(exchange::POLICY_ENV), toolchain)
+        else {
             return Ok(());
         };
         let Ok(policy) = exchange::VerifierPolicy::load(&policy) else {
@@ -680,7 +758,7 @@ impl Checkout {
             package,
             passed,
             || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-            || std::env::var("SCARLETT_VERIFIED_TOOLCHAIN").ok(),
+            || self.toolchain_version(),
         )
         .await
     }
@@ -734,7 +812,7 @@ impl Checkout {
             package,
             passed,
             || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-            || std::env::var("SCARLETT_VERIFIED_TOOLCHAIN").ok(),
+            || self.toolchain_version(),
         )
     }
 
@@ -1065,6 +1143,24 @@ impl Checkout {
         .await
     }
 
+    fn publishable_parent(
+        &self,
+        refs: &str,
+        target: &str,
+    ) -> Result<String, publication::PublishError> {
+        let check = |parent: &str| {
+            publication::check_remote_parent(refs, target, parent, MovedParentBoundary::Seal)
+        };
+        match check(&self.observed_parent) {
+            Err(publication::PublishError::MovedParentAtSeal { observed_parent })
+                if self.mapping.base_branch.is_some() =>
+            {
+                check(&observed_parent)
+            }
+            result => result,
+        }
+    }
+
     pub async fn publish<F, Fut>(
         &self,
         tree: &str,
@@ -1146,6 +1242,7 @@ impl Checkout {
             ));
         }
         let remote = Some((&self.mapping, remote_url));
+        let mut remote_parent = self.observed_parent.clone();
         if protected_authorization.is_none() {
             let refs_command = git
                 .command(remote)
@@ -1161,12 +1258,7 @@ impl Checkout {
                 | publication::PublishError::Interrupted => error,
                 _ => publication::PublishError::RemoteProbeFailed,
             })?;
-            publication::check_remote_parent(
-                &refs,
-                &target,
-                &self.observed_parent,
-                MovedParentBoundary::Seal,
-            )?;
+            remote_parent = self.publishable_parent(&refs, &target)?;
         }
         let (effect_id, commit) = if let Some(authorization) = protected_authorization {
             let (effect_id, timestamp, previously_published, recorded_commit) = self
@@ -1275,12 +1367,20 @@ impl Checkout {
             remote_url,
             &commit,
             &target,
-            &self.observed_parent,
+            &remote_parent,
             protected_authorization.map(|authorization| authorization.expected_head.as_str()),
             protected_authorization.map(|_| commit.as_str()),
             active,
         )
-        .await?;
+        .await
+        .map_err(|error| match error {
+            publication::PublishError::MovedParentAtDelivery { .. }
+                if candidate && self.mapping.base_branch.is_some() =>
+            {
+                publication::PublishError::PushFailed
+            }
+            error => error,
+        })?;
         if protected_authorization.is_some() {
             self.mark_protected_effect_published(&effect_id, &commit)
                 .await?;
@@ -1417,9 +1517,7 @@ pub async fn provision(
             None if repository_optional => return Ok(None),
             None => return Err(missing_mapping()),
         };
-        if let Some(parent) = pinned_parent {
-            mapping.revision = parent;
-        }
+        resolve_base(&mut mapping, &temp_root, pinned_parent)?;
         let artifact_store = match mapping.publish_branch.as_ref() {
             Some(_) => {
                 let path = std::env::var_os("SCARLETT_ARTIFACT_STORE")
@@ -1543,14 +1641,123 @@ pub fn materialize_local_snapshot(
     Ok(())
 }
 
+fn followed_branch(mapping: &Mapping) -> Result<Option<&str>, String> {
+    let Some(branch) = mapping.revision.strip_prefix("refs/heads/") else {
+        return Ok(None);
+    };
+    if branch.is_empty()
+        || branch.starts_with("scarlett/")
+        || !branch
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+    {
+        return Err(
+            "repository revision must name a trusted branch outside the scarlett/ namespace"
+                .to_owned(),
+        );
+    }
+    if mapping.mirror_path.is_none() || mapping.remote_url.is_none() {
+        return Err("following a branch requires both a local mirror and a remote URL".to_owned());
+    }
+    Ok(Some(&mapping.revision))
+}
+
+fn resolve_base(
+    mapping: &mut Mapping,
+    scratch: &Path,
+    pinned_parent: Option<String>,
+) -> Result<(), String> {
+    let branch = followed_branch(mapping)?.map(str::to_owned);
+    let revision = match (pinned_parent, &branch) {
+        (Some(parent), _) if mapping.mirror_path.is_some() && mapping.remote_url.is_some() => {
+            validate_revision(&parent)?;
+            let pinned = format!("refs/scarlett/pinned/{parent}");
+            fetch_mirror(mapping, scratch, &parent, &pinned)?
+        }
+        (Some(parent), _) => parent,
+        (None, Some(branch)) => fetch_mirror(mapping, scratch, branch, branch)?,
+        (None, None) => return Ok(()),
+    };
+    mapping.revision = revision;
+    mapping.base_branch =
+        branch.and_then(|branch| branch.strip_prefix("refs/heads/").map(str::to_owned));
+    Ok(())
+}
+
+fn fetch_mirror(
+    mapping: &Mapping,
+    scratch: &Path,
+    source: &str,
+    target: &str,
+) -> Result<String, String> {
+    validate_mapping_source(mapping)?;
+    let (Some(mirror), Some(url)) = (&mapping.mirror_path, mapping.remote_url.as_deref()) else {
+        return Err("following a branch requires both a local mirror and a remote URL".to_owned());
+    };
+    let mirror = mirror
+        .canonicalize()
+        .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
+    let lock = fs::File::open(&mirror)
+        .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
+    lock.lock()
+        .map_err(|error| format!("trusted repository mirror could not be locked: {error}"))?;
+    let home = tempfile::Builder::new()
+        .prefix("mirror-fetch-")
+        .tempdir_in(scratch)
+        .map_err(|error| format!("private Git home creation failed: {error}"))?;
+    let git = Git::new(home.path(), &mirror)?;
+    let resolve = |name: &str| {
+        git.local(&[
+            "--git-dir=.",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ])
+    };
+    if source != target
+        && let Ok(present) = resolve(source)
+    {
+        return Ok(present);
+    }
+    git.run(
+        &[
+            "--git-dir=.",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            "--",
+            url,
+            &format!("{source}:{target}"),
+        ],
+        Some((mapping, url)),
+    )
+    .map_err(|error| format!("trusted repository mirror could not be updated: {error}"))?;
+    resolve(target)
+}
+
+const START_PLACEHOLDER: &str = "{start}";
+const REVIEW_DIFF_LIMIT: usize = 100 * 1024;
+
 fn provision_workspace(
-    mapping: Mapping,
+    mut mapping: Mapping,
     temp_root: PathBuf,
     artifact_store: Option<ArtifactStore>,
     publication_lease: Option<PublicationLease>,
 ) -> Result<Checkout, String> {
     validate_revision(&mapping.revision)?;
     validate_mapping_source(&mapping)?;
+    if let Some(template) = mapping
+        .publish_branch
+        .take_if(|branch| branch.contains(START_PLACEHOLDER))
+    {
+        mapping.publish_branch = publication_lease
+            .as_ref()
+            .map(|lease| template.replace(START_PLACEHOLDER, &lease.task_id));
+    }
     let tenant = mapping.org_id.clone();
     let resource = artifact_resource(
         &mapping.factory_project_id,
@@ -1668,13 +1875,6 @@ fn provision_workspace(
     })
 }
 
-fn verified_toolchain() -> Result<String, String> {
-    std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| "Missing SCARLETT_VERIFIED_TOOLCHAIN policy".to_owned())
-}
-
 /// Names the artifact scope of one project repository. The independent
 /// verifier derives the same name from its own operator policy.
 fn artifact_resource(project: &str, repository: Option<&str>) -> String {
@@ -1706,6 +1906,16 @@ fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
         Some("" | "main" | "master" | "develop" | "trunk")
     ) {
         return Err("publish branch must be a named non-default feature branch".into());
+    }
+    if let Some(toolchain) = &mapping.toolchain
+        && (!toolchain.cargo.is_absolute()
+            || !toolchain.rustc.is_absolute()
+            || toolchain.version.trim().is_empty())
+    {
+        return Err(
+            "repository toolchain needs absolute cargo and rustc paths and the rustc -Vv output"
+                .into(),
+        );
     }
     if let Some(name) = &mapping.token_env
         && !name.strip_prefix("SCARLETT_GIT_").is_some_and(|suffix| {
@@ -1741,6 +1951,10 @@ fn validate_remote_url(value: &str) -> Result<(), String> {
 }
 
 fn git_auth(mapping: &Mapping, remote_url: &str) -> Result<Option<GitAuth>, String> {
+    Ok(remote_token(mapping)?.map(|secret| make_git_auth(remote_url, secret)))
+}
+
+fn remote_token(mapping: &Mapping) -> Result<Option<String>, String> {
     let Some(name) = mapping.token_env.as_deref() else {
         return Ok(None);
     };
@@ -1749,7 +1963,7 @@ fn git_auth(mapping: &Mapping, remote_url: &str) -> Result<Option<GitAuth>, Stri
     if secret.is_empty() || secret.contains(['\r', '\n', '\0']) {
         return Err("configured Git credential is empty or contains control characters".to_owned());
     }
-    Ok(Some(make_git_auth(remote_url, secret)))
+    Ok(Some(secret))
 }
 
 fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
@@ -1767,6 +1981,9 @@ pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 #[path = "checkout/receipt_gate_tests.rs"]
 mod receipt_gate_tests;
+
+#[cfg(test)]
+mod followed_branch_tests;
 
 #[cfg(test)]
 mod receipt_invalidation_tests {
@@ -2190,6 +2407,9 @@ mod tests {
             publish_branch: None,
             token_env: Some(GIT_CA_ENV.into()),
             revision: "a".repeat(40),
+            toolchain: None,
+            unattended: false,
+            base_branch: None,
         };
         assert!(validate_mapping_source(&mapping).is_err());
     }
@@ -2260,6 +2480,9 @@ mod tests {
             token_env: None,
             publish_branch: None,
             revision: revision.trim().to_owned(),
+            toolchain: None,
+            unattended: false,
+            base_branch: None,
         };
         let artifact_root = temp.path().join("artifacts");
         let receipts = temp.path().join("receipts");

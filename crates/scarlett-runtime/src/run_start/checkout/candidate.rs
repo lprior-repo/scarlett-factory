@@ -19,6 +19,7 @@ use tokio::process::Command;
 use crate::sandbox::Toolchain;
 use crate::sandbox::bwrap::merged_usr_symlinks;
 use crate::sandbox::compiler_image::toolchain_root;
+use crate::sandbox::vendor::LockedSources;
 
 const POLICY_FILE: &str = ".scarlett-verification-policy.json";
 /// Where Cargo finds the trusted checkout.
@@ -252,7 +253,10 @@ impl TrustedBuild {
         {
             fs::write(
                 home.path().join("config.toml"),
-                "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"/vendor\"\n",
+                LockedSources::parse(
+                    &fs::read_to_string(root.join("Cargo.lock")).unwrap_or_default(),
+                )
+                .cargo_config("/vendor"),
             )
             .map_err(|_| "could not configure vendored dependencies")?;
             mounts.extend(["--ro-bind".into(), vendor, "/vendor".into()]);

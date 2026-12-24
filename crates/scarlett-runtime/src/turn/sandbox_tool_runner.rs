@@ -261,12 +261,29 @@ impl SandboxToolRunner {
         Self::with_cancel(roots, RunnerLimits::default(), cancel)
     }
 
+    pub fn for_repository(
+        roots: AllowedRoots,
+        toolchain: Option<Toolchain>,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
+        let toolchain = toolchain.map_or_else(toolchain_from_env, Ok)?;
+        Self::with_toolchain(roots, toolchain, RunnerLimits::default(), cancel)
+    }
+
     pub fn with_cancel(
         roots: AllowedRoots,
         limits: RunnerLimits,
         cancel: CancelFlag,
     ) -> Result<Self, FactoryError> {
-        let toolchain = toolchain_from_env()?;
+        Self::with_toolchain(roots, toolchain_from_env()?, limits, cancel)
+    }
+
+    fn with_toolchain(
+        roots: AllowedRoots,
+        toolchain: Toolchain,
+        limits: RunnerLimits,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
         let resources = ResourceLimits::from_environment()
             .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {

@@ -19,6 +19,7 @@ use serde_json::json;
 #[cfg(target_os = "linux")]
 #[path = "github-publish.rs"]
 mod publish;
+pub(in crate::units) use publish::PullRequest;
 
 const API_BASE: &str = "https://api.github.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);

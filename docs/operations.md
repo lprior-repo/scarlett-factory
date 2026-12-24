@@ -225,6 +225,38 @@ mv "$map.new" "$map"
 
 Use a new `publish_branch` for each publication. If dependencies changed, vendor again.
 
+### Follow a branch and let cards run to a pull request
+
+Instead of pinning a commit by hand, a `repositories.json` entry can follow the trusted branch. Each run then starts from the newest commit, pushes its own branch and opens a pull request.
+
+```json
+{
+  "org_id": "local",
+  "factory_project_id": "<project UUID>",
+  "project_repository_id": "<link UUID>",
+  "remote_url": "https://github.com/example/project.git",
+  "mirror_path": "/home/me/.local/state/scarlett/mirrors/project.git",
+  "revision": "refs/heads/main",
+  "publish_branch": "scarlett/card-{start}",
+  "token_env": "SCARLETT_GIT_TOKEN",
+  "unattended": true,
+  "toolchain": {
+    "cargo": "/home/me/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/cargo",
+    "rustc": "/home/me/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "version": "<output of that rustc -Vv>"
+  }
+}
+```
+
+- `revision` set to `refs/heads/<branch>` needs both `mirror_path` and `remote_url`. The server fetches the branch into the mirror when a run starts. Branches under `scarlett/` are refused.
+- `{start}` in `publish_branch` becomes the id of the run start, so no two runs share a branch.
+- After a push, the server opens a pull request against the followed branch and attaches it to the card. The token needs permission to push and to open pull requests. Merging stays with you. A review run checks out the head of that pull request.
+- `toolchain` is optional and replaces `SCARLETT_CARGO`, `SCARLETT_RUSTC` and `SCARLETT_VERIFIED_TOOLCHAIN` for this repository. Set `toolchain` with the same `cargo` and `rustc` in the repository's `policy.json` entry.
+- `unattended` lets card runs patch, test and publish without asking a person. The agent then has no tool to ask questions. Permission rules saved as "ask" or "deny" still apply. Chat sessions still ask.
+- To let cards move by themselves, also turn on automatic start for the board's phases and automatic approval for the plan.
+
+Vendor again when the followed branch changes its dependencies.
+
 ### Verifier settings and limits
 
 - `SCARLETT_VERIFICATION_WAIT_SECONDS` in `native.env`: how long a publish waits for the verifier. Whole seconds from 1 to 540. The default is 300. The wait also ends 30 seconds before the ten-minute turn limit. A package whose clean build and tests take longer cannot be published.

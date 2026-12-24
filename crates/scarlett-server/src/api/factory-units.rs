@@ -577,6 +577,8 @@ mod factory_tenant_model_fallback;
 use scarlett_runtime::run_start::checkout as factory_turn_checkout;
 #[path = "factory-turn-repository.rs"]
 mod factory_turn_repository;
+#[path = "factory-turn-review.rs"]
+mod factory_turn_review;
 #[path = "factory-web-jira-routes.rs"]
 mod factory_web_jira_routes;
 #[path = "factory-web-provider-key.rs"]

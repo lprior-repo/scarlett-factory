@@ -19,6 +19,7 @@ use crate::sandbox::compiler_image::{
     CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
 };
 use crate::sandbox::paths::Scope;
+use crate::sandbox::vendor::LockedSources;
 use crate::sandbox::{JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain};
 
 // Bound concurrent staging and processes across all runner threads in this service.
@@ -578,58 +579,6 @@ fn copy_entry(
     Ok(())
 }
 
-fn lock_packages(lock: &str) -> Vec<String> {
-    let mut packages: Vec<String> = Vec::new();
-    let mut name: Option<String> = None;
-    let mut version: Option<String> = None;
-    let mut registry = false;
-    let flush = |name: &mut Option<String>,
-                 version: &mut Option<String>,
-                 registry: &mut bool,
-                 packages: &mut Vec<String>| {
-        if *registry
-            && let (Some(name), Some(version)) = (name.take(), version.take())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-            && version
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '+')
-        {
-            packages.push(format!("{name}-{version}"));
-        }
-        *name = None;
-        *version = None;
-        *registry = false;
-    };
-    for line in lock.lines() {
-        let line = line.trim();
-        if line == "[[package]]" {
-            flush(&mut name, &mut version, &mut registry, &mut packages);
-        } else if let Some(value) = line.strip_prefix("name = ") {
-            name = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .map(str::to_owned);
-        } else if let Some(value) = line.strip_prefix("version = ") {
-            version = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .map(str::to_owned);
-        } else if let Some(value) = line.strip_prefix("source = ") {
-            let value = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value);
-            registry = value.starts_with("registry+");
-        }
-    }
-    flush(&mut name, &mut version, &mut registry, &mut packages);
-    packages.sort();
-    packages.dedup();
-    packages
-}
-
 fn stage_vendor(worktree: &Path, temp: &Path, limit: u64) -> Result<(), SandboxError> {
     let source = std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty());
     stage_vendor_from(source.as_deref().map(Path::new), worktree, temp, limit)
@@ -650,8 +599,9 @@ fn stage_vendor_from(
         Ok(lock) => lock,
         Err(_) => return Ok(()),
     };
-    let packages = lock_packages(&lock);
-    if packages.is_empty() {
+    let sources = LockedSources::parse(&lock);
+    let mut packages = sources.directories().peekable();
+    if packages.peek().is_none() {
         return Ok(());
     }
     let Some(source) = source else {
@@ -660,16 +610,14 @@ fn stage_vendor_from(
     let source = canonical_dir(source)?;
     create_dir_all(&vendor)?;
     let mut budget = StageBudget::new(limit);
-    packages.into_iter().try_for_each(|package| {
+    packages.try_for_each(|package| {
         let entry = source.join(&package);
         if entry.is_dir() {
-            copy_entry(
-                &entry,
-                &vendor.join(&package),
-                Symlinks::Reject,
-                &mut budget,
-                0,
-            )
+            let target = vendor.join(&package);
+            if let Some(parent) = target.parent() {
+                create_dir_all(parent)?;
+            }
+            copy_entry(&entry, &target, Symlinks::Reject, &mut budget, 0)
         } else {
             Err(SandboxError::Staging {
                 message: format!("vendor is missing {package}"),
@@ -684,9 +632,7 @@ fn stage_vendor_from(
     }
     let cargo_home = temp.join("cargo");
     create_dir_all(&cargo_home)?;
-    let config = format!(
-        "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"{directory}\"\n"
-    );
+    let config = sources.cargo_config(&directory);
     fs::write(cargo_home.join("config.toml"), config).map_err(|error| SandboxError::Staging {
         message: format!("vendor config: {error}"),
     })
@@ -1108,7 +1054,7 @@ fn parse_stat(process: &Path) -> Option<ProcessStat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        group_has_live_member, lock_packages, parse_legacy_staging_selection, select_job_toolchain,
+        group_has_live_member, parse_legacy_staging_selection, select_job_toolchain,
         stage_vendor_from, terminate_process_tree,
     };
     use crate::sandbox::compiler_image::{make_removable, toolchain_root};
@@ -1594,12 +1540,6 @@ mod tests {
     }
 
     #[test]
-    fn lock_packages_excludes_git_but_keeps_registry_lookalikes_out() {
-        let lock = "[[package]]\nname = \"lookalike\"\nversion = \"1.0.0\"\nsource = \"git+https://example.invalid/registry+x#abc\"\n";
-        assert!(lock_packages(lock).is_empty());
-    }
-
-    #[test]
     fn staging_rejects_vendor_symlinks() -> Result<(), Box<dyn Error>> {
         let (worktree, temp) = vendor_fixture()?;
         let source = TempDir::new()?;
@@ -1666,24 +1606,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn lock_packages_keeps_only_registry_entries() {
-        let lock = "version = 4\n\n[[package]]\nname = \"zeta\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"00\"\n\n[[package]]\nname = \"local\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"gitcrate\"\nversion = \"0.2.0\"\nsource = \"git+https://example.invalid/repo#abc\"\n\n[[package]]\nname = \"alpha\"\nversion = \"4.5.6\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"wasi\"\nversion = \"0.11.1+wasi-snapshot-preview1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        assert_eq!(
-            lock_packages(lock),
-            vec![
-                String::from("alpha-4.5.6"),
-                String::from("wasi-0.11.1+wasi-snapshot-preview1"),
-                String::from("zeta-1.2.3")
-            ]
-        );
-    }
-
-    #[test]
-    fn lock_packages_rejects_unsafe_names() {
-        let lock = "[[package]]\nname = \"../escape\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        assert!(lock_packages(lock).is_empty());
-    }
     #[tokio::test(start_paused = true)]
     async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
     -> Result<(), Box<dyn Error>> {

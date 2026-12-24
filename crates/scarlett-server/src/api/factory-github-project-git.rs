@@ -355,20 +355,22 @@ impl Context {
         // Elapsed time cannot establish that a remote write did not happen.
         let (url, number) = if let Some(saved) = saved {
             (saved["url"].as_str()?.to_owned(), saved["number"].as_u64()?)
-        } else if claimed {
-            match access.create_pull(&self.project.slug, &payload, oid).await {
-                Some(result) => result,
+        } else {
+            let created = if claimed {
+                access.create_pull(&self.project.slug, &payload, oid).await
+            } else {
+                None
+            };
+            let pull = match created {
+                Some(pull) => pull,
                 // The POST failed or GitHub already has the PR open: reconcile via GET.
                 None => {
                     access
                         .existing_pull(&self.project.slug, branch, base, oid)
                         .await?
                 }
-            }
-        } else {
-            access
-                .existing_pull(&self.project.slug, branch, base, oid)
-                .await?
+            };
+            (pull.url, pull.number)
         };
         sqlx::query("UPDATE scarlett_session_pull_receipts SET result=$2 WHERE identity_key=$1 AND (result IS NULL OR result=$2)")
             .bind(&key).bind(json!({"url":url,"number":number})).execute(pool).await.ok()

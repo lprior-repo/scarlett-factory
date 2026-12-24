@@ -14,7 +14,7 @@ use scarlett_core::board_engine::board::{Board, Boards};
 use scarlett_core::board_engine::card_facts::card_rule_facts;
 use scarlett_core::board_engine::factory_contract::has_pull_request;
 use scarlett_core::board_engine::phase_automation::{
-    Decision as PhaseDecision, StageEntry, WorkItem, starts_in_auto_phase,
+    Decision as PhaseDecision, StageEntry, WorkItem, auto_approved_exit_tool, starts_in_auto_phase,
 };
 use scarlett_core::board_engine::rule_group::JsRuleEvaluator;
 use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
@@ -1193,6 +1193,19 @@ async fn decision_boards(pool: &PgPool, org: &str, project: &str) -> Result<Boar
         boards.insert(stored.key.clone(), board_of(&stored.definition));
     }
     Ok(boards)
+}
+
+pub(super) async fn plan_auto_approved(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    card: &str,
+) -> Result<bool, DispatchError> {
+    let boards = decision_boards(pool, org, project).await?;
+    let card = decision_card(pool, org, project, card).await?;
+    let facts = card_rule_facts(&card)?;
+    let tool = auto_approved_exit_tool(&boards, &work_item_of(&card), &facts, &JsRuleEvaluator);
+    Ok(tool == Some("submit_plan"))
 }
 
 fn board_of(definition: &Value) -> Board {

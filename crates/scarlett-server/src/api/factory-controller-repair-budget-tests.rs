@@ -105,9 +105,9 @@ async fn exercise(root: &Path) -> RoleTestResult {
         super::super::RigChatProvider::new("http://127.0.0.1:9/v1", "fixture")
     })), None, pool.clone());
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
-        interactive:interactive::InteractiveTools::new(None, None),
-        policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, dispatched:true },
-        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository),
+        interactive:interactive::InteractiveTools::new(None, None, false),
+        policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },
+        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository), review:None,
     }};
     let check = json!({"package":PACKAGE});
     let provider = FixtureProvider::new(vec![
