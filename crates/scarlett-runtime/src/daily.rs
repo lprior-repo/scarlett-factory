@@ -1,0 +1,269 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use scarlett_core::daily::{
+    DailyBoard, DailyGoal, DailyReport, Failure, Measure, Station, before, due, latest,
+};
+use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind, Window, compute_flow};
+use sqlx::PgPool;
+
+use crate::flow::store::{StoreError, load};
+use crate::goals::{self, GoalReadError};
+
+/// Days read before the reported one, so quiet days do not starve the limits.
+const HISTORY_DAYS: u64 = 60;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DailyError {
+    #[error("the report for {0} is not due yet")]
+    NotDue(NaiveDate),
+    #[error(transparent)]
+    Goals(#[from] GoalReadError),
+    #[error("the day's flow could not be read")]
+    Flow(#[from] StoreError),
+    #[error("the day's events could not be read")]
+    Events(#[from] sqlx::Error),
+}
+
+const FIRST_EVENT_SQL: &str =
+    "SELECT min(at) FROM scarlett.event WHERE org_id = $1 AND factory_project_id = $2";
+
+const PUBLISHED_SQL: &str = "SELECT min(at) FROM scarlett.event \
+WHERE kind = 'publish' AND org_id = $1 AND factory_project_id = $2 \
+GROUP BY work_item_id HAVING min(at) >= $3 AND min(at) < $4";
+
+const ENDED_SQL: &str = "SELECT at, outcome, failure_class, tokens, cost_usd::float8 AS cost_usd \
+FROM scarlett.event \
+WHERE kind = 'run_end' AND org_id = $1 AND factory_project_id = $2 AND at >= $3 AND at < $4";
+
+#[derive(sqlx::FromRow)]
+struct Ended {
+    at: DateTime<Utc>,
+    outcome: String,
+    failure_class: Option<String>,
+    tokens: Option<i64>,
+    cost_usd: Option<f64>,
+}
+
+#[derive(Default)]
+struct Day {
+    published: u32,
+    ended: u32,
+    complete: u32,
+    tokens: Option<f64>,
+    with_tokens: u32,
+    cost_usd: Option<f64>,
+    with_cost: u32,
+    failures: BTreeMap<Option<String>, u32>,
+}
+
+impl Day {
+    fn add(&mut self, run: Ended) {
+        self.ended += 1;
+        self.complete += u32::from(run.outcome == "complete");
+        if let Some(tokens) = run.tokens {
+            *self.tokens.get_or_insert(0.0) += tokens as f64;
+            self.with_tokens += 1;
+        }
+        if let Some(cost) = run.cost_usd {
+            *self.cost_usd.get_or_insert(0.0) += cost;
+            self.with_cost += 1;
+        }
+        if run.outcome == "error" {
+            *self.failures.entry(run.failure_class).or_default() += 1;
+        }
+    }
+
+    fn success_percent(&self) -> Option<f64> {
+        (self.ended > 0).then(|| f64::from(self.complete) * 100.0 / f64::from(self.ended))
+    }
+}
+
+/// Builds the report from the event log on every call: a closed day does not
+/// change, so there is no stored copy that could disagree with the log.
+pub async fn report<Z: TimeZone>(
+    pool: &PgPool,
+    goals_file: Option<&Path>,
+    org_id: &str,
+    project_id: &str,
+    date: Option<NaiveDate>,
+    (now, zone): (DateTime<Utc>, &Z),
+) -> Result<DailyReport, DailyError> {
+    let newest = latest(now, zone);
+    let date = date.unwrap_or(newest);
+    if date > newest {
+        return Err(DailyError::NotDue(date));
+    }
+    let first: Option<DateTime<Utc>> = sqlx::query_scalar(FIRST_EVENT_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_one(pool)
+        .await?;
+    let from = due(before(date, 1), zone);
+    let to = due(date, zone);
+
+    // Days before the first event are not quiet days; the log did not exist yet.
+    let mut starts: Vec<DateTime<Utc>> = (2..=HISTORY_DAYS + 1)
+        .map(|back| due(before(date, back), zone))
+        .take_while(|_| first.is_some())
+        .collect();
+    starts.reverse();
+    starts.extend([from, to]);
+    let windows: Vec<(DateTime<Utc>, DateTime<Utc>)> = starts
+        .iter()
+        .copied()
+        .zip(starts.iter().copied().skip(1))
+        .filter(|(start, end)| *start == from || first.is_some_and(|first| first < *end))
+        .collect();
+    let oldest = windows.first().map_or(from, |(start, _)| *start);
+    let day_of = |at: DateTime<Utc>| windows.partition_point(|(_, end)| *end <= at);
+
+    let mut days: Vec<Day> = windows.iter().map(|_| Day::default()).collect();
+    let published: Vec<DateTime<Utc>> = sqlx::query_scalar(PUBLISHED_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(oldest)
+        .bind(to)
+        .fetch_all(pool)
+        .await?;
+    for at in published {
+        if let Some(day) = days.get_mut(day_of(at)) {
+            day.published += 1;
+        }
+    }
+    let ended: Vec<Ended> = sqlx::query_as(ENDED_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(oldest)
+        .bind(to)
+        .fetch_all(pool)
+        .await?;
+    for run in ended {
+        if let Some(day) = days.get_mut(day_of(run.at)) {
+            day.add(run);
+        }
+    }
+
+    let loaded = load(pool, org_id, project_id).await?;
+    let flows: Vec<FlowReport> = windows
+        .iter()
+        .map(|(start, end)| {
+            let window = Window {
+                since_ms: start.timestamp_millis(),
+                // Flow windows include both ends; a day ends just before the next.
+                until_ms: end.timestamp_millis() - 1,
+            };
+            compute_flow(&loaded.boards, &loaded.cards, &loaded.runs, window)
+        })
+        .collect();
+
+    let measure =
+        |value: fn(&Day) -> Option<f64>| Measure::of(&days.iter().map(value).collect::<Vec<_>>());
+    let started: Vec<_> = flows
+        .iter()
+        .map(|flow| Some(f64::from(flow.runs.started)))
+        .collect();
+    let last = days.last();
+    Ok(DailyReport {
+        date,
+        from,
+        to,
+        earlier: first
+            .is_some_and(|first| first < from)
+            .then(|| before(date, 1)),
+        later: date.succ_opt().filter(|next| *next <= newest),
+        goals: daily_goals(pool, goals_file, org_id, project_id, from, to).await?,
+        published: measure(|day| Some(f64::from(day.published))),
+        runs_started: Measure::of(&started),
+        run_success_percent: measure(Day::success_percent),
+        runs_ended: last.map_or(0, |day| day.ended),
+        tokens: measure(|day| day.tokens),
+        runs_with_tokens: last.map_or(0, |day| day.with_tokens),
+        cost_usd: measure(|day| day.cost_usd),
+        runs_with_cost: last.map_or(0, |day| day.with_cost),
+        failures: last.map_or_else(Vec::new, |day| {
+            let failures = day.failures.iter();
+            failures
+                .map(|(class, runs)| Failure {
+                    class: class.clone(),
+                    runs: *runs,
+                })
+                .collect()
+        }),
+        boards: daily_boards(&flows),
+    })
+}
+
+async fn daily_goals(
+    pool: &PgPool,
+    file: Option<&Path>,
+    org_id: &str,
+    project_id: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<DailyGoal>, GoalReadError> {
+    let Some(file) = file else {
+        return Ok(Vec::new());
+    };
+    let file = goals::load(file).await?;
+    let now = goals::measure(pool, &file, org_id, project_id, Some(to)).await?;
+    let then = goals::measure(pool, &file, org_id, project_id, Some(from)).await?;
+    let results = |report: scarlett_core::goals::GoalsReport| {
+        report.goals.into_iter().flat_map(|goal| {
+            let title = goal.title;
+            goal.key_results
+                .into_iter()
+                .map(move |result| (title.clone(), result))
+        })
+    };
+    Ok(results(now)
+        .zip(results(then))
+        .map(|((title, now), (_, then))| DailyGoal {
+            id: now.id,
+            title,
+            target_percent: now.target_percent,
+            current_percent: now.current_percent,
+            previous_percent: then.current_percent,
+        })
+        .collect())
+}
+
+/// Every flow report lists the same boards in the same order.
+fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
+    let Some(today) = flows.last() else {
+        return Vec::new();
+    };
+    let in_use =
+        |board: &BoardFlow| board.completed > 0 || board.phases.iter().any(|p| p.dwell_ms > 0);
+    let boards = today.boards.iter().enumerate();
+    boards
+        .filter(|(_, board)| in_use(board))
+        .map(|(index, board)| {
+            let measure = |value: fn(&BoardFlow) -> Option<f64>| {
+                let days = flows
+                    .iter()
+                    .map(|flow| flow.boards.get(index).and_then(value));
+                Measure::of(&days.collect::<Vec<_>>())
+            };
+            let waiting = board
+                .phases
+                .iter()
+                .filter(|phase| phase.kind != PhaseKind::Terminal && phase.load > 0);
+            DailyBoard {
+                board: board.board.clone(),
+                completed: measure(|board| Some(f64::from(board.completed))),
+                completed_by_kind: board.completed_by_kind.clone(),
+                flow_time_p50_ms: measure(|board| board.flow_time_p50_ms.map(|ms| ms as f64)),
+                efficiency_percent: measure(|board| board.efficiency.map(|part| part * 100.0)),
+                load: waiting
+                    .map(|phase| Station {
+                        phase: phase.key.clone(),
+                        cards: phase.load,
+                    })
+                    .collect(),
+                biggest_wait: board.constraint.clone(),
+            }
+        })
+        .collect()
+}

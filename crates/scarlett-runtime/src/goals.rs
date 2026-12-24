@@ -28,10 +28,12 @@ pub enum GoalReadError {
 const CARD_PUBLISHES_SQL: &str = "WITH started AS ( \
   SELECT work_item_id, min(at) AS at FROM scarlett.event \
   WHERE kind = 'run_start' AND org_id = $1 AND factory_project_id = $2 \
+    AND ($4::timestamptz IS NULL OR at < $4) \
   GROUP BY work_item_id HAVING min(at) >= $3 \
 ), published AS ( \
   SELECT work_item_id, min(at) AS at FROM scarlett.event \
   WHERE kind = 'publish' AND org_id = $1 AND factory_project_id = $2 \
+    AND ($4::timestamptz IS NULL OR at < $4) \
   GROUP BY work_item_id \
 ), cards AS ( \
   SELECT p.at IS NOT NULL AS published, EXISTS ( \
@@ -45,16 +47,19 @@ const CARD_PUBLISHES_SQL: &str = "WITH started AS ( \
 SELECT count(*), count(*) FILTER (WHERE published), count(*) FILTER (WHERE published AND NOT helped) \
 FROM cards";
 
+/// `until` leaves out everything from that moment on; `None` counts up to now.
 pub async fn card_publishes(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
     since: DateTime<Utc>,
+    until: Option<DateTime<Utc>>,
 ) -> Result<CardPublishes, GoalReadError> {
     let (started, published, unaided): (i64, i64, i64) = sqlx::query_as(CARD_PUBLISHES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(since)
+        .bind(until)
         .fetch_one(pool)
         .await?;
     let count = |value: i64| u64::try_from(value).map_err(|_| GoalReadError::Count);
@@ -65,7 +70,7 @@ pub async fn card_publishes(
     })
 }
 
-async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
+pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
     let file = tokio::fs::File::open(path).await?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
@@ -84,14 +89,23 @@ pub async fn report(
     org_id: &str,
     project_id: &str,
 ) -> Result<GoalsReport, GoalReadError> {
-    let file = load(path).await?;
+    measure(pool, &load(path).await?, org_id, project_id, None).await
+}
+
+pub(crate) async fn measure(
+    pool: &PgPool,
+    file: &GoalsFile,
+    org_id: &str,
+    project_id: &str,
+    until: Option<DateTime<Utc>>,
+) -> Result<GoalsReport, GoalReadError> {
     let mut goals = Vec::new();
     for objective in file.for_project(project_id) {
         let mut key_results = Vec::with_capacity(objective.key_results.len());
         for result in &objective.key_results {
             let cards = match result.metric {
                 Metric::CardsPublishedUnaided => {
-                    card_publishes(pool, org_id, project_id, objective.since).await?
+                    card_publishes(pool, org_id, project_id, objective.since, until).await?
                 }
             };
             key_results.push(KeyResultReport {

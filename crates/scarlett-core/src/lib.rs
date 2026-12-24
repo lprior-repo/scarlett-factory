@@ -5,6 +5,7 @@ pub mod board_engine;
 pub mod board_workflow;
 pub mod catalog;
 pub mod contracts;
+pub mod daily;
 pub mod decisions;
 pub mod domain;
 pub mod failure;

@@ -866,6 +866,7 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .flow-board h3, .flow-board h4 { margin: 0 0 12px; font-weight: 600; }
 .flow-board p { margin-block: 12px; }
 .flow-board .metrics-tiles dd { font-size: 22px; }
+.metrics-tiles dd.tile-note, .flow-board .metrics-tiles dd.tile-note { color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
 .outcome-sources dd { margin: 0; color: var(--muted); }
 
 .fleet-page { min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem); }

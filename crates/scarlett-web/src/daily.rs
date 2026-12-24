@@ -1,0 +1,256 @@
+use dioxus::prelude::*;
+use scarlett_core::daily::{
+    DailyBoard, DailyGoal, DailyReport, Measure, NaiveDate, SAMPLES, Signal,
+};
+
+use crate::{
+    ErrorNotice,
+    api::{self, PROJECTS, encode},
+    goals::percent,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Count,
+    Percent,
+    Duration,
+    Dollars,
+}
+
+impl Unit {
+    fn show(self, value: f64) -> String {
+        match self {
+            Self::Count => grouped(value),
+            Self::Percent => percent(value),
+            Self::Duration => {
+                let minutes = (value / 60_000.0).round();
+                if minutes < 60.0 {
+                    format!("{minutes}m")
+                } else {
+                    format!("{}h {}m", (minutes / 60.0).floor(), minutes % 60.0)
+                }
+            }
+            Self::Dollars if value > 0.0 && value < 0.01 => format!("${value:.4}"),
+            Self::Dollars => format!("${value:.2}"),
+        }
+    }
+
+    fn change(self, value: f64, previous: f64) -> String {
+        let change = value - previous;
+        let size = |change: f64| match self {
+            Self::Percent => format!("{change:.1} points"),
+            _ => self.show(change),
+        };
+        let (size, none) = (size(change.abs()), size(0.0));
+        if size == none {
+            "Same as the day before".to_owned()
+        } else {
+            let sign = if change < 0.0 { "−" } else { "+" };
+            format!("{sign}{size} since the day before")
+        }
+    }
+}
+
+fn grouped(value: f64) -> String {
+    let digits = format!("{value:.0}");
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+fn change(value: Option<f64>, previous: Option<f64>, unit: Unit) -> Option<String> {
+    let value = value?;
+    Some(previous.map_or_else(
+        || "No value the day before".to_owned(),
+        |previous| unit.change(value, previous),
+    ))
+}
+
+fn failure_name(class: Option<&str>) -> String {
+    class.map_or_else(
+        || "cause not recorded".to_owned(),
+        |class| class.replace('_', " "),
+    )
+}
+
+#[component]
+pub(super) fn DailyPanel(project_id: String) -> Element {
+    let mut date = use_signal(|| None::<NaiveDate>);
+    let chosen = date();
+    let mut report = use_resource(use_reactive!(|(project_id, chosen)| async move {
+        let day = chosen.map_or_else(String::new, |day| format!("?date={day}"));
+        let url = format!("{PROJECTS}/{}/daily{day}", encode(&project_id));
+        api::get::<DailyReport>(&url).await
+    }));
+    let state = report.read();
+    rsx! {
+        section { class: "operations-goals", "data-testid": "factory-daily", aria_labelledby: "daily-title",
+            h2 { id: "daily-title", "Daily report" }
+            match &*state {
+                None => rsx! { p { role: "status", "Loading the daily report…" } },
+                Some(Err(error)) => rsx! {
+                    ErrorNotice { message: format!("Daily report unavailable: {error}") }
+                    button { r#type: "button", onclick: move |_| report.restart(), "Retry daily report" }
+                },
+                Some(Ok(report)) => {
+                    let (earlier, later) = (report.earlier, report.later);
+                    rsx! {
+                        div { class: "flow-snapshot-controls",
+                            button { r#type: "button", disabled: earlier.is_none(),
+                                onclick: move |_| date.set(earlier), "Earlier day" }
+                            button { r#type: "button", disabled: later.is_none(),
+                                onclick: move |_| date.set(later), "Later day" }
+                        }
+                        Report { report: report.clone() }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn Report(report: DailyReport) -> Element {
+    let from = crate::dates::decision_time(&report.from.to_rfc3339());
+    let to = crate::dates::decision_time(&report.to.to_rfc3339());
+    let measures = [&report.published, &report.runs_started];
+    let learned = measures.iter().find_map(|measure| match measure.signal {
+        Signal::Learning { days } => Some(days),
+        _ => None,
+    });
+    rsx! {
+        p { class: "muted", "{from} to {to}" }
+        dl { class: "metrics-tiles",
+            for goal in report.goals.iter() {
+                GoalTile { key: "{goal.id}", goal: goal.clone() }
+            }
+            Tile { label: "Cards published", measure: report.published, unit: Unit::Count }
+            Tile { label: "Runs started", measure: report.runs_started, unit: Unit::Count }
+            Tile { label: "Run success", measure: report.run_success_percent, unit: Unit::Percent }
+            Tile { label: "Tokens", measure: report.tokens, unit: Unit::Count }
+            Tile { label: "Cost", measure: report.cost_usd, unit: Unit::Dollars }
+        }
+        p { class: "muted metrics-sample",
+            "{report.runs_ended} runs ended; {report.runs_with_tokens} recorded tokens and {report.runs_with_cost} recorded a cost."
+        }
+        if !report.failures.is_empty() {
+            h3 { "Failed runs" }
+            ul {
+                for failure in report.failures.iter() {
+                    li { "{failure.runs} · {failure_name(failure.class.as_deref())}" }
+                }
+            }
+        }
+        for board in report.boards.iter() {
+            BoardFlow { key: "{board.board}", board: board.clone() }
+        }
+        if let Some(days) = learned {
+            p { class: "muted metrics-sample",
+                "Unusual values are flagged once a number has {SAMPLES} earlier days. This project has {days}."
+            }
+        }
+        p { class: "muted metrics-sample",
+            "Not measured yet: main branch health, budgets, first-pass yield, escalations, bets, planned against actual work."
+        }
+    }
+}
+
+#[component]
+fn BoardFlow(board: DailyBoard) -> Element {
+    let load: Vec<String> = board
+        .load
+        .iter()
+        .map(|station| format!("{} {}", station.phase, station.cards))
+        .collect();
+    let mix: Vec<String> = board
+        .completed_by_kind
+        .iter()
+        .map(|(kind, cards)| format!("{kind} {cards}"))
+        .collect();
+    rsx! {
+        article { class: "flow-board", aria_label: "{board.board} board",
+            h3 { "{board.board} board" }
+            dl { class: "metrics-tiles",
+                Tile { label: "Completed", measure: board.completed, unit: Unit::Count }
+                Tile { label: "Median flow time", measure: board.flow_time_p50_ms, unit: Unit::Duration }
+                Tile { label: "Time in runs", measure: board.efficiency_percent, unit: Unit::Percent }
+            }
+            if !mix.is_empty() {
+                p { class: "muted", "Completed by type: {mix.join(\", \")}" }
+            }
+            if !load.is_empty() {
+                p { class: "muted", "Cards at the end of the day: {load.join(\", \")}" }
+            }
+            if let Some(phase) = &board.biggest_wait {
+                p { class: "muted", "Most time spent in: {phase}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn GoalTile(goal: DailyGoal) -> Element {
+    let change = change(goal.current_percent, goal.previous_percent, Unit::Percent);
+    rsx! {
+        div {
+            dt { "{goal.title}" }
+            dd { class: if goal.current_percent.is_none() { "unmeasured" },
+                {goal.current_percent.map_or_else(|| "Not measured".to_owned(), percent)}
+            }
+            dd { class: "tile-note", "Target {percent(goal.target_percent)}" }
+            if let Some(change) = change {
+                dd { class: "tile-note", "{change}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn Tile(label: &'static str, measure: Measure, unit: Unit) -> Element {
+    rsx! {
+        div {
+            dt { "{label}" }
+            dd { class: if measure.value.is_none() { "unmeasured" },
+                {measure.value.map_or_else(|| "Not measured".to_owned(), |value| unit.show(value))}
+            }
+            if let Some(change) = change(measure.value, measure.previous, unit) {
+                dd { class: "tile-note", "{change}" }
+            }
+            if let Signal::Unusual { low, high } = measure.signal {
+                dd { class: "tile-note", strong { "Unusual" } ", normally {unit.show(low)} to {unit.show(high)}" }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_and_changes_read_in_their_own_unit() {
+        assert_eq!(Unit::Count.show(1_234_567.0), "1,234,567");
+        assert_eq!(Unit::Count.show(999.0), "999");
+        assert_eq!(Unit::Duration.show(5_400_000.0), "1h 30m");
+        assert_eq!(
+            Unit::Duration.change(0.0, 3_600_000.0),
+            "−1h 0m since the day before"
+        );
+        assert_eq!(
+            Unit::Dollars.change(2.5, 1.0),
+            "+$1.50 since the day before"
+        );
+        assert_eq!(Unit::Dollars.change(1.0, 1.0), "Same as the day before");
+        assert_eq!(Unit::Dollars.show(0.000829), "$0.0008");
+        assert_eq!(
+            Unit::Percent.change(100.0, 100.0 / 9.0),
+            "+88.9 points since the day before"
+        );
+        assert_eq!(change(None, Some(1.0), Unit::Count), None);
+    }
+}

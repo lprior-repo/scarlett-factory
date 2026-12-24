@@ -12,6 +12,7 @@ pub mod cli {
     pub mod fleet_control;
     pub mod verify;
 }
+pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;

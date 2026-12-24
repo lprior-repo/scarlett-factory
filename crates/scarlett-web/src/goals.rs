@@ -13,7 +13,7 @@ fn metric_label(metric: Metric) -> &'static str {
 }
 
 /// Never rounds up to a target or to 100% that was not reached.
-fn percent(value: f64) -> String {
+pub(super) fn percent(value: f64) -> String {
     let tenths = (value * 10.0).floor() / 10.0;
     format!("{tenths}%")
 }

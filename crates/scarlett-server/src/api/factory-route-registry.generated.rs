@@ -258,6 +258,7 @@ const ROUTES: &[Route] = &[
     Route { method: "GET", path: "/web/factory/projects/:id/boards" },
     Route { method: "GET", path: "/web/factory/projects/:id/boards/:boardKey" },
     Route { method: "GET", path: "/web/factory/projects/:id/boards/:boardKey/phases" },
+    Route { method: "GET", path: "/web/factory/projects/:id/daily" },
     Route { method: "GET", path: "/web/factory/projects/:id/decisions" },
     Route { method: "GET", path: "/web/factory/projects/:id/environment" },
     Route { method: "GET", path: "/web/factory/projects/:id/environment/builds" },

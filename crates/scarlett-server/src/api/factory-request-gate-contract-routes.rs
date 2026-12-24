@@ -36,6 +36,10 @@
         methods: &["GET"],
     },
     Route {
+        path: "/web/factory/projects/{id}/daily",
+        methods: &["GET"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/metrics",
         methods: &["GET"],
     },

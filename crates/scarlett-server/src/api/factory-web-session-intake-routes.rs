@@ -103,4 +103,8 @@ pub(super) fn router() -> Router<Original> {
             "/web/factory/projects/{id}/goals",
             any(factory_goals_route::handle),
         )
+        .route(
+            "/web/factory/projects/{id}/daily",
+            any(factory_goals_route::daily),
+        )
 }

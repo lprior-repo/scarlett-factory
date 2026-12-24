@@ -47,7 +47,7 @@ Per-phase wait and flow efficiency. The constraint. Durable run history with mod
 The one ordered list for this roadmap, the design's Section 22 and the open v4 requirements. At most three items run at once. An item is done when its tests pass, it is on `main` and it is visible in the running app.
 
 1. **A2 follow-ups.** A failure class on every failed run, an end event for every started run, and a flow report that reads run events. The first goal cannot be measured without them.
-2. **IMP-003: one turn loop.** `controller_turn.rs`, `turn_loop.rs` and `responses_tool_loop.rs` still each hold their own transition function.
+2. **IMP-003: one turn loop.** Done: `controller_turn.rs` and `responses_tool_loop.rs` share `round_driver::drive`, and the unused `turn_loop.rs` is gone.
 3. **A3: goals.** Starts with the first goal: AWS Inventory cards reach a verified publish without manual help.
 4. **A5: holdout tests.**
 5. **A4: tiered routing.** After A5, so a cheaper model is never judged only by tests it can see.

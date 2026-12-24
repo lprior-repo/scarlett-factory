@@ -94,11 +94,25 @@ async fn only_cards_published_without_a_person_count(pool: PgPool) {
 
     let since = DateTime::from_timestamp_millis(T).unwrap();
     assert_eq!(
-        card_publishes(&pool, "org", "p1", since).await.unwrap(),
+        card_publishes(&pool, "org", "p1", since, None)
+            .await
+            .unwrap(),
         CardPublishes {
             started: 3,
             published: 2,
             unaided: 1
+        }
+    );
+    // Just before the clean card published, only the helped one had.
+    let until = DateTime::from_timestamp_millis(T + 20);
+    assert_eq!(
+        card_publishes(&pool, "org", "p1", since, until)
+            .await
+            .unwrap(),
+        CardPublishes {
+            started: 3,
+            published: 1,
+            unaided: 0
         }
     );
 }
