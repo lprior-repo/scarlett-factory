@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+mod browser;
 mod check_native_reads;
 mod client;
 mod native_api;

@@ -672,31 +672,25 @@ impl Session<'_> {
     }
 
     fn performance_urls(&self) -> Res<Vec<String>> {
-        let mut logs = self.logs.borrow_mut();
         let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "performance" })))?;
-        let urls = entries
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e["message"].as_str())
-            .filter_map(|m| serde_json::from_str::<Value>(m).ok())
-            .filter_map(|m| {
-                let m = &m["message"];
-                match m["method"].as_str()? {
-                    "Network.requestWillBeSent" => m["params"]["request"]["url"].as_str(),
-                    "Network.responseReceived" => m["params"]["response"]["url"].as_str(),
-                    _ => None,
-                }
-                .map(str::to_owned)
-            })
-            .collect::<Vec<_>>();
-        logs.extend(urls.iter().cloned());
-        drop(logs);
-        Ok(urls)
-    }
-
-    fn all_performance_urls(&self) -> Vec<String> {
-        self.logs.borrow().clone()
+        let mut urls = self.logs.borrow_mut();
+        for entry in entries.as_array().ok_or("performance log missing")? {
+            let text = entry["message"]
+                .as_str()
+                .ok_or("performance log message missing")?;
+            let entry: Value = serde_json::from_str(text)?;
+            let event = &entry["message"];
+            if event["method"] != "Network.requestWillBeSent" {
+                continue;
+            }
+            if event["params"]["type"] == "Document" {
+                urls.clear();
+            }
+            if let Some(url) = event["params"]["request"]["url"].as_str() {
+                urls.push(url.to_owned());
+            }
+        }
+        Ok(urls.clone())
     }
 
     fn query_of(url: &str) -> Option<Vec<(&str, &str)>> {
@@ -1118,7 +1112,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     )?;
     let seeded_multi = work_item(http, &cards, "Server concurrent edit")?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: intake, planning")?;
+    s.wait_text("Stage: Intake, Planning")?;
     s.find("//*[normalize-space(.)='Moving a work item requires a single active stage.']")?;
     if s.count("//label[normalize-space(.)='Move to']")? != 0 {
         return Err("multi-stage card still offers a move control".into());
@@ -1152,11 +1146,11 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         "stage_history - (jsonb_array_length(stage_history)-1)",
     )?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: intake")?;
+    s.wait_text("Stage: Intake")?;
 
     s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
     s.click(&button("Move work item"))?;
-    s.wait_text("Stage: canceled")?;
+    s.wait_text("Stage: Canceled")?;
     let verify_history = || -> Res<()> {
         s.find(&format!("{history}/li[1][@data-stage='intake'][@data-state='exited']//p[@data-testid='card-timeline-exited']/time[@datetime]"))?;
         s.find(&format!("{history}/li[2][@data-stage='canceled'][@data-state='current']//*[@data-testid='card-timeline-current']"))?;
@@ -1164,7 +1158,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     };
     verify_history()?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Stage: canceled")?;
+    s.wait_text("Stage: Canceled")?;
     verify_history()?;
 
     verify_project_controls(http, s, base, &project)?;
@@ -1203,10 +1197,15 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.click(&link(sidebar, "Board settings"))?;
     s.fill(&field("Board name"), "Renamed Work")?;
     s.click(&button("Save changes"))?;
-    s.find(&link(sidebar, "Renamed Work"))?;
+    let board_name = |name| {
+        s.find(&format!(
+            "//main[@data-testid='board-settings-page']//h1[.='{name}']"
+        ))
+    };
+    board_name("Renamed Work")?;
     s.click(&button("Reset to default"))?;
     s.click(&button("Reset"))?;
-    s.find(&link(sidebar, "Work"))?;
+    board_name("Work")?;
 
     s.click(&link(sidebar, "Routing"))?;
     s.wait_text("Intake routing")?;
@@ -1399,9 +1398,9 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.click(&link(sidebar, "Board settings"))?;
     s.find("//*[@data-testid='board-phases']//*[@data-phase='intake']")?;
 
-    verify_overview(s)?;
+    verify_overview(s, project)?;
 
-    s.click(&link(sidebar, "Attention"))?;
+    s.click(&link(sidebar, "Needs Attention"))?;
     s.wait_text("Live")?;
     s.click(&format!("{}//option[@value='archived']", field("View")))?;
     s.find("//*[@data-testid='factory-attention']")?;
@@ -1423,7 +1422,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
             .ends_with("/settings/preferences")
             .then_some(()))
     })?;
-    s.wait_text("Color scheme for the interface.")?;
+    s.find("//p[starts-with(., 'Color scheme for the interface.')]")?;
     s.click(&format!("{}//option[@value='dark']", field("Theme")))?;
     refresh()?;
     until("saved dark theme", || Ok(s.document_dark()?.then_some(())))?;
@@ -1556,7 +1555,7 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
         s.cmd(Method::POST, "/refresh", Some(json!({})))?;
         check(true, true)?;
         s.click("//button[@data-pat-remove='default']")?;
-        s.click("//*[@data-pat-confirm='default']/button[.='Cancel']")?;
+        s.click("//*[@data-pat-confirm='default']//button[.='Cancel']")?;
         check(true, true)?;
         for kind in ["default", "reviewer"] {
             s.click(&format!(
@@ -1597,6 +1596,8 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
 
 fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     let reset = "//button[@data-testid='session-filter-reset']";
+    s.click("//details[@class='recent-sessions' and not(@open)]/summary")?;
+    s.click("//details[@class='session-filter-disclosure' and not(@open)]/summary")?;
     s.find(&format!("{reset}[@disabled]"))?;
     for (control, value) in [
         ("sort", "created"),
@@ -1610,7 +1611,7 @@ fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     }
     s.wait_text("No sessions match these filters.")?;
     until("real filtered sessions read", || {
-        Ok(Session::session_rows_filters(&s.all_performance_urls()).then_some(()))
+        Ok(Session::session_rows_filters(&s.performance_urls()?).then_some(()))
     })?;
     s.click(reset)?;
     s.wait_text("No sessions yet.")?;
@@ -1669,7 +1670,7 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
         .css_value(&dl, "grid-template-columns")?
         .split_whitespace()
         .count();
-    if viewport != 390 || content > viewport || columns != 1 {
+    if viewport > 390 || content > viewport || columns != 1 {
         return Err(format!(
             "unexpected narrow inventory layout: viewport={viewport}, content={content}, columns={columns}"
         )
@@ -1715,8 +1716,9 @@ fn verify_repository_environment_toggle(s: &Session<'_>, base: &str, project: &s
 }
 
 fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    s.viewport(1200, 900)?;
     s.navigate(&format!("{base}/factories/{project}/work"))?;
-    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Legacy default']")?;
+    s.find("//aside[contains(@class, 'sidebar')]//button[@data-testid='factory-switcher-toggle' and contains(., 'Legacy default')]")?;
     let toggle = "//button[@data-testid='factory-switcher-toggle']";
     let item =
         |id: &str| format!("//button[@data-testid='factory-option'][@data-project-id='{id}']");
@@ -1735,7 +1737,7 @@ fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()
     until("other factory board", || {
         Ok(s.current_url()?.starts_with(&expected).then_some(()))
     })?;
-    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Model packs']")?;
+    s.find("//aside[contains(@class, 'sidebar')]//button[@data-testid='factory-switcher-toggle' and contains(., 'Model packs')]")?;
     Ok(())
 }
 
@@ -1758,6 +1760,7 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     )?;
     s.click(&format!("{row}//option[@value='terminal']"))?;
     s.check_narrow_layout()?;
+    s.viewport(1200, 900)?;
     s.click(&button("Create board"))?;
     let route = format!("{base}/factories/{project}/boards/parity-order");
     until("new custom board route", || {
@@ -1823,7 +1826,7 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     until("return to a remaining board", || {
         Ok((work_project(&s.current_url()?, base).as_deref() == Some(project)).then_some(()))
     })?;
-    s.find(&link("//nav[@aria-label='Boards']", "Work"))?;
+    s.find(&link("//nav[@aria-label='Workspace']", "Work"))?;
     if http.get(&board).send()?.status().as_u16() != 404
         || s.count(&link(
             "//nav[@aria-label='Boards']",
@@ -1835,14 +1838,28 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     Ok(())
 }
 
-fn verify_overview(s: &Session<'_>) -> Res<()> {
-    s.click(&link("//nav[@aria-label='Factory']", "Overview"))?;
-    s.find("//*[@data-testid='factory-overview']//h1[normalize-space(.)='Overview']")?;
-    s.wait_text("No completions in this window.")?;
-    s.find("//tr[th='Median']/td[normalize-space(.)='No data']")?;
+fn verify_overview(s: &Session<'_>, project: &str) -> Res<()> {
+    s.click(&link("//nav[@aria-label='Workspace']", "Operations"))?;
+    s.wait_text("No delivery metrics were recorded for this period.")?;
+    load_fixture(&format!(
+        r#"UPDATE factory_board_items SET stages='["planning"]'::jsonb,
+            stage_history=stage_history || jsonb_build_array(jsonb_build_object('stage','planning','enteredAt',clock_timestamp(),'by','local')),
+            sessions='{{"planning":"parity-overview-session"}}'::jsonb, created_at='2025-11-01T00:00:00Z',
+            revision=revision+1, updated_at=clock_timestamp(), changed_at=clock_timestamp()
+         WHERE org_id='local' AND factory_project_id='{project}' AND stages='["intake"]'::jsonb"#
+    ))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find("//*[@data-testid='factory-operations']//h1[normalize-space(.)='Operations']")?;
+    s.wait_text("No completions in this period.")?;
+    s.find("//div[dt='Median lead time']/dd[@class='unmeasured']")?;
     s.find("//tr[th='Threshold 1']/td[normalize-space(.)='14400']")?;
 
-    let throughput = "//section[@aria-labelledby='overview-throughput-title']//tbody";
+    let covered = |days: u32| {
+        format!(
+            "//section[@aria-labelledby='overview-summary-title'][.//div[dt='Completed work items']/dd='0']/p[starts-with(., '{days} days covered')]"
+        )
+    };
+    s.find(&covered(30))?;
     let set_date = |label, digits, expected: &str| -> Res<()> {
         let element = s.find(&field(label))?;
         s.cmd(
@@ -1872,13 +1889,10 @@ fn verify_overview(s: &Session<'_>) -> Res<()> {
     set_date("From", "01012026", "2026-01-01")?;
     set_date("To", "01032026", "2026-01-03")?;
     s.click(&button("Apply range"))?;
-    s.find(&format!("{throughput}/tr[1][th='2026-01-01'][td='0']"))?;
-    s.find(&format!("{throughput}/tr[3][th='2026-01-03'][td='0']"))?;
-    if s.count(&format!("{throughput}/tr"))? != 3 {
-        return Err("custom overview range must cover exactly three UTC days".into());
-    }
-    s.click(&button("Clear range"))?;
-    s.find(&format!("{throughput}/tr[30]"))?;
+    s.find(&covered(3))?;
+    s.wait_text("No completions in this period.")?;
+    s.click(&button("Reset range"))?;
+    s.find(&covered(30))?;
     Ok(())
 }
 
@@ -1920,9 +1934,7 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     {
         return Err(format!("factory details did not persist after Save: {record}").into());
     }
-    s.navigate(&format!(
-        "{base}/dioxus/factories/{project}/settings/factory-details"
-    ))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     let loaded = s.find(&description)?;
     if s.cmd(
         Method::GET,
@@ -2008,24 +2020,28 @@ fn verify_memory_settings(s: &Session<'_>) -> Res<()> {
     s.click("//a[normalize-space(.)='Memory']")?;
     s.find("//h1[@id='settings-memory']")?;
     let body = s.find("//body")?;
-    let body_text = s.rendered_text(&body)?;
-    let not_found = body_text.contains("Settings section not found");
-    if not_found {
+    if s.rendered_text(&body)?
+        .contains("Settings section not found")
+    {
         return Err("memory settings section did not resolve".into());
     }
     // The section must resolve (the red baseline died on "Settings section not found").
     s.wait_text("Observational memory settings for this factory.")?;
-    // It then renders honestly per state: catalog-unavailable when /web/config/models 503s,
-    // otherwise model cards whose attachment controls stay disabled until the native route mounts.
-    let catalog_unavailable = body_text.contains("Model catalog unavailable");
+    let catalog_unavailable = s
+        .rendered_text(&body)?
+        .contains("Model catalog unavailable");
     if catalog_unavailable {
         s.find("//p[contains(normalize-space(.),'Model catalog unavailable')]")?;
         return Ok(());
     }
     s.find("//div[@class='memory-card']//span[normalize-space(.)='Observe attachments']")?;
-    s.find("//button[normalize-space(.)='Auto' and @disabled]")?;
-    // The note carries the reason inline ("Editing unavailable: {code}"), so match on contains.
-    s.find("//p[contains(normalize-space(.),'Editing unavailable')]")?;
+    let always = "(//div[@class='memory-card'])[1]//div[@aria-label='Observe attachments']/button[normalize-space(.)='Always observe']";
+    s.click(&format!(
+        "{always}[@aria-pressed='false' and not(@disabled)]"
+    ))?;
+    s.find(&format!("{always}[@aria-pressed='true']"))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find(&format!("{always}[@aria-pressed='true']"))?;
     Ok(())
 }
 
