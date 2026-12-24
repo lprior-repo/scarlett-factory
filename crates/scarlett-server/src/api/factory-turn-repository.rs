@@ -19,6 +19,7 @@ use scarlett_runtime::pg::factory_attempt_archive::{
 use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
 };
+use scarlett_runtime::run_start::checkout::{MAX_COMMIT_MESSAGE_BYTES, check_commit_message};
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_turn::FailedRepairEvidence;
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
@@ -375,7 +376,7 @@ impl Repository {
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
                     "branch":{"type":"string","description":format!("Use {candidate}, the configured candidate branch. main/master/develop/trunk/release/* only with a matching trusted release-owner signature")},
                     "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
-                    "message":{"type":"string","description":"Commit message"}
+                    "message":{"type":"string","description":format!("Commit message, at most {MAX_COMMIT_MESSAGE_BYTES} bytes")}
                 })));
             }
         }
@@ -533,6 +534,9 @@ impl Repository {
             Ok(input) => input,
             Err(error) => return Ok(refused(&error)),
         };
+        if let Err(error) = check_commit_message(input.message) {
+            return Ok(refused(&error));
+        }
         let Some((tree, package, passed)) = self
             .checked_tree
             .as_ref()
@@ -1761,9 +1765,12 @@ mod publication_wait_tests {
         let publish =
             json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
         let requests = dir.join("requests");
+        let oversized = "x".repeat(MAX_COMMIT_MESSAGE_BYTES + 1);
         for (field, value) in [
             ("tree", "0000000000000000000000000000000000000000"),
             ("branch", "scarlett/other"),
+            ("message", oversized.as_str()),
+            ("message", " "),
             ("repository", "https://example.invalid/other.git"),
         ] {
             let mut wrong = publish.clone();

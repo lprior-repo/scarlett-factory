@@ -1182,12 +1182,7 @@ impl Checkout {
         if tree != expected_tree {
             return Err(publication::PublishError::NotVerified);
         }
-        if message.is_empty() || message.len() > 500 || message.contains('\0') {
-            return Err(publication::PublishError::InvalidRequest(
-                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes"
-                    .to_owned(),
-            ));
-        }
+        check_commit_message(message).map_err(publication::PublishError::InvalidRequest)?;
         let target = format!("refs/heads/{branch}");
         let protected_target = publication::protected_target(&target);
         let candidate = publication::is_candidate_target(&target);
@@ -2047,6 +2042,21 @@ fn read_patched_file(root: &Path, path: &str) -> Result<String, String> {
         return Err("Expected an ordinary file up to 2 MiB".to_owned());
     }
     fs::read_to_string(file).map_err(|error| error.to_string())
+}
+
+pub const MAX_COMMIT_MESSAGE_BYTES: usize = 4096;
+
+pub fn check_commit_message(message: &str) -> Result<(), String> {
+    if message.trim().is_empty()
+        || message.len() > MAX_COMMIT_MESSAGE_BYTES
+        || message.contains('\0')
+    {
+        return Err(format!(
+            "commit message must be nonempty, at most {MAX_COMMIT_MESSAGE_BYTES} bytes, and contain no NUL bytes; this one has {} bytes",
+            message.len()
+        ));
+    }
+    Ok(())
 }
 
 pub fn validate_revision(revision: &str) -> Result<(), String> {
