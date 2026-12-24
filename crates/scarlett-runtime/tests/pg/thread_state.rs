@@ -2,7 +2,7 @@ use std::error::Error;
 
 use scarlett_runtime::pg::thread_state::{ThreadStateStore, initialize_thread_state_in};
 use serde_json::json;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -27,6 +27,84 @@ async fn drop_schema(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Deleting a memory thread must remove that thread's scarlett_thread_state
+/// rows in the same sweep, and only that thread's rows.
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL"]
+async fn delete_thread_state_rows_with_the_thread() -> TestResult {
+    let (pool, schema, store) = fresh_store().await?;
+    let outcome = async {
+        sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
+            .execute(&pool)
+            .await?;
+        initialize_thread_state_in(&pool, "public").await?;
+        let public = ThreadStateStore::new(pool.clone(), "public")?;
+        for (thread, resource) in [("thread-a", "resource-a"), ("thread-b", "resource-b")] {
+            sqlx::query(
+                r#"INSERT INTO public.scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
+                   VALUES ($1, $2, 't', now(), now())"#,
+            )
+            .bind(thread)
+            .bind(resource)
+            .execute(&pool)
+            .await?;
+        }
+        public.set_state("thread-a", "goal", &json!({"done": false})).await?;
+        public.set_state("thread-a", "task", &json!({"kind": "a"})).await?;
+        public.set_state("thread-b", "goal", &json!({"done": true})).await?;
+
+        scarlett_runtime::pg::memory_threads::delete_thread(&pool, "thread-a").await?;
+
+        assert_eq!(public.get_state("thread-a", "goal").await?, None);
+        assert_eq!(public.get_state("thread-a", "task").await?, None);
+        assert_eq!(
+            public.get_state("thread-b", "goal").await?,
+            Some(json!({"done": true}))
+        );
+        Ok(())
+    }
+    .await;
+    drop_schema(&pool, &schema).await?;
+    outcome
+}
+
+/// A locked delete refused on the resource scope must leave the thread's
+/// state rows alone.
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL"]
+async fn refused_locked_delete_keeps_the_state_rows() -> TestResult {
+    let (pool, schema, store) = fresh_store().await?;
+    let outcome = async {
+        initialize_thread_state_in(&pool, "public").await?;
+        let public = ThreadStateStore::new(pool.clone(), "public")?;
+        sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
+            .execute(&pool)
+            .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
+               VALUES ('thread-a', 'resource-a', 't', now(), now())"#,
+        )
+        .execute(&pool)
+        .await?;
+        public.set_state("thread-a", "goal", &json!({"done": false})).await?;
+
+        let refused = scarlett_runtime::pg::memory_threads::delete_thread_locked(
+            &pool, "thread-a", Some("resource-b"),
+        )
+        .await;
+        assert!(refused.is_err(), "a scoped delete must refuse the wrong owner");
+
+        assert_eq!(
+            public.get_state("thread-a", "goal").await?,
+            Some(json!({"done": false}))
+        );
+        Ok(())
+    }
+    .await;
+    drop_schema(&pool, &schema).await?;
+    outcome
 }
 
 #[tokio::test]
