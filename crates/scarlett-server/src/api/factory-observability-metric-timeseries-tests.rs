@@ -692,3 +692,52 @@ async fn grouped_nullable_text_empty_and_literal_marker_remain_distinct() -> Tes
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn timestamp_grouping_aggregates_submillisecond_rows_at_wire_precision() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "first",
+        "2026-02-10T10:00:00.000001Z",
+        json!({"name":"latency","value":2}),
+    )
+    .await?;
+    f.metric(
+        "second",
+        "2026-02-10T10:00:00.000002Z",
+        json!({"name":"latency","value":3}),
+    )
+    .await?;
+    f.metric(
+        "next-millisecond",
+        "2026-02-10T10:00:00.001Z",
+        json!({"name":"latency","value":7}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["timestamp"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    let first = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":5,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing aggregated millisecond")?;
+    let second = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":7,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing next millisecond")?;
+    assert_eq!(second, format!("{first} [001 ms]"));
+    Ok(())
+}

@@ -278,7 +278,10 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
         let (kind, expression) = if typed {
             match key.as_str() {
                 "metricId" => (DimKind::Text, "id".to_owned()),
-                "timestamp" => (DimKind::Timestamp, "timestamp".to_owned()),
+                "timestamp" => (
+                    DimKind::Timestamp,
+                    "date_trunc('milliseconds', timestamp)".to_owned(),
+                ),
                 "value" => (DimKind::Numeric, gated_measure("value")),
                 "estimatedCost" => (DimKind::Numeric, gated_measure("estimatedCost")),
                 "executionSource" => (DimKind::Text, EXECUTION_SOURCE_PROJECTION.to_owned()),
