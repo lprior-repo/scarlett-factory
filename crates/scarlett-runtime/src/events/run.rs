@@ -168,6 +168,10 @@ pub fn end_key(run_id: &str) -> String {
     format!("run:{run_id}:end")
 }
 
+pub fn publish_key(run_id: &str) -> String {
+    format!("run:{run_id}:publish")
+}
+
 fn timestamp(at_ms: i64) -> Result<DateTime<Utc>, EventError> {
     DateTime::from_timestamp_millis(at_ms).ok_or(EventError::InvalidTime(at_ms))
 }
@@ -222,6 +226,45 @@ async fn record_run_start_on<'e>(
         .bind(None::<f64>)
         .execute(executor)
         .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// What a run pushed after the independent verifier accepted its tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Publish<'a> {
+    pub kind: &'a str,
+    pub repository: &'a str,
+    pub branch: &'a str,
+    pub commit: &'a str,
+    pub tree: &'a str,
+}
+
+pub async fn record_publish(
+    pool: &PgPool,
+    run: &Run<'_>,
+    at_ms: i64,
+    publish: &Publish<'_>,
+) -> Result<bool, EventError> {
+    let done = sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, \
+         work_item_id, run_id, role, attempt, detail) \
+         VALUES ($1, 'publish', $2, $3, $4, $5, $6, $7, $8, $9) \
+         ON CONFLICT (idem_key) DO NOTHING",
+    )
+    .bind(publish_key(run.run_id))
+    .bind(timestamp(at_ms)?)
+    .bind(run.org_id)
+    .bind(run.factory_project_id)
+    .bind(run.work_item_id)
+    .bind(run.run_id)
+    .bind(run.role)
+    .bind(run.attempt)
+    .bind(json!({
+        "kind": publish.kind, "repository": publish.repository, "branch": publish.branch,
+        "commit": publish.commit, "tree": publish.tree,
+    }))
+    .execute(pool)
+    .await?;
     Ok(done.rows_affected() == 1)
 }
 

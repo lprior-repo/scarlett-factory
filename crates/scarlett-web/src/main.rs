@@ -19,6 +19,7 @@ mod feed;
 mod fleet;
 mod flow_count;
 mod flow_snapshot;
+mod goals;
 mod intake;
 mod intake_history;
 mod intake_test;

@@ -10,6 +10,7 @@ pub mod domain;
 pub mod failure;
 pub mod fleet;
 pub mod flow;
+pub mod goals;
 pub mod guards;
 pub mod lease;
 pub mod operations;

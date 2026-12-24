@@ -449,6 +449,26 @@ curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -
 
 A ready server does not prove that a model answers. Check the model catalog separately, as the last command does.
 
+### Goals
+
+The Operations page shows each project's goals and their current value. Set `SCARLETT_GOALS_FILE` in `native.env` to a file like this, then restart the server once. Later edits to the file show on the next page load.
+
+```json
+{"objectives": [{
+  "id": "aws-inventory-publish",
+  "factory_project_id": "00000000-0000-4000-8000-000000000000",
+  "title": "AWS Inventory cards reach a verified publish without manual help",
+  "since": "2026-12-24T00:00:00Z",
+  "key_results": [{"id": "aws-inventory-publish-kr1", "metric": "cards_published_unaided", "target_percent": 80}]
+}]}
+```
+
+- A project has at most five objectives. Every id is unique in the file. An invalid file shows its error on the page and changes nothing else.
+- `cards_published_unaided` is the share of started cards that reached a verified publish with no human action on the card after its first run began. Approving, retrying, moving and editing a card all count as help. Messages in the card's chat are not detected.
+- A card that is still running, failed or lost counts as not published.
+- Publishes are recorded from the release that added this page section. Set `since` to that time or later. Cards that started earlier are not counted.
+- If the server dies between a push and its database write, that publish is not recorded. The log line `a verified publish was not recorded` covers a failed write, not a crash.
+
 ## 8. Pause and resume
 
 Dispatch pause. Create the file to stop new factory runs. Remove it to resume.
