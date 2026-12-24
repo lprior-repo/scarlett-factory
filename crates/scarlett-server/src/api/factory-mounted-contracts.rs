@@ -282,10 +282,10 @@ mod sandboxvars;
 mod servicediscovery;
 #[path = "factory-mounted-contracts/sessionedits.rs"]
 mod sessionedits;
-#[path = "factory-mounted-contracts/skillcatalog.rs"]
-mod skillcatalog;
 #[path = "factory-mounted-contracts/sessionflows.rs"]
 mod sessionflows;
+#[path = "factory-mounted-contracts/skillcatalog.rs"]
+mod skillcatalog;
 #[path = "factory-mounted-contracts/sourcesessions.rs"]
 mod sourcesessions;
 #[path = "factory-mounted-contracts/storedschedule.rs"]

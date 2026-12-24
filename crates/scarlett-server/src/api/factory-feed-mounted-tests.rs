@@ -1987,7 +1987,11 @@ async fn mounted_card_moves_match_the_offered_moves_for_every_exit_list()
                     .filter(|key| *key != from && from_kind != "terminal")
                     .collect()
             });
-            let parks = |key: &str| PHASES.iter().any(|(k, kind)| *k == key && *kind != "working");
+            let parks = |key: &str| {
+                PHASES
+                    .iter()
+                    .any(|(k, kind)| *k == key && *kind != "working")
+            };
             let opens_parking = from_kind == "working" && !exits.iter().any(|exit| parks(exit));
             for (to, _) in PHASES {
                 let revision: i32 = sqlx::query_scalar(
@@ -2015,8 +2019,7 @@ async fn mounted_card_moves_match_the_offered_moves_for_every_exit_list()
                 .bind(&card)
                 .fetch_one(&f.pool)
                 .await?;
-                let allowed =
-                    from == to || exits.contains(&to) || (opens_parking && parks(to));
+                let allowed = from == to || exits.contains(&to) || (opens_parking && parks(to));
                 let expected = if allowed {
                     (StatusCode::OK, to)
                 } else {
@@ -2030,6 +2033,11 @@ async fn mounted_card_moves_match_the_offered_moves_for_every_exit_list()
             }
         }
     }
-    assert!(failures.is_empty(), "{} failures\n{}", failures.len(), failures[..failures.len().min(30)].join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} failures\n{}",
+        failures.len(),
+        failures[..failures.len().min(30)].join("\n")
+    );
     Ok(())
 }
