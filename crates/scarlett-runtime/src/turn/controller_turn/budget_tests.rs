@@ -791,6 +791,14 @@ fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
             "JsonError: invalid type: string \"sk-secret\", expected a map at line 1 column 9",
             "JsonError: invalid type: string … at line 1 column 9",
         ),
+        (
+            "HttpError: Http client error: error sending request for url (http://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
+        ),
+        (
+            "HttpError: Http client error: error decoding response body from http://10.0.0.7:8080/v1",
+            "no transport reason",
+        ),
     ] {
         assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
     }
