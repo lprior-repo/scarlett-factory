@@ -10,8 +10,7 @@ use super::observability_analytics::{
     json_type_name, root_issue, static_member, string_issue, string_issue_message,
 };
 use super::observability_feedback_percentiles::{
-    Bind, FEEDBACK_MEASURE, FeedbackFilters as Filters, feedback_conditions,
-    validate_feedback_filters,
+    Bind, FEEDBACK_MEASURE, FeedbackFilters as Filters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, STATEMENT_TIMEOUT_SQL};
 use super::observability_score_breakdown::date;
