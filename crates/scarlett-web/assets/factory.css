@@ -323,6 +323,7 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .card-review { margin-block: var(--lg); }
 .card-review-status { display: flex; gap: var(--md); align-items: center; }
 [data-layout="columns"] .cards a:has(.review-badge) { flex-wrap: wrap; }
+[data-layout="columns"] .cards a:has(.review-badge) > span:first-of-type { flex: 1 1 60%; }
 .card-detail, .card-editor { padding: 1rem; margin-block: 1rem; }
 .description { white-space: pre-wrap; }
 .card-editor, .card-metadata, .center form { display: grid; gap: .65rem; }
