@@ -1,20 +1,20 @@
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::OnceLock;
-use std::time::Duration;
 
-use http::header;
-use rig_reqwest::reqwest;
 use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::models_dev;
+use crate::turn::provider::WireRequest;
 use crate::turn::provider_endpoint::{
     is_safe_provider_base, post_responses, structured_user_agent,
 };
 use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::anthropic_max_output_tokens;
-use crate::turn::rig_http::RawReply;
-use crate::turn::rig_http::once::MAX_ONCE_BODY_BYTES;
+use crate::turn::rig_http::{RawReply, RigHttp};
+use crate::turn::turn_wire::{
+    ANTHROPIC_VERSION, attach_anthropic_system_cache, static_system_cache_key,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuredError {
@@ -63,28 +63,53 @@ impl fmt::Display for StructuredError {
 
 impl std::error::Error for StructuredError {}
 
-/// Matches the buffered-reply limits in `rig_http`: a structured completion
-/// waits for headers after the whole generation, then reads the body.
-const STRUCTURED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const STRUCTURED_REQUEST_TIMEOUT: Duration = Duration::from_secs(720);
-static STRUCTURED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-
-fn build_structured_client(request_timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .connect_timeout(STRUCTURED_CONNECT_TIMEOUT)
-        .timeout(request_timeout)
-        // A redirect would carry the API key header to another host.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+fn structured_http(
+    base_url: &str,
+    provider: &str,
+    api_key: &str,
+) -> Result<RigHttp, StructuredError> {
+    RigHttp::with_pool_scope_no_redirects(
+        base_url.trim_end_matches('/'),
+        "structured",
+        api_key,
+        provider,
+    )
+    .map_err(|_| StructuredError::ProviderFailed)
 }
 
-fn structured_client() -> Result<&'static reqwest::Client, StructuredError> {
-    if let Some(client) = STRUCTURED_CLIENT.get() {
-        return Ok(client);
+async fn send_rig_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, StructuredError> {
+    rig_json(Some(http.send_raw(wire).await))
+}
+
+fn structured_headers(provider: &str, extra: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::from([
+        ("user-agent".to_owned(), structured_user_agent(provider)),
+        ("content-type".to_owned(), "application/json".to_owned()),
+    ]);
+    for (name, value) in extra {
+        headers.insert((*name).to_owned(), (*value).to_owned());
     }
-    let client = build_structured_client(STRUCTURED_REQUEST_TIMEOUT)
-        .map_err(|_| StructuredError::ProviderFailed)?;
-    Ok(STRUCTURED_CLIENT.get_or_init(|| client))
+    headers
+}
+
+fn openai_responses_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
+    let mut body = json!({
+        "model": model_id,
+        "input": [
+            {"role":"system","content":system},
+            {"role":"user","content":[{"type":"input_text","text":user}]}
+        ],
+        "text": {"format": {
+            "type":"json_schema",
+            "strict":true,
+            "name":"response",
+            "schema":openai_strict_schema(schema)
+        }}
+    });
+    if let Some(key) = static_system_cache_key("scarlett-structured", [system]) {
+        body["prompt_cache_key"] = json!(key);
+    }
+    body
 }
 
 pub async fn structured_output_text(
@@ -101,19 +126,7 @@ pub async fn structured_output_text(
         });
     }
     if provider == "openai" {
-        let body = json!({
-            "model": model_id,
-            "input": [
-                {"role":"system","content":system},
-                {"role":"user","content":[{"type":"input_text","text":user}]}
-            ],
-            "text": {"format": {
-                "type":"json_schema",
-                "strict":true,
-                "name":"response",
-                "schema":openai_strict_schema(schema)
-            }}
-        });
+        let body = openai_responses_body(model_id, system, user, schema);
         let response = rig_json(post_responses(body).await)?;
         return Ok(output_text(&response).map(str::to_owned));
     }
@@ -147,16 +160,14 @@ async fn post_chat_completions(
     body: &Value,
 ) -> Result<Option<String>, StructuredError> {
     let base_url = safe_provider_base(&base_url)?;
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let response = send_json(
-        structured_client()?
-            .post(url)
-            .header(header::USER_AGENT, structured_user_agent(provider))
-            .bearer_auth(api_key)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(body).unwrap_or_default()),
-    )
-    .await?;
+    let http = structured_http(base_url, provider, api_key)?;
+    let auth = format!("Bearer {api_key}");
+    let wire = WireRequest {
+        path: "/chat/completions".to_owned(),
+        headers: structured_headers(provider, &[("authorization", auth.as_str())]),
+        body: body.clone(),
+    };
+    let response = send_rig_json(&http, &wire).await?;
     chat_content(&response)
 }
 
@@ -197,20 +208,13 @@ async fn gemini_generate_content(
             "responseSchema": gemini_schema(schema)
         }
     });
-    let base_url = safe_provider_base(&base_url)?;
-    let url = format!(
-        "{}/{model_path}:generateContent",
-        base_url.trim_end_matches('/')
-    );
-    let response = send_json(
-        structured_client()?
-            .post(url)
-            .header(header::USER_AGENT, structured_user_agent("google"))
-            .header("x-goog-api-key", api_key)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(&body).unwrap_or_default()),
-    )
-    .await?;
+    let http = structured_http(safe_provider_base(&base_url)?, "google", api_key)?;
+    let wire = WireRequest {
+        path: format!("/{model_path}:generateContent"),
+        headers: structured_headers("google", &[("x-goog-api-key", api_key)]),
+        body,
+    };
+    let response = send_rig_json(&http, &wire).await?;
     gemini_text(&response)
 }
 
@@ -292,29 +296,6 @@ fn missing_config(provider: &str, model: &str) -> StructuredError {
         provider: provider.to_owned(),
         model: model.to_owned(),
     }
-}
-
-async fn send_json(request: reqwest::RequestBuilder) -> Result<Value, StructuredError> {
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| StructuredError::ProviderFailed)?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(StructuredError::ProviderStatus(status.as_u16()));
-    }
-    let mut raw = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| StructuredError::ProviderFailed)?
-    {
-        if raw.len() + chunk.len() > MAX_ONCE_BODY_BYTES {
-            return Err(StructuredError::ProviderFailed);
-        }
-        raw.extend_from_slice(&chunk);
-    }
-    parse_body(&raw)
 }
 
 fn rig_json(sent: Option<Result<RawReply, FactoryError>>) -> Result<Value, StructuredError> {
@@ -402,6 +383,27 @@ fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Valu
 
 const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
 
+fn anthropic_messages_body(
+    model_id: &str,
+    max_tokens: u64,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Value {
+    let mut body = json!({
+        "model": model_id,
+        "max_tokens": max_tokens,
+        "system": [{"type":"text","text":system}],
+        "messages": [{"role":"user","content":[{"type":"text","text":user}]}],
+        "output_config": {"format": {
+            "type":"json_schema",
+            "schema": anthropic_schema(schema)
+        }}
+    });
+    attach_anthropic_system_cache(&mut body);
+    body
+}
+
 async fn anthropic_messages(
     model_id: &str,
     system: &str,
@@ -413,28 +415,20 @@ async fn anthropic_messages(
         anthropic_max_output_tokens(model_id).ok_or(StructuredError::ProviderFailed)?;
     let base_url =
         models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_owned());
-    let body = json!({
-        "model": model_id,
-        "max_tokens": max_tokens,
-        "system": [{"type":"text","text":system}],
-        "messages": [{"role":"user","content":[{"type":"text","text":user}]}],
-        "output_config": {"format": {
-            "type":"json_schema",
-            "schema": anthropic_schema(schema)
-        }}
-    });
-    let base_url = safe_provider_base(&base_url)?;
-    let url = format!("{}/messages", base_url.trim_end_matches('/'));
-    let response = send_json(
-        structured_client()?
-            .post(url)
-            .header(header::USER_AGENT, structured_user_agent("anthropic"))
-            .header("x-api-key", api_key)
-            .header("anthropic-version", "2023-06-01")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(&body).unwrap_or_default()),
-    )
-    .await?;
+    let body = anthropic_messages_body(model_id, max_tokens, system, user, schema);
+    let http = structured_http(safe_provider_base(&base_url)?, "anthropic", api_key)?;
+    let wire = WireRequest {
+        path: "/messages".to_owned(),
+        headers: structured_headers(
+            "anthropic",
+            &[
+                ("x-api-key", api_key),
+                ("anthropic-version", ANTHROPIC_VERSION),
+            ],
+        ),
+        body,
+    };
+    let response = send_rig_json(&http, &wire).await?;
     Ok(anthropic_text(&response))
 }
 
@@ -591,8 +585,44 @@ mod tests {
         assert_eq!(chat_content(&body), Ok(Some("{\"items\":[]}".to_owned())));
     }
 
+    #[test]
+    fn static_system_prompt_caching_applies_at_threshold_for_anthropic_and_openai() {
+        use crate::turn::turn_wire::STATIC_SYSTEM_CACHE_MIN_BYTES;
+
+        let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}}});
+        let short_system = "short system";
+        let long_system = "rubric ".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 7 + 1);
+
+        let short_anthropic =
+            anthropic_messages_body("claude-sonnet-4-6", 128_000, short_system, "u", &schema);
+        assert!(short_anthropic["system"][0].get("cache_control").is_none());
+
+        let long_anthropic =
+            anthropic_messages_body("claude-sonnet-4-6", 128_000, &long_system, "u", &schema);
+        assert_eq!(
+            long_anthropic["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(
+            long_anthropic["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+
+        let short_openai = openai_responses_body("gpt-5", short_system, "u", &schema);
+        assert!(short_openai.get("prompt_cache_key").is_none());
+
+        let long_openai = openai_responses_body("gpt-5", &long_system, "u", &schema);
+        let key = long_openai["prompt_cache_key"]
+            .as_str()
+            .expect("long OpenAI system prompt must set prompt_cache_key");
+        assert!(key.starts_with("scarlett-structured-"));
+        assert!(key.len() <= 64);
+    }
+
     #[tokio::test]
     async fn redirects_are_not_followed_and_oversized_bodies_are_refused() -> Result<(), String> {
+        use crate::turn::rig_http::once::MAX_ONCE_BODY_BYTES;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -620,15 +650,19 @@ mod tests {
                 let _ = stream.write_all(reply.as_bytes()).await;
             }
         });
-        let client =
-            build_structured_client(Duration::from_secs(5)).map_err(|error| error.to_string())?;
-        let url = format!("http://{address}/");
+        let http = structured_http(&format!("http://{address}"), "test", "test-key")
+            .map_err(|error| error.to_string())?;
+        let wire = WireRequest {
+            path: "/".to_owned(),
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
         assert_eq!(
-            send_json(client.post(&url)).await,
+            send_rig_json(&http, &wire).await,
             Err(StructuredError::ProviderStatus(302))
         );
         assert_eq!(
-            send_json(client.post(&url)).await,
+            send_rig_json(&http, &wire).await,
             Err(StructuredError::ProviderFailed)
         );
         server.abort();
@@ -637,6 +671,8 @@ mod tests {
 
     #[tokio::test]
     async fn silent_provider_is_abandoned_at_the_request_timeout() -> Result<(), String> {
+        use std::time::Duration;
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|error| error.to_string())?;
@@ -648,10 +684,19 @@ mod tests {
                 held.push(stream);
             }
         });
-        let client = build_structured_client(Duration::from_millis(200))
-            .map_err(|error| error.to_string())?;
-        let request = client.post(format!("http://{address}/chat/completions"));
-        let outcome = tokio::time::timeout(Duration::from_secs(10), send_json(request))
+        let http = RigHttp::with_timeouts(
+            format!("http://{address}"),
+            Duration::from_secs(5),
+            Duration::from_millis(200),
+            Duration::from_millis(200),
+        )
+        .map_err(|error| error.to_string())?;
+        let wire = WireRequest {
+            path: "/chat/completions".to_owned(),
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(10), send_rig_json(&http, &wire))
             .await
             .map_err(|_| "the silent provider was not abandoned".to_owned())?;
         silent.abort();

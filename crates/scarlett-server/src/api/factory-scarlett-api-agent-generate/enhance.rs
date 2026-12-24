@@ -4,8 +4,12 @@ use super::route::Route;
 use super::{AgentProvider, native_json, provider_transport_error, request, response_text};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use scarlett_runtime::turn::FactoryError;
+use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
+
+const ENHANCE_PROMPT_CACHE_KEY: &str = "scarlett:enhance";
 
 const SYSTEM_PROMPT: &str = r#"You are an expert system prompt engineer, specialized in analyzing and enhancing instructions to create clear, effective, and comprehensive system prompts. Your goal is to help users transform their basic instructions into well-structured system prompts that will guide AI behavior effectively.
 
@@ -75,6 +79,62 @@ fn missing_provider(headers: &HeaderMap) -> Response {
     )
 }
 
+fn build_request(
+    provider: AgentProvider,
+    model_id: &str,
+    instructions: &str,
+    comment: &str,
+    api_key: Option<&str>,
+) -> Result<WireRequest, FactoryError> {
+    let user = if comment.is_empty() {
+        format!("We need to improve the system prompt.\nCurrent: {instructions}")
+    } else {
+        format!(
+            "We need to improve the system prompt.\nCurrent: {instructions}\nUser feedback: {comment}"
+        )
+    };
+    let system = [SYSTEM_PROMPT];
+    let turns = [request::Turn::from_text("user", &user)];
+    let mut wire = match api_key {
+        Some(key) => {
+            request::provider_request_with_key(provider, model_id, &system, &turns, false, &[], key)
+        }
+        None => request::provider_request(provider, model_id, &system, &turns, false, &[], None),
+    }?;
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
+        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
+        wire.body["store"] = json!(false);
+        wire.body["text"] = json!({"format":{
+            "type":"json_schema",
+            "strict":true,
+            "name":"enhance_instructions",
+            "schema":response_schema()
+        }});
+        request::apply_openai_cache(model_id, Some(ENHANCE_PROMPT_CACHE_KEY), &mut wire.body);
+    } else if matches!(provider, AgentProvider::Native(WireKind::Anthropic)) {
+        wire.body["output_config"] = json!({"format":{
+            "type":"json_schema",
+            "schema":response_schema()
+        }});
+        if let Some(block) = wire
+            .body
+            .get_mut("system")
+            .and_then(Value::as_array_mut)
+            .and_then(|blocks| blocks.last_mut())
+            .filter(|block| block.is_object())
+        {
+            block["cache_control"] = json!({"type": "ephemeral"});
+        }
+    } else {
+        wire.body["response_format"] = json!({"type":"json_schema","json_schema":{
+            "name":"enhance_instructions",
+            "strict":true,
+            "schema":response_schema()
+        }});
+    }
+    Ok(wire)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::units) async fn execute(
     storage: &ProjectReads,
@@ -94,38 +154,8 @@ pub(in crate::units) async fn execute(
         .await?
         .ok_or_else(|| missing_provider(headers))?;
     let provider = route.provider();
-    let user = if comment.is_empty() {
-        format!("We need to improve the system prompt.\nCurrent: {instructions}")
-    } else {
-        format!(
-            "We need to improve the system prompt.\nCurrent: {instructions}\nUser feedback: {comment}"
-        )
-    };
-    let system = [SYSTEM_PROMPT];
-    let turns = [request::Turn::from_text("user", &user)];
-    let mut wire = request::provider_request(provider, model_id, &system, &turns, false, &[], None)
+    let mut wire = build_request(provider, model_id, instructions, comment, None)
         .map_err(|error| provider_transport_error(&error, headers))?;
-    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
-        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
-        wire.body["store"] = json!(false);
-        wire.body["text"] = json!({"format":{
-            "type":"json_schema",
-            "strict":true,
-            "name":"enhance_instructions",
-            "schema":response_schema()
-        }});
-    } else if matches!(provider, AgentProvider::Native(WireKind::Anthropic)) {
-        wire.body["output_config"] = json!({"format":{
-            "type":"json_schema",
-            "schema":response_schema()
-        }});
-    } else {
-        wire.body["response_format"] = json!({"type":"json_schema","json_schema":{
-            "name":"enhance_instructions",
-            "strict":true,
-            "schema":response_schema()
-        }});
-    }
 
     let http = route
         .http(&mut wire, tenant, policy)
@@ -186,5 +216,46 @@ mod tests {
                 .status(),
             StatusCode::BAD_GATEWAY
         );
+    }
+
+    #[test]
+    fn enhance_request_enables_anthropic_system_cache_control() {
+        let wire = build_request(
+            AgentProvider::Native(WireKind::Anthropic),
+            "claude-sonnet-4-5",
+            "Be helpful.",
+            "Keep it brief.",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(
+            wire.body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn enhance_request_sets_openai_prompt_cache_key_and_retention() {
+        let wire = build_request(
+            AgentProvider::Native(WireKind::OpenAi),
+            "gpt-5.4",
+            "Be helpful.",
+            "",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(wire.body["prompt_cache_key"], json!("scarlett:enhance"));
+        assert_eq!(wire.body["prompt_cache_retention"], json!("24h"));
+
+        let wire_new = build_request(
+            AgentProvider::Native(WireKind::OpenAi),
+            "gpt-5.6",
+            "Be helpful.",
+            "",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(wire_new.body["prompt_cache_key"], json!("scarlett:enhance"));
+        assert_eq!(wire_new.body["prompt_cache_options"], json!({"ttl": "12h"}));
     }
 }

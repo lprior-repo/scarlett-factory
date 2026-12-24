@@ -118,6 +118,9 @@ impl Upstream for ReqwestUpstream {
         if let Some(key) = outbound.bearer {
             request = request.bearer_auth(key);
         }
+        if let Some(beta) = outbound.anthropic_beta.as_deref() {
+            request = request.header("anthropic-beta", beta);
+        }
         let response = request.send().await.map_err(|e| plan::cause(&e))?;
         let (truncated, request_id) = upstream_ids(response.headers());
         Ok(Reply {
@@ -1231,5 +1234,128 @@ mod tests {
             (None, Some(HeaderValue::from_static("req-2")))
         );
         assert_eq!(upstream_ids(&HeaderMap::new()), (None, None));
+    }
+
+    #[tokio::test]
+    async fn reqwest_upstream_forwards_anthropic_beta_and_prompt_cache_fields()
+    -> anyhow::Result<()> {
+        let captured = Arc::new(Mutex::new(Vec::<(Option<String>, serde_json::Value)>::new()));
+        let sink = Arc::clone(&captured);
+        let upstream_app = Router::new().route(
+            "/min99/v1/chat/completions",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let sink = Arc::clone(&sink);
+                async move {
+                    let beta = headers
+                        .get("anthropic-beta")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    let json: serde_json::Value =
+                        serde_json::from_slice(&body).expect("valid json");
+                    sink.lock().push((beta, json));
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#,
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream_app).await;
+        });
+
+        let tuning = Tuning {
+            surplus: format!("http://{addr}"),
+            ..Tuning::default()
+        };
+        let dispatch = Dispatch {
+            attempt: cloud(&["s1"]),
+            max_tokens: Tokens::new(32),
+        };
+        let payload = serde_json::json!({
+            "model": "auto",
+            "ai_deals_session": "strip-this",
+            "prompt_cache_key": "cache-key-e2e-0123456789abcdef0123456789abcdef0123456789abcdef",
+            "prompt_cache_retention": "24h",
+            "prompt_cache_options": {"ttl": "1h"},
+            "cache_control": {"type": "ephemeral"},
+            "messages": [{
+                "role": "system",
+                "content": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+            }, {
+                "role": "user",
+                "content": "ping"
+            }],
+            "tools": [{
+                "type": "function",
+                "function": {"name": "tool_a", "parameters": {"type": "object"}},
+                "cache_control": {"type": "ephemeral"}
+            }]
+        });
+        let raw = serde_json::to_vec(&payload)?;
+        let req = Request::parse(&raw)?;
+        let upstream = ReqwestUpstream(crate::net::client().no_proxy().build()?);
+
+        // 1. Valid anthropic-beta is forwarded
+        let mut with_beta = HeaderMap::new();
+        with_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
+        with_beta.insert(
+            "anthropic-beta",
+            HeaderValue::from_static("prompt-caching-2024-07-31, extended-cache-ttl-2025-04-11"),
+        );
+        let reply = upstream
+            .send(plan::outbound(&dispatch, &with_beta, &tuning, &req))
+            .await
+            .map_err(|cause| anyhow::anyhow!("upstream failed: {cause:?}"))?;
+        assert_eq!(reply.status, StatusCode::OK);
+
+        // 2. Absent anthropic-beta is omitted
+        let mut without_beta = HeaderMap::new();
+        without_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
+        let reply = upstream
+            .send(plan::outbound(&dispatch, &without_beta, &tuning, &req))
+            .await
+            .map_err(|cause| anyhow::anyhow!("upstream failed: {cause:?}"))?;
+        assert_eq!(reply.status, StatusCode::OK);
+
+        // 3. Invalid/oversized anthropic-beta is omitted
+        let mut bad_beta = HeaderMap::new();
+        bad_beta.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer key"));
+        bad_beta.insert(
+            "anthropic-beta",
+            HeaderValue::from_str(&"x".repeat(600))?,
+        );
+        let reply = upstream
+            .send(plan::outbound(&dispatch, &bad_beta, &tuning, &req))
+            .await
+            .map_err(|cause| anyhow::anyhow!("upstream failed: {cause:?}"))?;
+        assert_eq!(reply.status, StatusCode::OK);
+
+        server.abort();
+
+        let recorded = captured.lock();
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(
+            recorded[0].0.as_deref(),
+            Some("prompt-caching-2024-07-31, extended-cache-ttl-2025-04-11")
+        );
+        assert_eq!(recorded[1].0, None);
+        assert_eq!(recorded[2].0, None);
+        for (_, body) in recorded.iter() {
+            assert!(body.get("ai_deals_session").is_none());
+            assert_eq!(body["prompt_cache_key"], payload["prompt_cache_key"]);
+            assert_eq!(
+                body["prompt_cache_retention"],
+                payload["prompt_cache_retention"]
+            );
+            assert_eq!(body["prompt_cache_options"], payload["prompt_cache_options"]);
+            assert_eq!(body["cache_control"], payload["cache_control"]);
+            assert_eq!(body["messages"], payload["messages"]);
+            assert_eq!(body["tools"], payload["tools"]);
+        }
+        Ok(())
     }
 }

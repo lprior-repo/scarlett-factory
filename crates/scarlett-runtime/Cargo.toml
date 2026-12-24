@@ -33,6 +33,7 @@ percent-encoding = "2"
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
 rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+rig-memory = "=0.47.1"
 rig-reqwest = "=0.47.1"
 rkyv = "0.8"
 rustix = { version = "1", features = ["fs", "process"] }

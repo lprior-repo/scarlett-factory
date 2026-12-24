@@ -24,7 +24,7 @@ async fn seed_history(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
 
-    for index in 0..130 {
+    for index in 0..514 {
         let (role, content) = if index == 2 {
             (
                 "assistant",
@@ -81,12 +81,12 @@ async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange()
         };
 
         let prompt_history = load_prompt_history(&pool, scope).await?;
-        assert_eq!(prompt_history.rows().len(), 128);
+        assert_eq!(prompt_history.rows().len(), 512);
         assert_eq!(prompt_history.rows()[0]["id"], "history-002");
-        assert_eq!(prompt_history.rows()[127]["id"], "history-129");
+        assert_eq!(prompt_history.rows()[511]["id"], "history-513");
 
         let prompt = prompt_history.prompt_messages()?;
-        assert_eq!(prompt.len(), 127);
+        assert_eq!(prompt.len(), 511);
         assert_eq!(prompt[0], json!({"role": "user", "content": "row-003"}));
         assert!(prompt.iter().all(|message| message["role"] == "user"));
         assert!(!prompt.iter().any(is_tool_message));
@@ -97,7 +97,7 @@ async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange()
         );
 
         let full_history = load_thread_history(&pool, scope).await?;
-        assert_eq!(full_history.rows().len(), 130);
+        assert_eq!(full_history.rows().len(), 514);
         assert_eq!(full_history.rows()[2]["id"], "history-002");
         Ok(())
     })

@@ -1,3 +1,5 @@
+use crate::agents::model_catalog::model_openai_prompt_cache_retention;
+
 use super::Trigger;
 
 const MINUTE_MS: f64 = 60_000.0;
@@ -13,6 +15,49 @@ pub struct ModelContext<'a> {
     pub provider: Option<&'a str>,
     pub model_id: Option<&'a str>,
     pub openai_prompt_cache_retention: Option<&'a str>,
+}
+
+impl<'a> ModelContext<'a> {
+    /// Populate `openai_prompt_cache_retention` from the `rig-core` built-in
+    /// catalog when it was not explicitly supplied by the caller.
+    pub fn with_catalog_cache_retention(mut self) -> Self {
+        if self.openai_prompt_cache_retention.is_none() {
+            self.openai_prompt_cache_retention = resolve_model_context_retention(self);
+        }
+        self
+    }
+}
+
+/// Resolve the effective OpenAI prompt cache retention (`"24h"` or `"in_memory"`)
+/// for `context`, preserving any explicit caller value and otherwise consulting
+/// the `rig-core` built-in catalog.
+pub fn resolve_model_context_retention<'a>(context: ModelContext<'a>) -> Option<&'a str> {
+    if let Some(explicit) = context
+        .openai_prompt_cache_retention
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(explicit);
+    }
+    let model_id = context.model_id?.trim();
+    if model_id.is_empty() {
+        return None;
+    }
+    if model_id.contains('/') {
+        return model_openai_prompt_cache_retention(model_id);
+    }
+    match context.provider.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(provider) => {
+            let qualified = format!("{provider}/{model_id}");
+            model_openai_prompt_cache_retention(&qualified).or_else(|| {
+                let base = provider.split('.').next()?;
+                (base != provider)
+                    .then(|| model_openai_prompt_cache_retention(&format!("{base}/{model_id}")))
+                    .flatten()
+            })
+        }
+        None => model_openai_prompt_cache_retention(model_id),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -215,5 +260,78 @@ mod tests {
             Some(Trigger::Ttl)
         );
         assert_eq!(select_trigger(10.0, 40_000.0, false, false), None);
+    }
+
+    #[test]
+    fn catalog_cache_retention_drives_auto_ttl_for_openai_models() {
+        let auto = ActivateAfterIdle::Scalar(ActivationTtl::Auto);
+
+        let gpt54 = ctx("openai", "gpt-5.4").with_catalog_cache_retention();
+        assert_eq!(gpt54.openai_prompt_cache_retention, Some("24h"));
+        assert_eq!(
+            resolve_activation_ttl(&auto, gpt54),
+            Some(OPENAI_EXTENDED_TTL_MS)
+        );
+
+        let gpt41 = ctx("openai", "gpt-4.1").with_catalog_cache_retention();
+        assert_eq!(gpt41.openai_prompt_cache_retention, Some("24h"));
+        assert_eq!(
+            resolve_activation_ttl(&auto, gpt41),
+            Some(OPENAI_EXTENDED_TTL_MS)
+        );
+
+        let gpt4o = ctx("openai", "gpt-4o").with_catalog_cache_retention();
+        assert_eq!(gpt4o.openai_prompt_cache_retention, Some("in_memory"));
+        assert_eq!(resolve_activation_ttl(&auto, gpt4o), Some(SHORT_TTL_MS));
+
+        let wire_fast = ctx("openai.responses", "gpt-5.4:fast").with_catalog_cache_retention();
+        assert_eq!(wire_fast.openai_prompt_cache_retention, Some("24h"));
+        assert_eq!(
+            resolve_activation_ttl(&auto, wire_fast),
+            Some(OPENAI_EXTENDED_TTL_MS)
+        );
+
+        let unqualified = ModelContext {
+            provider: None,
+            model_id: Some("gpt-4.1"),
+            openai_prompt_cache_retention: None,
+        };
+        assert_eq!(resolve_model_context_retention(unqualified), Some("24h"));
+    }
+
+    #[test]
+    fn catalog_cache_retention_preserves_explicit_override_and_skips_non_openai() {
+        let auto = ActivateAfterIdle::Scalar(ActivationTtl::Auto);
+
+        let explicit_short = ModelContext {
+            openai_prompt_cache_retention: Some("in_memory"),
+            ..ctx("openai", "gpt-5.4")
+        }
+        .with_catalog_cache_retention();
+        assert_eq!(
+            explicit_short.openai_prompt_cache_retention,
+            Some("in_memory")
+        );
+        assert_eq!(
+            resolve_activation_ttl(&auto, explicit_short),
+            Some(SHORT_TTL_MS)
+        );
+
+        let explicit_long = ModelContext {
+            openai_prompt_cache_retention: Some("24H"),
+            ..ctx("openai", "gpt-4o")
+        }
+        .with_catalog_cache_retention();
+        assert_eq!(explicit_long.openai_prompt_cache_retention, Some("24H"));
+        assert_eq!(
+            resolve_activation_ttl(&auto, explicit_long),
+            Some(OPENAI_EXTENDED_TTL_MS)
+        );
+
+        let claude = ctx("anthropic", "claude-sonnet-4-5").with_catalog_cache_retention();
+        assert_eq!(claude.openai_prompt_cache_retention, None);
+
+        let unknown = ctx("openai", "no-such-model").with_catalog_cache_retention();
+        assert_eq!(unknown.openai_prompt_cache_retention, None);
     }
 }

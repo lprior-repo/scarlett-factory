@@ -9,19 +9,23 @@ use std::time::SystemTime;
 use rig_core::catalog::ModelFacts;
 use rig_core::completion::message::ToolChoice;
 use rig_core::completion::{
-    CompletionRequest, CompletionResponse, Effort, FinishReason, GenerationOptions, Reasoning,
+    CachePoint, CacheRetention, CompletionRequest, CompletionResponse, Effort, FinishReason,
+    GenerationOptions, OnUnsupported, Reasoning,
 };
 use rig_core::http_client::{
     self, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response, StreamingResponse,
 };
 use rig_core::prelude::{Message, ProviderError, Tool};
-use rig_core::providers::anthropic::AnthropicConfig;
+use rig_core::providers::anthropic::{
+    AnthropicConfig, completion::CacheTtl, wire::Messages as AnthropicMessagesWire,
+};
 use rig_core::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig_core::providers::openai::{OpenAIConfig, wire::Auth};
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
 use rig_reqwest::ReqwestClient;
 use rig_reqwest::reqwest::{self, header::HeaderMap};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::sandbox::AllowedRoots;
 use crate::turn::FactoryError;
@@ -40,16 +44,54 @@ struct CapturedResponse {
 
 type CapturedModel = Arc<Mutex<CapturedResponse>>;
 
+const ROUTER_SESSION_HEADER: &str = "x-ai-deals-session";
+const PROMPT_CACHE_KEY_PREFIX: &str = "scarlett:";
+const PROMPT_CACHE_KEY_HASH_PREFIX: &str = "scarlett:sha256:";
+const PROMPT_CACHE_KEY_MAX_LEN: usize = 64;
+
 #[derive(Clone)]
 struct ModelCaptureClient<C> {
     inner: C,
     model: CapturedModel,
+    router_session_id: Option<String>,
 }
 
 impl<C> ModelCaptureClient<C> {
     fn new(inner: C, model: CapturedModel) -> Self {
-        Self { inner, model }
+        Self {
+            inner,
+            model,
+            router_session_id: None,
+        }
     }
+
+    fn with_router_session_id(mut self, router_session_id: Option<String>) -> Self {
+        self.router_session_id = router_session_id;
+        self
+    }
+
+    fn apply_router_session_header<T>(&self, mut request: Request<T>) -> Request<T> {
+        if let Some(session_id) = self.router_session_id.as_deref()
+            && !request.headers().contains_key(ROUTER_SESSION_HEADER)
+            && let Some(value) = router_session_header_value(session_id)
+        {
+            request.headers_mut().insert(
+                http::header::HeaderName::from_static(ROUTER_SESSION_HEADER),
+                value,
+            );
+        }
+        request
+    }
+}
+
+fn router_session_header_value(session_id: &str) -> Option<http::HeaderValue> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    http::HeaderValue::from_str(trimmed)
+        .ok()
+        .or_else(|| http::HeaderValue::from_str(&prompt_cache_key(trimmed)).ok())
 }
 
 impl<C> HttpClientExt for ModelCaptureClient<C>
@@ -60,20 +102,22 @@ where
         &self,
         request: Request<Bytes>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner.send(request)
+        self.inner.send(self.apply_router_session_header(request))
     }
 
     fn send_multipart(
         &self,
         request: Request<MultipartForm>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner.send_multipart(request)
+        self.inner
+            .send_multipart(self.apply_router_session_header(request))
     }
 
     async fn send_streaming(
         &self,
         request: Request<Bytes>,
     ) -> http_client::Result<StreamingResponse> {
+        let request = self.apply_router_session_header(request);
         if request.headers().get("anthropic-version").is_none() {
             return self.inner.send_streaming(request).await;
         }
@@ -398,6 +442,7 @@ pub struct RigChatProvider {
     api_key: String,
     client: reqwest::Client,
     route: RigChatRoute,
+    session_id: Option<String>,
     completion_observer: Option<CompletionObserver>,
     interrupted_completion_observer: Option<InterruptedCompletionObserver>,
 }
@@ -466,6 +511,7 @@ impl RigChatProvider {
             api_key: api_key.to_owned(),
             client,
             route,
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -501,6 +547,7 @@ impl RigChatProvider {
             api_key: api_key.to_owned(),
             client,
             route,
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -587,6 +634,7 @@ impl RigChatProvider {
                 redactor: None,
                 stream_redactor: None,
             },
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -640,6 +688,7 @@ impl RigChatProvider {
                 redactor: None,
                 stream_redactor: None,
             },
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -685,8 +734,96 @@ impl RigChatProvider {
         Ok(provider)
     }
 
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        let session_id = session_id.into();
+        let trimmed = session_id.trim();
+        self.session_id = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
+
     fn configured_provider(&self) -> Option<&'static str> {
         configured_provider(&self.route)
+    }
+
+    fn open_stream(
+        &self,
+        request: CompletionRequest,
+        model_name: &str,
+    ) -> Result<OpenedStream, FactoryError> {
+        let error_redactor = match &self.route {
+            RigChatRoute::Custom { redactor, .. } => redactor.clone(),
+            _ => None,
+        };
+        let stream_redactor = match &self.route {
+            RigChatRoute::Custom {
+                stream_redactor, ..
+            } => stream_redactor.as_ref().map(|factory| factory()),
+            _ => None,
+        };
+        let reported_model = Arc::new(Mutex::new(CapturedResponse::default()));
+        let router_session_id = matches!(self.route, RigChatRoute::Chat)
+            .then(|| self.session_id.clone())
+            .flatten();
+        let model_client = || {
+            ModelCaptureClient::new(
+                ReqwestClient::from(self.client.clone()),
+                Arc::clone(&reported_model),
+            )
+            .with_router_session_id(router_session_id.clone())
+        };
+        let openai = || {
+            OpenAIConfig::new(self.api_key.clone())
+                .with_base_url(self.base_url.clone())
+                .connect(model_client())
+        };
+        let streamed = match &self.route {
+            RigChatRoute::Chat => openai().chat(model_name).stream(request),
+            RigChatRoute::Custom { .. } => OpenAIConfig::new("")
+                .with_auth(Auth::OptionalBearer)
+                .with_base_url(self.base_url.clone())
+                .connect(model_client())
+                .chat(model_name)
+                .stream(request),
+            RigChatRoute::DedicatedResponsesLow => {
+                let request = dedicated_responses_low_request(
+                    request,
+                    model_name,
+                    self.session_id.as_deref(),
+                );
+                openai().responses(model_name).stream(request)
+            }
+            RigChatRoute::Selected {
+                kind: WireKind::OpenAi,
+                thinking,
+            } => {
+                let request = openai_session_request(
+                    request,
+                    model_name,
+                    thinking.as_deref(),
+                    self.session_id.as_deref(),
+                );
+                openai().responses(model_name).stream(request)
+            }
+            RigChatRoute::Selected {
+                kind: WireKind::Anthropic,
+                thinking,
+            } => {
+                let request = anthropic_session_request(request, model_name, thinking.as_deref());
+                let mut model = AnthropicConfig::new(self.api_key.clone())
+                    .with_base_url(&self.base_url)
+                    .connect(model_client())
+                    .completion(model_name);
+                model.wire = configure_anthropic_wire(model.wire);
+                model.stream(request)
+            }
+        }
+        .map_err(|error| provider_error(&error_redactor, &error))?;
+        Ok(OpenedStream {
+            streamed,
+            reported_model,
+            error_redactor,
+            stream_redactor,
+        })
     }
 
     pub fn observe_completions(
@@ -707,6 +844,13 @@ impl RigChatProvider {
             Some(InterruptedCompletionObserver::new(provider, observe));
         self
     }
+}
+
+struct OpenedStream {
+    streamed: CompletionStream,
+    reported_model: CapturedModel,
+    error_redactor: Option<ErrorRedactor>,
+    stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
 }
 
 impl AsyncChatProvider for RigChatProvider {
@@ -738,73 +882,17 @@ impl FundableAsyncChatProvider for RigChatProvider {
                 ));
             }
             let (request, model_name) = rig_request(body)?;
-            let error_redactor = match &self.route {
-                RigChatRoute::Custom { redactor, .. } => redactor.clone(),
-                _ => None,
-            };
-            let stream_redactor = match &self.route {
-                RigChatRoute::Custom {
-                    stream_redactor, ..
-                } => stream_redactor.as_ref().map(|factory| factory()),
-                _ => None,
-            };
-            let reported_model = Arc::new(Mutex::new(CapturedResponse::default()));
-            let model_client = || {
-                ModelCaptureClient::new(
-                    ReqwestClient::from(self.client.clone()),
-                    Arc::clone(&reported_model),
-                )
-            };
-            let openai = || {
-                OpenAIConfig::new(self.api_key.clone())
-                    .with_base_url(self.base_url.clone())
-                    .connect(model_client())
-            };
-            let streamed = match &self.route {
-                RigChatRoute::Chat => openai().chat(model_name).stream(request),
-                RigChatRoute::Custom { .. } => OpenAIConfig::new("")
-                    .with_auth(Auth::OptionalBearer)
-                    .with_base_url(self.base_url.clone())
-                    .connect(model_client())
-                    .chat(model_name)
-                    .stream(request),
-                RigChatRoute::DedicatedResponsesLow => {
-                    let request = request.options(
-                        GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)),
-                    );
-                    openai().responses(model_name).stream(request)
-                }
-                RigChatRoute::Selected {
-                    kind: WireKind::OpenAi,
-                    thinking,
-                } => {
-                    let request = openai_session_request(request, model_name, thinking.as_deref());
-                    openai().responses(model_name).stream(request)
-                }
-                RigChatRoute::Selected {
-                    kind: WireKind::Anthropic,
-                    thinking,
-                } => {
-                    let request =
-                        anthropic_session_request(request, model_name, thinking.as_deref());
-                    AnthropicConfig::new(self.api_key.clone())
-                        .with_base_url(&self.base_url)
-                        .connect(model_client())
-                        .completion(model_name)
-                        .stream(request)
-                }
-            }
-            .map_err(|error| provider_error(&error_redactor, &error))?;
+            let opened = self.open_stream(request, model_name)?;
             let handle = UsageHandle::default();
             let stream = RigAsyncChatStream::new(
-                streamed,
+                opened.streamed,
                 Arc::clone(cancel),
                 self.completion_observer.clone(),
                 self.interrupted_completion_observer.clone(),
                 self.configured_provider(),
-                reported_model,
-                error_redactor,
-                stream_redactor,
+                opened.reported_model,
+                opened.error_redactor,
+                opened.stream_redactor,
                 handle.clone(),
             );
             let stream: ChatChunkStream = Box::pin(stream);
@@ -840,125 +928,165 @@ impl ChatProvider for RigChatProvider {
                 .handle()
                 .clone(),
         };
-        let error_redactor = match &self.route {
-            RigChatRoute::Custom { redactor, .. } => redactor.clone(),
-            _ => None,
-        };
-        let stream_redactor = match &self.route {
-            RigChatRoute::Custom {
-                stream_redactor, ..
-            } => stream_redactor.as_ref().map(|factory| factory()),
-            _ => None,
-        };
-        let reported_model = Arc::new(Mutex::new(CapturedResponse::default()));
-        let model_client = || {
-            ModelCaptureClient::new(
-                ReqwestClient::from(self.client.clone()),
-                Arc::clone(&reported_model),
-            )
-        };
-        let openai = || {
-            OpenAIConfig::new(self.api_key.clone())
-                .with_base_url(self.base_url.clone())
-                .connect(model_client())
-        };
-        let streamed = match &self.route {
-            RigChatRoute::Chat => openai().chat(model_name).stream(request),
-            RigChatRoute::Custom { .. } => OpenAIConfig::new("")
-                .with_auth(Auth::OptionalBearer)
-                .with_base_url(self.base_url.clone())
-                .connect(model_client())
-                .chat(model_name)
-                .stream(request),
-            RigChatRoute::DedicatedResponsesLow => {
-                let request = request
-                    .options(GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)));
-                openai().responses(model_name).stream(request)
-            }
-            RigChatRoute::Selected {
-                kind: WireKind::OpenAi,
-                thinking,
-            } => {
-                let request = openai_session_request(request, model_name, thinking.as_deref());
-                openai().responses(model_name).stream(request)
-            }
-            RigChatRoute::Selected {
-                kind: WireKind::Anthropic,
-                thinking,
-            } => {
-                let request = anthropic_session_request(request, model_name, thinking.as_deref());
-                AnthropicConfig::new(self.api_key.clone())
-                    .with_base_url(&self.base_url)
-                    .connect(model_client())
-                    .completion(model_name)
-                    .stream(request)
-            }
-        }
-        .map_err(|error| provider_error(&error_redactor, &error))?;
+        let opened = self.open_stream(request, model_name)?;
         Ok(ChatReply::Stream(Box::new(RigChatStream::new(
             runtime,
-            streamed,
+            opened.streamed,
             Arc::clone(cancel),
             self.completion_observer.clone(),
             self.interrupted_completion_observer.clone(),
-            reported_model,
-            error_redactor,
-            stream_redactor,
+            opened.reported_model,
+            opened.error_redactor,
+            opened.stream_redactor,
         ))))
     }
 }
 
+fn prompt_cache_key(session_id: &str) -> String {
+    let trimmed = session_id.trim();
+    let max_raw_len = PROMPT_CACHE_KEY_MAX_LEN - PROMPT_CACHE_KEY_PREFIX.len();
+    if !trimmed.is_empty()
+        && trimmed.len() <= max_raw_len
+        && !trimmed.starts_with("sha256:")
+        && trimmed.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return format!("{PROMPT_CACHE_KEY_PREFIX}{trimmed}");
+    }
+    let digest = Sha256::digest(trimmed.as_bytes());
+    let mut key = String::with_capacity(PROMPT_CACHE_KEY_MAX_LEN);
+    key.push_str(PROMPT_CACHE_KEY_HASH_PREFIX);
+    for byte in &digest[..24] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+
+fn configure_anthropic_wire(wire: AnthropicMessagesWire) -> AnthropicMessagesWire {
+    wire.with_prompt_caching()
+        .with_static_prefix_cache_ttl(CacheTtl::OneHour)
+}
+
 fn anthropic_session_request(
-    request: CompletionRequest,
+    mut request: CompletionRequest,
     model: &str,
     thinking: Option<&str>,
 ) -> CompletionRequest {
-    let Some(level) = thinking else {
-        return request;
-    };
-    let facts = ModelFacts::default();
-    let spec = facts.for_model("anthropic", model);
-    let option = match spec.map(|s| &s.reasoning) {
-        Some(support) if !support.supported() => return request,
-        Some(support)
-            if support.budget().is_some() && support.levels().is_some_and(<[_]>::is_empty) =>
-        {
-            let tokens = match level {
-                "low" => 4096,
-                "medium" => 8192,
-                "high" => 16384,
-                "xhigh" | "max" => 24576,
-                _ => return request,
-            };
-            Reasoning::Budget { tokens }
+    let mut options = std::mem::take(&mut request.options)
+        .cache(CacheRetention::Short)
+        .on_unsupported(OnUnsupported::Ignore);
+    if let Some(level) = thinking {
+        let facts = ModelFacts::default();
+        let spec = facts.for_model("anthropic", model);
+        let option = match spec.map(|s| &s.reasoning) {
+            Some(support) if !support.supported() => None,
+            Some(support)
+                if support.budget().is_some()
+                    && support.levels().is_some_and(<[_]>::is_empty) =>
+            {
+                let tokens = match level {
+                    "low" => Some(4096),
+                    "medium" => Some(8192),
+                    "high" => Some(16384),
+                    "xhigh" | "max" => Some(24576),
+                    _ => None,
+                };
+                tokens.map(|tokens| Reasoning::Budget { tokens })
+            }
+            _ => reasoning(level),
+        };
+        if let Some(option) = option {
+            options = options.reasoning(option);
         }
-        _ => match reasoning(level) {
-            Some(value) => value,
-            None => return request,
-        },
-    };
-    request.options(GenerationOptions::new().reasoning(option))
+    }
+    request.options(options)
+}
+
+fn openai_cache_retention(model_name: &str) -> Option<CacheRetention> {
+    let lookup_name = model_name.rsplit('/').next().unwrap_or(model_name);
+    let facts = ModelFacts::default();
+    let spec = facts.for_model("openai", lookup_name)?;
+    if spec.caching.retention.contains(&CacheRetention::Long) {
+        Some(CacheRetention::Long)
+    } else if spec.caching.retention.contains(&CacheRetention::Short) {
+        Some(CacheRetention::Short)
+    } else {
+        None
+    }
+}
+
+fn populate_openai_cache_points(request: &mut CompletionRequest) {
+    let has_system = request
+        .chat_history
+        .iter()
+        .any(|message| matches!(message.as_ref(), Message::System { .. }));
+    let non_system_count = request
+        .chat_history
+        .iter()
+        .filter(|message| !matches!(message.as_ref(), Message::System { .. }))
+        .count();
+    if has_system && !request.cache_points.contains(&CachePoint::System) {
+        request.cache_points.push(CachePoint::System);
+    }
+    if non_system_count > 0 {
+        let last_message = CachePoint::Messages(non_system_count);
+        if !request.cache_points.contains(&last_message) {
+            request.cache_points.push(last_message);
+        }
+    }
+}
+
+fn apply_openai_responses_caching(
+    request: &mut CompletionRequest,
+    model_name: &str,
+    session_id: Option<&str>,
+    mut options: GenerationOptions,
+) -> GenerationOptions {
+    options = options.on_unsupported(OnUnsupported::Ignore);
+    if let Some(retention) = openai_cache_retention(model_name) {
+        options = options.cache(retention);
+    }
+    if let Some(session_id) = session_id {
+        options = options.cache_key(prompt_cache_key(session_id));
+    }
+    populate_openai_cache_points(request);
+    options
+}
+
+fn dedicated_responses_low_request(
+    mut request: CompletionRequest,
+    model_name: &str,
+    session_id: Option<&str>,
+) -> CompletionRequest {
+    let options = std::mem::take(&mut request.options).reasoning(Reasoning::Effort(Effort::Low));
+    let options = apply_openai_responses_caching(&mut request, model_name, session_id, options);
+    request.options(options)
 }
 
 fn openai_session_request(
-    request: CompletionRequest,
+    mut request: CompletionRequest,
     model_name: &str,
     thinking: Option<&str>,
+    session_id: Option<&str>,
 ) -> CompletionRequest {
-    let Some(value) = thinking.and_then(reasoning) else {
-        return request;
-    };
-    let supported = ModelFacts::default()
-        .for_model("openai", model_name)
-        .map_or_else(
-            || model_name.starts_with("gpt-5"),
-            |spec| spec.reasoning.supported(),
-        );
-    if !supported {
-        return request;
+    let mut options = std::mem::take(&mut request.options);
+    let mut detailed_summary = false;
+    if let Some(value) = thinking.and_then(reasoning) {
+        let lookup_name = model_name.rsplit('/').next().unwrap_or(model_name);
+        let supported = ModelFacts::default()
+            .for_model("openai", lookup_name)
+            .map_or_else(
+                || model_name.starts_with("gpt-5"),
+                |spec| spec.reasoning.supported(),
+            );
+        if supported {
+            options = options.reasoning(value);
+            detailed_summary = thinking == Some("high");
+        }
     }
-    let request = request.options(GenerationOptions::new().reasoning(value));
-    if thinking == Some("high") {
+    let options = apply_openai_responses_caching(&mut request, model_name, session_id, options);
+    let request = request.options(options);
+    if detailed_summary {
         request.provider_option(OpenAiOptions::new().reasoning_summary(ReasoningSummary::Detailed))
     } else {
         request
@@ -1799,6 +1927,8 @@ fn rig_tools(
 }
 
 #[cfg(test)]
+mod caching_tests;
+#[cfg(test)]
 mod completion_tests;
 
 #[cfg(test)]
@@ -1830,8 +1960,12 @@ mod tests {
             ("gpt-5-private-deployment", true),
             ("private-deployment", false),
         ] {
-            let request =
-                openai_session_request(CompletionRequest::new("hello"), model, Some("high"));
+            let request = openai_session_request(
+                CompletionRequest::new("hello"),
+                model,
+                Some("high"),
+                None,
+            );
             assert_eq!(
                 request.options.reasoning,
                 supported.then_some(Reasoning::Effort(Effort::High)),

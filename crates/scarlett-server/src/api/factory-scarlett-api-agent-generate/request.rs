@@ -1,6 +1,8 @@
 use super::attachment::Attachment;
 use super::provider::WireEndpoint;
 use super::{AgentProvider, STABLE_UUID, ToolPolicy};
+use rig_core::catalog::Catalog;
+use rig_core::completion::CacheRetention;
 use rig_core::wire::Mode;
 use scarlett_core::contracts::provider_registry::js::{js_string, truthy};
 use scarlett_runtime::turn::FactoryError;
@@ -10,7 +12,9 @@ use scarlett_runtime::turn::rig_boundary::{
 };
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 pub(super) fn active_tool_definitions<'a>(
     input: &'a Value,
@@ -306,9 +310,249 @@ pub(super) struct Instruction<'a> {
     options: &'a Value,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct CacheContext<'a> {
+    pub(super) model_id: &'a str,
+    pub(super) thread_id: Option<&'a str>,
+    pub(super) resource_id: Option<&'a str>,
+    pub(super) explicit_key: Option<&'a str>,
+    pub(super) allow_anthropic_top_up: bool,
+}
+
+const MAX_ANTHROPIC_CACHE_BREAKPOINTS: usize = 4;
+const MAX_OPENAI_CACHE_KEY_LEN: usize = 64;
+
+fn hash_cache_key(prefix: &str, parts: &[&str]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(prefix.len() + 32);
+    key.push_str(prefix);
+    for byte in &digest[..16] {
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+
+fn bound_ascii_cache_key(raw: &str, hash_parts: &[&str]) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() <= MAX_OPENAI_CACHE_KEY_LEN
+        && trimmed.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Some(trimmed.to_owned());
+    }
+    Some(hash_cache_key("scarlett:k:", hash_parts))
+}
+
+pub(super) fn openai_prompt_cache_key(
+    resource_id: Option<&str>,
+    thread_id: Option<&str>,
+) -> Option<String> {
+    let resource = resource_id.map(str::trim).filter(|value| !value.is_empty());
+    let thread = thread_id.map(str::trim).filter(|value| !value.is_empty());
+    match (resource, thread) {
+        (Some(resource), Some(thread)) => {
+            let candidate = format!("scarlett:{resource}:{thread}");
+            bound_ascii_cache_key(&candidate, &["agent-cache-v1", resource, thread])
+        }
+        (None, Some(thread)) => {
+            let candidate = format!("scarlett:{thread}");
+            bound_ascii_cache_key(&candidate, &["agent-cache-v1", "", thread])
+        }
+        (Some(resource), None) => {
+            let candidate = format!("scarlett:{resource}");
+            bound_ascii_cache_key(&candidate, &["agent-cache-v1", resource, ""])
+        }
+        (None, None) => None,
+    }
+}
+
+fn gpt_version(model: &str) -> Option<(u32, u32)> {
+    let rest = model
+        .trim()
+        .strip_prefix("openai/")
+        .unwrap_or(model.trim())
+        .to_ascii_lowercase();
+    let version = rest.strip_prefix("gpt-")?;
+    let token = version.split('-').next()?;
+    let mut parts = token.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
+        .next()
+        .map_or(Some(0), |part| part.parse::<u32>().ok())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor))
+}
+
+pub(super) fn apply_openai_cache(model_id: &str, cache_key: Option<&str>, body: &mut Value) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    let is_responses = object.contains_key("input") && !object.contains_key("messages");
+    if !object.contains_key("prompt_cache_key")
+        && let Some(key) = cache_key.and_then(|key| bound_ascii_cache_key(key, &["explicit", key]))
+    {
+        object.insert("prompt_cache_key".to_owned(), Value::String(key));
+    }
+    if object.contains_key("prompt_cache_options") || object.contains_key("prompt_cache_retention") {
+        return;
+    }
+    let bare_model = model_id
+        .trim()
+        .strip_prefix("openai/")
+        .unwrap_or(model_id.trim());
+    let spec = Catalog::builtin()
+        .resolve(&format!("openai/{bare_model}"))
+        .ok()
+        .map(|resolved| resolved.spec);
+    let version = gpt_version(bare_model);
+    let uses_options = match spec {
+        Some(spec) => spec.compat.prompt_cache_options,
+        None => version.is_some_and(|version| version >= (5, 6)),
+    };
+    let supports_long = match spec {
+        Some(spec) => spec.caching.retention.contains(&CacheRetention::Long),
+        None => version.is_some_and(|version| version == (4, 1) || version.0 >= 5),
+    };
+    if !supports_long {
+        return;
+    }
+    if uses_options {
+        if is_responses {
+            object.insert("prompt_cache_options".to_owned(), json!({"ttl": "12h"}));
+        }
+    } else {
+        object.insert(
+            "prompt_cache_retention".to_owned(),
+            Value::String("24h".to_owned()),
+        );
+    }
+}
+
+fn count_anthropic_breakpoints(body: &Value) -> usize {
+    let mut count = 0;
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        count += tools
+            .iter()
+            .filter(|tool| tool.get("cache_control").is_some())
+            .count();
+    }
+    if let Some(system) = body.get("system").and_then(Value::as_array) {
+        count += system
+            .iter()
+            .filter(|block| block.get("cache_control").is_some())
+            .count();
+    }
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        for message in messages {
+            if let Some(parts) = message.get("content").and_then(Value::as_array) {
+                count += parts
+                    .iter()
+                    .filter(|part| part.get("cache_control").is_some())
+                    .count();
+            }
+        }
+    }
+    count
+}
+
+fn is_cacheable_anthropic_block(block: &Value) -> bool {
+    let Some(object) = block.as_object() else {
+        return false;
+    };
+    match object.get("type").and_then(Value::as_str) {
+        Some("thinking" | "redacted_thinking") => false,
+        Some("text") => object
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty()),
+        _ => true,
+    }
+}
+
+fn apply_anthropic_auto_cache(body: &mut Value, allow_top_up: bool) {
+    let mut count = count_anthropic_breakpoints(body);
+    if count > 0 && !allow_top_up {
+        return;
+    }
+    if count < MAX_ANTHROPIC_CACHE_BREAKPOINTS
+        && let Some(tool) = body
+            .get_mut("tools")
+            .and_then(Value::as_array_mut)
+            .and_then(|tools| tools.last_mut())
+            .filter(|tool| tool.is_object() && tool.get("cache_control").is_none())
+    {
+        tool["cache_control"] = json!({"type": "ephemeral"});
+        count += 1;
+    }
+    if count < MAX_ANTHROPIC_CACHE_BREAKPOINTS
+        && let Some(block) = body
+            .get_mut("system")
+            .and_then(Value::as_array_mut)
+            .and_then(|blocks| blocks.last_mut())
+            .filter(|block| block.is_object() && block.get("cache_control").is_none())
+    {
+        block["cache_control"] = json!({"type": "ephemeral"});
+        count += 1;
+    }
+    if count >= MAX_ANTHROPIC_CACHE_BREAKPOINTS {
+        return;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(last_user_idx) = messages
+        .iter()
+        .rposition(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+    else {
+        return;
+    };
+    if last_user_idx == 0 {
+        return;
+    }
+    for message in messages[..last_user_idx].iter_mut().rev() {
+        let Some(content) = message.get_mut("content") else {
+            continue;
+        };
+        match content {
+            Value::Array(blocks) => {
+                if let Some(block) = blocks
+                    .iter_mut()
+                    .rev()
+                    .find(|block| is_cacheable_anthropic_block(block))
+                {
+                    if block.get("cache_control").is_none() {
+                        block["cache_control"] = json!({"type": "ephemeral"});
+                    }
+                    break;
+                }
+            }
+            Value::String(text) if !text.is_empty() => {
+                let text = std::mem::take(text);
+                *content = json!([{
+                    "type": "text",
+                    "text": text,
+                    "cache_control": {"type": "ephemeral"}
+                }]);
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(super) fn apply_cache(
     provider: WireKind,
     system: &[Instruction<'_>],
+    cache: CacheContext<'_>,
     body: &mut Value,
 ) -> Vec<Value> {
     let mut warnings = Vec::new();
@@ -317,37 +561,56 @@ pub(super) fn apply_cache(
         WireKind::OpenAi => body.get_mut("input"),
         WireKind::Anthropic => body.get_mut("system"),
     };
-    let Some(blocks) = blocks.and_then(Value::as_array_mut) else {
-        return warnings;
-    };
-    for (block, instruction) in blocks.iter_mut().zip(system) {
-        let options = instruction.options;
-        match provider {
-            WireKind::OpenAi => {
-                if let Some(content) = block.get_mut("content") {
-                    scarlett_runtime::turn::responses_continuation::set_system_breakpoint(
-                        content, options,
-                    );
+    if let Some(blocks) = blocks.and_then(Value::as_array_mut) {
+        for (block, instruction) in blocks.iter_mut().zip(system) {
+            let options = instruction.options;
+            match provider {
+                WireKind::OpenAi => {
+                    if let Some(content) = block.get_mut("content") {
+                        scarlett_runtime::turn::responses_continuation::set_system_breakpoint(
+                            content, options,
+                        );
+                    }
                 }
-            }
-            WireKind::Anthropic => {
-                let provider = &options["anthropic"];
-                let cache = provider
-                    .get("cacheControl")
-                    .filter(|v| !v.is_null())
-                    .or_else(|| provider.get("cache_control"));
-                let Some(cache) = cache.filter(|v| truthy(Some(v))) else {
-                    continue;
-                };
-                count += 1;
-                if count <= 4 {
-                    block["cache_control"] = cache.clone();
-                } else {
-                    warnings.push(json!({"type":"unsupported","feature":"cacheControl breakpoint limit",
-                        "details":format!("Maximum 4 cache breakpoints exceeded (found {count}). This breakpoint will be ignored.")}));
+                WireKind::Anthropic => {
+                    let provider = &options["anthropic"];
+                    let cache = provider
+                        .get("cacheControl")
+                        .filter(|v| !v.is_null())
+                        .or_else(|| provider.get("cache_control"));
+                    let Some(cache) = cache.filter(|v| truthy(Some(v))) else {
+                        continue;
+                    };
+                    count += 1;
+                    if count <= MAX_ANTHROPIC_CACHE_BREAKPOINTS {
+                        block["cache_control"] = cache.clone();
+                    } else {
+                        warnings.push(json!({"type":"unsupported","feature":"cacheControl breakpoint limit",
+                            "details":format!("Maximum 4 cache breakpoints exceeded (found {count}). This breakpoint will be ignored.")}));
+                    }
                 }
             }
         }
+        if matches!(provider, WireKind::Anthropic) && count > 0 && cache.allow_anthropic_top_up {
+            for block in blocks.iter_mut().skip(system.len()) {
+                if let Some(object) = block.as_object_mut() {
+                    object.remove("cache_control");
+                }
+            }
+        }
+    }
+    match provider {
+        WireKind::OpenAi => {
+            let key = cache
+                .explicit_key
+                .and_then(|key| bound_ascii_cache_key(key, &["explicit", key]))
+                .or_else(|| openai_prompt_cache_key(cache.resource_id, cache.thread_id));
+            apply_openai_cache(cache.model_id, key.as_deref(), body);
+        }
+        WireKind::Anthropic if count == 0 => {
+            apply_anthropic_auto_cache(body, cache.allow_anthropic_top_up);
+        }
+        WireKind::Anthropic => {}
     }
     warnings
 }
@@ -883,4 +1146,211 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
             json!({"role":turn.role,"content":content})
         })
         .collect()
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_auto_cache_marks_last_tool_system_and_history_non_thinking_block() {
+        let mut body = json!({
+            "model": "claude-sonnet-4-5",
+            "tools": [
+                {"name": "tool_a", "input_schema": {"type": "object"}},
+                {"name": "tool_b", "input_schema": {"type": "object"}}
+            ],
+            "system": [
+                {"type": "text", "text": "Static base."},
+                {"type": "text", "text": "Additional context."}
+            ],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "First question"}]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "Earlier answer"},
+                    {"type": "thinking", "thinking": "internal thoughts"},
+                    {"type": "redacted_thinking", "data": "opaque"}
+                ]},
+                {"role": "user", "content": [{"type": "text", "text": "Follow-up"}]}
+            ]
+        });
+        let warnings = apply_cache(
+            WireKind::Anthropic,
+            &[],
+            CacheContext {
+                model_id: "claude-sonnet-4-5",
+                ..CacheContext::default()
+            },
+            &mut body,
+        );
+        assert!(warnings.is_empty());
+        assert!(body["tools"][0].get("cache_control").is_none());
+        assert_eq!(
+            body["tools"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(body["system"][0].get("cache_control").is_none());
+        assert_eq!(
+            body["system"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(body["messages"][1]["content"][1].get("cache_control").is_none());
+        assert!(body["messages"][1]["content"][2].get("cache_control").is_none());
+        assert!(body["messages"][2]["content"][0].get("cache_control").is_none());
+        assert_eq!(count_anthropic_breakpoints(&body), 3);
+    }
+
+    #[test]
+    fn anthropic_auto_cache_respects_explicit_caller_breakpoints() {
+        let explicit = json!({"anthropic": {"cacheControl": {"type": "ephemeral", "ttl": "1h"}}});
+        let system = [Instruction {
+            text: Cow::Borrowed("Static"),
+            options: &explicit,
+        }];
+        let mut body = json!({
+            "tools": [{"name": "tool_a", "input_schema": {"type": "object"}}],
+            "system": [{"type": "text", "text": "Static"}],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Turn 1"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "Reply 1"}]},
+                {"role": "user", "content": [{"type": "text", "text": "Turn 2"}]}
+            ]
+        });
+        let warnings = apply_cache(
+            WireKind::Anthropic,
+            &system,
+            CacheContext {
+                model_id: "claude-sonnet-4-5",
+                ..CacheContext::default()
+            },
+            &mut body,
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        assert!(body["tools"][0].get("cache_control").is_none());
+        assert!(body["messages"][1]["content"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn anthropic_auto_cache_tops_up_memory_static_breakpoint_within_four_limit() {
+        let mut body = json!({
+            "tools": [{"name": "tool_a", "input_schema": {"type": "object"}}],
+            "system": [
+                {"type": "text", "text": "Static instructions", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "<observations>dynamic</observations>"}
+            ],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "First"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "Second"}]},
+                {"role": "user", "content": [{"type": "text", "text": "Third"}]}
+            ]
+        });
+        let warnings = apply_cache(
+            WireKind::Anthropic,
+            &[],
+            CacheContext {
+                model_id: "claude-sonnet-4-5",
+                allow_anthropic_top_up: true,
+                ..CacheContext::default()
+            },
+            &mut body,
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(
+            body["tools"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            body["system"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(count_anthropic_breakpoints(&body), 4);
+    }
+
+    #[test]
+    fn openai_responses_and_chat_caching_select_retention_and_bounded_keys() {
+        let mut responses_56 = json!({"model": "gpt-5.6", "input": []});
+        apply_cache(
+            WireKind::OpenAi,
+            &[],
+            CacheContext {
+                model_id: "gpt-5.6",
+                resource_id: Some("res-1"),
+                thread_id: Some("thread-1"),
+                ..CacheContext::default()
+            },
+            &mut responses_56,
+        );
+        assert_eq!(responses_56["prompt_cache_key"], json!("scarlett:res-1:thread-1"));
+        assert_eq!(responses_56["prompt_cache_options"], json!({"ttl": "12h"}));
+        assert!(responses_56.get("prompt_cache_retention").is_none());
+
+        let mut responses_62 = json!({"model": "gpt-6.2-sol", "input": []});
+        apply_openai_cache("gpt-6.2-sol", Some("scarlett:k"), &mut responses_62);
+        assert_eq!(responses_62["prompt_cache_options"], json!({"ttl": "12h"}));
+        assert!(responses_62.get("prompt_cache_retention").is_none());
+
+        let mut chat_56 = json!({"model": "gpt-5.6", "messages": []});
+        apply_openai_cache("gpt-5.6", Some("scarlett:chat-56"), &mut chat_56);
+        assert_eq!(chat_56["prompt_cache_key"], json!("scarlett:chat-56"));
+        assert!(chat_56.get("prompt_cache_options").is_none());
+        assert!(chat_56.get("prompt_cache_retention").is_none());
+
+        let mut responses_54 = json!({"model": "gpt-5.4", "input": []});
+        apply_openai_cache("gpt-5.4", Some("scarlett:54"), &mut responses_54);
+        assert_eq!(responses_54["prompt_cache_retention"], json!("24h"));
+        assert!(responses_54.get("prompt_cache_options").is_none());
+
+        let mut chat_41 = json!({"model": "gpt-4.1", "messages": []});
+        apply_openai_cache("gpt-4.1", Some("scarlett:41"), &mut chat_41);
+        assert_eq!(chat_41["prompt_cache_retention"], json!("24h"));
+        assert!(chat_41.get("prompt_cache_options").is_none());
+
+        let mut responses_4o = json!({"model": "gpt-4o-mini", "input": []});
+        apply_openai_cache("gpt-4o-mini", Some("scarlett:4o"), &mut responses_4o);
+        assert_eq!(responses_4o["prompt_cache_key"], json!("scarlett:4o"));
+        assert!(responses_4o.get("prompt_cache_retention").is_none());
+        assert!(responses_4o.get("prompt_cache_options").is_none());
+
+        let mut preserved = json!({
+            "model": "gpt-5.4",
+            "input": [],
+            "prompt_cache_key": "caller-key",
+            "prompt_cache_retention": "in_memory"
+        });
+        apply_openai_cache("gpt-5.4", Some("auto-key"), &mut preserved);
+        assert_eq!(preserved["prompt_cache_key"], json!("caller-key"));
+        assert_eq!(preserved["prompt_cache_retention"], json!("in_memory"));
+    }
+
+    #[test]
+    fn openai_prompt_cache_key_is_bounded_ascii_and_deterministic() {
+        let long_resource = "r".repeat(48);
+        let long_thread = "t".repeat(48);
+        let key_a = openai_prompt_cache_key(Some(&long_resource), Some(&long_thread)).unwrap();
+        let key_b = openai_prompt_cache_key(Some(&long_resource), Some(&long_thread)).unwrap();
+        assert_eq!(key_a, key_b);
+        assert!(key_a.len() <= MAX_OPENAI_CACHE_KEY_LEN);
+        assert!(key_a.bytes().all(|byte| byte.is_ascii_graphic()));
+
+        let non_ascii = openai_prompt_cache_key(Some("org"), Some("héllo world")).unwrap();
+        assert!(non_ascii.len() <= MAX_OPENAI_CACHE_KEY_LEN);
+        assert!(non_ascii.bytes().all(|byte| byte.is_ascii_graphic()));
+        assert!(openai_prompt_cache_key(None, None).is_none());
+    }
 }
