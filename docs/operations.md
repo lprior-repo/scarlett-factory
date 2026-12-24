@@ -60,7 +60,7 @@ Requirements:
 - A normal user. The gate refuses root, because `initdb` and several tests do.
 - bubblewrap and util-linux, as in section 1.
 - PostgreSQL 16 or newer server and client programs on `PATH`, with pgvector. On Ubuntu they are in `/usr/lib/postgresql/16/bin`.
-- Chromium as `chromium` on `PATH`. One server test drives a browser.
+- Chromium as `chromium` and its driver as `chromedriver` on `PATH`. Two tests drive a browser.
 - `SCARLETT_EMBED_ORT_DYLIB` set to an ONNX Runtime library (`libonnxruntime.so`), and the `fast-bge-small-en-v1.5` model in `~/.cache/scarlett/fastembed-models/` or in the directory that `SCARLETT_EMBED_MODEL_DIR` names. One test compares local embeddings with recorded ones.
 - The `wasm32-unknown-unknown` target.
 - Port 54339 free on 127.0.0.1.
@@ -77,6 +77,7 @@ To run one part, use its task or its script argument:
 | `release-check-web-wasm` | `web-wasm` | `cargo check` of `scarlett-web` for `wasm32-unknown-unknown`. |
 | `release-test-database` | `database` | The PostgreSQL tests named in `scripts/ci-database-tests.txt`. |
 | `release-test-postgres-safety` | `postgres-safety` | `scripts/ci-postgres-safety.sh`. |
+| `release-test-board-browser` | `board-browser` | Builds the web app and opens the Work board and a card page in Chromium. |
 
 These tasks belong to the root project only and do not run in `moon ci`.
 
