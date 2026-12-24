@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::routing::{get, put};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use tower::ServiceExt as _;
 
@@ -20,6 +20,7 @@ const WORKING: &str = "99";
 struct Lab {
     storage: ProjectReads,
     listings: Listings,
+    notes: Arc<Mutex<Vec<String>>>,
     host: String,
     project: String,
     server: tokio::task::JoinHandle<()>,
@@ -63,12 +64,61 @@ async fn list(
     }
 }
 
+async fn one(
+    State(listings): State<Listings>,
+    Path((project, iid)): Path<(String, u64)>,
+) -> axum::Json<Value> {
+    let listings = listings.lock().unwrap();
+    axum::Json(
+        listings[&project]
+            .iter()
+            .find(|mr| mr["iid"] == iid)
+            .unwrap()
+            .clone(),
+    )
+}
+
+fn note_routes(notes: &Arc<Mutex<Vec<String>>>) -> axum::Router<Listings> {
+    let base = "/api/v4/projects/{project}/merge_requests/{iid}/notes";
+    let (listed, created, updated) = (Arc::clone(notes), Arc::clone(notes), Arc::clone(notes));
+    axum::Router::new()
+        .route(
+            base,
+            get(async move || {
+                let notes = listed.lock().unwrap();
+                axum::Json(notes.iter().enumerate().map(|(id, body)| {
+                    json!({"id": id, "body": body, "system": false, "author": {"username": "scarlett"}})
+                }).collect::<Value>())
+            })
+            .post(async move |axum::Json(note): axum::Json<Value>| {
+                created.lock().unwrap().push(note["body"].as_str().unwrap().to_owned());
+                axum::Json(json!({}))
+            }),
+        )
+        .route(
+            &format!("{base}/{{note}}"),
+            put(
+                async move |Path((_, _, id)): Path<(String, u64, usize)>, axum::Json(note): axum::Json<Value>| {
+                    updated.lock().unwrap()[id] = note["body"].as_str().unwrap().to_owned();
+                    axum::Json(json!({}))
+                },
+            ),
+        )
+}
+
 async fn lab() -> TestResult<Lab> {
     let listings: Listings = Arc::default();
+    let notes = Arc::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let host = listener.local_addr()?.to_string();
     let router = axum::Router::new()
         .route("/api/v4/projects/{project}/merge_requests", get(list))
+        .route("/api/v4/projects/{project}/merge_requests/{iid}", get(one))
+        .route(
+            "/api/v4/user",
+            get(async || axum::Json(json!({"id": 1, "username": "scarlett"}))),
+        )
+        .merge(note_routes(&notes))
         .with_state(Arc::clone(&listings));
     let server = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -129,6 +179,7 @@ async fn lab() -> TestResult<Lab> {
     Ok(Lab {
         storage,
         listings,
+        notes,
         host,
         project,
         server,
@@ -305,5 +356,65 @@ async fn gitlab_backlog_sends_the_same_merge_request_state_only_once() -> TestRe
     edited["updated_at"] = json!("2026-01-03T00:00:00Z");
     lab.serve(vec![edited]);
     assert_eq!(round(&mut cursor).await.len(), 2, "an edit is sent at once");
+    Ok(())
+}
+
+/// The card a poll files must carry what the later steps look up: the target
+/// branch the review diffs against and the merge request its verdict goes to.
+#[tokio::test]
+async fn gitlab_backlog_card_is_reviewed_and_commented_through_a_second_push() -> TestResult {
+    use crate::units::{factory_review_comments, factory_turn_review};
+
+    let lab = lab().await?;
+    let pool = &lab.storage.pool;
+    let feed: Arc<Feed> = Arc::default();
+    let allowed = [format!("gitlab:{}/{WORKING}", lab.host)];
+    let mut cursor = Cursor::default();
+    for (day, head, target, verdict, shown) in [
+        (2, OLD, "main", "request changes", "changes requested"),
+        (3, NEW, "release/2", "approve", "approved"),
+    ] {
+        let mut mr = merge_request(7, head);
+        mr["description"] = json!("Closes #12, see also #13");
+        mr["target_branch"] = json!(target);
+        mr["updated_at"] = json!(format!("2026-01-0{day}T00:00:00Z"));
+        lab.serve(vec![mr]);
+        cursor.repository = at_working_repository().repository;
+        assert_eq!(poll(&lab.storage, &feed, &mut cursor).await, 1);
+
+        let (card, recorded): (String, String) = sqlx::query_as(
+            "SELECT id::text, metadata->>'pullRequestHeadSha' FROM factory_board_items
+             WHERE factory_project_id=$1",
+        )
+        .bind(&lab.project)
+        .fetch_one(pool)
+        .await?;
+        assert_eq!(recorded, head);
+        let base =
+            factory_turn_review::merge_request_base_branch(pool, &lab.project, &card).await?;
+        assert_eq!(base.as_deref(), Some(target));
+
+        sqlx::query(
+            "UPDATE factory_board_items SET metadata=metadata || $2::jsonb WHERE id::text=$1",
+        )
+        .bind(&card)
+        .bind(
+            json!({"reviewVerdict": verdict, "reviewedHeadSha": head,
+                "reviewedAt": format!("2026-01-0{day}T01:00:00.000Z"), "reviewFindings": "checked"})
+            .to_string(),
+        )
+        .execute(pool)
+        .await?;
+        let posted =
+            factory_review_comments::pass(&lab.storage, &allowed, &mut String::new()).await;
+        assert_eq!(posted, 1);
+        let notes = lab.notes.lock().unwrap().clone();
+        assert_eq!(notes.len(), 1, "one note per merge request: {notes:?}");
+        assert!(
+            notes[0].contains(shown) && notes[0].contains(head),
+            "{}",
+            notes[0]
+        );
+    }
     Ok(())
 }

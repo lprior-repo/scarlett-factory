@@ -1,7 +1,6 @@
 use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 
-use super::super::GithubTokenAuth;
 use super::WriteAccess;
 
 /// GitHub caps issue comments at 100 per page; ten pages is a generous bound.
@@ -79,7 +78,7 @@ impl WriteAccess<'_> {
             .find_own_comment(slug, number, marker, viewer.as_deref())
             .await?;
         match found {
-            Some((id, Some(existing))) if existing == body => Ok(()),
+            Some((_, existing)) if existing == body => Ok(()),
             Some((id, _)) => {
                 // 404 means our comment was deleted mid-flight: recreate. A
                 // refusal (403) must not fan out into duplicate comments.
@@ -145,7 +144,7 @@ impl WriteAccess<'_> {
         number: u64,
         marker: &str,
         viewer: Option<&str>,
-    ) -> Result<Option<(u64, Option<String>)>, String> {
+    ) -> Result<Option<(u64, String)>, String> {
         for page in 1..=MAX_COMMENT_PAGES {
             let response = self
                 .api_request(
@@ -176,7 +175,7 @@ impl WriteAccess<'_> {
                 let Some(id) = comment["id"].as_u64() else {
                     continue;
                 };
-                return Ok(Some((id, comment["body"].as_str().map(ToOwned::to_owned))));
+                return Ok(Some((id, body.to_owned())));
             }
             if complete {
                 return Ok(None);

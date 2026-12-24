@@ -206,7 +206,7 @@ async fn mark(pool: &PgPool, card: &Unposted) -> Result<bool, sqlx::Error> {
 
 /// Handles the next batch; the cursor moves past failures so one unreachable
 /// repository cannot starve the others.
-async fn pass(storage: &ProjectReads, allowed: &[String], cursor: &mut String) -> u64 {
+pub(super) async fn pass(storage: &ProjectReads, allowed: &[String], cursor: &mut String) -> u64 {
     let cards: Vec<Unposted> = match sqlx::query_as(UNPOSTED)
         .bind(&*cursor)
         .bind(BATCH)

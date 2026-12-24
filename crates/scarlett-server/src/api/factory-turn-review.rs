@@ -185,9 +185,10 @@ pub(super) struct RecordedVerdict {
     pub(super) findings: String,
     pub(super) card_revision: i32,
 }
+
 /// The target branch of the card's GitLab merge request, which its review
 /// diffs against. Cards without one return `None` and keep the parent range.
-async fn merge_request_base_branch(
+pub(super) async fn merge_request_base_branch(
     pool: &PgPool,
     project: &str,
     card: &str,

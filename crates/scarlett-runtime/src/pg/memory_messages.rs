@@ -35,18 +35,6 @@ pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThrea
     })
 }
 
-pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
-    let is_v2 = matches!(message.content.get("format"), Some(JsValue::Number(n)) if n.as_f64() == Some(2.0));
-    if !is_v2 {
-        message.content = match message.content {
-            JsValue::Str(text) => v2_document(Some(text)),
-            _ => v2_document(None),
-        };
-        message.msg_type = None;
-    }
-    message
-}
-
 pub(crate) fn content_text(content: &JsValue) -> String {
     match content {
         JsValue::Str(units) => js_text(units),
@@ -67,26 +55,19 @@ pub(crate) fn content_value(content: &JsValue) -> JsValue {
 
 pub(crate) fn v2_view(value: JsValue) -> JsValue {
     match value {
-        JsValue::Str(text) => v2_document(Some(text)),
+        JsValue::Str(text) => v2_document(text),
         other => other,
     }
 }
 
-fn v2_document(text: Option<JsStr>) -> JsValue {
+fn v2_document(text: JsStr) -> JsValue {
+    let mut part = IndexMap::new();
+    part.insert(js_str("type"), JsValue::string("text"));
+    part.insert(js_str("text"), JsValue::Str(text.clone()));
     let mut doc = IndexMap::new();
     doc.insert(js_str("format"), JsValue::Number(2.into()));
-    match text {
-        Some(units) => {
-            let mut part = IndexMap::new();
-            part.insert(js_str("type"), JsValue::string("text"));
-            part.insert(js_str("text"), JsValue::Str(units.clone()));
-            doc.insert(js_str("parts"), JsValue::Array(vec![JsValue::Object(part)]));
-            doc.insert(js_str("content"), JsValue::Str(units));
-        }
-        None => {
-            doc.insert(js_str("parts"), JsValue::Array(Vec::new()));
-        }
-    }
+    doc.insert(js_str("parts"), JsValue::Array(vec![JsValue::Object(part)]));
+    doc.insert(js_str("content"), JsValue::Str(text));
     JsValue::Object(doc)
 }
 

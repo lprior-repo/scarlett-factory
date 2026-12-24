@@ -498,8 +498,13 @@ async fn deliver_follow_up(
     // parked; a follow-up sent into that turn would interleave with it or be
     // dropped. Wait for the thread to go idle instead, without spending an
     // attempt.
-    if live_runs.blocking_run_on(&active.binding.thread_id).is_some() {
-        return Err(AttemptError::Postponed { available_at_ms: None });
+    if live_runs
+        .blocking_run_on(&active.binding.thread_id)
+        .is_some()
+    {
+        return Err(AttemptError::Postponed {
+            available_at_ms: None,
+        });
     }
     let delivered = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT FROM scarlett_notifications WHERE "sourceId"=$1 AND source='factory'

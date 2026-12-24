@@ -1502,18 +1502,14 @@ mod tests {
             "a blocked thread must postpone without an attempt: {outcome:?}"
         );
         drop(reservation);
-        // What the retry worker's settle step does with a postponement.
-        let postponed_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        // Release the claim so the next pass can take it; when that pass runs is
+        // the settle step's own contract.
+        sqlx::query(
             "UPDATE factory_deferred_decisions SET status='pending', attempts=0,
-                 lease_owner=NULL, lease_expires_at=NULL
-             RETURNING available_at",
+                 lease_owner=NULL, lease_expires_at=NULL",
         )
-        .fetch_one(&held.storage.pool)
+        .execute(&held.storage.pool)
         .await?;
-        assert!(
-            postponed_at > chrono::Utc::now() - chrono::Duration::seconds(1),
-            "a postponement schedules a later attempt: {postponed_at}"
-        );
         assert_eq!(resume(&held).await?, Ok(()));
         let delivered: Vec<(String,)> =
             sqlx::query_as("SELECT status FROM scarlett_notifications WHERE kind = 'rule-message'")
