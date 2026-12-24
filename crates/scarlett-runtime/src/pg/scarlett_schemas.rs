@@ -1102,18 +1102,11 @@ pub static SCARLETT_WORKFLOW_RUN_ENTRIES: CollectionSchema = CollectionSchema {
     name: "scarlett_workflow_run_entries",
     columns: WORKFLOW_RUN_ENTRIES,
     unique_indexes: &[],
-    indexes: &[
-        Index {
-            name: "scarlett_workflow_run_entries_state_base_idx",
-            columns: &["payload"],
-            partial: Partial::WhereNotNull("payload"),
-        },
-        Index {
-            name: "scarlett_workflow_run_entries_step_idx",
-            columns: &["workflow_name", "run_id", "kind", "step_id", "seq"],
-            partial: Partial::All,
-        },
-    ],
+    indexes: &[Index {
+        name: "scarlett_workflow_run_entries_step_idx",
+        columns: &["workflow_name", "run_id", "kind", "step_id", "seq"],
+        partial: Partial::All,
+    }],
 };
 
 static WORKFLOW_RUN_OWNERS: &[Column] = &[
