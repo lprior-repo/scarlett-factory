@@ -303,11 +303,24 @@ struct SimTools {
     cancel: CancelFlag,
     cancel_in_tool: Option<usize>,
     failed_repair: Option<FailedRepairEvidence>,
+    /// From this permission check on (1-based), every tool is denied, as
+    /// when the user revokes a permission while a call waits.
+    deny_from_check: Option<usize>,
+    permission_checks: usize,
 }
 
 impl AsyncToolRunner for SimTools {
     fn tool_permission<'a>(&'a mut self, name: &'a str) -> TurnFuture<'a, ToolPermission> {
-        Box::pin(async move { ToolKind::permission(name) })
+        Box::pin(async move {
+            self.permission_checks += 1;
+            if self
+                .deny_from_check
+                .is_some_and(|from| self.permission_checks >= from)
+            {
+                return ToolPermission::Deny;
+            }
+            ToolKind::permission(name)
+        })
     }
 
     fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
@@ -609,6 +622,8 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
         cancel: Arc::clone(&cancel),
         cancel_in_tool: scenario.cancel_in_tool,
         failed_repair: None,
+        deny_from_check: None,
+        permission_checks: 0,
     };
     let mut events = SimEvents {
         log: Arc::clone(&log),
@@ -680,6 +695,8 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
             cancel: Arc::clone(&cancel),
             cancel_in_tool: None,
             failed_repair: None,
+            deny_from_check: None,
+            permission_checks: 0,
         };
         let mut events = SimEvents {
             log: Arc::clone(&log),
@@ -1217,6 +1234,7 @@ impl AsyncApprovalGate for DefaultGate {
 #[derive(Default)]
 struct RecordingGate {
     checkpoint_rows: Vec<Vec<Value>>,
+    states: Vec<(TurnCheckpoint, WaitKind)>,
 }
 
 impl AsyncApprovalGate for RecordingGate {
@@ -1229,11 +1247,12 @@ impl AsyncApprovalGate for RecordingGate {
         _call: &'a str,
         _name: &'a str,
         _args: &'a Value,
-        _kind: WaitKind,
+        kind: WaitKind,
         state: TurnCheckpoint,
     ) -> TurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async move {
             self.checkpoint_rows.push(state.rows().to_vec());
+            self.states.push((state, kind));
             Ok(())
         })
     }
@@ -1260,6 +1279,7 @@ impl AsyncApprovalGate for RecordingGate {
 enum Entry<'s> {
     Plain,
     Signal(InitialSignal<'s>),
+    Role(&'s BTreeSet<String>),
 }
 
 struct Quick {
@@ -1311,6 +1331,8 @@ fn quick(
         cancel: Arc::clone(&cancel),
         cancel_in_tool: None,
         failed_repair,
+        deny_from_check: None,
+        permission_checks: 0,
     };
     let mut sink = SimSink {
         log: Arc::clone(&log),
@@ -1338,6 +1360,13 @@ fn quick(
         Entry::Plain => futures_executor::block_on(send_async_streaming(
             config,
             "do the work",
+            deps,
+            &mut events,
+        )),
+        Entry::Role(allowed) => futures_executor::block_on(send_role_async_streaming(
+            config,
+            "do the work",
+            allowed,
             deps,
             &mut events,
         )),
@@ -1751,4 +1780,368 @@ fn provider_status_errors_are_reported_and_stored() {
         assert_eq!(stored["error"]["codes"], codes);
         assert_eq!(run.log.saves.len(), 1);
     }
+}
+
+/// Parks a turn at its first wait with a durable gate and returns the
+/// checkpoint and its wait kind.
+fn park(config: &TurnConfig, first: Round) -> (TurnCheckpoint, WaitKind) {
+    let mut gate = RecordingGate::default();
+    let run = quick(config, vec![first], &mut gate, Entry::Plain, None, None);
+    assert!(run.log.runs.is_empty(), "nothing runs before the wait");
+    match run.result {
+        Ok(completion) => assert_eq!(completion.terminal, TurnTerminalReason::Detached),
+        // An interactive wait fails the first process once its live wait is
+        // lost; the checkpoint is what survives.
+        Err(_) => {}
+    }
+    gate.states.pop().expect("the turn checkpointed its wait")
+}
+
+struct Resumed {
+    result: Result<TurnCompletion, FactoryError>,
+    log: Log,
+}
+
+/// A second process resumes the checkpoint with an answer.
+fn resume(
+    state: TurnCheckpoint,
+    kind: WaitKind,
+    answer: WaitAnswer,
+    rounds: Vec<Round>,
+    deny_from_check: Option<usize>,
+    cancelled: bool,
+) -> Resumed {
+    let log: Shared = Arc::default();
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(cancelled));
+    let provider = SimProvider {
+        rounds,
+        log: Arc::clone(&log),
+    };
+    let mut tools = SimTools {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_in_tool: None,
+        failed_repair: None,
+        deny_from_check,
+        permission_checks: 0,
+    };
+    let mut sink = SimSink {
+        log: Arc::clone(&log),
+    };
+    let mut events = SimEvents {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_at: None,
+    };
+    let history = SimHistory {
+        follow_ups: Mutex::new(0),
+    };
+    let mut ids = SimIds(100);
+    let mut gate = DefaultGate;
+    let deps = AsyncTurnDeps {
+        provider: &provider,
+        ids: &mut ids,
+        clock: &SimClock,
+        tools: &mut tools,
+        approval: &mut gate,
+        cancel,
+        history: &history,
+        sink: &mut sink,
+    };
+    let result = futures_executor::block_on(resume_async_streaming(
+        state,
+        kind,
+        answer,
+        deps,
+        &mut events,
+    ));
+    drop((provider, tools, sink, events));
+    let log = Arc::try_unwrap(log)
+        .ok()
+        .expect("handles")
+        .into_inner()
+        .expect("log");
+    Resumed { result, log }
+}
+
+fn tool_end<'l>(log: &'l Log, call: &str) -> &'l Value {
+    log.events
+        .iter()
+        .find(|event| event["type"] == "tool_end" && event["toolCallId"] == call)
+        .expect("the call ends")
+}
+
+#[test]
+fn resumed_approval_runs_the_call_once_and_continues() {
+    let config = sim_config(3, false);
+    for answer in [WaitAnswer::Approved, WaitAnswer::AlwaysApproved] {
+        let (state, kind) = park(&config, one_call(ToolKind::Ask));
+        let run = resume(state, kind, answer, vec![text("done")], None, false);
+        assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+        let ran: Vec<_> = run.log.runs.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ran, ["call-1"]);
+        assert_ne!(tool_end(&run.log, "call-1")["denied"], true);
+        assert_eq!(run.log.provider_calls, 1, "the model is asked once more");
+    }
+}
+
+#[test]
+fn resumed_denial_skips_the_call_and_tells_the_model() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Ask));
+    let run = resume(
+        state,
+        kind,
+        WaitAnswer::Denied("not now".to_owned()),
+        vec![text("ok")],
+        None,
+        false,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert!(run.log.runs.is_empty());
+    assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+    let request = run.log.requests.first().expect("the model is asked again");
+    let told = request["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .any(|message| message["role"] == "tool" && message["content"] == "not now");
+    assert!(told, "the model sees the denial reason");
+}
+
+/// A permission revoked while the call waited wins over a later approval.
+#[test]
+fn resumed_approval_respects_a_permission_revoked_meanwhile() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Ask));
+    let run = resume(
+        state,
+        kind,
+        WaitAnswer::Approved,
+        vec![text("ok")],
+        Some(1),
+        false,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert!(run.log.runs.is_empty(), "a revoked tool never runs");
+    assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+}
+
+#[test]
+fn resumed_interactive_answer_reaches_the_tool() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Pick));
+    assert!(matches!(kind, WaitKind::Interactive(_)));
+    let run = resume(
+        state,
+        kind,
+        WaitAnswer::Interactive(json!("blue")),
+        vec![text("done")],
+        None,
+        false,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert_eq!(run.log.runs.len(), 1);
+    assert_eq!(tool_end(&run.log, "call-1")["result"]["picked"], "blue");
+}
+
+/// A resumed interactive answer runs nothing when the tool was revoked or
+/// the turn is already cancelled.
+#[test]
+fn resumed_interactive_answer_is_refused_when_revoked_or_cancelled() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Pick));
+    let revoked = resume(
+        state,
+        kind,
+        WaitAnswer::Interactive(json!("blue")),
+        vec![text("ok")],
+        Some(1),
+        false,
+    );
+    assert!(revoked.log.runs.is_empty());
+    assert_eq!(tool_end(&revoked.log, "call-1")["denied"], true);
+
+    let (state, kind) = park(&config, one_call(ToolKind::Pick));
+    let cancelled = resume(
+        state,
+        kind,
+        WaitAnswer::Interactive(json!("blue")),
+        vec![text("never")],
+        None,
+        true,
+    );
+    assert!(cancelled.log.runs.is_empty());
+    assert_eq!(
+        terminal(&cancelled.result),
+        Some(&TurnTerminalReason::Aborted)
+    );
+    assert_eq!(cancelled.log.provider_calls, 0);
+}
+
+#[test]
+fn resume_answer_must_match_the_wait_kind() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Ask));
+    let run = resume(
+        state,
+        kind,
+        WaitAnswer::Interactive(json!("blue")),
+        vec![text("never")],
+        None,
+        false,
+    );
+    let error = run.result.expect_err("a mismatched answer is refused");
+    assert!(error.0.contains("does not match checkpoint"), "{error:?}");
+    assert!(run.log.runs.is_empty());
+}
+
+/// In one live process, an interactive tool suspends, announces the
+/// suspension, and runs with the user's answer.
+#[test]
+fn interactive_tool_suspends_then_runs_with_the_answer() {
+    let config = sim_config(3, false);
+    let log: Shared = Arc::default();
+    let mut gate = SimApproval {
+        answers: vec![Answer::Approve],
+        next: 0,
+        log: Arc::clone(&log),
+        durable: false,
+    };
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Pick), text("done")],
+        &mut gate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    let suspended = run
+        .log
+        .events
+        .iter()
+        .find(|event| event["type"] == "tool_suspended")
+        .expect("the suspension is announced");
+    assert_eq!(suspended["toolCallId"], "call-1");
+    assert_eq!(suspended["runId"], "sim-run");
+    assert_eq!(run.log.runs.len(), 1);
+    assert_eq!(
+        tool_end(&run.log, "call-1")["result"]["picked"],
+        "first choice"
+    );
+}
+
+/// A permission revoked while an interactive call waited stops it running.
+#[test]
+fn interactive_answer_respects_a_permission_revoked_while_waiting() {
+    let config = sim_config(3, false);
+    let log: Shared = Arc::default();
+    let mut gate = SimApproval {
+        answers: vec![Answer::Approve],
+        next: 0,
+        log: Arc::clone(&log),
+        durable: false,
+    };
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = SimProvider {
+        rounds: vec![one_call(ToolKind::Pick), text("ok")],
+        log: Arc::clone(&log),
+    };
+    let mut tools = SimTools {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_in_tool: None,
+        failed_repair: None,
+        // The first check admits the call; the check after the answer denies.
+        deny_from_check: Some(2),
+        permission_checks: 0,
+    };
+    let mut sink = SimSink {
+        log: Arc::clone(&log),
+    };
+    let mut events = SimEvents {
+        log: Arc::clone(&log),
+        cancel: Arc::clone(&cancel),
+        cancel_at: None,
+    };
+    let history = SimHistory {
+        follow_ups: Mutex::new(0),
+    };
+    let mut ids = SimIds(0);
+    let result = futures_executor::block_on(send_async_streaming(
+        &config,
+        "do the work",
+        AsyncTurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &SimClock,
+            tools: &mut tools,
+            approval: &mut gate,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut events,
+    ));
+    drop((provider, tools, sink, events, gate));
+    let log = Arc::try_unwrap(log)
+        .ok()
+        .expect("handles")
+        .into_inner()
+        .expect("log");
+    assert_eq!(terminal(&result), Some(&TurnTerminalReason::Complete));
+    assert!(log.runs.is_empty());
+    assert_eq!(tool_end(&log, "call-1")["denied"], true);
+}
+
+/// An interactive tool that the role does not permit is denied without
+/// suspending for an answer.
+#[test]
+fn role_denied_interactive_tool_never_suspends() {
+    let config = sim_config(3, false);
+    let allowed: BTreeSet<String> = ["echo".to_owned()].into();
+    let log: Shared = Arc::default();
+    let mut gate = SimApproval {
+        answers: vec![Answer::Approve],
+        next: 0,
+        log: Arc::clone(&log),
+        durable: false,
+    };
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Pick), text("ok")],
+        &mut gate,
+        Entry::Role(&allowed),
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert!(
+        run.log
+            .events
+            .iter()
+            .all(|event| event["type"] != "tool_suspended")
+    );
+    assert!(run.log.runs.is_empty());
+    assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+}
+
+/// Content filtering and non-empty refusals fail the reply; an empty
+/// refusal field is not a refusal.
+#[test]
+fn refusals_are_detected_exactly() {
+    let refused = |chunk: Value| reject_refused_completion(chunk).is_err();
+    assert!(refused(
+        json!({"choices":[{"delta":{},"finish_reason":"content_filter"}]})
+    ));
+    assert!(refused(
+        json!({"choices":[{"delta":{"refusal":"no"},"finish_reason":null}]})
+    ));
+    assert!(!refused(
+        json!({"choices":[{"delta":{"refusal":""},"finish_reason":null}]})
+    ));
+    assert!(!refused(
+        json!({"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]})
+    ));
 }
