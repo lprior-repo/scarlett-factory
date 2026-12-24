@@ -63,6 +63,9 @@ mod tests {
             publish_branch: Some("feature/worker".into()),
             token_env: None,
             revision: revision.clone(),
+            toolchain: None,
+            unattended: false,
+            base_branch: None,
         };
 
         let first = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;

@@ -14895,6 +14895,84 @@ paths:
               required:
               - input
               additionalProperties: true
+        '400':
+          description: Invalid request body or unsupported native Responses option
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '404':
+          description: Stored response or referenced previous response was not found
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '409':
+          description: Stored Responses lineage is busy or changed
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '413':
+          description: Request body exceeds the configured body limit
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '502':
+          description: Invalid or unsupported text response from model provider
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
   /v1/responses/{responseId}:
     get:
       summary: Retrieve a stored response
@@ -15275,6 +15353,45 @@ paths:
               required:
               - agent_id
               additionalProperties: false
+        '400':
+          description: Invalid request body or agent without memory configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '404':
+          description: Agent not found
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
   /v1/conversations/{conversationId}:
     get:
       summary: Retrieve a conversation
@@ -33939,6 +34056,58 @@ paths:
               - indexName
               - queryVector
               additionalProperties: false
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '404':
+          description: Vector with the given name was not found
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '500':
+          description: Vector database operation failed
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
+        '504':
+          description: Vector database deadline exceeded
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
   /vector/{vectorName}/indexes:
     get:
       summary: List indexes
@@ -162730,6 +162899,19 @@ paths:
                 required:
                 - providers
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
   /tool-providers/{providerId}/toolkits:
     get:
       summary: List tool provider toolkits
@@ -162778,6 +162960,19 @@ paths:
                     additionalProperties: false
                 required:
                 - data
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -162836,6 +163031,19 @@ paths:
                 required:
                 - data
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -162889,6 +163097,19 @@ paths:
                 propertyNames:
                   type: string
                 additionalProperties: {}
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -162926,6 +163147,19 @@ paths:
                 required:
                 - url
                 - authId
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -163000,6 +163234,19 @@ paths:
                 required:
                 - status
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -163044,6 +163291,19 @@ paths:
                       additionalProperties: false
                 required:
                 - items
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -163145,6 +163405,19 @@ paths:
                 required:
                 - items
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -163239,6 +163512,19 @@ paths:
                 required:
                 - fields
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -163278,6 +163564,19 @@ paths:
                 required:
                 - ok
                 - revoked
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -163338,6 +163637,19 @@ paths:
                 required:
                 - ok
                 - label
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -163406,6 +163718,19 @@ paths:
                 required:
                 - agents
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
       parameters:
       - name: providerId
         in: path
@@ -163454,6 +163779,19 @@ paths:
                     additionalProperties: {}
                 required:
                 - ok
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId
@@ -163508,6 +163846,19 @@ paths:
                 required:
                 - providers
                 additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+                additionalProperties: false
   /processor-providers/{providerId}:
     get:
       summary: Get processor provider details
@@ -163550,6 +163901,19 @@ paths:
                 - name
                 - availablePhases
                 - configSchema
+                additionalProperties: false
+        '503':
+          description: No provider registry is configured
+          content:
+            application/json:
+              schema:
+                $schema: http://json-schema.org/draft-07/schema#
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
                 additionalProperties: false
       parameters:
       - name: providerId

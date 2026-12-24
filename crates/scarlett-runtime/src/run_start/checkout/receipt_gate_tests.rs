@@ -74,6 +74,9 @@ impl Fixture {
             token_env: None,
             publish_branch: None,
             revision: base.clone(),
+            toolchain: None,
+            unattended: false,
+            base_branch: None,
         };
         let lease = PublicationLease {
             task_id: uuid::Uuid::new_v4().to_string(),

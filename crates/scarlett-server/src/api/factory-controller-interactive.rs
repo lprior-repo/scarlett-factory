@@ -121,11 +121,12 @@ impl InteractiveTools {
     pub(super) fn new(
         workspace: Option<PlanWorkspace>,
         role: Option<&std::collections::BTreeSet<String>>,
+        unattended: bool,
     ) -> Self {
         let allowed = |name: &str| role.is_none_or(|role| role.contains(name));
         let mut offered: Vec<_> = ["ask_user", "submit_plan"]
             .into_iter()
-            .filter(|name| allowed(name))
+            .filter(|name| allowed(name) && !(unattended && *name == "ask_user"))
             .collect();
         #[cfg(target_os = "linux")]
         if offered.contains(&"submit_plan")
@@ -155,7 +156,7 @@ impl InteractiveTools {
                 "parameters":{"type":"object","required":["name","content"],"additionalProperties":false,
                     "properties":{"name":{"type":"string","description":"One filename stem (without .md)"},"content":{"type":"string","minLength":1}}}
             }})),
-            name => scarlett_runtime::harness::request::controller_tool_schema(name),
+            name => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name),
         })
     }
 

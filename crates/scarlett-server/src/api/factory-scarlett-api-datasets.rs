@@ -10,6 +10,8 @@ mod analysis;
 mod experiments;
 #[path = "factory-scarlett-api-datasets-idempotency.rs"]
 mod idempotency;
+#[path = "factory-scarlett-api-datasets-item-schemas.rs"]
+mod item_schemas;
 #[path = "factory-scarlett-api-datasets-item-writes.rs"]
 mod item_writes;
 #[path = "factory-scarlett-api-datasets-managed.rs"]
@@ -529,7 +531,7 @@ pub(super) async fn handle(
             .await
         }
         (Method::POST, [id, "experiments"]) => {
-            create_experiment(State(original), &storage.pool, request, id).await
+            create_experiment(State(original), &storage, request, id).await
         }
         (Method::POST, [dataset_id, "experiments", experiment_id, "results"]) => {
             submit_result(&storage.pool, request, dataset_id, experiment_id).await
@@ -1111,6 +1113,21 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
         }
         Err(error) => {
             tracing::error!(%error, "Could not lock dataset item for update");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error updating dataset item"}),
+                &headers,
+            );
+        }
+    }
+    match item_schemas::ItemSchemas::load(&mut transaction, dataset_id).await {
+        Ok(schemas) => {
+            if let Err(message) = schemas.check(&patch) {
+                return native_json(StatusCode::BAD_REQUEST, json!({"error":message}), &headers);
+            }
+        }
+        Err(error) => {
+            tracing::error!(%error, "Could not read the dataset item schemas");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error updating dataset item"}),

@@ -4,7 +4,7 @@ use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ErrorNotice,
+    ErrorNotice, Route,
     api::{self, ApiError},
 };
 
@@ -76,6 +76,23 @@ async fn save_details(project_id: &str, patch: &DetailsPatch) -> Result<FactoryP
     Ok(response.json::<ProjectResponse>().await?.project)
 }
 
+async fn delete_factory(project_id: &str) -> Result<(), ApiError> {
+    let response = Request::delete(&project_path(project_id))
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    if !response.ok() {
+        let status = response.status();
+        let message = response
+            .json::<Failure>()
+            .await
+            .ok()
+            .and_then(|failure| failure.message.or(failure.error));
+        return Err(ApiError::Http { status, message });
+    }
+    Ok(())
+}
+
 fn trim_text(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}'))
 }
@@ -133,6 +150,8 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
     let mut pending = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
     let mut status = use_signal(|| None::<String>);
+    let mut confirming_delete = use_signal(|| false);
+    let navigator = use_navigator();
 
     let name_error = name_problem(&name());
     let description_error = description_problem(&description());
@@ -241,6 +260,51 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
             }
             if let Some(message) = failure() {
                 p { class: "error", role: "alert", "{message}" }
+            }
+            if confirming_delete() {
+                section { class: "factory-delete-confirm confirmation", "data-testid": "factory-delete-confirm",
+                    h2 { "Delete factory \"{saved.name}\"?" }
+                    p { "This permanently deletes the factory {saved.name}, including its boards, work items, sessions, and settings. A factory can't be restored from here." }
+                    button { r#type: "button", "data-testid": "factory-delete-cancel", disabled: pending(),
+                        onclick: move |_| confirming_delete.set(false), "Cancel" }
+                    button { class: "danger", r#type: "button", "data-testid": "factory-delete-submit", disabled: pending(),
+                        onclick: move |_| {
+                            if pending() {
+                                return;
+                            }
+                            let project_id = project_id.clone();
+                            confirming_delete.set(false);
+                            pending.set(true);
+                            failure.set(None);
+                            status.set(None);
+                            spawn(async move {
+                                match delete_factory(&project_id).await {
+                                    Ok(()) => {
+                                        navigator.replace(Route::Home {});
+                                    }
+                                    Err(error) => {
+                                        pending.set(false);
+                                        failure.set(Some(error.to_string()));
+                                    }
+                                }
+                            });
+                        },
+                        "Delete factory"
+                    }
+                }
+            } else {
+                crate::ui::Actions {
+                    crate::ui::Button {
+                        disabled: pending(),
+                        test_id: "factory-delete",
+                        onclick: move |_| {
+                            failure.set(None);
+                            status.set(None);
+                            confirming_delete.set(true);
+                        },
+                        "Delete factory"
+                    }
+                }
             }
         }
     }

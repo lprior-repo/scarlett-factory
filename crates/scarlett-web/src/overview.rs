@@ -172,6 +172,8 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     applied.set(Range::default());
                 }, "Reset range" }
             }
+            crate::goals::GoalsPanel { project_id: project_id.clone() }
+            crate::daily::DailyPanel { project_id: project_id.clone() }
             form { class: "overview-range", "aria-label": "Operations date range",
                 onsubmit: move |event| {
                     event.prevent_default();

@@ -150,6 +150,9 @@ pub enum ChatProvider {
     DeepInfra,
     Together,
     OpenRouter,
+    /// An OpenAI-compatible endpoint saved by a user. It has no built-in id, so
+    /// `from_id` never returns it.
+    Custom,
 }
 
 impl ChatProvider {
@@ -176,6 +179,7 @@ impl ChatProvider {
             Self::DeepInfra => "deepinfra",
             Self::Together => "togetherai",
             Self::OpenRouter => "openrouter",
+            Self::Custom => "custom",
         }
     }
 
@@ -186,7 +190,7 @@ impl ChatProvider {
             Self::Groq => &chat::GROQ,
             Self::Together => &chat::TOGETHER,
             Self::OpenRouter => &chat::OPENROUTER,
-            Self::Cerebras | Self::DeepInfra => &chat::OPENAI,
+            Self::Cerebras | Self::DeepInfra | Self::Custom => &chat::OPENAI,
         }
     }
 }
@@ -215,7 +219,10 @@ pub fn chat_body(
     let mut request = encode_request(&wire, request, mode, |body| {
         if provider != ChatProvider::Mistral {
             if mode == Mode::Streaming
-                && matches!(provider, ChatProvider::DeepSeek | ChatProvider::Together)
+                && matches!(
+                    provider,
+                    ChatProvider::DeepSeek | ChatProvider::Together | ChatProvider::Custom
+                )
             {
                 body["stream_options"] = json!({"include_usage":true});
             } else if let Some(fields) = body.as_object_mut() {

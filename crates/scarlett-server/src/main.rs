@@ -871,19 +871,36 @@ async fn main() -> Result<(), Box<dyn Error>> {
         vector_store,
         split_window,
     };
-    let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
-        && projects.integrations.contains(&"github")
-        && !matches!(
-            launch_environment::var("SCARLETT_OFFLINE").as_deref(),
-            Some("1" | "true")
-        ))
-    .then(|| {
-        tokio::spawn(units::run_github_backlog(
+    let offline = matches!(
+        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+        Some("1" | "true")
+    );
+    let gitlab_backlog = (projects.gitlab.is_some()
+        && projects.integrations.contains(&"gitlab")
+        && !offline)
+        .then(|| {
+            tokio::spawn(units::run_gitlab_backlog(
+                projects.clone(),
+                Arc::clone(&feed),
+                stop.subscribe(),
+            ))
+        });
+    let review_comments = (!offline).then(|| {
+        tokio::spawn(units::run_review_comments(
             projects.clone(),
-            Arc::clone(&feed),
             stop.subscribe(),
         ))
     });
+    let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
+        && projects.integrations.contains(&"github")
+        && !offline)
+        .then(|| {
+            tokio::spawn(units::run_github_backlog(
+                projects.clone(),
+                Arc::clone(&feed),
+                stop.subscribe(),
+            ))
+        });
     let notifications = projects
         .gitlab
         .is_some()
@@ -895,9 +912,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .clone()
             .run(projects.pool.clone(), stop.subscribe()),
     );
-    let managed_dataset_runs = tokio::spawn(
-        units::ManagedDatasetRuntime::new().run(projects.pool.clone(), stop.subscribe()),
-    );
+    let managed_dataset_runs =
+        tokio::spawn(units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
     let schedule_wake = units::ScheduleWake::default();
     let schedules = tokio::spawn(units::run_schedules(
         projects.clone(),
@@ -954,6 +970,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (
         notification_result,
         backlog_result,
+        gitlab_backlog_result,
+        review_comments_result,
         schedule_result,
         experiment_scoring_result,
         managed_dataset_result,
@@ -962,6 +980,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
         drain_dispatch_worker(
             "experiment-scoring",
@@ -984,6 +1004,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     result?;
     notification_result?;
     backlog_result?;
+    gitlab_backlog_result?;
+    review_comments_result?;
     schedule_result?;
     experiment_scoring_result?;
     managed_dataset_result?;

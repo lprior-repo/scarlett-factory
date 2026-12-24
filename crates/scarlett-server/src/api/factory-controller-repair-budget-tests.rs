@@ -86,7 +86,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
     let binding = RunBinding { id:BINDING.into(), session_id:"fixture-session".into(), thread_id:THREAD.into(), resource_id:PROJECT.into() };
     let lease = PublicationLease { task_id:PENDING.into(), generation:1, worker_id:OWNER.into(), pool:pool.clone() };
     let roots = AllowedRoots { worktree:root.join("worktree"), temp:root.join("temp") };
-    let checkout = provision(pool, &binding, &roots, Some(lease), None, false).await?.ok_or("repository unavailable")?;
+    let checkout = provision(pool, &binding, &roots, Some(lease), None, false, false).await?.ok_or("repository unavailable")?;
     let worktree = checkout.roots.worktree.clone();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let sandbox = SandboxToolRunner::new_with_cancel(checkout.roots.clone(), Arc::clone(&cancel))?;
@@ -105,9 +105,9 @@ async fn exercise(root: &Path) -> RoleTestResult {
         super::super::RigChatProvider::new("http://127.0.0.1:9/v1", "fixture")
     })), None, pool.clone());
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
-        interactive:interactive::InteractiveTools::new(None, None),
-        policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, dispatched:true },
-        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository),
+        interactive:interactive::InteractiveTools::new(None, None, false),
+        policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },
+        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository), review:None,
     }};
     let check = json!({"package":PACKAGE});
     let provider = FixtureProvider::new(vec![

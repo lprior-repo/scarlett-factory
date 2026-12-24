@@ -1,4 +1,4 @@
-use super::{idempotency::*, *};
+use super::{idempotency::*, item_schemas::ItemSchemas, *};
 use sqlx::{Postgres, Transaction};
 
 const SINGLE_ERROR: &str = "Error adding item to dataset";
@@ -9,6 +9,7 @@ enum WriteFailure {
     Database(sqlx::Error),
     MissingDataset,
     Plan(PlanFailure),
+    Schema(String),
     Limit,
     InconsistentPlan,
     Allocation(std::collections::TryReserveError),
@@ -43,6 +44,9 @@ impl WriteFailure {
                     "Dataset item identities conflict"
                 );
                 identity_conflict_response(headers)
+            }
+            Self::Schema(message) => {
+                native_json(StatusCode::BAD_REQUEST, json!({"error":message}), headers)
             }
             Self::Limit | Self::Plan(PlanFailure::ProjectionLimit) => native_json(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -169,6 +173,10 @@ async fn write_single(
 ) -> Result<String, WriteFailure> {
     let mut tx = pool.begin().await?;
     let owner = lock_owner(&mut tx, dataset_id).await?;
+    ItemSchemas::load(&mut tx, dataset_id)
+        .await?
+        .check(item)
+        .map_err(WriteFailure::Schema)?;
     let (groups, plan) = prepare_items(
         &mut tx,
         dataset_id,
@@ -246,6 +254,10 @@ async fn write_batch(
     items: &[Value],
     owner: &DatasetOwner,
 ) -> Result<String, WriteFailure> {
+    ItemSchemas::load(&mut tx, dataset_id)
+        .await?
+        .check_batch(items)
+        .map_err(WriteFailure::Schema)?;
     let (groups, plan) = prepare_items(&mut tx, dataset_id, items, None).await?;
     let (mut response, copies) = plan_batch_response(&plan, &groups)?;
     let inserted = stage_batch(

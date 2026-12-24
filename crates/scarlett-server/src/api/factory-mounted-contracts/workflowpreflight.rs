@@ -17,13 +17,55 @@ async fn stored_workflow_preflight_rejects_unsupported_schema_before_insert() ->
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(
         body["error"]
             .as_str()
             .is_some_and(|error| error.contains("$ref")),
         "{body}"
     );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")
+            .bind(id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_workflow_delete_of_missing_definition_returns_not_found() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, body) = send(
+        &router,
+        Method::DELETE,
+        "/api/stored/workflows/no-such-workflow-delete",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_workflow_invalid_graph_structure_returns_bad_request() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let id = "mounted-workflow-invalid-sleep-duration";
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": id,
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object"},
+            "graph": [{"type": "sleep", "id": "pause"}]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let rows: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")
             .bind(id)
@@ -49,7 +91,7 @@ async fn nested_workflows_validate_before_changes_are_visible() -> TestResult {
     let path = "/api/stored/workflows";
     let mut root = nested("parent", "child");
     let (status, missing) = send(&router, Method::POST, path, Some(root.clone())).await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{missing}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
     assert!(
         missing["error"]
             .as_str()
@@ -58,7 +100,7 @@ async fn nested_workflows_validate_before_changes_are_visible() -> TestResult {
     );
     root["dependencies"] = json!([nested("child", "parent")]);
     let (status, cycle) = send(&router, Method::POST, path, Some(root.clone())).await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{cycle}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{cycle}");
     assert!(
         cycle["error"]
             .as_str()
@@ -98,7 +140,7 @@ async fn nested_workflows_validate_before_changes_are_visible() -> TestResult {
         Some(nested("cycle-b", "cycle-a")),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{cycle}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{cycle}");
     assert!(
         cycle["error"]
             .as_str()
@@ -128,7 +170,7 @@ async fn builder_rejects_unresolved_mapping_without_overwriting_a_valid_graph() 
     workflow["graph"][0]["mapConfig"] =
         json!(json!({"name":{"step":"never-ran","path":"title"}}).to_string());
     let (status, err) = send(&router, Method::POST, path, Some(json!({"data":workflow}))).await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{err}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
     let (status, kept) = send(&router, Method::GET, "/api/stored/workflows/mapped", None).await?;
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(
@@ -155,7 +197,7 @@ async fn stored_workflow_preflight_rejects_unregistered_classifier_before_insert
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().is_some_and(|error| error.contains("classifierId") && error.contains("not-registered")), "{body}");
     let rows: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")

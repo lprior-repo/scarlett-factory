@@ -96,6 +96,8 @@ pub(super) mod network;
 mod queue;
 #[path = "factory-scarlett-api-agent-generate/request.rs"]
 mod request;
+#[path = "factory-scarlett-api-agent-generate/route.rs"]
+mod route;
 #[path = "factory-scarlett-api-agent-generate/scoring.rs"]
 pub(super) mod scoring;
 #[path = "factory-scarlett-api-agent-generate/stored.rs"]
@@ -117,7 +119,6 @@ use code_agent::code_agent_stream_error;
 use completion::invalid_request;
 use memory::Memory;
 use openai::output_text;
-use provider::provider_http_scoped;
 use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::responses_tool_loop;
@@ -512,7 +513,8 @@ async fn execute(
             &headers,
         );
     }
-    let Some((provider, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty()) else {
+    let Some((provider_name, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty())
+    else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":format!(
@@ -522,41 +524,48 @@ async fn execute(
             &headers,
         );
     };
-    let provider_name = provider;
     #[cfg(test)]
     let endpoint_override = endpoint_override.as_ref().map(|ext| &ext.0);
     #[cfg(test)]
     let key_override = endpoint_override.map(|ext| ext.key.as_str());
     #[cfg(not(test))]
     let key_override = None;
-    let provider = match provider {
-        "openai" => AgentProvider::Native(WireKind::OpenAi),
-        "anthropic" => AgentProvider::Native(WireKind::Anthropic),
-        _ => {
-            if let Some(error) = provider::unsafe_gateway_override() {
-                return provider_transport_error(error, &headers);
-            }
+    let route = match route::Route::resolve(
+        &storage,
+        &auth.user_id,
+        provider_name,
+        key_override.is_some(),
+        &headers,
+    )
+    .await
+    {
+        Ok(Some(route)) => route,
+        Ok(None) => {
             if key_override.is_none()
                 && let Some(response) = missing_key_response(
-                    provider, model, agent_id, model_id, is_stream, &turns, &run_id, &headers,
+                    provider_name,
+                    model,
+                    agent_id,
+                    model_id,
+                    is_stream,
+                    &turns,
+                    &run_id,
+                    &headers,
                 )
             {
                 return response;
             }
-            if let Some(chat) = ChatProvider::from_id(provider)
-                && (key_override.is_some()
-                    || scarlett_runtime::turn::models_dev::api_key(provider).is_some())
-            {
-                AgentProvider::Chat(chat)
-            } else if let Some((status, error)) =
-                super::factory_scarlett_model_dispatch::unknown_provider_error(provider, model)
-            {
-                return native_json(status, json!({"error":error}), &headers);
-            } else {
-                return native_unavailable(&headers);
-            }
+            return match super::factory_scarlett_model_dispatch::unknown_provider_error(
+                provider_name,
+                model,
+            ) {
+                Some((status, error)) => native_json(status, json!({"error":error}), &headers),
+                None => native_unavailable(&headers),
+            };
         }
+        Err(response) => return response,
     };
+    let provider = route.provider();
     if input
         .get("requireToolApproval")
         .is_some_and(|v| !v.is_boolean())
@@ -756,19 +765,8 @@ async fn execute(
             is_stream,
             key_override.is_some(),
         );
-        let endpoint = |wire: &mut WireRequest| match provider {
-            AgentProvider::Native(kind) => {
-                provider_http_scoped(kind, wire, &tenant, &transport_policy)
-            }
-            AgentProvider::Chat(chat) => Some(provider::chat_http_scoped(
-                chat,
-                wire,
-                &tenant,
-                &transport_policy,
-            )),
-        };
         #[cfg(not(test))]
-        let endpoint = endpoint(&mut wire);
+        let endpoint = route.http(&mut wire, &tenant, &transport_policy);
         #[cfg(test)]
         let endpoint = match endpoint_override {
             Some(fixture) => {
@@ -784,7 +782,7 @@ async fn execute(
                 }
                 Some(provider::loopback_http(&fixture.base, &mut wire))
             }
-            None => endpoint(&mut wire),
+            None => route.http(&mut wire, &tenant, &transport_policy),
         };
         let http = match endpoint {
             None => {

@@ -56,6 +56,9 @@ impl AsyncChatProvider for FakeProvider {
                     cancel.store(true, Ordering::Relaxed);
                     return Err(FactoryError::new(error));
                 }
+                if let Some(error) = chunk["_error"].as_str() {
+                    return Err(FactoryError::new(error));
+                }
                 Ok(chunk)
             }));
             Ok(AsyncChatReply::Stream(Box::pin(stream)))
@@ -708,6 +711,175 @@ async fn empty_stream_never_reports_a_completed_coding_turn() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn empty_reply_is_asked_again_and_gives_up_after_four_retries() -> Result<(), FactoryError> {
+    let empty = || vec![json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})];
+    let tool = || vec![tool_chunk("c0", "{}")];
+    let answer = || vec![text_chunk("done")];
+    for (steps, calls, runs, outcome) in [
+        (vec![tool(), empty(), empty(), answer()], 4, 1, None),
+        (
+            vec![empty(), tool(), empty(), empty(), answer()],
+            5,
+            1,
+            None,
+        ),
+        (
+            vec![
+                tool(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                answer(),
+            ],
+            6,
+            1,
+            Some("provider ended without assistant text or tool calls"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut tools = EchoTools {
+            runs: 0,
+            cancel_after: None,
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut tools,
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!((provider.calls(), tools.runs), (calls, runs));
+        let bodies = provider.bodies();
+        let last = bodies.last().map(messages_of).unwrap_or_default();
+        assert_eq!(
+            last.iter()
+                .rev()
+                .take_while(|message| message["content"] == super::EMPTY_REPLY_NOTICE)
+                .count(),
+            1
+        );
+        assert_eq!(end_reason(&events) == Some("complete"), outcome.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
+    for (error, fault) in [
+        (
+            "JsonError: EOF while parsing an object at line 1 column 9",
+            "JsonError: EOF while parsing an object at line 1 column 9",
+        ),
+        (
+            "JsonError: invalid type: string \"sk-secret\", expected a map at line 1 column 9",
+            "JsonError: invalid type: string … at line 1 column 9",
+        ),
+    ] {
+        assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_the_turn()
+-> Result<(), FactoryError> {
+    let broken = |error: &str| vec![json!({ "_error": error })];
+    let json_error = "JsonError: missing field `choices`";
+    let answer = || vec![text_chunk("done")];
+    let started = || vec![text_chunk("half"), json!({ "_error": json_error })];
+    for (steps, calls, outcome) in [
+        (vec![broken(json_error), answer()], 2, None),
+        (
+            vec![
+                broken("ResponseError: the reply ended before the provider ended it"),
+                broken("TimeoutError: the streamed reply sent no event for 60s"),
+                answer(),
+            ],
+            3,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            5,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            5,
+            Some(json_error),
+        ),
+        (vec![started(), answer()], 1, Some(json_error)),
+        (
+            vec![broken("invalid authentication: 401"), answer()],
+            1,
+            Some("invalid authentication: 401"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut EchoTools {
+                runs: 0,
+                cancel_after: None,
+                cancel: Arc::clone(&cancel),
+            },
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!(provider.calls(), calls);
+        let bodies = provider.bodies();
+        assert!(
+            bodies
+                .iter()
+                .all(|body| messages_of(body) == messages_of(&bodies[0]))
+        );
+    }
+    Ok(())
+}
+
 fn tool_rounds(count: usize, args: &str) -> Vec<Vec<Value>> {
     (0..count)
         .map(|i| vec![tool_chunk(&format!("c{i}"), args)])
@@ -991,8 +1163,8 @@ async fn exhausted_budget_never_consults_gate_in_yolo() {
 
 #[tokio::test]
 async fn declined_calls_still_charge_cumulatively() {
-    let instructions = "I".repeat(30_000);
-    let args = json!({"text": "x".repeat(6_000)}).to_string();
+    let instructions = "I".repeat(90_000);
+    let args = json!({"text": "x".repeat(18_000)}).to_string();
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = FakeProvider {
         steps: tool_rounds(50, &args),

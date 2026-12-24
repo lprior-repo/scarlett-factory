@@ -18,6 +18,7 @@ const THREAD_ID: &str = "project-signal-thread";
 async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
     let fx = fixture().await?;
     let router = integration_router(&fx, &["github"]);
+    scarlett_runtime::events::ensure_schema(&fx.pool).await?;
     seed_project_signals(&fx.pool).await?;
 
     let (status, audit) = send(
@@ -58,6 +59,35 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
         metrics["metrics"]["sourceMix"],
         json!([{"source":"manual","count":1}])
     );
+
+    for (project, expected) in [
+        (PROJECT, StatusCode::OK),
+        (FOREIGN_PROJECT, StatusCode::NOT_FOUND),
+    ] {
+        let uri = format!("/web/factory/projects/{project}/goals");
+        let (status, goals) = send(&router, Method::GET, &uri, None).await?;
+        assert_eq!(status, expected, "{goals}");
+        if status == StatusCode::OK {
+            assert_eq!(goals, json!({"goals": []}));
+        }
+    }
+
+    for (query, expected) in [
+        ("", StatusCode::OK),
+        ("?date=2026-01-07", StatusCode::OK),
+        ("?date=9999-01-01", StatusCode::BAD_REQUEST),
+        ("?date=yesterday", StatusCode::BAD_REQUEST),
+    ] {
+        let uri = format!("/web/factory/projects/{PROJECT}/daily{query}");
+        let (status, daily) = send(&router, Method::GET, &uri, None).await?;
+        assert_eq!(status, expected, "{query}: {daily}");
+        if query.ends_with("01-07") {
+            assert_eq!(daily["date"], "2026-01-07");
+        }
+    }
+    let uri = format!("/web/factory/projects/{FOREIGN_PROJECT}/daily");
+    let (status, daily) = send(&router, Method::GET, &uri, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{daily}");
 
     let (status, thresholds) = send(
         &router,

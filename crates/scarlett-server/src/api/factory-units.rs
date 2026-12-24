@@ -39,6 +39,8 @@ mod factory_scarlett_api_responses_mounted_tests;
 
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
+#[path = "factory-public-origin.rs"]
+mod factory_public_origin;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -149,6 +151,9 @@ mod factory_health;
 
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
+
+#[path = "factory-json-schema.rs"]
+mod factory_json_schema;
 
 #[path = "factory-intake-bootstrap.rs"]
 mod factory_intake_bootstrap;
@@ -411,6 +416,8 @@ mod factory_workflow_live_catalog;
 #[path = "factory-workflow-preflight.rs"]
 mod factory_workflow_preflight;
 
+#[path = "factory-goals-route.rs"]
+mod factory_goals_route;
 #[path = "factory-metrics-route.rs"]
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
@@ -467,6 +474,9 @@ mod factory_personal_models;
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
 mod factory_project_delete;
+#[cfg(test)]
+#[path = "factory-project-delete-tests.rs"]
+mod factory_project_delete_tests;
 #[path = "factory-project-patch.rs"]
 mod factory_project_patch;
 #[path = "factory-project-source-control-routes.rs"]
@@ -567,6 +577,8 @@ mod factory_tenant_model_fallback;
 use scarlett_runtime::run_start::checkout as factory_turn_checkout;
 #[path = "factory-turn-repository.rs"]
 mod factory_turn_repository;
+#[path = "factory-turn-review.rs"]
+mod factory_turn_review;
 #[path = "factory-web-jira-routes.rs"]
 mod factory_web_jira_routes;
 #[path = "factory-web-provider-key.rs"]
@@ -575,7 +587,10 @@ mod factory_web_provider_key;
 pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
-pub(crate) use factory_webhooks::{run_github_backlog, run_notifications};
+pub(crate) use factory_webhooks::{run_github_backlog, run_gitlab_backlog, run_notifications};
+#[path = "factory-review-comments.rs"]
+mod factory_review_comments;
+pub(crate) use factory_review_comments::run as run_review_comments;
 #[path = "factory-work-item-card-update.rs"]
 mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]

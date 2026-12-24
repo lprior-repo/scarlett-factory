@@ -251,11 +251,34 @@ impl Lab {
     }
 
     fn write_policy(&self, editable: Option<&[&str]>) -> TestResult {
-        let mut package =
-            json!({"name": "fixture", "required_tests": ["adds_pair", "tests::guard"]});
+        let mut package = Self::package();
         if let Some(editable) = editable {
             package["editable"] = json!(editable);
         }
+        self.write_package_policy(&package)
+    }
+
+    /// Hides one test file per clause from the candidate.
+    fn hide_tests(&self, holdouts: &[(&str, &str)]) -> TestResult {
+        let directory = self.file("holdouts");
+        fs::create_dir(&directory)?;
+        let mut listed = Vec::new();
+        for (clause, source) in holdouts {
+            let file = directory.join(format!("{clause}.rs"));
+            fs::write(&file, source)?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+            listed.push(json!({"clause": clause, "file": file}));
+        }
+        let mut package = Self::package();
+        package["holdouts"] = json!(listed);
+        self.write_package_policy(&package)
+    }
+
+    fn package() -> serde_json::Value {
+        json!({"name": "fixture", "required_tests": ["adds_pair", "tests::guard"]})
+    }
+
+    fn write_package_policy(&self, package: &serde_json::Value) -> TestResult {
         let policy = json!({"repositories": [{
             "org_id": "local", "factory_project_id": "project",
             "repository": REPOSITORY, "mirror_path": self.file("mirror.git"),
@@ -487,6 +510,7 @@ async fn leased_checkout(
             pool: pool.clone(),
         }),
         None,
+        false,
         false,
     )
     .await?
@@ -1214,6 +1238,105 @@ fn result_lines_written_by_candidate_code_are_rejected() -> TestResult {
         "{answer:?}"
     );
     assert_eq!(lab.receipts()?, 0);
+    Ok(())
+}
+
+const ADDS_LARGE: &str =
+    "#[test]\nfn adds_large_numbers() {\n    assert_eq!(fixture::add(700, 41), 741);\n}\n";
+const ADDS_NEGATIVE: &str =
+    "#[test]\nfn adds_negative_numbers() {\n    assert_eq!(fixture::add(-613, 5), -608);\n}\n";
+
+#[test]
+fn a_candidate_that_only_fits_the_visible_tests_learns_only_the_clause() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("REQ-large", ADDS_LARGE), ("REQ-negative", ADDS_NEGATIVE)])?;
+    // Right for the visible tests and for large numbers, wrong for negative ones.
+    let source = fixed().replace("a + b", "if a < 0 { 0 } else { a + b }");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(
+        answer,
+        VerificationAnswer::Rejected {
+            code: RejectionCode::HoldoutFailed,
+            detail: "REQ-negative".into(),
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_candidate_that_meets_the_hidden_clauses_gets_its_receipt() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("REQ-large", ADDS_LARGE), ("REQ-negative", ADDS_NEGATIVE)])?;
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Issued);
+    Ok(())
+}
+
+#[test]
+fn leaving_a_hidden_test_early_does_not_count_as_passing_it() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("REQ-large", ADDS_LARGE)])?;
+    let source = fixed().replace("a + b", "if a > 100 { std::process::exit(0) }\n    a + b");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(
+        answer,
+        VerificationAnswer::Rejected {
+            code: RejectionCode::HoldoutFailed,
+            detail: "REQ-large".into(),
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn hidden_tests_that_never_run_block_the_receipt() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("REQ-empty", "// No test yet.\n")])?;
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    })?;
+    assert!(
+        matches!(
+            answer,
+            VerificationAnswer::Rejected {
+                code: RejectionCode::VerificationFailed,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn unusable_hidden_tests_stop_the_verifier_at_start() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("REQ-large", ADDS_LARGE)])?;
+    let shared = lab.file("artifacts/hidden.rs");
+    fs::write(&shared, ADDS_LARGE)?;
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o600))?;
+    let hidden = lab.file("holdouts/REQ-large.rs");
+    for holdouts in [
+        json!([{"clause": "REQ-gone", "file": lab.file("holdouts/gone.rs")}]),
+        json!([{"clause": "REQ-shared", "file": shared}]),
+        json!([{"clause": "REQ-relative", "file": "holdouts/REQ-large.rs"}]),
+        json!([{"clause": "two words", "file": hidden}]),
+        json!([{"clause": "REQ-1", "file": hidden}, {"clause": "REQ-1", "file": hidden}]),
+    ] {
+        let mut package = Lab::package();
+        package["holdouts"] = holdouts.clone();
+        lab.write_package_policy(&package)?;
+        let output = lab.serve_command().stderr(Stdio::piped()).output()?;
+        assert!(!output.status.success(), "{holdouts}");
+        let reason = String::from_utf8(output.stderr)?;
+        assert!(reason.contains("holdout"), "{holdouts}: {reason}");
+    }
     Ok(())
 }
 

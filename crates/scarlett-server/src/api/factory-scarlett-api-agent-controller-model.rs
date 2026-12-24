@@ -483,6 +483,66 @@ mod tests {
             }
         }).await??;
         assert_eq!(persisted, 1);
+        // An unknown custom provider is rejected with 400 and leaves the stored model untouched.
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"turn-oracle-provider/alpha","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"no-such-provider/gamma"}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON
+        );
+        let unchanged: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(unchanged["currentModelId"], "turn-oracle-provider/alpha");
+
+        // A saved custom provider with an empty models list still accepts any model id.
+        sqlx::query(
+            "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,headers,models,created_at,updated_at) VALUES ($1::uuid,'local','selector-user','selector-user','empty-oracle-provider','Empty Oracle','http://empty.invalid/v1',$2,'bearer',$3,'[]'::jsonb,now(),now())",
+        )
+        .bind("ad100000-0000-4000-8000-000000000008")
+        .bind(storage.sandbox_env_key.encrypt("empty-oracle-key")?)
+        .bind(storage.sandbox_env_key.encrypt(&json!([]))?)
+        .execute(&storage.pool)
+        .await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"modelId":"empty-oracle-provider/anything"}"#,
+                    ))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let updated: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(updated["currentModelId"], "empty-oracle-provider/anything");
+
         stop.send(true)?;
         provider_server.abort_all();
         Ok(())

@@ -419,6 +419,14 @@ async fn explicit_model_choices_are_independent_across_cloned_threads() -> TestR
     };
     let first = "local-5090/qwen4-35b-a3b";
     let second = "local-3090/qwen4-35b-a3b";
+    // A model can only be chosen from a provider that is installed.
+    for (index, provider) in ["local-5090", "local-3090"].into_iter().enumerate() {
+        sqlx::query("INSERT INTO custom_providers (id,org_id,created_by,provider_id,name,url,auth_scheme,models,created_at,updated_at) VALUES ($1::uuid,'local','local',$2,$2,'http://127.0.0.1:1/v1','bearer','[]'::jsonb,now(),now())")
+            .bind(format!("00000000-0000-4000-8000-00000000009{}", index + 2))
+            .bind(provider)
+            .execute(&fx.pool)
+            .await?;
+    }
     let (status, saved) = send(
         &router,
         Method::PUT,

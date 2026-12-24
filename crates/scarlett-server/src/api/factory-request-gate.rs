@@ -178,7 +178,11 @@ fn unmatched(request: &Request) -> Option<Response> {
 }
 
 pub(super) fn sanitize_return_to(raw: &str) -> &str {
-    if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
+    // Browsers read `//host`, `/\\host` and `/<tab>/host` as another site.
+    if raw.starts_with('/')
+        && !raw.starts_with("//")
+        && !raw.contains(|character: char| character == '\\' || character.is_control())
+    {
         raw
     } else {
         "/"

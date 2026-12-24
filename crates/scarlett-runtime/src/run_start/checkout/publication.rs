@@ -968,7 +968,6 @@ mod tests {
     use serde_json::json;
     use std::cell::Cell;
     use std::fs;
-    use std::os::unix::process::CommandExt;
     use std::path::Path;
 
     #[test]
@@ -2042,73 +2041,7 @@ mod tests {
         Ok(())
     }
 
-    struct LoopbackDaemon {
-        child: std::process::Child,
-    }
-
-    impl Drop for LoopbackDaemon {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-
-    /// Serves `repo` (relative to `lab`) over loopback `git://` and returns its URL.
-    fn loopback_remote(
-        lab: &Path,
-        repo: &str,
-    ) -> Result<(LoopbackDaemon, String), Box<dyn std::error::Error>> {
-        let exec_path = Command::new("git").arg("--exec-path").output()?;
-        if !exec_path.status.success() {
-            return Err("could not resolve Git executable path".into());
-        }
-        let exec_path = std::str::from_utf8(&exec_path.stdout)?.trim();
-        let git_daemon = Path::new(exec_path).join("git-daemon");
-        for _ in 0..8 {
-            let port = {
-                let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-                listener.local_addr()?.port()
-            };
-            let mut child = Command::new(&git_daemon)
-                .current_dir(lab)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .args([
-                    "--listen=127.0.0.1",
-                    &format!("--port={port}"),
-                    &format!("--base-path={}", lab.display()),
-                    "--export-all",
-                    "--enable=receive-pack",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .process_group(0)
-                .spawn()?;
-            let url = format!("git://127.0.0.1:{port}/{repo}");
-            let mut ready = false;
-            for _ in 0..50 {
-                if !matches!(child.try_wait(), Ok(None)) {
-                    break;
-                }
-                ready = Command::new("git")
-                    .args(["ls-remote", &url])
-                    .output()
-                    .map(|out| out.status.success())
-                    .unwrap_or(false);
-                if ready {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            if ready {
-                return Ok((LoopbackDaemon { child }, url));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        Err("loopback git daemon never became ready".into())
-    }
+    use super::super::loopback_tests::loopback_remote;
 
     /// Commits a candidate patch with pinned dates so two same-base candidates
     /// produce distinct commit hashes.

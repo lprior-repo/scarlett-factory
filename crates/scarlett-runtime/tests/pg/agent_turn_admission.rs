@@ -134,6 +134,7 @@ where
                     sqlx::raw_sql(crate::support::MEMORY_THREADS_SCHEMA)
                         .execute(&pool)
                         .await?;
+                    sqlx::query(crate::support::THREAD_STATE_DDL).execute(&pool).await?;
                     ensure_admission_schema(&pool).await?;
                     match tokio::spawn(body(pool.clone(), options)).await {
                         Ok(body_outcome) => body_outcome,

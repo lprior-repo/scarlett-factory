@@ -16,7 +16,8 @@ const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 
 const CARD: &str = "\
-    SELECT w.id IS NOT NULL AS joined, b.work_item_id, b.metadata::jsonb -> 'repository' AS repository,
+    SELECT w.id IS NOT NULL AS joined, b.work_item_id, w.description,
+           b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
            jsonb_build_object('integrationId', s.integration_id, 'type', s.source_type) AS branch_source,
@@ -92,6 +93,7 @@ const LINKS: &str = "\
 struct Card {
     joined: bool,
     work_item_id: Option<String>,
+    description: Option<String>,
     repository: Option<Value>,
     repository_choice: Option<Value>,
     source_metadata: Option<Value>,
@@ -295,6 +297,7 @@ fn ready(card: Card, repository: RunRepository) -> RunTarget {
             has_pull_request: card.has_pull_request,
             externally_authored: card.external_author && !card.trusted_author,
             branch_source: card.branch_source,
+            description: card.description,
             metadata: card.merged_metadata,
         }),
         repository,
@@ -344,6 +347,7 @@ pub(super) struct StoredRunCard {
     pub(super) has_pull_request: bool,
     pub(super) externally_authored: bool,
     pub(super) branch_source: Option<Value>,
+    pub(super) description: Option<String>,
     pub(super) metadata: Option<Value>,
 }
 

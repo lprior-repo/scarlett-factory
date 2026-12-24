@@ -670,6 +670,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -4384,26 +4385,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rig-agent"
-version = "0.47.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6ee4a0b71d70a127ee16d53330f3990579de37fb32aaf6c27a5c349f45e3a40"
-dependencies = [
- "async-stream",
- "futures",
- "http",
- "indexmap",
- "rig-core",
- "rig-memory",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
- "tracing-futures",
-]
-
-[[package]]
 name = "rig-core"
 version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4449,20 +4430,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "rig-memory"
-version = "0.47.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
-dependencies = [
- "base64 0.23.1",
- "memchr",
- "rig-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4797,7 +4764,6 @@ dependencies = [
  "proptest",
  "regex",
  "reqwest 0.13.5",
- "rig-agent",
  "rig-core",
  "rig-reqwest",
  "ring",
@@ -6058,18 +6024,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
-]
-
-[[package]]
-name = "tracing-futures"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97d095ae15e245a057c8e8451bab9b3ee1e1f68e9ba2b4fbc18d0ac5237835f2"
-dependencies = [
- "futures",
- "futures-task",
- "pin-project",
- "tracing",
 ]
 
 [[package]]

@@ -1111,7 +1111,9 @@ objectives:
         check: { program: cargo, args: [bench, --bench, parse, --, --save-baseline, ci] }
 ```
 
-*(Example values only. Real objectives are an open decision, Section 25.)*
+*(Example values only.)*
+
+**As built.** The first version is one JSON file, like the other operator files, described in `docs/operations.md` section 7. It holds only fields that change what Scarlett does: project, start time, metric and target. `budget`, `budget_share`, `domain`, `stretch` and `check` are added with the feature that enforces or runs them, so the file never states a limit that nothing applies.
 
 **Tables**
 
@@ -1260,8 +1262,8 @@ Record first, then protect the rules, then align spec and code, then close the o
 - [x] Existing card history backfilled once, when the table is first created
 - [x] Model, tokens and cost on each run end. The rig stream reports each reply's usage at its end; the turn sums it. Cost is the catalog list price and is left empty when any reply had no price.
 - [x] Failure class on each run that ends before a model is called (`env_failure`) or is retired because its base branch moved (`merge_conflict`). A run stopped by shutdown is recorded as interrupted.
-- [ ] Failure class on each run whose turn failed: provider errors, failed repairs and an exhausted turn budget
-- [ ] An end event for each run whose provider outcome is unknown. Today such a run closes with no end event, so success rates must count starts, not ends.
+- [x] Failure class on each run whose turn failed: `env_failure` when the provider was busy or down, `model_capability` for a failed repair or an exhausted turn budget
+- [x] An end event with outcome `unknown`, and no failure class, for each run whose provider outcome is unknown
 - [ ] Flow report reads run events, so efficiency stops being an upper bound
 
 **A3: Goals and key results.** `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. Hypothesis required on planned cards. Fixes broken links 1 and 2.

@@ -26,6 +26,9 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(5);
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
+#[path = "factory-gitlab-review-intake-tests.rs"]
+mod reviews;
+
 struct Mounted {
     router: Router,
     pool: PgPool,
@@ -54,7 +57,7 @@ async fn requester_user(State(calls): State<Arc<AtomicUsize>>) -> Json<Value> {
 
 async fn requester_members(State(calls): State<Arc<AtomicUsize>>) -> Json<Value> {
     calls.fetch_add(1, Ordering::SeqCst);
-    Json(json!([]))
+    Json(json!([{"username":"maintainer","access_level":40}]))
 }
 
 async fn requester_issue(State(calls): State<Arc<AtomicUsize>>) -> Json<Value> {

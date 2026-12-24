@@ -11,7 +11,7 @@ use serde_json::{Number, Value};
 use url::Url;
 
 use crate::gitlab::routed_sources::{Binding, GitLabSelection};
-pub use arrival::{embedded_author, untrusted_arrival};
+pub use arrival::{embedded_author, merge_request_head, untrusted_arrival};
 pub use event::event_name;
 pub use issue_update::{IssueCards, IssueUpdate, IssueUpdateOutcome, apply_issue_update};
 pub use keys::route_source_keys;

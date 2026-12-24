@@ -296,6 +296,23 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         )
         .await?;
     assert_eq!(bypass["isError"], true);
+    for (args, reason) in [
+        (json!({"outcome":"custom-ready"}), "missing field"),
+        (
+            json!({"outcome":"custom-ready","reason":" "}),
+            "must not be empty",
+        ),
+        (json!({"outcome":"unknown","reason":"Done"}), "Undeclared"),
+    ] {
+        let refusal = tool.execute(&storage, &feed, &claim, &args).await?;
+        assert_eq!(refusal["isError"], true, "{refusal}");
+        assert!(
+            refusal["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(reason)),
+            "{refusal}"
+        );
+    }
     assert!(matches!(
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::NoReport)
@@ -305,12 +322,15 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::Accepted)
     ));
-    let stage: Value =
-        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
-            .bind(CARD)
-            .fetch_one(&storage.pool)
-            .await?;
+    let (stage, approved_when_submitted): (Value, bool) = sqlx::query_as(
+        "SELECT stages, metadata->>'planApprovedAt'=metadata->'phaseExit'->>'at'
+         FROM factory_board_items WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(&storage.pool)
+    .await?;
     assert_eq!(stage, json!(["execute"]));
+    assert!(approved_when_submitted);
     Ok(())
 }
 
@@ -580,5 +600,166 @@ async fn bound_run_reads_its_phase_and_card_until_the_card_moves_on() -> Result<
         texts[4].contains("no longer works its Factory card"),
         "{texts:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
+    use crate::units::factory_turn_review::RecordedVerdict;
+    use scarlett_runtime::pg::factory_review_verdict::{
+        ReviewVerdict, ReviewVerdictRequest, record_review_verdict,
+    };
+
+    const PROJECT: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde90";
+    const HEAD: &str = "57706b823971bbff4d1f0362dad9c8a3332e39c0";
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let pool = &storage.pool;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'local', 'Reviews', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(pool)
+    .await?;
+    crate::units::factory_intake_registry::seed_new_project(pool, LOCAL, PROJECT).await?;
+    for (number, authored, earlier, approved, stage, rounds) in [
+        (11, true, 0, false, "execute", 1),
+        (12, true, 1, false, "execute", 2),
+        (13, true, 2, false, "pr-review", 3),
+        (14, true, 2, true, "pr-review", 0),
+        (15, false, 0, false, "pr-review", 1),
+    ] {
+        let [card, work, bound, pending] =
+            std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+        sqlx::query(
+            "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'Reviewed', now(), now())",
+        )
+        .bind(&work)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
+                 stages, stage_history, sessions, metadata, revision, created_by, created_at,
+                 updated_at, changed_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'work', '["pr-review"]',
+                 '[{"stage":"pr-review","enteredAt":"2000-01-01T00:00:00Z","by":"local"}]',
+                 '{}', $4, 7, 'local', now(), now(), now())"#,
+        )
+        .bind(&card)
+        .bind(PROJECT)
+        .bind(&work)
+        .bind(json!({"openPullRequestNumber":number,"pullRequestHeadSha":HEAD,"reviewRounds":earlier}))
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
+                 provider, integration_id, source_type, external_id, state, labels, metadata, role,
+                 revision, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'github', 'github', 'pull-request', $3,
+                 'open', '[]', $4, 'attached', 1, now(), now())",
+        )
+        .bind(PROJECT)
+        .bind(&work)
+        .bind(format!("pull-request:{number}"))
+        .bind(json!({"githubPullRequestNumber":number,"factoryAuthored":authored}))
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
+        )
+        .bind(&bound)
+        .bind(PROJECT)
+        .bind(&card)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
+                 kickoff_key, message, status, attempts, claim_generation, available_at,
+                 lease_owner, lease_expires_at, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
+                 now() + interval '1 minute', now(), now())",
+        )
+        .bind(&pending)
+        .bind(PROJECT)
+        .bind(&bound)
+        .bind(OWNER)
+        .execute(pool)
+        .await?;
+        let binding = RunBinding {
+            id: bound.clone(),
+            session_id: card.clone(),
+            thread_id: card.clone(),
+            resource_id: PROJECT.into(),
+        };
+        let claim = OutcomeClaim::new(
+            &PendingStart {
+                id: pending.clone(),
+                org_id: LOCAL.into(),
+                factory_project_id: PROJECT.into(),
+                binding_id: bound.clone(),
+                message: Some("review".into()),
+                kickoff_key: pending,
+                attempts: 1,
+            },
+            OWNER,
+        );
+        let run = claim.run_id();
+        let feed = Feed::default();
+        let mut tool = prepare(&storage, &binding, &run)
+            .await?
+            .ok_or("the review run cannot move its card")?;
+        let recorded = record_review_verdict(
+            pool,
+            ReviewVerdictRequest {
+                org_id: LOCAL,
+                factory_project_id: PROJECT,
+                work_item_id: &card,
+                binding_id: &bound,
+                thread_id: &card,
+                resource_id: PROJECT,
+                session_id: &card,
+                tool_call_id: None,
+                verdict: if approved {
+                    ReviewVerdict::Approve
+                } else {
+                    ReviewVerdict::RequestChanges
+                },
+                reviewed_head_sha: HEAD,
+                findings: None,
+            },
+        )
+        .await?;
+        tool.settle_review(
+            &storage,
+            &feed,
+            &claim,
+            &RecordedVerdict {
+                approved,
+                findings: "src/lib.rs:4 is missing".into(),
+                card_revision: recorded.card_revision,
+            },
+        )
+        .await?;
+        let finished = finish(&storage, &feed, &binding, &run)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(matches!(finished, Finished::Accepted), stage == "execute");
+        let (stages, metadata): (Value, Value) =
+            sqlx::query_as("SELECT stages, metadata FROM factory_board_items WHERE id = $1::uuid")
+                .bind(&card)
+                .fetch_one(pool)
+                .await?;
+        assert_eq!(stages, json!([stage]), "pull request {number}");
+        assert_eq!(metadata["reviewRounds"], rounds);
+        assert_eq!(metadata["reviewFindings"], "src/lib.rs:4 is missing");
+    }
     Ok(())
 }

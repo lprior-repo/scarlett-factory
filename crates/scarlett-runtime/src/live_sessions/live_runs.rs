@@ -265,16 +265,6 @@ impl Drop for RunGuard {
     }
 }
 
-pub trait LiveSessionController: Sync {
-    fn live_session_exists(&self, session_id: &str) -> bool;
-    fn delete_session(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
-    fn set_resource_id(
-        &self,
-        session_id: &str,
-        resource_id: &str,
-    ) -> impl Future<Output = Result<(), String>> + Send;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

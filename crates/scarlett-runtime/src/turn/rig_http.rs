@@ -15,7 +15,7 @@ pub use crate::turn::provider::BodyStream;
 mod bounded;
 pub mod once;
 use crate::turn::provider::{
-    AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
+    Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
 use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize, read_bounded};
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
@@ -165,6 +165,12 @@ pub(crate) fn pooled_transport_client(
     )
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Redirects {
+    Follow,
+    Refuse,
+}
+
 /// Follows redirects only within the origin that was first asked. reqwest drops
 /// `Authorization` on a change of host but keeps `x-api-key`, `x-goog-api-key`
 /// and the prompt, so a redirect elsewhere comes back as its own 3xx reply.
@@ -184,9 +190,15 @@ pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
     })
 }
 
-fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
+fn build_client(
+    connect_timeout: Duration,
+    redirects: Redirects,
+) -> Result<reqwest::Client, FactoryError> {
     base_client_builder()
-        .redirect(same_origin_redirects())
+        .redirect(match redirects {
+            Redirects::Follow => same_origin_redirects(),
+            Redirects::Refuse => reqwest::redirect::Policy::none(),
+        })
         .default_headers(fetch_default_headers())
         .connect_timeout(connect_timeout)
         .build()
@@ -196,7 +208,7 @@ fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryErr
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT)?);
+        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -217,6 +229,26 @@ impl RigHttp {
             tenant,
             credential,
             policy,
+            Redirects::Follow,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_STREAM_HEADERS_TIMEOUT,
+            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            DEFAULT_BODY_TIMEOUT,
+        )
+    }
+
+    pub(crate) fn with_pool_scope_no_redirects(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Result<Self, FactoryError> {
+        Self::with_scoped_stage_timeouts(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            Redirects::Refuse,
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_STREAM_HEADERS_TIMEOUT,
             DEFAULT_BUFFERED_HEADERS_TIMEOUT,
@@ -232,7 +264,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -254,7 +286,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -270,20 +302,24 @@ impl RigHttp {
         tenant: &str,
         credential: &str,
         policy: &str,
+        redirects: Redirects,
         connect_timeout: Duration,
         stream_headers_timeout: Duration,
         buffered_headers_timeout: Duration,
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let transport_policy = format!("rig-http-v1:connect-nanos={}", connect_timeout.as_nanos());
+        let transport_policy = format!(
+            "rig-http-v1:connect-nanos={}:redirects={redirects:?}",
+            connect_timeout.as_nanos()
+        );
         let client = pooled_client(
             &base_url,
             tenant,
             credential,
             policy,
             &transport_policy,
-            || build_client(connect_timeout),
+            || build_client(connect_timeout, redirects),
         )?;
         Ok(Self {
             base_url,
@@ -443,12 +479,6 @@ fn provider_reply(reply: &RawReply) -> Result<ProviderReply, FactoryError> {
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
         provider_reply(&self.send_raw_blocking(request)?)
-    }
-}
-
-impl AsyncProvider for RigHttp {
-    async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        provider_reply(&self.send_raw(request).await?)
     }
 }
 

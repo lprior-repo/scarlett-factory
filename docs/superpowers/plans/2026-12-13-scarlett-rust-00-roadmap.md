@@ -47,7 +47,7 @@ Per-phase wait and flow efficiency. The constraint. Durable run history with mod
 The one ordered list for this roadmap, the design's Section 22 and the open v4 requirements. At most three items run at once. An item is done when its tests pass, it is on `main` and it is visible in the running app.
 
 1. **A2 follow-ups.** A failure class on every failed run, an end event for every started run, and a flow report that reads run events. The first goal cannot be measured without them.
-2. **IMP-003: one turn loop.** `controller_turn.rs`, `turn_loop.rs` and `responses_tool_loop.rs` still each hold their own transition function.
+2. **IMP-003: one turn loop.** Done: `controller_turn.rs` and `responses_tool_loop.rs` share `round_driver::drive`, and the unused `turn_loop.rs` is gone.
 3. **A3: goals.** Starts with the first goal: AWS Inventory cards reach a verified publish without manual help.
 4. **A5: holdout tests.**
 5. **A4: tiered routing.** After A5, so a cheaper model is never judged only by tests it can see.
@@ -78,7 +78,7 @@ Each plan ships something that works alone. Plans are written in full just befor
 |---|---|
 | A1 Flow report | Built, reviewed and merged (pull requests 23 and 29). 30 tests pass against a local Postgres. Not yet run against real Factory data. |
 | A2 Outcome events | Merged and live. `scarlett.event` is append-only (update, delete and truncate are refused). A trigger on `factory_board_items` records every stage entry and exit; a malformed history is skipped and never blocks the card write. The app installs the schema at start-up and backfills existing history once. The run choke point records run start, and run end as complete, error or interrupted. 13 tests pass against a local Postgres. Recording real Factory runs since 2026-12-22. |
-| A2 follow-ups | Run ends now carry the model, tokens and list-price cost (empty when a reply had no catalog price). Usage from a reply that failed mid-stream is not counted. Failure class is set for runs that end before a model is called (`env_failure`) and runs retired because their base branch moved (`merge_conflict`). Two gaps remain: failed turns, and runs with an unknown provider outcome, which close with no end event. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
+| A2 follow-ups | Run ends now carry the model, tokens and list-price cost (empty when a reply had no catalog price). Usage from a reply that failed mid-stream is not counted. Failure class is set for runs that end before a model is called (`env_failure`) and runs retired because their base branch moved (`merge_conflict`). Failed turns carry one too: `model_capability` for a used-up turn budget or a failed repair, `env_failure` for a provider that was busy or down. A run whose provider outcome is unknown still has no class. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
 | A3 to A7 | Not started. |
 
 What A1 taught us, for the plans that follow:

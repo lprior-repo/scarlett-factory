@@ -6,13 +6,20 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    Chat,
+    Dispatched,
+    Unattended,
+}
+
 pub(super) struct Scoped {
     pub(super) pool: PgPool,
     pub(super) hub: Arc<ApprovalHub>,
     pub(super) thread: String,
     pub(super) resource: String,
     pub(super) session: Option<Arc<LiveSession>>,
-    pub(super) dispatched: bool,
+    pub(super) origin: Origin,
 }
 
 impl Scoped {
@@ -45,17 +52,19 @@ impl Scoped {
             tool,
             session.as_ref(),
             granted,
-            self.dispatched,
+            self.origin,
         )
     }
 }
 
 fn category(tool: &str) -> Option<&'static str> {
     match tool {
-        "factory_read_file" => Some("read"),
+        "factory_read_file" | "factory_review_source" => Some("read"),
         "factory_apply_patch" | "factory_write_plan" => Some("edit"),
         "factory_publish" | "run_cargo_check" | "run_cargo_test" => Some("execute"),
-        "factory_report_outcome" | "ask_user" | "submit_plan" => Some("other"),
+        "factory_report_outcome" | "factory_record_review_verdict" | "ask_user" | "submit_plan" => {
+            Some("other")
+        }
         _ => None,
     }
 }
@@ -113,7 +122,7 @@ fn decide(
     tool: &str,
     session: Option<&Value>,
     granted: bool,
-    dispatched: bool,
+    origin: Origin,
 ) -> ToolPermission {
     if metadata.is_some_and(|metadata| {
         ["disabledTools", "disabledBuiltinTools"]
@@ -146,10 +155,12 @@ fn decide(
         .and_then(|name| categories?.get(name))
         .and_then(decision);
     if tool == "factory_publish" {
-        return if policy == Some(ToolPermission::Deny) {
-            ToolPermission::Deny
-        } else {
-            ToolPermission::Ask
+        return match policy {
+            Some(ToolPermission::Deny) => ToolPermission::Deny,
+            None | Some(ToolPermission::Allow) if origin == Origin::Unattended => {
+                ToolPermission::Allow
+            }
+            _ => ToolPermission::Ask,
         };
     }
     if policy == Some(ToolPermission::Deny) {
@@ -161,7 +172,16 @@ fn decide(
     if let Some(policy) = policy {
         return policy;
     }
-    if tool == "factory_write_plan" || (dispatched && tool == "factory_report_outcome") {
+    if origin == Origin::Unattended
+        || tool == "factory_write_plan"
+        || (origin == Origin::Dispatched
+            && matches!(
+                tool,
+                "factory_report_outcome"
+                    | "factory_review_source"
+                    | "factory_record_review_verdict"
+            ))
+    {
         return ToolPermission::Allow;
     }
     if cfg!(target_os = "linux") && tool == "factory_read_file" {
@@ -186,31 +206,49 @@ mod tests {
                 "factory_report_outcome",
                 Some(&allow),
                 true,
-                true
+                Origin::Dispatched
             ),
             ToolPermission::Deny
         );
         assert_eq!(
-            decide(None, "factory_report_outcome", None, false, true),
+            decide(
+                None,
+                "factory_report_outcome",
+                None,
+                false,
+                Origin::Dispatched
+            ),
             ToolPermission::Allow
         );
         let rules = json!({"permissionRules":{"categories":{"execute":"allow"}}});
         assert_eq!(
-            decide(Some(&rules), "factory_publish", None, true, true),
+            decide(
+                Some(&rules),
+                "factory_publish",
+                None,
+                true,
+                Origin::Dispatched
+            ),
             ToolPermission::Ask
         );
         assert_eq!(
-            decide(Some(&rules), "factory_publish", Some(&allow), false, false),
+            decide(
+                Some(&rules),
+                "factory_publish",
+                Some(&allow),
+                false,
+                Origin::Chat
+            ),
             ToolPermission::Allow
         );
         let ask = json!({"permissionRules":{"categories":{"edit":"ask","other":"ask"}}});
         for tool in ["factory_write_plan", "factory_report_outcome"] {
             assert_eq!(
-                decide(Some(&ask), tool, None, false, true),
+                decide(Some(&ask), tool, None, false, Origin::Dispatched),
                 ToolPermission::Ask
             );
             assert_eq!(
-                decide(Some(&ask), tool, None, true, true),
+                decide(Some(&ask), tool, None, true, Origin::Dispatched),
                 ToolPermission::Allow
             );
         }
@@ -221,7 +259,7 @@ mod tests {
                 "factory_apply_patch",
                 None,
                 true,
-                true
+                Origin::Dispatched
             ),
             ToolPermission::Deny
         );
@@ -229,7 +267,13 @@ mod tests {
             for key in ["disabledTools", "disabledBuiltinTools"] {
                 let disabled = json!({(key):[tool]});
                 assert_eq!(
-                    decide(Some(&disabled), tool, Some(&allow), true, true),
+                    decide(
+                        Some(&disabled),
+                        tool,
+                        Some(&allow),
+                        true,
+                        Origin::Dispatched
+                    ),
                     ToolPermission::Deny
                 );
             }
@@ -241,9 +285,40 @@ mod tests {
                 "factory_publish",
                 Some(&allow),
                 true,
-                true
+                Origin::Dispatched
             ),
             ToolPermission::Ask
         );
+    }
+
+    #[test]
+    fn unattended_runs_use_their_tools_unless_a_saved_rule_says_otherwise() {
+        for tool in ["factory_apply_patch", "run_cargo_test", "factory_publish"] {
+            assert_eq!(
+                decide(None, tool, None, false, Origin::Unattended),
+                ToolPermission::Allow
+            );
+            assert_ne!(
+                decide(None, tool, None, false, Origin::Dispatched),
+                ToolPermission::Allow
+            );
+        }
+        for (rule, expected) in [("ask", ToolPermission::Ask), ("deny", ToolPermission::Deny)] {
+            for saved in [
+                json!({"permissionRules":{"categories":{"execute":rule}}}),
+                json!({"permissionRules":{"tools":{"factory_publish":rule}}}),
+            ] {
+                assert_eq!(
+                    decide(
+                        Some(&saved),
+                        "factory_publish",
+                        None,
+                        false,
+                        Origin::Unattended
+                    ),
+                    expected
+                );
+            }
+        }
     }
 }

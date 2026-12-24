@@ -3,7 +3,7 @@ mod batch;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ use futures::StreamExt;
 
 pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 
-const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
+const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 786_432;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
 const CONTROLLER_RESPONSE_BYTES_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -293,6 +293,7 @@ pub async fn send_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -315,6 +316,7 @@ pub async fn send_role_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -337,6 +339,7 @@ pub async fn send_authenticated_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -372,6 +375,7 @@ pub async fn send_signal_async_streaming<'a>(
         emit,
         rows: Vec::new(),
         output_bytes: 0,
+        empty_replies: 0,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -408,6 +412,7 @@ pub async fn resume_async_streaming<'a>(
         emit,
         rows: state.rows,
         output_bytes: state.output_bytes,
+        empty_replies: 0,
         live: Some(state.batch.mid.clone()),
         open: state.open,
         call_ids: state.call_ids,
@@ -446,12 +451,18 @@ pub async fn resume_async_streaming<'a>(
     .await
 }
 
+const MAX_EMPTY_REPLIES: usize = 4;
+const MAX_BROKEN_REPLIES: usize = 4;
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+const EMPTY_REPLY_NOTICE: &str = "Your last reply had no text and no tool call. Continue the task: call the next tool, or answer in text if the task is finished.";
+
 struct AsyncTurn<'config, 'a, 'sink> {
     config: &'config TurnConfig,
     deps: AsyncTurnDeps<'a>,
     emit: &'sink mut dyn AsyncEventSink,
     rows: Vec<Value>,
     output_bytes: usize,
+    empty_replies: usize,
     live: Option<String>,
     open: Option<Open>,
     call_ids: BTreeSet<String>,
@@ -553,6 +564,10 @@ impl AsyncTurn<'_, '_, '_> {
                 let turn = &mut rounds.turn;
                 let now = turn.deps.clock.now();
                 if let Some(open) = turn.open.take() {
+                    // A yolo step keeps its message both open and live; end it once.
+                    if turn.live.as_deref() == Some(open.mid.as_str()) {
+                        turn.live = None;
+                    }
                     turn.emit(json!({"type":"message_end","id":open.mid}))
                         .await?;
                     turn.rows.push(stored_assistant(
@@ -702,6 +717,8 @@ impl AsyncTurn<'_, '_, '_> {
                 let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
                 let mut message: Option<String> = self.open.as_ref().map(|open| open.mid.clone());
                 let mut text_part_started = false;
+                let mut thinking_bytes = 0;
+                let mut ending = None;
                 if let Some(open) = self.open.as_mut() {
                     open.parts.push(json!({"type":"step-start","createdAt":self.deps.clock.now(),"model":format!("{}/{}",self.config.provider,self.config.model)}));
                 }
@@ -710,6 +727,16 @@ impl AsyncTurn<'_, '_, '_> {
                         Ok(chunk) => chunk,
                         Err(error) if self.provider_cancelled(&error) => break,
                         Err(error) => {
+                            if response.is_empty()
+                                && calls.is_empty()
+                                && let Some(kind) = interrupted_reply(&error)
+                                && self.ask_again(remaining, MAX_BROKEN_REPLIES)
+                            {
+                                let wait = std::time::Duration::from_secs(1 << self.empty_replies);
+                                tracing::warn!(kind, fault = %reply_fault(&error), wait_s = wait.as_secs(), model = %self.config.model, "model reply broke off before any output; asking again");
+                                pause(&self.deps.cancel, wait).await;
+                                return Ok(RoundControl::Continue);
+                            }
                             return Err(ControllerRoundError::Persist(StepFailure::provider(
                                 error,
                             )));
@@ -727,6 +754,8 @@ impl AsyncTurn<'_, '_, '_> {
                     let delta = parse_chunk(&chunk)
                         .map_err(StepFailure::provider)
                         .map_err(ControllerRoundError::Persist)?;
+                    thinking_bytes += thinking_len(&chunk);
+                    ending = delta.finish_reason.or(ending);
                     if let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) {
                         if self.open.is_some() && !text_part_started {
                             if let Some(open) = &self.open {
@@ -767,10 +796,20 @@ impl AsyncTurn<'_, '_, '_> {
                                 mid
                             }
                         };
+                        let fresh_id = if calls.contains_key(&call.index) {
+                            None
+                        } else {
+                            call.id.map(|id| {
+                                unique_call_id(id, |candidate| {
+                                    self.call_ids.contains(candidate)
+                                        || calls.values().any(|known| known.id == candidate)
+                                })
+                            })
+                        };
                         let acc = match calls.entry(call.index) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => {
-                                let (Some(id), Some(name)) = (call.id, call.name) else {
+                                let (Some(id), Some(name)) = (fresh_id, call.name) else {
                                     return Err(ControllerRoundError::Persist(
                                         StepFailure::arguments(FactoryError::new(
                                             "tool call delta has no id or name",
@@ -883,6 +922,19 @@ impl AsyncTurn<'_, '_, '_> {
                         return Ok(RoundControl::Continue);
                     }
                     if response.is_empty() {
+                        if self.ask_again(remaining, MAX_EMPTY_REPLIES) {
+                            let wait =
+                                std::time::Duration::from_secs((1 << self.empty_replies) - 2);
+                            tracing::warn!(model = %self.config.model, ?ending, thinking_bytes, wait_s = wait.as_secs(), "model reply was empty; asking again");
+                            pause(&self.deps.cancel, wait).await;
+                            if chat
+                                .last()
+                                .is_none_or(|last| last["content"] != EMPTY_REPLY_NOTICE)
+                            {
+                                chat.push(json!({"role":"user","content":EMPTY_REPLY_NOTICE}));
+                            }
+                            return Ok(RoundControl::Continue);
+                        }
                         return Err(ControllerRoundError::Persist(StepFailure::provider(
                             FactoryError::new(
                                 "provider ended without assistant text or tool calls",
@@ -912,6 +964,7 @@ impl AsyncTurn<'_, '_, '_> {
                     }
                     return Ok(RoundControl::Break(ControllerEnd::Finish("complete")));
                 }
+                self.empty_replies = 0;
                 let mid = message.unwrap_or_else(|| self.deps.ids.next_id());
                 let now = self.deps.clock.now();
                 let calls: Vec<_> = calls.into_values().collect();
@@ -919,11 +972,8 @@ impl AsyncTurn<'_, '_, '_> {
                 let mut parsed_calls = Vec::with_capacity(calls.len());
                 for call in calls {
                     self.emit(json!({"type":"tool_input_end","threadId":self.config.thread_id,"toolCallId":call.id,"messageId":mid})).await.map_err(ControllerRoundError::Direct)?;
-                    let args = serde_json::from_str(&call.args).map_err(|error| {
-                        ControllerRoundError::Persist(StepFailure::arguments(FactoryError::new(
-                            format!("tool call arguments are not JSON: {error}"),
-                        )))
-                    })?;
+                    // `tool_batch` reports malformed arguments back to the model.
+                    let args = serde_json::from_str(&call.args).unwrap_or_else(|_| json!({}));
                     parsed_calls.push((call, args));
                 }
                 let base = self.open.as_ref().map_or(0, |open| open.live)
@@ -969,6 +1019,17 @@ impl AsyncTurn<'_, '_, '_> {
                 .await
             }
         }
+    }
+
+    fn ask_again(&mut self, remaining: &RequestBudget, limit: usize) -> bool {
+        if remaining.remaining_rounds == 0 || self.empty_replies >= limit {
+            return false;
+        }
+        self.empty_replies += 1;
+        if let Some(open) = self.open.as_mut() {
+            open.parts.pop();
+        }
+        true
     }
 
     fn provider_cancelled(&self, error: &FactoryError) -> bool {
@@ -1059,6 +1120,25 @@ impl AsyncTurn<'_, '_, '_> {
         Ok(())
     }
 }
+/// Some OpenAI-compatible servers number tool calls per response (`call_0`,
+/// `call_1`, ...), so an id can repeat inside one step or across steps. Each
+/// call is a separate effect: give a repeated id a deterministic suffix so it
+/// runs once under its own identity, keeps its own approval gate, and the
+/// history sent back to the provider never pairs two results with one id.
+fn unique_call_id(id: String, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(&id) {
+        return id;
+    }
+    let mut n = 2_usize;
+    loop {
+        let candidate = format!("{id}~{n}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
 fn streamed_output_bytes(current: usize, added: usize) -> Result<usize, FactoryError> {
     current
         .checked_add(added)
@@ -1082,6 +1162,55 @@ struct CallAcc {
     id: String,
     name: String,
     args: String,
+}
+
+fn interrupted_reply(error: &FactoryError) -> Option<&'static str> {
+    [
+        "JsonError: ",
+        "HttpError: ",
+        "TimeoutError: the streamed reply",
+        "ResponseError: the reply ended before",
+    ]
+    .into_iter()
+    .find(|prefix| error.0.starts_with(prefix))
+}
+
+async fn pause(cancel: &AtomicBool, wait: std::time::Duration) {
+    let end = tokio::time::Instant::now() + wait;
+    while !cancel.load(Ordering::Relaxed) && tokio::time::Instant::now() < end {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+fn reply_fault(error: &FactoryError) -> String {
+    let text = error.0.as_str();
+    let head = text
+        .split(['"', '`', '\n'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let position = text
+        .rfind(" at line ")
+        .and_then(|start| text.get(start..))
+        .filter(|tail| {
+            tail.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b' ')
+        })
+        .unwrap_or_default();
+    match head.strip_suffix(position) {
+        Some(_) => head,
+        None => format!("{head}…{position}"),
+    }
+}
+
+fn thinking_len(chunk: &Value) -> usize {
+    let delta = &chunk["choices"][0]["delta"];
+    ["reasoning_content", "reasoning"]
+        .into_iter()
+        .find_map(|key| delta[key].as_str())
+        .map_or(0, str::len)
 }
 
 fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {
@@ -1204,3 +1333,6 @@ impl From<FactoryError> for ControllerRoundError {
 
 #[cfg(test)]
 mod budget_tests;
+
+#[cfg(test)]
+mod sim_tests;

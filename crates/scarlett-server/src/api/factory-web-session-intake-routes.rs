@@ -99,4 +99,12 @@ pub(super) fn router() -> Router<Original> {
             any(thresholds_or_original),
         )
         .route("/web/factory/projects/{id}/metrics", any(metrics_route))
+        .route(
+            "/web/factory/projects/{id}/goals",
+            any(factory_goals_route::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/daily",
+            any(factory_goals_route::daily),
+        )
 }

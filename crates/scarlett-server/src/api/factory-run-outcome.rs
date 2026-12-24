@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{FromRow, Postgres, Transaction};
 
 use super::ProjectReads;
+use super::factory_dispatch_runtime::plan_auto_approved;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_board_compile::compile;
 use super::factory_intake_registry::registry_snapshot;
@@ -17,6 +18,7 @@ use super::factory_work_item_transition::allows_destination;
 use super::factory_work_item_transition_store::{
     Allowance, Move, Outcome, commit_with_binding, replay, stage, supported_runner,
 };
+use super::github_collaborator::PullRequest;
 
 const LOCAL: &str = "local";
 
@@ -169,6 +171,8 @@ impl OutcomeClaim {
     }
 }
 
+const MAX_REVIEW_ROUNDS: u64 = 3;
+
 #[derive(FromRow)]
 struct Card {
     id: String,
@@ -189,6 +193,7 @@ pub(super) struct OutcomeTool {
     board_revision: i32,
     phases: Map<String, Value>,
     current: String,
+    reviewed: bool,
 }
 
 pub(super) async fn prepare(
@@ -256,6 +261,7 @@ pub(super) async fn prepare(
         board_revision: board.revision,
         phases,
         current,
+        reviewed: false,
     }))
 }
 
@@ -288,14 +294,33 @@ impl OutcomeTool {
         claim: &OutcomeClaim,
         args: &Value,
     ) -> Result<Value, String> {
-        let report = Report::deserialize(args).map_err(|error| error.to_string())?;
+        let choices = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
+            .map(|choice| choice.key)
+            .collect::<Vec<_>>();
+        let report = Report::deserialize(args).map_err(|error| error.to_string());
+        let report = match report {
+            Ok(report) => report,
+            Err(error) => {
+                return Ok(json!({"isError":true,"content":format!(
+                    "Invalid factory_report_outcome arguments: {error}. Provide \"outcome\" (one of {choices:?}) and a non-empty \"reason\".")}));
+            }
+        };
         let reason = report.reason.trim();
         if reason.is_empty() {
-            return Err("reason must not be empty".into());
+            return Ok(
+                json!({"isError":true,"content":"reason must not be empty. Briefly explain why the phase ended this way."}),
+            );
         }
         let choice = phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
             .find(|choice| choice.key == report.outcome)
-            .ok_or_else(|| "Undeclared phase outcome".to_owned())?;
+            .ok_or_else(|| "Undeclared phase outcome".to_owned());
+        let choice = match choice {
+            Ok(choice) => choice,
+            Err(_) => {
+                return Ok(json!({"isError":true,"content":format!(
+                    "Undeclared phase outcome {:?}. Allowed outcomes: {:?}.", report.outcome, choices)}));
+            }
+        };
         if self.plan_exit()
             && self
                 .phases
@@ -316,7 +341,7 @@ impl OutcomeTool {
             "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
             "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
         self.card.revision = self
-            .persist(storage, claim, json!({"phaseOutcome":stamp}))
+            .persist(storage, claim, json!({"phaseOutcome":stamp}), None)
             .await?;
         feed.touch(&self.card.project);
         let target = self
@@ -328,6 +353,107 @@ impl OutcomeTool {
             json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
             "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
         )
+    }
+
+    pub(super) fn reviewed(&self) -> bool {
+        self.reviewed
+    }
+
+    pub(super) fn project(&self) -> &str {
+        &self.card.project
+    }
+
+    fn rework_outcome(&self) -> Option<String> {
+        phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
+            .filter(|choice| {
+                self.phases.get(choice.to).is_some_and(|phase| {
+                    phase["kind"] == "working"
+                        && phase["runner"]["context"] != "review"
+                        && allows_destination(phase, &self.current)
+                })
+            })
+            .last()
+            .map(|choice| choice.key.to_owned())
+    }
+
+    async fn wrote_pull_request(&self, storage: &ProjectReads) -> Result<bool, String> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_board_items b
+                 JOIN factory_work_item_sources s ON s.org_id = b.org_id
+                  AND s.factory_project_id = b.factory_project_id
+                  AND s.work_item_id = b.work_item_id
+                 WHERE b.org_id = 'local' AND b.factory_project_id = $1 AND b.id::text = $2
+                   AND s.source_type = 'pull-request' AND s.state = 'open'
+                   AND s.metadata->'factoryAuthored' = 'true'::jsonb
+                   AND s.metadata->'githubPullRequestNumber' = b.metadata->'openPullRequestNumber')",
+        )
+        .bind(&self.card.project)
+        .bind(&self.card.id)
+        .fetch_one(&storage.pool)
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    pub(super) async fn settle_review(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        verdict: &super::factory_turn_review::RecordedVerdict,
+    ) -> Result<String, String> {
+        self.reviewed = true;
+        self.card.revision = verdict.card_revision;
+        let rounds = if verdict.approved {
+            0
+        } else {
+            self.card.metadata["reviewRounds"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(1)
+        };
+        self.card.revision = self
+            .persist(
+                storage,
+                claim,
+                json!({"reviewRounds":rounds,"reviewFindings":verdict.findings}),
+                None,
+            )
+            .await?;
+        feed.touch(&self.card.project);
+        if verdict.approved {
+            return Ok(
+                "The card stays here until a person merges the pull request. Finish your reply, then stop."
+                    .to_owned(),
+            );
+        }
+        if !self.wrote_pull_request(storage).await? {
+            return Ok(
+                "Factory did not write this pull request, so the card stays here for a person. Finish your reply, then stop."
+                    .to_owned(),
+            );
+        }
+        if rounds >= MAX_REVIEW_ROUNDS {
+            return Ok(format!(
+                "Changes were requested {rounds} times, so the card stays here for a person to decide. Finish your reply, then stop."
+            ));
+        }
+        let Some(outcome) = self.rework_outcome() else {
+            return Ok(
+                "The card stays here for a person. Finish your reply, then stop.".to_owned(),
+            );
+        };
+        let reported = self
+            .execute(
+                storage,
+                feed,
+                claim,
+                &json!({"outcome":outcome,"reason":format!("The review requested changes: {}", verdict.findings)}),
+            )
+            .await?;
+        Ok(format!(
+            "Factory moves the card back to {} once this run ends. Finish your reply, then stop.",
+            reported["to"].as_str().unwrap_or(&outcome)
+        ))
     }
 
     fn plan_approved(&self) -> bool {
@@ -351,16 +477,48 @@ impl OutcomeTool {
         claim: &OutcomeClaim,
     ) -> Result<(), String> {
         if self.plan_exit() {
+            let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
             let stamp = json!({
-                "phase":self.current,"tool":"submit_plan",
-                "at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
+                "phase":self.current,"tool":"submit_plan","at":at,
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
-            let update = json!({"phaseExit":stamp});
-            self.card.revision = self.persist(storage, claim, update.clone()).await?;
+            let update = json!({"phaseExit":stamp,"planApprovedAt":at});
+            self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].clone();
             feed.touch(&self.card.project);
         }
+        Ok(())
+    }
+
+    pub(super) fn card_id(&self) -> &str {
+        &self.card.id
+    }
+
+    pub(super) async fn auto_approves_plan(&self, storage: &ProjectReads) -> bool {
+        self.plan_exit()
+            && plan_auto_approved(&storage.pool, LOCAL, &self.card.project, &self.card.id)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "plan approval rule could not be read");
+                    false
+                })
+    }
+
+    pub(super) async fn attach_pull_request(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        pull: &PullRequest,
+        head: &str,
+    ) -> Result<(), String> {
+        let update = json!({
+            "openPullRequestNumber": pull.number,
+            "pullRequestHeadSha": head,
+            "pullRequestHeadAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        });
+        self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
+        feed.touch(&self.card.project);
         Ok(())
     }
 
@@ -369,6 +527,7 @@ impl OutcomeTool {
         storage: &ProjectReads,
         claim: &OutcomeClaim,
         stamp: Value,
+        pull: Option<&PullRequest>,
     ) -> Result<i32, String> {
         let card = &self.card;
         let mut tx = begin_claim_transaction(&storage.pool)
@@ -410,6 +569,11 @@ impl OutcomeTool {
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "The bound Factory card, board or session changed".to_owned())?;
+        if let Some(pull) = pull {
+            attach_source(&mut tx, card, pull)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         bump_board_version(&mut *tx, LOCAL, &card.project)
             .await
             .map_err(|error| error.to_string())?;
@@ -419,6 +583,49 @@ impl OutcomeTool {
         tx.commit().await.map_err(|error| error.to_string())?;
         Ok(updated)
     }
+}
+
+async fn attach_source(
+    tx: &mut Transaction<'_, Postgres>,
+    card: &Card,
+    pull: &PullRequest,
+) -> Result<(), sqlx::Error> {
+    let external = match pull.repository_id {
+        Some(repository) => format!(
+            "pull-request:github:{repository}:pull-request:{}",
+            pull.number
+        ),
+        None => format!("pull-request:github-pr:{}", pull.number),
+    };
+    let metadata = json!({
+        "githubRepositoryId": pull.repository_id,
+        "githubPullRequestNumber": pull.number,
+        "factoryAuthored": true,
+        "state": "open",
+        "merged": false,
+        "draft": false,
+    });
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources
+            (id, org_id, factory_project_id, work_item_id, provider, integration_id,
+             source_type, external_id, source_key, url, key, state, labels, metadata, role,
+             revision, created_at, updated_at)
+         SELECT gen_random_uuid(), org_id, factory_project_id, work_item_id, 'github', 'github',
+             'pull-request', $3, 'github:' || $3, $4, $5, 'open', '[]'::jsonb, $6, 'attached',
+             1, now(), now()
+         FROM factory_board_items
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&card.project)
+    .bind(&card.id)
+    .bind(external)
+    .bind(&pull.url)
+    .bind(format!("#{}", pull.number))
+    .bind(metadata)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub(super) enum Finished {

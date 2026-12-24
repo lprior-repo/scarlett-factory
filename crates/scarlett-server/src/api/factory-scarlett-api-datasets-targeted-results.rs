@@ -222,6 +222,7 @@ pub(in super::super) struct Execution {
     pub(in super::super) started_at: DateTime<Utc>,
     pub(in super::super) completed_at: DateTime<Utc>,
     pub(in super::super) outcome: Option<Result<Value, ProcessorError>>,
+    pub(in super::super) retries: i32,
 }
 
 pub(in super::super) async fn settle_managed(
@@ -410,7 +411,10 @@ async fn write_result(
     sqlx::query("SET LOCAL TIME ZONE 'UTC'")
         .execute(&mut **tx)
         .await?;
-    let projection = experiment_result_projection("'workflow'::text");
+    let projection = experiment_result_projection(match current.binding.target_type.as_deref() {
+        Some("agent") => "'agent'::text",
+        _ => "'workflow'::text",
+    });
     let query = format!(
         r#"WITH existing AS (
             SELECT id FROM scarlett_experiment_results
@@ -422,7 +426,7 @@ async fn write_result(
                 "organizationId"=$10,"projectId"=$11,
                 "startedAt"=$12::timestamptz AT TIME ZONE 'UTC',"startedAtZ"=$12,
                 "completedAt"=$13::timestamptz AT TIME ZONE 'UTC',"completedAtZ"=$13,
-                "retryCount"=0,attempt=$3,"traceId"=NULL,status=NULL,tags=NULL,"toolMockReport"=NULL,
+                "retryCount"=$15,attempt=$3,"traceId"=NULL,status=NULL,tags=NULL,"toolMockReport"=NULL,
                 comment=CASE WHEN $14 THEN NULL ELSE comment END
             WHERE id=(SELECT id FROM existing) RETURNING *
         ), inserted AS (
@@ -430,7 +434,7 @@ async fn write_result(
                 id,"experimentId","itemId",attempt,"itemDatasetVersion",input,output,"groundTruth",metadata,error,
                 "organizationId","projectId","startedAt","startedAtZ","completedAt","completedAtZ","retryCount","createdAt","createdAtZ"
             ) SELECT gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
-                $12 AT TIME ZONE 'UTC',$12,$13 AT TIME ZONE 'UTC',$13,0,now() AT TIME ZONE 'UTC',now()
+                $12 AT TIME ZONE 'UTC',$12,$13 AT TIME ZONE 'UTC',$13,$15,now() AT TIME ZONE 'UTC',now()
             WHERE NOT EXISTS(SELECT 1 FROM existing) RETURNING *
         ) SELECT {projection} FROM (SELECT * FROM updated UNION ALL SELECT * FROM inserted) r"#,
     );
@@ -484,6 +488,7 @@ async fn write_result(
         .bind(execution.started_at)
         .bind(execution.completed_at)
         .bind(purged)
+        .bind(execution.retries)
         .fetch_one(&mut **tx)
         .await
 }

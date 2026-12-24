@@ -210,6 +210,10 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM public.scarlett_thread_state WHERE \"threadId\" = $1")
+        .bind(thread_id)
+        .execute(&mut *tx)
+        .await?;
     for table in vector_tables(&mut tx).await? {
         let sql = format!(
             "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",
@@ -249,6 +253,10 @@ pub async fn delete_thread_locked(
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM public.scarlett_thread_state WHERE \"threadId\" = $1")
+        .bind(thread_id)
+        .execute(&mut *tx)
+        .await?;
     for table in vector_tables(&mut tx).await? {
         let sql = format!(
             "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",

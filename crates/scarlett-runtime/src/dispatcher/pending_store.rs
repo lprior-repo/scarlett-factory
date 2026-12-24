@@ -84,8 +84,13 @@ impl PgPendingStartStore {
             },
         )
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))
+        .map_err(storage_error)
     }
+}
+
+/// PostgreSQL's own text can quote stored values, so only its kind is kept.
+fn storage_error(error: sqlx::Error) -> crate::run_start::StartError {
+    crate::run_start::StartError::unknown(crate::turn::FactoryError::database(&error).0)
 }
 
 #[derive(sqlx::FromRow)]
@@ -132,7 +137,7 @@ impl PendingStartStore for PgPendingStartStore {
         .bind(&record.factory_project_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         let Some(binding) = binding else {
             return Ok(None);
         };
@@ -150,7 +155,7 @@ impl PendingStartStore for PgPendingStartStore {
         .bind(&binding.factory_project_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         let (title, started_by) = match card {
             Some(card) => {
                 let Some(session) = card.sessions.get(&binding.role) else {
@@ -202,7 +207,7 @@ impl PendingStartStore for PgPendingStartStore {
     ) -> Result<bool, crate::run_start::StartError> {
         let row = complete_pending_start(&self.pool, identity(self, record), SystemClock::now_ms())
             .await
-            .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+            .map_err(storage_error)?;
         Ok(row.is_some())
     }
 
@@ -223,7 +228,7 @@ impl PendingStartStore for PgPendingStartStore {
             },
         )
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         match settled {
             Some(_) => Ok(()),
             None => Err(crate::run_start::StartError::unknown(

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 use tokio::sync::{oneshot, watch};
@@ -260,12 +261,29 @@ impl SandboxToolRunner {
         Self::with_cancel(roots, RunnerLimits::default(), cancel)
     }
 
+    pub fn for_repository(
+        roots: AllowedRoots,
+        toolchain: Option<Toolchain>,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
+        let toolchain = toolchain.map_or_else(toolchain_from_env, Ok)?;
+        Self::with_toolchain(roots, toolchain, RunnerLimits::default(), cancel)
+    }
+
     pub fn with_cancel(
         roots: AllowedRoots,
         limits: RunnerLimits,
         cancel: CancelFlag,
     ) -> Result<Self, FactoryError> {
-        let toolchain = toolchain_from_env()?;
+        Self::with_toolchain(roots, toolchain_from_env()?, limits, cancel)
+    }
+
+    fn with_toolchain(
+        roots: AllowedRoots,
+        toolchain: Toolchain,
+        limits: RunnerLimits,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
         let resources = ResourceLimits::from_environment()
             .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {
@@ -292,18 +310,23 @@ impl AsyncToolRunner for SandboxToolRunner {
                         package,
                         filter,
                         directory,
-                    } = serde_json::from_value(args.clone())
-                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    } = match CargoTestArgs::deserialize(args) {
+                        Ok(args) => args,
+                        Err(error) => return Ok(refused(name, &error)),
+                    };
                     (JobRequest::CargoTest { package, filter }, directory)
                 }
                 RUN_CARGO_CHECK => {
                     let CargoCheckArgs { package, directory } =
-                        serde_json::from_value(args.clone())
-                            .map_err(|error| FactoryError::new(error.to_string()))?;
+                        match CargoCheckArgs::deserialize(args) {
+                            Ok(args) => args,
+                            Err(error) => return Ok(refused(name, &error)),
+                        };
                     (JobRequest::CargoCheck { package }, directory)
                 }
-                _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
+                _ => return Ok(refused(name, &"unsupported tool")),
             };
+            let names_directory = directory.is_some();
             let spec = JobSpec {
                 roots: self.roots.clone(),
                 toolchain: self.toolchain.clone(),
@@ -343,10 +366,34 @@ impl AsyncToolRunner for SandboxToolRunner {
                     return Err(stopped());
                 }
             };
-            let outcome =
-                outcome.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
-            Ok(outcome_json(&outcome))
+            job_result(name, names_directory, outcome)
         })
+    }
+}
+
+/// An error result the model can read and correct in its next step.
+fn refused(tool: &str, reason: &dyn std::fmt::Display) -> Value {
+    json!({"isError":true,"content":format!("{tool}: {reason}")})
+}
+
+/// Arguments the sandbox rejected go back to the model. Every other sandbox
+/// failure is ours, so it still ends the turn.
+fn job_result(
+    tool: &str,
+    names_directory: bool,
+    outcome: Result<JobOutcome, SandboxError>,
+) -> Result<Value, FactoryError> {
+    match outcome {
+        Ok(outcome) => Ok(outcome_json(&outcome)),
+        Err(
+            error @ (SandboxError::InvalidName { .. } | SandboxError::NotCargoDirectory { .. }),
+        ) => Ok(refused(tool, &error)),
+        Err(error @ (SandboxError::NotAbsolute { .. } | SandboxError::PathEscape { .. }))
+            if names_directory =>
+        {
+            Ok(refused(tool, &error))
+        }
+        Err(error) => Err(FactoryError::new(error.to_string())),
     }
 }
 
@@ -369,6 +416,52 @@ mod tests {
             state: Arc::new(Mutex::new(WorkerState::default())),
             thread: Some(thread),
         }
+    }
+
+    #[tokio::test]
+    async fn wrong_arguments_are_answered_instead_of_ending_the_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scratch = tempfile::tempdir()?;
+        let [worktree, temp] = ["worktree", "temp"].map(|name| scratch.path().join(name));
+        std::fs::create_dir(&worktree)?;
+        std::fs::create_dir(&temp)?;
+        let tool = PathBuf::from("/usr/bin/true");
+        let mut runner = SandboxToolRunner::for_repository(
+            AllowedRoots { worktree, temp },
+            Some(Toolchain {
+                cargo: tool.clone(),
+                rustc: tool,
+            }),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        for (tool, args, reason) in [
+            (RUN_CARGO_TEST, json!({}), "package"),
+            (
+                RUN_CARGO_CHECK,
+                json!({"package":"a","filter":"b"}),
+                "filter",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"crates/a"}),
+                "omit directory",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"../out"}),
+                "escapes",
+            ),
+        ] {
+            let answer = runner.run(tool, &args).await?;
+            assert_eq!(answer["isError"], true, "{answer}");
+            assert!(
+                answer["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{answer}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -463,5 +556,54 @@ mod tests {
             runner.worker.is_some(),
             "a live worker must be kept for later runs"
         );
+    }
+
+    #[tokio::test]
+    async fn model_mistakes_are_answered_and_infrastructure_failures_end_the_turn() {
+        let mut runner = SandboxToolRunner {
+            roots: AllowedRoots {
+                worktree: PathBuf::from("/unused/worktree"),
+                temp: PathBuf::from("/unused/temp"),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/unused/bin/cargo"),
+                rustc: PathBuf::from("/unused/bin/rustc"),
+            },
+            limits: RunnerLimits::default(),
+            resources: ResourceLimits::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: None,
+        };
+        for (tool, args) in [
+            (RUN_CARGO_TEST, json!({"package": 7})),
+            (RUN_CARGO_CHECK, json!({"package": "a", "extra": true})),
+            ("rm_rf", json!({})),
+        ] {
+            let answer = runner.run(tool, &args).await.expect("an error result");
+            assert_eq!(answer["isError"], true, "{answer}");
+        }
+        assert!(
+            runner.worker.is_none(),
+            "a refused call must not start a job"
+        );
+
+        let escape = || {
+            Err(SandboxError::PathEscape {
+                path: PathBuf::from("/etc"),
+            })
+        };
+        assert_eq!(
+            job_result(RUN_CARGO_CHECK, true, escape()).expect("the model chose this path")["isError"],
+            true
+        );
+        job_result(RUN_CARGO_CHECK, false, escape()).expect_err("the configured roots are wrong");
+        job_result(
+            RUN_CARGO_CHECK,
+            true,
+            Err(SandboxError::Isolation {
+                message: "no namespace".into(),
+            }),
+        )
+        .expect_err("a broken sandbox is not the model's mistake");
     }
 }

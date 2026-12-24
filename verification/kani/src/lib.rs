@@ -6,6 +6,24 @@ mod guards;
 #[path = "fleet.rs"]
 mod fleet;
 
+// The dispatch contracts, included by path from scarlett-core under the
+// module path they use there (`crate::contracts::...`). Paths inside this
+// inline module resolve from `src/contracts/`.
+#[cfg(kani)]
+#[allow(dead_code, unused_imports)]
+mod contracts {
+    #[path = "../../../../crates/scarlett-core/src/contracts/factory_dispatch_errors.rs"]
+    pub mod factory_dispatch_errors;
+    #[path = "../../../../crates/scarlett-core/src/contracts/factory_dispatch_policy.rs"]
+    pub mod factory_dispatch_policy;
+    #[path = "../../../../crates/scarlett-core/src/contracts/factory_dispatch_cycle.rs"]
+    pub mod factory_dispatch_cycle;
+}
+
+#[cfg(kani)]
+#[path = "dispatch_proofs.rs"]
+mod dispatch_proofs;
+
 #[cfg(kani)]
 mod proofs {
     use super::fleet::{
@@ -205,7 +223,7 @@ mod proofs {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(20, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
-        assert_eq!(plan(&snapshot, &sol_low_policy).selected.len(), 1);
+        assert_eq!(plan_for(&snapshot, &sol_low_policy).selected.len(), 1);
 
         snapshot.running = workers(19, ModelTier::Auto);
         let plan_result = plan(&snapshot, &sol_low_policy);
@@ -218,7 +236,7 @@ mod proofs {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(1, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::Auto)];
-        let positive_plan = plan(&snapshot, &auto_policy);
+        let positive_plan = plan_for(&snapshot, &auto_policy);
         assert_eq!(positive_plan.selected.len(), 1);
         assert_eq!(positive_plan.selected[0].model_tier, ModelTier::Auto);
 
@@ -289,7 +307,7 @@ mod proofs {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(20, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
-        let plan = plan(&snapshot, &trial);
+        let plan = plan_for(&snapshot, &trial);
         assert_eq!(plan.selected.len(), 1);
         assert_eq!(plan.selected[0].model_tier, ModelTier::SolLow);
     }
@@ -301,12 +319,12 @@ mod proofs {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(98, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
-        assert!(plan(&snapshot, &default_policy).selected.is_empty());
+        assert!(plan_for(&snapshot, &default_policy).selected.is_empty());
 
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(99, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
-        assert_eq!(plan(&snapshot, &default_policy).selected.len(), 1);
+        assert_eq!(plan_for(&snapshot, &default_policy).selected.len(), 1);
     }
 
     #[kani::proof]

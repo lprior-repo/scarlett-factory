@@ -1,3 +1,5 @@
+mod daily;
+mod goals;
 mod historical_cutoff;
 mod spec_cli;
 mod spec_flow;

@@ -1,0 +1,123 @@
+use std::path::{Path as FilePath, PathBuf};
+
+use axum::Extension;
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{Path, Query, Request};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use chrono::{Local, NaiveDate, Utc};
+use scarlett_core::goals::GoalsReport;
+use scarlett_runtime::daily::{self, DailyError};
+use scarlett_runtime::goals::{GOALS_FILE_ENV, report};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{ProjectReads, native_json};
+
+#[derive(Deserialize)]
+pub(super) struct DailyQuery {
+    date: Option<NaiveDate>,
+}
+
+fn goals_file() -> Option<PathBuf> {
+    std::env::var_os(GOALS_FILE_ENV).map(PathBuf::from)
+}
+
+fn unavailable(
+    code: &'static str,
+    project: &str,
+    error: &(dyn std::error::Error + 'static),
+    headers: &HeaderMap,
+) -> Response {
+    tracing::warn!(project, reason = ?error, "{code}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": code, "message": error.to_string() }),
+        headers,
+    )
+}
+
+/// The project's id, or the response for a project this server does not have.
+async fn known_project(
+    storage: &ProjectReads,
+    path: Result<Path<String>, PathRejection>,
+    code: &'static str,
+    headers: &HeaderMap,
+) -> Result<String, Response> {
+    let id = path.map(|Path(id)| id.to_ascii_lowercase());
+    let Some(id) = id.ok().filter(|id| super::factory_projects::is_uuid(id)) else {
+        return Err(missing(headers));
+    };
+    let known = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = 'local' AND id = $1::uuid)",
+    )
+    .bind(&id)
+    .fetch_one(&storage.pool)
+    .await;
+    match known {
+        Ok(true) => Ok(id),
+        Ok(false) => Err(missing(headers)),
+        Err(error) => Err(unavailable(code, &id, &error, headers)),
+    }
+}
+
+fn missing(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Project not found" }),
+        headers,
+    )
+}
+
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    const UNAVAILABLE: &str = "goals_unavailable";
+    let headers = request.headers();
+    let id = match known_project(&storage, path, UNAVAILABLE, headers).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    let goals = match goals_file() {
+        Some(file) => report(&storage.pool, &file, "local", &id).await,
+        None => Ok(GoalsReport::default()),
+    };
+    match goals {
+        Ok(goals) => native_json(StatusCode::OK, json!(goals), headers),
+        Err(error) => unavailable(UNAVAILABLE, &id, &error, headers),
+    }
+}
+
+pub(super) async fn daily(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<DailyQuery>, QueryRejection>,
+    request: Request,
+) -> Response {
+    const UNAVAILABLE: &str = "daily_report_unavailable";
+    let headers = request.headers();
+    let refused = |message: String| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_date", "message": message }),
+            headers,
+        )
+    };
+    let Ok(Query(DailyQuery { date })) = query else {
+        return refused("date must be a day such as 2026-12-23".to_owned());
+    };
+    let id = match known_project(&storage, path, UNAVAILABLE, headers).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    let file = goals_file();
+    let file = file.as_deref().map(FilePath::new);
+    let clock = (Utc::now(), &Local);
+    match daily::report(&storage.pool, file, "local", &id, date, clock).await {
+        Ok(report) => native_json(StatusCode::OK, json!(report), headers),
+        Err(error @ DailyError::NotDue(_)) => refused(error.to_string()),
+        Err(error) => unavailable(UNAVAILABLE, &id, &error, headers),
+    }
+}

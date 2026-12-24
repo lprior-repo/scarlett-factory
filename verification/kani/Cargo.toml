@@ -10,6 +10,9 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+# factory_dispatch_errors.rs, included by path for the dispatch proofs.
+regex = "1"
+# fleet/model.rs derives its errors with thiserror.
 thiserror = "2"
 
 [lints.rust]

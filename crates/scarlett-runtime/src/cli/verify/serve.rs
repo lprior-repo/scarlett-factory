@@ -156,11 +156,28 @@ impl Verifier {
         {
             validate_required_tests(&package.required_tests)
                 .map_err(|_| "verifier policy has an invalid required test list")?;
+            package.read_holdouts()?;
+            for file in package.holdout_files() {
+                let file = file.canonicalize()?;
+                if roots.iter().any(|root| file.starts_with(root)) {
+                    return Err(
+                        "holdout tests must be outside every directory the verifier shares".into(),
+                    );
+                }
+            }
         }
-        for executable in [&options.cargo, &options.rustc] {
+        let repository_toolchains = policy
+            .repositories()
+            .iter()
+            .filter_map(VerifiedRepository::toolchain)
+            .flat_map(|toolchain| [&toolchain.cargo, &toolchain.rustc]);
+        for executable in [&options.cargo, &options.rustc]
+            .into_iter()
+            .chain(repository_toolchains)
+        {
             if !executable.is_absolute() || !executable.is_file() {
                 return Err(
-                    "SCARLETT_CARGO and SCARLETT_RUSTC must name absolute executables".into(),
+                    "SCARLETT_CARGO, SCARLETT_RUSTC and policy toolchains must name absolute executables".into(),
                 );
             }
         }
@@ -405,6 +422,10 @@ impl Verifier {
         for extension in ["json", "sig"] {
             remove(&self.receipts.join(format!("{}.{extension}", request.tree)))?;
         }
+        let (cargo, rustc) = match approved.repository.toolchain() {
+            Some(toolchain) => (toolchain.cargo.clone(), toolchain.rustc.clone()),
+            None => (self.options.cargo.clone(), self.options.rustc.clone()),
+        };
         verify_patch(
             Verification {
                 checkout,
@@ -413,8 +434,8 @@ impl Verifier {
                 package: approved.package.name.clone(),
                 cache,
                 store: self.options.store.clone(),
-                cargo: self.options.cargo.clone(),
-                rustc: self.options.rustc.clone(),
+                cargo,
+                rustc,
                 require_tests: approved.package.required_tests.clone(),
                 editable: approved.package.editable().to_vec(),
                 signing_key: Some(self.options.signing_key.clone()),
@@ -430,6 +451,7 @@ impl Verifier {
                 patch,
                 access: &approved.access,
                 expected_passed: Some(request.passed),
+                holdouts: approved.package.read_holdouts()?,
                 cache_authority: None,
             },
             &work,

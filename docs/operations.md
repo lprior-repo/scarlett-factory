@@ -225,12 +225,48 @@ mv "$map.new" "$map"
 
 Use a new `publish_branch` for each publication. If dependencies changed, vendor again.
 
+### Follow a branch and let cards run to a pull request
+
+Instead of pinning a commit by hand, a `repositories.json` entry can follow the trusted branch. Each run then starts from the newest commit, pushes its own branch and opens a pull request.
+
+```json
+{
+  "org_id": "local",
+  "factory_project_id": "<project UUID>",
+  "project_repository_id": "<link UUID>",
+  "remote_url": "https://github.com/example/project.git",
+  "mirror_path": "/home/me/.local/state/scarlett/mirrors/project.git",
+  "revision": "refs/heads/main",
+  "publish_branch": "scarlett/card-{start}",
+  "token_env": "SCARLETT_GIT_TOKEN",
+  "unattended": true,
+  "toolchain": {
+    "cargo": "/home/me/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/cargo",
+    "rustc": "/home/me/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "version": "<output of that rustc -Vv>"
+  }
+}
+```
+
+- `revision` set to `refs/heads/<branch>` needs both `mirror_path` and `remote_url`. The server fetches the branch into the mirror when a run starts. Branches under `scarlett/` are refused.
+- `{start}` in `publish_branch` becomes the id of the run start, so no two runs share a branch.
+- After a push, the server opens a pull request against the followed branch and attaches it to the card. The token needs permission to push and to open pull requests. Merging stays with you. A review run checks out the head of that pull request.
+- `toolchain` is optional and replaces `SCARLETT_CARGO`, `SCARLETT_RUSTC` and `SCARLETT_VERIFIED_TOOLCHAIN` for this repository. Set `toolchain` with the same `cargo` and `rustc` in the repository's `policy.json` entry.
+- `unattended` lets card runs patch, test and publish without asking a person. The agent then has no tool to ask questions. Permission rules saved as "ask" or "deny" still apply. Chat sessions still ask.
+- To let cards move by themselves, also turn on automatic start for the board's phases and automatic approval for the plan.
+
+Vendor again when the followed branch changes its dependencies.
+
 ### Verifier settings and limits
 
 - `SCARLETT_VERIFICATION_WAIT_SECONDS` in `native.env`: how long a publish waits for the verifier. Whole seconds from 1 to 540. The default is 300. The wait also ends 30 seconds before the ten-minute turn limit. A package whose clean build and tests take longer cannot be published.
 - `SCARLETT_VERIFICATION_REQUESTS`, `SCARLETT_VERIFIED_RECEIPTS` and `SCARLETT_ARTIFACT_STORE`: if you change one in `native.env`, set the same value in `verifier.env`.
 - The server reads `policy.json` for each patch, so it needs no restart. The verifier reads the policy when it starts, so restart the verifier after a change.
 - A package without required tests is refused at start. To accept one anyway, set `"required_tests": []` and `"allow_no_required_tests": true` for it. Any passing test then counts, including one the candidate wrote.
+- To check requirements with tests the agent never sees, list `holdouts` for a package: `"holdouts": [{"clause": "REQ-7", "file": "/home/me/.config/scarlett/verifier/holdouts/req_7.rs"}]`. Each file is one integration test file for that package, with at least one test. Keep the files outside the repository and the shared directories, and closed to writing by other accounts.
+  - They run after the visible tests pass. If one fails, the agent is told the clause id and nothing else. The verifier log may show more.
+  - They cost one more build and test run per publish, and one more per clause after a failure. Raise `SCARLETT_VERIFICATION_WAIT_SECONDS` if needed. At most 16 clauses for each package.
+  - An older release refuses a policy with `holdouts`. Remove the list before you roll back past this feature.
 - Use one policy entry per repository URL.
 - To allow more paths, list path patterns under `editable` for a package. The list replaces the default. Patterns start at the repository root and are case-sensitive. `*` matches inside one name. `**` matches any number of directories.
 
@@ -406,6 +442,8 @@ The first start may run a database upgrade. Read section 12 before you start a d
 
 Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Without both, no turn runs. Add `SCARLETT_TURN_PROVIDER_KEY` only if the provider needs one. The sandbox worktree and temp settings are described in the example file.
 
+If people reach the server through a public hostname or a reverse proxy, set `SCARLETT_PUBLIC_URL` in `native.env` to that origin, for example `https://scarlett.example.com`. Sign-in redirects and A2A agent cards then use it. Without it, the server only trusts a loopback `Host` such as `localhost:4111`. For any other `Host` it sends relative links, because a client can put anything in that header.
+
 ### Built-in model router
 
 The server can pick a model for each turn itself. It compares the models for sale on Surplus by benchmark score, speed and price, and tries another seller when one fails. To turn it on in `native.env`:
@@ -448,6 +486,26 @@ curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -
 `/ready` returns `"dispatch_paused": true` or `false`. The status code does not change when dispatch is paused.
 
 A ready server does not prove that a model answers. Check the model catalog separately, as the last command does.
+
+### Goals
+
+The Operations page shows each project's goals and their current value. Set `SCARLETT_GOALS_FILE` in `native.env` to a file like this, then restart the server once. Later edits to the file show on the next page load.
+
+```json
+{"objectives": [{
+  "id": "aws-inventory-publish",
+  "factory_project_id": "00000000-0000-4000-8000-000000000000",
+  "title": "AWS Inventory cards reach a verified publish without manual help",
+  "since": "2026-12-24T00:00:00Z",
+  "key_results": [{"id": "aws-inventory-publish-kr1", "metric": "cards_published_unaided", "target_percent": 80}]
+}]}
+```
+
+- A project has at most five objectives. Every id is unique in the file. An invalid file shows its error on the page and changes nothing else.
+- `cards_published_unaided` is the share of started cards that reached a verified publish with no human action on the card after its first run began. Approving, retrying, moving and editing a card all count as help. Messages in the card's chat are not detected.
+- A card that is still running, failed or lost counts as not published.
+- Publishes are recorded from the release that added this page section. Set `since` to that time or later. Cards that started earlier are not counted.
+- If the server dies between a push and its database write, that publish is not recorded. The log line `a verified publish was not recorded` covers a failed write, not a crash.
 
 ## 8. Pause and resume
 
@@ -493,7 +551,8 @@ After you stop a run:
 - Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
 - If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
 - Restarting the server ends any run that waits for a tool approval. Send the message again.
-- The turn keeps its fleet capacity when nobody knows whether the provider finished. Release it by hand, as below.
+- A run that ends with an error gives its fleet capacity back. You can retry the card at once.
+- A turn keeps its fleet capacity only when the server died during it. Release it by hand, as below.
 
 ### Release a held turn
 

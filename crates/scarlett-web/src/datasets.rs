@@ -38,10 +38,6 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
             }
         }
     });
-    let mut name = use_signal(String::new);
-    let mut description = use_signal(String::new);
-    let mut error = use_signal(|| None::<String>);
-    let mut saving = use_signal(|| false);
     let selected = datasets
         .read()
         .as_ref()
@@ -52,15 +48,6 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
                 .and_then(|id| list.iter().find(|dataset| &dataset.id == id))
         })
         .cloned();
-    let selected_for_effect = selected.clone();
-
-    use_effect(move || {
-        if let Some(dataset) = selected_for_effect.clone() {
-            name.set(dataset.name);
-            description.set(dataset.description);
-        }
-    });
-
     let has_selection = dataset_id.is_some();
     rsx! {
         main { class: "dataset-page",
@@ -87,45 +74,63 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
                     if !has_selection {
                         p { "Select a dataset to view or edit its details." }
                     } else if let Some(dataset) = selected {
-                        h2 { "Edit dataset" }
-                        p { "ID: {dataset.id}" }
-                        form {
-                            onsubmit: move |event| {
-                                event.prevent_default();
-                                let Some(id) = dataset_id.clone() else { return };
-                                let next_name = name();
-                                let next_description = description();
-                                saving.set(true);
-                                error.set(None);
-                                spawn(async move {
-                                    let result = api::patch::<Dataset>(
-                                        &format!("/api/datasets/{}", api::encode(&id)),
-                                        &DatasetUpdate { name: &next_name, description: &next_description },
-                                    ).await;
-                                    match result {
-                                        Ok(_) => match api::get::<Dataset>(&format!("/api/datasets/{}", api::encode(&id))).await {
-                                            Ok(fresh) => {
-                                                name.set(fresh.name);
-                                                description.set(fresh.description);
-                                                reload += 1;
-                                            }
-                                            Err(err) => error.set(Some(format!("Saved, but readback failed: {err}"))),
-                                        },
-                                        Err(err) => error.set(Some(err.to_string())),
-                                    }
-                                    saving.set(false);
-                                });
-                            },
-                            label { "Name", input { name: "name", value: "{name}", required: true, oninput: move |event| name.set(event.value()) } }
-                            label { "Description", textarea { name: "description", value: "{description}", oninput: move |event| description.set(event.value()) } }
-                            crate::ui::Button { primary: true, submit: true, disabled: saving(), if saving() { "Saving…" } else { "Save changes" } }
-                        }
-                        if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+                        DatasetEditor { key: "{dataset.id}", dataset, on_saved: move |()| reload += 1 }
                     } else if datasets.read().is_some() {
                         p { class: "error", role: "alert", "Dataset not found." }
                     }
                 }
             }
         }
+    }
+}
+
+/// Keyed by dataset, so choosing another one starts from its saved values while
+/// a refreshed list leaves what is being typed alone.
+#[component]
+fn DatasetEditor(dataset: Dataset, on_saved: EventHandler<()>) -> Element {
+    let Dataset {
+        id,
+        name: saved_name,
+        description: saved_description,
+    } = dataset;
+    let mut name = use_signal(|| saved_name);
+    let mut description = use_signal(|| saved_description);
+    let mut error = use_signal(|| None::<String>);
+    let mut saving = use_signal(|| false);
+    rsx! {
+        h2 { "Edit dataset" }
+        p { "ID: {id}" }
+        form {
+            onsubmit: move |event| {
+                event.prevent_default();
+                let id = id.clone();
+                let next_name = name();
+                let next_description = description();
+                saving.set(true);
+                error.set(None);
+                spawn(async move {
+                    let result = api::patch::<Dataset>(
+                        &format!("/api/datasets/{}", api::encode(&id)),
+                        &DatasetUpdate { name: &next_name, description: &next_description },
+                    ).await;
+                    match result {
+                        Ok(_) => match api::get::<Dataset>(&format!("/api/datasets/{}", api::encode(&id))).await {
+                            Ok(fresh) => {
+                                name.set(fresh.name);
+                                description.set(fresh.description);
+                                on_saved.call(());
+                            }
+                            Err(err) => error.set(Some(format!("Saved, but readback failed: {err}"))),
+                        },
+                        Err(err) => error.set(Some(err.to_string())),
+                    }
+                    saving.set(false);
+                });
+            },
+            label { "Name", input { name: "name", value: "{name}", required: true, oninput: move |event| name.set(event.value()) } }
+            label { "Description", textarea { name: "description", value: "{description}", oninput: move |event| description.set(event.value()) } }
+            crate::ui::Button { primary: true, submit: true, disabled: saving(), if saving() { "Saving…" } else { "Save changes" } }
+        }
+        if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
     }
 }

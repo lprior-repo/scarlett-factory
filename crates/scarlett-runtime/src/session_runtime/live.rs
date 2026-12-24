@@ -1,9 +1,7 @@
 #[cfg(target_os = "linux")]
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::live_sessions::live_sessions::PendingSuspension;
 use crate::live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
 use crate::live_sessions::session_conversation::ConversationLive;
 use crate::live_sessions::session_sandbox_start::{HostError, StartLive};
@@ -20,8 +18,6 @@ pub struct LiveSession {
     resource_id: String,
     thread_id: Mutex<Option<String>>,
     project_id: Option<String>,
-    active_turns: AtomicUsize,
-    pending: Mutex<Vec<PendingSuspension>>,
     org_seed_gate: Mutex<()>,
     state: LiveSessionState,
     workspace: Mutex<Option<LocalWorkspace>>,
@@ -46,8 +42,6 @@ impl LiveSession {
             resource_id,
             thread_id: Mutex::new(thread_id),
             project_id,
-            active_turns: AtomicUsize::new(0),
-            pending: Mutex::new(Vec::new()),
             org_seed_gate: Mutex::new(()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
@@ -70,6 +64,11 @@ impl LiveSession {
         &self.resource_id
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn project_id(&self) -> Option<&str> {
+        self.project_id.as_deref()
+    }
+
     pub fn state(&self) -> &LiveSessionState {
         &self.state
     }
@@ -82,10 +81,6 @@ impl LiveSession {
         self.thread_id
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn pending_slot(&self) -> MutexGuard<'_, Vec<PendingSuspension>> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn workspace_slot(&self) -> MutexGuard<'_, Option<LocalWorkspace>> {
@@ -129,39 +124,6 @@ impl LiveSession {
         *self.thread_slot() = Some(thread_id.to_owned());
     }
 
-    pub(super) fn begin_turn(&self) {
-        self.active_turns.fetch_add(1, Ordering::AcqRel);
-    }
-
-    pub(super) fn end_turn(&self) {
-        self.active_turns.fetch_sub(1, Ordering::AcqRel);
-    }
-
-    pub(super) fn record_events(&self, events: &[Value]) {
-        let mut pending = self.pending_slot();
-        for event in events {
-            let Some(tool_call_id) = event.get("toolCallId").and_then(Value::as_str) else {
-                continue;
-            };
-            match event.get("type").and_then(Value::as_str) {
-                Some("tool_approval_required") => {
-                    if !pending.iter().any(|p| p.tool_call_id == tool_call_id) {
-                        pending.push(PendingSuspension {
-                            tool_call_id: tool_call_id.to_owned(),
-                            tool_name: event
-                                .get("toolName")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                        });
-                    }
-                }
-                Some("tool_end") => pending.retain(|p| p.tool_call_id != tool_call_id),
-                _ => {}
-            }
-        }
-    }
-
     pub(super) fn seed_org(&self, org_id: Option<&str>) -> Result<(), HostError> {
         let _seed_guard = self
             .org_seed_gate
@@ -186,28 +148,6 @@ impl LiveSession {
 
     pub(super) fn merge_state(&self, updates: Map<String, Value>) {
         self.state.merge(updates);
-    }
-}
-
-impl crate::live_sessions::live_sessions::LiveSession for LiveSession {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn is_running(&self) -> bool {
-        self.active_turns.load(Ordering::Acquire) > 0
-    }
-
-    fn thread_id(&self) -> Option<String> {
-        self.current_thread()
-    }
-
-    fn project_id(&self) -> Option<String> {
-        self.project_id.clone()
-    }
-
-    fn pending_suspensions(&self) -> Vec<PendingSuspension> {
-        self.pending_slot().clone()
     }
 }
 

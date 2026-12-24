@@ -131,9 +131,15 @@ async fn prepare(
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         }
     }
-    super::super::factory_workflow_preflight::validate(pool, config)
-        .await
-        .map_err(|error| err(StatusCode::INTERNAL_SERVER_ERROR, error))
+    match super::super::factory_workflow_preflight::validate(pool, config).await {
+        Ok(order) => Ok(order),
+        Err(super::super::factory_workflow_preflight::PreflightError::Invalid(message)) => {
+            Err(err(StatusCode::BAD_REQUEST, message))
+        }
+        Err(super::super::factory_workflow_preflight::PreflightError::Storage(message)) => {
+            Err(err(StatusCode::INTERNAL_SERVER_ERROR, message))
+        }
+    }
 }
 
 fn ordered_definitions(config: &Value, order: Vec<usize>) -> impl Iterator<Item = &Value> {

@@ -896,7 +896,7 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
             .cloned()
             .ok_or_else(|| serde_json::Error::io(std::io::Error::other("missing provider error")))
     }) {
-        Ok(body) => native_json(StatusCode::INTERNAL_SERVER_ERROR, body, headers),
+        Ok(body) => native_json(StatusCode::SERVICE_UNAVAILABLE, body, headers),
         Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Unable to load Scarlett API registry",
@@ -1303,7 +1303,7 @@ mod configured_registry_tests {
             None,
         )
         .await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body, json!({"error":"Editor is not configured"}));
 
         let configured = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));

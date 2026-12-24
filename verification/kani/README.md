@@ -74,3 +74,26 @@ The historical evidence below refers only to an earlier guard-only package state
 - `proofs::recovery_refunds_credit_and_fences_the_old_attempt`: a bounded two-attempt consumer trace using production eligibility and generation guards. Its one-credit bookkeeping is harness modeling, not a claim that the pure guard module implements runtime recovery or concurrency.
 
 The recovery trace assumes only that two generation increments fit; covers establish reachability of the first and last admissible generation. The credit harness covers a dependency-ready task with zero credits; the other guard harnesses use no assumptions. These are bounded checks of pure guards and one modeled trace, not end-to-end, concurrent, temporal, or unbounded workflow proofs.
+
+## Dispatch slot planning
+
+`src/dispatch_proofs.rs` checks the dispatcher's cycle planning from
+`crates/scarlett-core/src/contracts/factory_dispatch_{policy,cycle,errors}.rs`,
+included by path under the `crate::contracts` module path they use in
+scarlett-core (`src/contracts/` only anchors those paths). For any slots in
+use and any limits within the bounds in the file, a cycle never books a lane
+past its cap, a lane already over its cap does not grow, partial claims keep
+the caps, `can_reserve` and `additions_to` agree with the caps, and a release
+lowers only its own lane without underflow. Each harness verifies in seconds:
+
+```sh
+run_dispatch_kani() {
+  cargo kani --manifest-path "$PWD/verification/kani/Cargo.toml" -j 1 \
+    --harness "dispatch_proofs::$1"
+}
+
+run_dispatch_kani full_cycle_plan_never_overbooks_a_lane
+run_dispatch_kani partial_claims_never_overbook_a_lane
+run_dispatch_kani reservation_checks_match_the_caps
+run_dispatch_kani release_lowers_only_its_lane_without_underflow
+```

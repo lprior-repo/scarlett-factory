@@ -97,7 +97,8 @@ pub(super) fn generate_body(
             ChatProvider::Groq
             | ChatProvider::Together
             | ChatProvider::Cerebras
-            | ChatProvider::DeepInfra,
+            | ChatProvider::DeepInfra
+            | ChatProvider::Custom,
         ) => json!({"body":request.to_string()}),
         _ => json!({"body":request}),
     };
@@ -159,6 +160,88 @@ pub(super) fn generate_body(
     Ok(body)
 }
 
+/// Rewrites a chat or Anthropic text reply as an OpenAI Responses body.
+pub(super) fn responses_body(
+    provider: AgentProvider,
+    response: &Value,
+) -> Result<Value, &'static str> {
+    let count = |pointer: &str| response.pointer(pointer).and_then(Value::as_u64);
+    let (part, reason, usage) = match provider {
+        AgentProvider::Chat(chat) => {
+            let choice = &response["choices"][0];
+            let refusal = choice["message"]["refusal"]
+                .as_str()
+                .filter(|refusal| !refusal.is_empty());
+            let (part, reason) = if let Some(refusal) = refusal {
+                (json!({"type":"refusal","refusal":refusal}), "stop")
+            } else {
+                let (text, reason) = chat_text(chat, response)?;
+                (json!({"type":"output_text","text":text}), reason)
+            };
+            let usage = json!({
+                "input_tokens":count("/usage/prompt_tokens"),
+                "output_tokens":count("/usage/completion_tokens"),
+                "total_tokens":count("/usage/total_tokens"),
+                "input_tokens_details":{
+                    "cached_tokens":count("/usage/prompt_tokens_details/cached_tokens")
+                },
+                "output_tokens_details":{
+                    "reasoning_tokens":count("/usage/completion_tokens_details/reasoning_tokens")
+                },
+            });
+            (part, reason, usage)
+        }
+        AgentProvider::Native(_) => {
+            let reason = stream_finish_reason(
+                provider,
+                response["stop_reason"].as_str().unwrap_or("end_turn"),
+            );
+            let cached = count("/usage/cache_read_input_tokens");
+            let output = count("/usage/output_tokens");
+            // Anthropic counts cached input apart from `input_tokens`.
+            let input = count("/usage/input_tokens").map(|input| {
+                input
+                    + cached.unwrap_or(0)
+                    + count("/usage/cache_creation_input_tokens").unwrap_or(0)
+            });
+            let usage = json!({
+                "input_tokens":input,
+                "output_tokens":output,
+                "total_tokens":input.zip(output).map(|(input, output)| input + output),
+                "input_tokens_details":{"cached_tokens":cached},
+            });
+            let text = anthropic_text(response);
+            (json!({"type":"output_text","text":text}), reason, usage)
+        }
+    };
+    let incomplete = match reason {
+        "length" => Some("max_output_tokens"),
+        "content-filter" => Some("content_filter"),
+        "tool-calls" => return Err("Invalid JSON response"),
+        _ => None,
+    };
+    let status = if incomplete.is_some() {
+        "incomplete"
+    } else {
+        "completed"
+    };
+    Ok(json!({
+        "id":response["id"],
+        "created_at":response["created"],
+        "model":response["model"],
+        "status":status,
+        "incomplete_details":incomplete.map(|reason| json!({"reason":reason})),
+        "output":[{"type":"message","role":"assistant","status":status,"content":[part]}],
+        "usage":usage,
+    }))
+}
+
+/// Some servers send an empty `tool_calls` list with every plain text reply.
+pub(super) fn has_tool_calls(message: &Value) -> bool {
+    let calls = &message["tool_calls"];
+    !calls.is_null() && !calls.as_array().is_some_and(Vec::is_empty)
+}
+
 fn chat_text(chat: ChatProvider, response: &Value) -> Result<(String, &'static str), &'static str> {
     const INVALID: &str = "Invalid JSON response";
     let choice = &response["choices"][0];
@@ -171,7 +254,7 @@ fn chat_text(chat: ChatProvider, response: &Value) -> Result<(String, &'static s
         || (message["role"] != "assistant"
             && (matches!(chat, ChatProvider::Mistral | ChatProvider::OpenRouter)
                 || !message["role"].is_null()))
-        || !message["tool_calls"].is_null()
+        || has_tool_calls(message)
         || !(usage.is_object() || usage.is_null())
         || ["prompt_tokens", "completion_tokens", "total_tokens"]
             .iter()
@@ -184,7 +267,10 @@ fn chat_text(chat: ChatProvider, response: &Value) -> Result<(String, &'static s
         Value::Array(parts)
             if matches!(
                 chat,
-                ChatProvider::Cerebras | ChatProvider::DeepInfra | ChatProvider::Together
+                ChatProvider::Cerebras
+                    | ChatProvider::DeepInfra
+                    | ChatProvider::Together
+                    | ChatProvider::Custom
             ) =>
         {
             let mut text = String::new();

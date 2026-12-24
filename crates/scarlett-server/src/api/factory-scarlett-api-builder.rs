@@ -97,12 +97,11 @@ fn duplicate_run_id_issue() -> Value {
     })
 }
 
-fn invalid_body(fields: &[&str]) -> Value {
-    let issues = fields
-        .iter()
-        .map(|field| json!({"field": field, "message": "Invalid input: expected string, received undefined"}))
-        .collect::<Vec<_>>();
-    json!({"error": "Invalid request body", "issues": issues})
+fn invalid_body(field: &str, message: &str) -> Value {
+    json!({
+        "error": "Invalid request body",
+        "issues": [{"field": field, "message": format!("Invalid input: {message}")}]
+    })
 }
 
 pub(super) fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -836,7 +835,11 @@ pub(crate) async fn handle(
             match serde_json::from_slice::<Value>(&body_bytes) {
                 Ok(value) => value,
                 Err(_) => {
-                    return native_json(StatusCode::BAD_REQUEST, invalid_body(&["body"]), &headers);
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        invalid_body("body", "the request body is not valid JSON"),
+                        &headers,
+                    );
                 }
             }
         } else {

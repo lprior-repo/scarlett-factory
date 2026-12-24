@@ -2,6 +2,7 @@ use std::fmt;
 
 pub mod anthropic_stream;
 pub mod approval_park;
+pub mod builtin_tools;
 pub mod complete_structured;
 pub mod complete_text;
 pub mod controller_chat;
@@ -10,8 +11,6 @@ pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
-pub mod dyn_tools;
-pub mod generate;
 pub mod goal_judge;
 pub mod goal_step;
 mod http_endpoint;
@@ -51,22 +50,28 @@ pub mod task_state;
 pub mod text_token_estimate;
 pub mod thread_history;
 pub mod tool_call;
-pub mod turn_loop;
-pub mod turn_messages;
-pub mod turn_model;
-pub mod turn_registry;
 pub mod turn_task_tools;
-pub mod turn_tools;
 pub mod turn_wire;
 
 pub use http_endpoint::ResolvedEndpoint;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FactoryError(pub String);
+pub struct FactoryError(pub String, Option<u16>);
 
 impl FactoryError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self(message.into(), None)
+    }
+
+    /// A provider's reply that refused the request, with its HTTP status.
+    pub fn answered(message: impl Into<String>, status: Option<u16>) -> Self {
+        Self(message.into(), status)
+    }
+
+    /// The HTTP status a provider answered with. A status quoted in the text
+    /// never counts.
+    pub fn answered_status(&self) -> Option<u16> {
+        self.1
     }
 
     /// The kind of a database failure and its SQLSTATE. PostgreSQL's own text
@@ -81,7 +86,7 @@ impl FactoryError {
             }),
             _ => None,
         };
-        Self(match (code, error) {
+        Self::new(match (code, error) {
             (Some(code), _) => format!("database error: SQLSTATE {code}"),
             (None, sqlx::Error::Io(_) | sqlx::Error::Tls(_)) => {
                 "database connection failed".to_owned()

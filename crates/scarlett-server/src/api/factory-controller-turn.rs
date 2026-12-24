@@ -66,6 +66,7 @@ use crate::units::factory_model_credential_reads::{
 use crate::units::factory_model_projection::get_auth_provider_id;
 use crate::units::factory_session_model_policy::{self as policy, Address};
 use crate::units::factory_turn_repository::{self as repository, Repository};
+use crate::units::factory_turn_review::{self as review, ReviewTools};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
 struct Dispatch<'a> {
@@ -410,7 +411,7 @@ struct ResumeTurn {
     authorization: Value,
 }
 
-const MAX_STEPS: usize = 12;
+const MAX_STEPS: usize = 24;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -1424,9 +1425,8 @@ impl TurnRuntime {
                         tokio::select! {
                             biased;
                             result = &mut turn => match result {
-                                TurnDisposition::Unknown(reason) => ProviderOutcome::Uncertain(FleetPrepareError::Provider(TurnDisposition::Unknown(reason))),
                                 TurnDisposition::Cancelled => ProviderOutcome::Cancelled,
-                                TurnDisposition::Failed(_) => ProviderOutcome::Failed(FleetPrepareError::Provider(result)),
+                                TurnDisposition::Failed(_) | TurnDisposition::Unknown(_) => ProviderOutcome::Failed(FleetPrepareError::Provider(result)),
                                 disposition => ProviderOutcome::Succeeded(disposition),
                             },
                             changed = cancel.changed() => {
@@ -2087,8 +2087,12 @@ impl TurnRuntime {
                 error => format!("controller turn history failed: {error}"),
             })
         })?;
+        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        let is_review = dispatched_skill == Some(review::SKILL);
         let trusted = self.sandbox.as_ref().filter(|_| match &dispatch {
-            Some(_) => resource != session_id,
+            // A review of outside content keeps its memory to itself, and still
+            // reads the change it judges: its repository tools are read-only.
+            Some(_) => is_review || resource != session_id,
             None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
         });
         let server_attempt = dispatch
@@ -2099,13 +2103,18 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))
             })
             .transpose()?;
-        let pinned_parent = match server_attempt.as_ref() {
+        let mut pinned_parent = match server_attempt.as_ref() {
             Some(attempt) if self.funding_policy.is_some() => {
                 pinned_parent(&self.pool, attempt).await?
             }
             _ => None,
         };
-        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        if pinned_parent.is_none()
+            && is_review
+            && let Some(job) = &dispatch
+        {
+            pinned_parent = review::pull_request_head(&self.pool, job.binding).await?;
+        }
         let repository_optional = dispatched_skill.is_some_and(|skill| {
             scarlett_runtime::run_start::checkout::REPOSITORY_OPTIONAL_SKILLS.contains(&skill)
         });
@@ -2123,6 +2132,7 @@ impl TurnRuntime {
                     Some(lease),
                     pinned_parent,
                     repository_optional,
+                    is_review,
                 )
                     .await
                     .map_err(|reason| {
@@ -2174,8 +2184,21 @@ impl TurnRuntime {
         let is_fleet_dispatch = fleet_route.is_some();
         let funding_logical_turn_id = dispatch.as_ref().map(|job| job.claim.logical_turn_id());
         let dispatched = dispatch.is_some();
-        let (outcome, feed) = match dispatch {
+        let unattended = dispatched
+            && checkout
+                .as_ref()
+                .is_some_and(|checkout| checkout.unattended());
+        let (outcome, review_tools, feed) = match dispatch {
             Some(job) => {
+                let review_tools = match &checkout {
+                    Some(checkout) if is_review => {
+                        ReviewTools::prepare(&self.pool, job.binding, checkout)
+                            .await
+                            .map_err(TurnStartError::Failed)?
+                            .map(|tools| (tools, Arc::clone(job.feed)))
+                    }
+                    _ => None,
+                };
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
                     .await
                     .map_err(TurnStartError::Failed)?
@@ -2187,20 +2210,23 @@ impl TurnRuntime {
                     });
                 (
                     outcome,
+                    review_tools,
                     Some((Arc::clone(job.feed), job.project.to_owned())),
                 )
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         let mut schemas = Vec::new();
         let sandbox = if let Some(roots) = roots {
-            schemas.push(cargo_schema(RUN_CARGO_TEST));
-            schemas.push(cargo_schema(RUN_CARGO_CHECK));
+            let packages = own_packages(&roots.worktree).await;
+            schemas.push(cargo_schema(RUN_CARGO_TEST, &packages));
+            schemas.push(cargo_schema(RUN_CARGO_CHECK, &packages));
             let roots = roots.clone();
             let sandbox_cancel = Arc::clone(&cancel);
+            let toolchain = checkout.as_ref().and_then(|checkout| checkout.toolchain());
             Some(
                 tokio::task::spawn_blocking(move || {
-                    SandboxToolRunner::new_with_cancel(roots, sandbox_cancel)
+                    SandboxToolRunner::for_repository(roots, toolchain, sandbox_cancel)
                 })
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
@@ -2225,6 +2251,9 @@ impl TurnRuntime {
         };
         if let Some(report) = &outcome {
             schemas.push(report.tool.schema());
+        }
+        if let Some((tools, _)) = &review_tools {
+            schemas.extend(tools.schemas());
         }
         let funding_route = match (
             funding_logical_turn_id.as_deref(),
@@ -2398,11 +2427,16 @@ impl TurnRuntime {
                 .sessions
                 .get_session(session_id)
                 .filter(|session| session.resource_id() == resource),
-            dispatched,
+            origin: match (dispatched, unattended) {
+                (false, _) => tool_permissions::Origin::Chat,
+                (true, false) => tool_permissions::Origin::Dispatched,
+                (true, true) => tool_permissions::Origin::Unattended,
+            },
         };
         let interactive_tools = interactive::InteractiveTools::new(
             workspace,
             role.as_ref().map(|role| &role.allowed_tools),
+            unattended,
         );
         if outcome
             .as_ref()
@@ -2428,7 +2462,7 @@ impl TurnRuntime {
                 self.pool.clone(),
                 run_id,
                 Arc::clone(&cancel),
-                repository_optional,
+                repository_optional || is_review,
                 server_attempt,
                 funding_identity,
                 funding_authorization,
@@ -2453,6 +2487,7 @@ impl TurnRuntime {
             sandbox,
             outcome,
             repository,
+            review: review_tools,
         };
         let (provider, mut model, _client, redactor, local_default, authorization) = route;
         let (instructions, allowed_tools) = match role {
@@ -2827,6 +2862,8 @@ impl TurnRuntime {
                     if cancel_requested.load(Ordering::Acquire) {
                         metered(Some(&turn_meter), |meter| meter.interrupted = true);
                     }
+                    let class = turn_failure_class(&outcome);
+                    metered(Some(&turn_meter), |meter| meter.failure = class);
                     match outcome {
                         Err(error) => {
                             emit(json!({"type": "error", "error": "controller turn failed"}));
@@ -2834,7 +2871,8 @@ impl TurnRuntime {
                             // The provider answered that it could not serve the request, so how the
                             // attempt ended is known and another may follow, unless this one
                             // has already published.
-                            let retry = answered_status(&error.0)
+                            let retry = error
+                                .answered_status()
                                 .is_some_and(scarlett_runtime::turn::retry::is_retryable)
                                 && !published.load(Ordering::Relaxed);
                             if durable && retry {
@@ -2917,9 +2955,43 @@ fn retain_role_tools(schemas: &mut Vec<Value>, allowed: &std::collections::BTree
     });
 }
 
-fn cargo_schema(name: &str) -> Value {
+async fn own_packages(root: &std::path::Path) -> Vec<String> {
+    let lock = tokio::fs::read_to_string(root.join("Cargo.lock")).await;
+    lock.map_or_else(|_| Vec::new(), |lock| locked_packages(&lock))
+}
+
+fn locked_packages(lock: &str) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Lock {
+        #[serde(default)]
+        package: Vec<Package>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Package {
+        name: String,
+        source: Option<String>,
+    }
+    const MOST: usize = 256;
+    toml::from_str::<Lock>(lock).map_or_else(
+        |_| Vec::new(),
+        |lock| {
+            let own = lock
+                .package
+                .into_iter()
+                .filter(|package| package.source.is_none());
+            own.map(|package| package.name).take(MOST).collect()
+        },
+    )
+}
+
+fn cargo_schema(name: &str, packages: &[String]) -> Value {
+    let package = if packages.is_empty() {
+        json!({"type":"string"})
+    } else {
+        json!({"type":"string","enum":packages,"description":"Package name from Cargo.toml, which can differ from its directory name."})
+    };
     let mut properties = json!({
-        "package": {"type":"string"},
+        "package": package,
         "directory": {"type":"string","description":"Optional repository-relative directory containing Cargo.toml and Cargo.lock. Omit for the repository root."}
     });
     let action = if name == RUN_CARGO_TEST {
@@ -3225,7 +3297,8 @@ fn turn_error(
 }
 
 /// Openings of the turn errors this server and Rig write themselves.
-const FAILURE_KINDS: [&str; 52] = [
+const FAILURE_KINDS: &[&str] = &[
+    "provider ended without assistant text or tool calls",
     "controller turn budget exhausted",
     "controller turn timed out",
     "controller turn cancelled",
@@ -3260,7 +3333,11 @@ const FAILURE_KINDS: [&str; 52] = [
     "No custom provider with this name",
     "thread already has blocking run",
     "thread is reserved",
-    "fleet turn charge uncertain",
+    "fleet turn charge uncertain (OwnershipLost)",
+    "fleet turn charge uncertain (RenewalUnconfirmed)",
+    "fleet turn charge uncertain (ProviderOutcomeUncertain)",
+    "fleet turn charge uncertain (CleanupUnconfirmed)",
+    "fleet turn charge uncertain (SupervisorFailed)",
     "funding policy does not authorize",
     "funded work-item dispatch requires a verified checkout",
     "checkout does not match durable attempt lineage",
@@ -3278,14 +3355,49 @@ const FAILURE_KINDS: [&str; 52] = [
     "no trusted local repository mirror",
     "artifact store",
     "Git ",
+    "Kickoff run ownership lost",
+    "Kickoff attempt is already in progress",
+    "Kickoff receipt not found",
+    "Controller model preflight failed",
+    "Factory kickoff lease was lost",
+    "Factory kickoff is waiting on a run",
+    "tenant credential snapshot was invalidated",
+    "credential storage unavailable",
+    "Factory binding ",
+    "conflicting audit identity",
+    "invalid completion receipt",
+    "configured fleet project has no route",
+    "configured fleet provider identity is unsupported",
+    "fleet ledger operation failed",
+    "turn lease supervisor stopped",
+    "turn lease supervisor task failed",
+    "fleet rejected turn admission",
 ];
+
+/// Why a turn that ended in an error failed. A turn whose end is unknown keeps
+/// no class, so other errors stay unnamed.
+fn turn_failure_class(outcome: &Result<TurnTerminalReason, FactoryError>) -> Option<FailureClass> {
+    match outcome {
+        Ok(TurnTerminalReason::BudgetExhausted | TurnTerminalReason::FailedRepair(_)) => {
+            Some(FailureClass::ModelCapability)
+        }
+        Ok(TurnTerminalReason::ProviderError) => Some(FailureClass::EnvFailure),
+        Ok(
+            TurnTerminalReason::Complete
+            | TurnTerminalReason::Aborted
+            | TurnTerminalReason::Detached,
+        ) => None,
+        Err(error) => error.answered_status().map(|_| FailureClass::EnvFailure),
+    }
+}
 
 /// What a turn error may say in the log: one of [`FAILURE_KINDS`] and the HTTP
 /// status from Rig's `status NNN` prefix. No other part of the text is used,
 /// because it can quote a provider's reply.
 fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
     let kind = FAILURE_KINDS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|kind| error.starts_with(kind))
         .unwrap_or("other");
     let status = error
@@ -3293,18 +3405,6 @@ fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
         .and_then(|(_, rest)| rest.get(..3)?.parse().ok())
         .filter(|status| (100..600).contains(status));
     (kind, status)
-}
-
-/// The HTTP status a provider answered with. Rig writes it right after its own
-/// words, so a status quoted from a reply is never taken for one.
-fn answered_status(error: &str) -> Option<u16> {
-    [
-        "ProviderResponseError: status ",
-        "invalid authentication: status ",
-    ]
-    .into_iter()
-    .find_map(|answered| error.strip_prefix(answered))
-    .and_then(|rest| rest.get(..3)?.parse().ok())
 }
 
 /// What the log says about a turn error besides [`failure_kind`].
@@ -3848,7 +3948,10 @@ async fn run_turn(
     match result {
         Ok(completion) => Ok(completion.terminal),
         Err(error) => match redactor {
-            Some(redactor) => Err(FactoryError::new(redactor.message(&error.to_string()))),
+            Some(redactor) => Err(FactoryError::answered(
+                redactor.message(&error.0),
+                error.answered_status(),
+            )),
             None => Err(error),
         },
     }
@@ -3937,6 +4040,82 @@ struct TurnTools {
     sandbox: Option<SandboxToolRunner>,
     outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
+    review: Option<(ReviewTools, Arc<Feed>)>,
+}
+
+impl TurnTools {
+    async fn settle_interactive(&mut self, name: &str, payload: Value, answer: Value) -> Value {
+        if name == "submit_plan"
+            && answer["action"] == "approved"
+            && let Some(report) = &mut self.outcome
+            && let Err(error) = report
+                .tool
+                .approve_plan(&report.storage, &report.feed, &report.claim)
+                .await
+        {
+            tracing::warn!(%error, "failed to save approved plan phase exit");
+            return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
+        }
+        interactive::result(name, payload, answer)
+    }
+
+    async fn attach_pull_request(&mut self, args: &Value, result: &mut Value) {
+        let (Some(repository), Some(report)) = (&self.repository, &mut self.outcome) else {
+            return;
+        };
+        if result["status"] != "published" || result["publication_kind"] != "candidate_branch" {
+            return;
+        }
+        let (Some(branch), Some(commit)) = (result["branch"].as_str(), result["commit"].as_str())
+        else {
+            return;
+        };
+        let message = args["message"].as_str().unwrap_or_default();
+        let opened = review::open_pull_request(
+            repository.checkout(),
+            report.tool.card_id(),
+            branch,
+            commit,
+            message,
+        )
+        .await;
+        let attached = match opened {
+            Ok(None) => return,
+            Ok(Some(pull)) => {
+                let attached = report
+                    .tool
+                    .attach_pull_request(
+                        &report.storage,
+                        &report.feed,
+                        &report.claim,
+                        &pull,
+                        commit,
+                    )
+                    .await;
+                if attached.is_ok()
+                    && let Err(error) = review::close_replaced_pull_requests(
+                        &report.storage.pool,
+                        repository.checkout(),
+                        report.tool.project(),
+                        report.tool.card_id(),
+                        &pull,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "replaced pull requests were not closed");
+                }
+                attached.map(|()| json!({"number":pull.number,"url":pull.url}))
+            }
+            Err(reason) => Err(reason),
+        };
+        match attached {
+            Ok(pull) => result["pull_request"] = pull,
+            Err(reason) => {
+                tracing::warn!(%reason, "published branch has no pull request on its card");
+                result["pull_request_error"] = Value::String(reason);
+            }
+        }
+    }
 }
 
 struct AuthorizedTools<'a> {
@@ -3958,7 +4137,26 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
         args: &'a Value,
     ) -> ControllerTurnFuture<'a, Option<scarlett_runtime::turn::controller_turn::InteractiveTool>>
     {
-        Box::pin(self.tools.interactive.prepare(name, args))
+        Box::pin(async move {
+            use scarlett_runtime::turn::controller_turn::InteractiveTool;
+            let prepared = self.tools.interactive.prepare(name, args).await?;
+            let InteractiveTool::Suspend(payload) = prepared else {
+                return Some(prepared);
+            };
+            let approves = match &self.tools.outcome {
+                Some(report) if name == "submit_plan" => {
+                    report.tool.auto_approves_plan(&report.storage).await
+                }
+                _ => false,
+            };
+            if !approves {
+                return Some(InteractiveTool::Suspend(payload));
+            }
+            let answer = json!({"action":"approved"});
+            Some(InteractiveTool::Result(
+                self.tools.settle_interactive(name, payload, answer).await,
+            ))
+        })
     }
 
     fn resume_interactive<'a>(
@@ -3969,20 +4167,7 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
     ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
             self.provider.authorized_client().await?;
-            if name == "submit_plan"
-                && answer["action"] == "approved"
-                && let Some(report) = &mut self.tools.outcome
-                && let Err(error) = report
-                    .tool
-                    .approve_plan(&report.storage, &report.feed, &report.claim)
-                    .await
-            {
-                tracing::warn!(%error, "failed to save approved plan phase exit");
-                return Ok(
-                    json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."}),
-                );
-            }
-            Ok(interactive::result(name, payload, answer))
+            Ok(self.tools.settle_interactive(name, payload, answer).await)
         })
     }
 
@@ -4020,6 +4205,17 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             if name == "factory_report_outcome"
                 && let Some(report) = &mut tools.outcome
             {
+                if tools
+                    .review
+                    .as_ref()
+                    .is_some_and(|(review, _)| review.offers(review::VERDICT))
+                {
+                    return Ok(if report.tool.reviewed() {
+                        json!({"status":"reported","note":"The recorded verdict already decides where the card goes. Finish your reply, then stop."})
+                    } else {
+                        json!({"isError":true,"content":"Record the verdict with factory_record_review_verdict instead. It decides where the card goes."})
+                    });
+                }
                 return report
                     .tool
                     .execute(&report.storage, &report.feed, &report.claim, args)
@@ -4031,14 +4227,31 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 repository::READ | repository::APPLY | repository::PUBLISH
             ) && let Some(repository) = &mut tools.repository
             {
-                return repository.run(name, args, remaining_rounds).await;
+                let mut result = repository.run(name, args, remaining_rounds).await?;
+                if name == repository::PUBLISH {
+                    tools.attach_pull_request(args, &mut result).await;
+                }
+                return Ok(result);
             }
-            let result = tools
-                .sandbox
-                .as_mut()
-                .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
-                .run(name, args)
-                .await;
+            if let Some((review, feed)) = &tools.review
+                && review.offers(name)
+            {
+                let (mut result, recorded) = review.run(feed, name, args).await;
+                if let (Some(verdict), Some(report)) = (recorded, &mut tools.outcome) {
+                    let note = report
+                        .tool
+                        .settle_review(&report.storage, &report.feed, &report.claim, &verdict)
+                        .await
+                        .map_err(FactoryError::new)?;
+                    result["note"] = Value::String(note);
+                }
+                return Ok(result);
+            }
+            let Some(sandbox) = tools.sandbox.as_mut() else {
+                return Ok(json!({"toolId":name,"isError":true,"content":format!(
+                    "unsupported tool: {name}. This run has no sandbox available.")}));
+            };
+            let result = sandbox.run(name, args).await;
             if let Some(repository) = &mut tools.repository {
                 repository.record_build(name, args, &result);
             }

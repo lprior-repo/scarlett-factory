@@ -2,13 +2,8 @@ use std::borrow::Cow;
 
 use scarlett_runtime::observation::observe::request::ObserverTextRequest;
 use scarlett_runtime::turn::{
-    FactoryError,
-    complete_text::anthropic_content,
-    provider::WireRequest,
-    reply_source::{ReplySource, Streamed},
-    rig_http::RigHttp,
-    step_observer::NoObserver,
-    turn_wire::WireKind,
+    FactoryError, complete_text::anthropic_content, provider::WireRequest, reply_source::Streamed,
+    rig_http::RigHttp, step_observer::NoObserver, turn_wire::WireKind,
 };
 
 use super::request::{Part, Turn, provider_request};

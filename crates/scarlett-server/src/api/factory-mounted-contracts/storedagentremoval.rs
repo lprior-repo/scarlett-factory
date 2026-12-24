@@ -95,6 +95,19 @@ async fn persisted_agent_dependents_and_delete_keep_database_state_consistent() 
     );
 
     let delete_path = format!("/api/stored/agents/{target_id}");
+    let (status, refused) = send(&router, Method::DELETE, &delete_path, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|message| message.contains(dependent_id)),
+        "{refused}"
+    );
+
+    let dependent_delete_path = format!("/api/stored/agents/{dependent_id}");
+    let (status, removed) = send(&router, Method::DELETE, &dependent_delete_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+
     let (status, deleted) = send(&router, Method::DELETE, &delete_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(
@@ -123,7 +136,7 @@ async fn persisted_agent_dependents_and_delete_keep_database_state_consistent() 
             .bind(dependent_id)
             .fetch_one(&fx.pool)
             .await?;
-    assert_eq!((dependent_rows, dependent_versions), (1, 1));
+    assert_eq!((dependent_rows, dependent_versions), (0, 0));
     assert_eq!(
         send(&router, Method::GET, &delete_path, None).await?.0,
         StatusCode::NOT_FOUND

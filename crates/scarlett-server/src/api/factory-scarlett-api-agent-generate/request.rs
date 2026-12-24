@@ -224,6 +224,9 @@ pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
 }
 
 pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
+    if messages.is_empty() {
+        return Turns::EmptyMessages;
+    }
     if messages
         .iter()
         .any(|message| message.get("role").and_then(Value::as_str).is_none())

@@ -42,6 +42,9 @@ pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
     crate::units::factory_router::ensure_github_project_schema(pool)
         .await
         .map_err(boot_error)?;
+    scarlett_runtime::pg::workflow_schema::ensure_state_base_index_in(pool, "public")
+        .await
+        .map_err(boot_error)?;
     crate::units::factory_intake_sources::run_boot_source_migrations(pool).await;
     Ok(())
 }

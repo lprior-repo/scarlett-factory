@@ -471,34 +471,6 @@ impl RigChatProvider {
         })
     }
 
-    pub fn scoped(
-        base_url: &str,
-        api_key: &str,
-        tenant: &str,
-        policy: &str,
-        build_client: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
-    ) -> Result<Self, FactoryError> {
-        let base_url = normalize_base_url(base_url)?;
-        let client = crate::turn::rig_http::pooled_transport_client(
-            &base_url,
-            tenant,
-            api_key,
-            policy,
-            "rig-chat-v1:no-proxy:limited-redirects:never-retry",
-            build_client,
-        )?
-        .as_ref()
-        .clone();
-        Ok(Self {
-            base_url,
-            api_key: api_key.to_owned(),
-            client,
-            route: RigChatRoute::Chat,
-            completion_observer: None,
-            interrupted_completion_observer: None,
-        })
-    }
-
     fn pooled_scoped(
         base_url: &str,
         api_key: &str,
@@ -822,7 +794,7 @@ impl FundableAsyncChatProvider for RigChatProvider {
                         .stream(request)
                 }
             }
-            .map_err(|error| FactoryError::new(provider_error_text(&error_redactor, &error)))?;
+            .map_err(|error| provider_error(&error_redactor, &error))?;
             let handle = UsageHandle::default();
             let stream = RigAsyncChatStream::new(
                 streamed,
@@ -922,7 +894,7 @@ impl ChatProvider for RigChatProvider {
                     .stream(request)
             }
         }
-        .map_err(|error| FactoryError::new(provider_error_text(&error_redactor, &error)))?;
+        .map_err(|error| provider_error(&error_redactor, &error))?;
         Ok(ChatReply::Stream(Box::new(RigChatStream::new(
             runtime,
             streamed,
@@ -1190,8 +1162,9 @@ impl futures::Stream for RigAsyncChatStream {
                         } else {
                             self.usage.missing();
                         }
-                        return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                            provider_error_text(&self.error_redactor, &error),
+                        return std::task::Poll::Ready(Some(Err(provider_error(
+                            &self.error_redactor,
+                            &error,
                         ))));
                     }
                 }
@@ -1245,8 +1218,9 @@ impl futures::Stream for RigAsyncChatStream {
                     } else {
                         self.usage.missing();
                     }
-                    return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                        provider_error_text(&self.error_redactor, &error),
+                    return std::task::Poll::Ready(Some(Err(provider_error(
+                        &self.error_redactor,
+                        &error,
                     ))));
                 }
                 std::task::Poll::Ready(Some(Ok(Item::Event(event)))) => {
@@ -1461,7 +1435,7 @@ impl RigChatStream {
     }
 
     fn provider_error(&self, error: ProviderError) -> FactoryError {
-        FactoryError::new(provider_error_text(&self.error_redactor, &error))
+        provider_error(&self.error_redactor, &error)
     }
 }
 
@@ -1586,14 +1560,18 @@ fn transport_failure(error: &(dyn std::error::Error + 'static)) -> Option<&'stat
     })
 }
 
-fn provider_error_text(redactor: &Option<ErrorRedactor>, error: &ProviderError) -> String {
+fn provider_error(redactor: &Option<ErrorRedactor>, error: &ProviderError) -> FactoryError {
     let text = sanitize_error(redactor, &error.to_string());
     match error {
-        ProviderError::Http(cause) => match transport_failure(&**cause) {
+        ProviderError::Http(cause) => FactoryError::new(match transport_failure(&**cause) {
             Some(reason) => format!("{text} [{reason}]"),
             None => text,
-        },
-        _ => text,
+        }),
+        ProviderError::ProviderResponse(response)
+        | ProviderError::InvalidAuthentication(response) => {
+            FactoryError::answered(text, response.status.map(|status| status.as_u16()))
+        }
+        _ => FactoryError::new(text),
     }
 }
 
@@ -1826,6 +1804,23 @@ mod completion_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_status_a_provider_answered_with_is_kept() {
+        use rig_core::ProviderResponseError;
+
+        let busy = http::StatusCode::SERVICE_UNAVAILABLE;
+        let quoted = ProviderResponseError::without_status("status 503 Service Unavailable");
+        for (error, status) in [
+            (
+                ProviderError::ProviderResponse(ProviderResponseError::new(busy, "busy")),
+                Some(503),
+            ),
+            (ProviderError::ProviderResponse(quoted), None),
+        ] {
+            assert_eq!(provider_error(&None, &error).answered_status(), status);
+        }
+    }
 
     #[test]
     fn openai_thinking_uses_rig_capabilities_before_the_unknown_model_fallback() {

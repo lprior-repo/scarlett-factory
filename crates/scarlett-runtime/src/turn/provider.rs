@@ -25,13 +25,6 @@ pub trait Provider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError>;
 }
 
-pub trait AsyncProvider {
-    fn send(
-        &self,
-        request: &WireRequest,
-    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send;
-}
-
 pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, FactoryError>> + Send + 'static>>;
 
 pub struct StreamedReply {

@@ -127,7 +127,8 @@ fn bind_runtime(session: &LiveSession, binding: &WorkspaceBinding) -> Result<(),
             .factory_org_id
             .as_deref()
             .is_some_and(|org| org != binding.org_id)
-        || crate::live_sessions::live_sessions::LiveSession::project_id(session)
+        || session
+            .project_id()
             .is_some_and(|current| current != project)
         || keys.iter().any(|(key, expected)| {
             session

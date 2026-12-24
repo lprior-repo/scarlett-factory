@@ -1,5 +1,4 @@
 pub mod environment;
-pub mod live_run_lifecycle;
 pub mod provider_registry_sync;
 pub mod session_runtime;
 pub mod workflow;
@@ -13,6 +12,7 @@ pub mod cli {
     pub mod fleet_control;
     pub mod verify;
 }
+pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
@@ -28,7 +28,7 @@ pub mod flow;
 pub mod funding_policy;
 pub mod github;
 pub mod gitlab;
-pub mod harness;
+pub mod goals;
 pub mod health;
 pub mod integration_core;
 pub mod js_date;

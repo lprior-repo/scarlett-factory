@@ -67,9 +67,9 @@ use super::super::lifecycle::Session;
 use super::super::test_support::registry;
 pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at};
 use super::{
-    ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter, TurnReadinessError,
-    TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error, readiness_error,
-    require_same_authorization,
+    RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error,
+    cargo_schema, locked_packages, readiness_error, require_same_authorization,
 };
 
 #[path = "factory-controller-turn-restart-tests.rs"]
@@ -1105,13 +1105,14 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
-    for tokens in 1..=12 {
+    let limit = u64::try_from(super::MAX_METERED_COMPLETIONS).unwrap_or(u64::MAX);
+    for tokens in 1..=limit {
         meter.record_completion(CompletedUsage {
             usage: Usage::new().output_tokens(tokens),
             ..first.clone()
         });
         meter.add(&json!({"total_tokens": tokens, "cost_usd": 0.25}));
-        assert_eq!(meter.completion_overflow(), tokens == 12);
+        assert_eq!(meter.completion_overflow(), tokens == limit);
     }
     let retained = meter.completions();
     assert_eq!(retained.first(), Some(&first));
@@ -1121,9 +1122,9 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
             .skip(1)
             .map(|call| call.usage.output_tokens)
             .collect::<Vec<_>>(),
-        (1..=11).map(Some).collect::<Vec<_>>()
+        (1..limit).map(Some).collect::<Vec<_>>()
     );
-    assert_eq!(meter.tokens(), Some(78));
+    assert_eq!(meter.tokens(), Some((1..=limit).sum()));
     assert_eq!(meter.cost_usd(), None);
 }
 
@@ -1215,7 +1216,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         return resumed_role_child().await;
     }
 
-    use axum::{Json, Router, routing::post};
+    use axum::{Json, Router, response::IntoResponse, routing::post};
     use replay_db_rs::{ReplayDb, ToolPaths};
     use std::sync::Mutex;
     use tokio::{net::TcpListener, process::Command, time::Duration};
@@ -1279,15 +1280,16 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
                     captured.push(body);
                     captured.len()
                 };
-                let stream = if request_number == 1 {
-                    ROLE_TOOL_STREAM
-                } else {
-                    ROLE_FINAL_STREAM
+                use axum::http::{StatusCode, header::CONTENT_TYPE};
+                let stream = match request_number {
+                    1 => ROLE_TOOL_STREAM,
+                    2 => ROLE_FINAL_STREAM,
+                    _ => {
+                        let at_once = [("retry-after-ms", "0")];
+                        return (StatusCode::SERVICE_UNAVAILABLE, at_once, "busy").into_response();
+                    }
                 };
-                (
-                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
-                    stream,
-                )
+                ([(CONTENT_TYPE, "text/event-stream")], stream).into_response()
             }
         }),
     );
@@ -1312,7 +1314,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
                 "perCallMaxMicrousd": 1_000_000,
                 "retryPolicy": {
                     "generationCap": 3,
-                    "reservationMicrousd": 2_000_000,
+                    "reservationMicrousd": 4_000_000,
                     "retryDelayMs": 1_500
                 }
             }]
@@ -1367,8 +1369,8 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
 
     let requests = requests.lock().expect("captured provider requests");
-    assert_eq!(requests.len(), 2, "{stdout}\n{stderr}");
-    for request in requests.iter() {
+    assert!(requests.len() > 2, "{stdout}\n{stderr}");
+    for request in &requests[..2] {
         assert_eq!(request["model"], "alpha");
         let messages = request["messages"]
             .as_array()
@@ -1443,8 +1445,8 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .fetch_one(&storage.pool)
     .await?;
     assert_eq!(phase_outcome, None, "a denied tool must not execute");
-    // The two provider requests above were charged to the kickoff's durable
-    // budget, which a retried attempt of the same pending start resumes.
+    // The two provider requests above and the refused one were charged to the
+    // kickoff's durable budget, which a retried attempt of the same pending start resumes.
     let rounds = i64::try_from(super::MAX_STEPS)?;
     let budget: (i64, i64) = sqlx::query_as(
         "SELECT initial_rounds, remaining_rounds FROM public.scarlett_controller_turn_budgets \
@@ -1455,7 +1457,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .bind(format!("factory-kickoff:{ROLE_PENDING}"))
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(budget, (rounds, rounds - 2));
+    assert_eq!(budget, (rounds, rounds - 3));
     Ok(())
 }
 
@@ -1658,6 +1660,33 @@ async fn resumed_role_child() -> RoleTestResult {
         .into());
     }
     assert_eq!(meter.model.as_deref(), Some(ROLE_MODEL));
+    assert_eq!(meter.failure, None);
+
+    // The same run again: from its third request on, the provider answers 503.
+    let claim = crate::units::factory_run_outcome::OutcomeClaim::new(&record, ROLE_LEASE_OWNER);
+    let (meter, disposition) = runtime
+        .turns
+        .dispatch(
+            &runtime.registry,
+            &storage,
+            (&feed, &run),
+            &binding,
+            claim,
+            ("Go on.", None, &cancel),
+            super::FleetAdmission::Unconfigured,
+            None,
+        )
+        .await
+        .map_err(|_| std::io::Error::other("refused dispatch did not reach the provider"))?;
+    assert!(
+        matches!(disposition, super::TurnDisposition::Failed(_)),
+        "{disposition:?}"
+    );
+    assert_eq!(
+        meter.failure,
+        Some(scarlett_core::failure::FailureClass::EnvFailure),
+        "{disposition:?}"
+    );
     Ok(())
 }
 
@@ -1841,7 +1870,7 @@ fn failure_kind_repeats_only_its_own_words() {
 
 #[test]
 fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
-    use super::{answered_status, failure_label};
+    use super::failure_label;
 
     let store = scarlett_runtime::turn::FactoryError::database(&sqlx::Error::PoolTimedOut);
     assert_eq!(failure_label(&store.0).kind, "database pool timed out");
@@ -1864,15 +1893,47 @@ fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
         failure_label("ProviderError: x [connection refused]").transport,
         None
     );
+    let charged = failure_label(
+        "fleet turn charge uncertain (RenewalUnconfirmed): Some(Provider(Unknown(\"sk-secret\")))",
+    );
+    assert_eq!(
+        charged.kind,
+        "fleet turn charge uncertain (RenewalUnconfirmed)"
+    );
+}
 
-    assert_eq!(
-        answered_status("ProviderResponseError: status 503 Unavailable: x"),
-        Some(503)
-    );
-    assert_eq!(
-        answered_status("ProviderResponseError: my status 503 text"),
-        None
-    );
+#[test]
+fn a_failed_turn_gets_its_class_from_how_it_ended() {
+    use super::turn_failure_class;
+    use scarlett_core::failure::FailureClass;
+    use scarlett_runtime::turn::{
+        FactoryError,
+        controller_turn::{FailedRepairEvidence, TurnTerminalReason},
+    };
+
+    let repair = TurnTerminalReason::FailedRepair(FailedRepairEvidence {
+        tree: "t".into(),
+        package: "p".into(),
+        exit_code: 101,
+        stdout_tail: String::new(),
+        stderr_tail: String::new(),
+    });
+    let model = Some(FailureClass::ModelCapability);
+    let environment = Some(FailureClass::EnvFailure);
+    for (outcome, class) in [
+        (Ok(TurnTerminalReason::BudgetExhausted), model),
+        (Ok(repair), model),
+        (Ok(TurnTerminalReason::ProviderError), environment),
+        (Err(FactoryError::answered("busy", Some(503))), environment),
+        (
+            Err(FactoryError::new("ProviderResponseError: status 503 x")),
+            None,
+        ),
+        (Ok(TurnTerminalReason::Complete), None),
+        (Ok(TurnTerminalReason::Aborted), None),
+    ] {
+        assert_eq!(turn_failure_class(&outcome), class, "{outcome:?}");
+    }
 }
 
 /// The kind and SQLSTATE of a real PostgreSQL error, whose message quotes the row.
@@ -1890,4 +1951,30 @@ async fn a_database_failure_keeps_its_sqlstate_and_drops_the_stored_value()
     assert_eq!(text, "database error: SQLSTATE 22P02");
     assert_eq!(super::failure_label(&text).sqlstate, Some("22P02"));
     Ok(())
+}
+
+#[test]
+fn cargo_tools_list_the_packages_of_the_checkout() {
+    let lock = r#"
+version = 4
+
+[[package]]
+name = "inventory-fleet-core"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let packages = locked_packages(lock);
+    assert_eq!(packages, ["inventory-fleet-core"]);
+    let package = |packages: &[String]| {
+        cargo_schema(RUN_CARGO_TEST, packages)["function"]["parameters"]["properties"]["package"]
+            .clone()
+    };
+    assert_eq!(package(&packages)["enum"], json!(["inventory-fleet-core"]));
+    assert_eq!(package(&[]), json!({"type":"string"}));
+    assert!(locked_packages("not a lock file").is_empty());
 }

@@ -1,6 +1,7 @@
 use std::{num::NonZeroUsize, time::Duration};
 
 use chrono::Utc;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use scarlett_runtime::pg::dataset_items::{
     MAX_DATASET_ITEM_PAGE_SIZE, list_items_at_version_in_transaction,
 };
@@ -16,13 +17,24 @@ use super::{
     *,
 };
 
+#[path = "factory-scarlett-api-datasets-managed-agent.rs"]
+mod agent;
+pub(super) use agent::AgentRun;
+
 const MAX_EXPERIMENT_ITEMS: usize = 10_000;
+const MAX_ACTIVE_ITEMS: usize = 4;
 const CLAIM_LEASE_SECONDS: i32 = 30;
+const LEASE_RENEWAL: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CLAIM_SQL: &str = r#"
 WITH candidate AS (
-    SELECT id FROM scarlett_dataset_run_jobs
-    WHERE status='pending' OR (status='running' AND "leaseUntil" <= statement_timestamp())
+    SELECT id FROM scarlett_dataset_run_jobs AS queued
+    WHERE (status='pending' OR (status='running' AND "leaseUntil" <= statement_timestamp()))
+      AND ("agentRun"->>'maxConcurrency' IS NULL OR ("agentRun"->>'maxConcurrency')::bigint > (
+          SELECT count(*) FROM scarlett_dataset_run_jobs AS active
+          WHERE active."experimentId"=queued."experimentId" AND active.status='running'
+            AND active."leaseUntil" > statement_timestamp()
+      ))
     ORDER BY "createdAt", id
     FOR UPDATE SKIP LOCKED
     LIMIT 1
@@ -33,45 +45,90 @@ SET status='running', attempt=job.attempt+1, "claimToken"=gen_random_uuid()::tex
     "updatedAt"=statement_timestamp()
 FROM candidate WHERE job.id=candidate.id
 RETURNING job.id,job."experimentId",job."datasetId",job."itemId",
-          job."itemDatasetVersion",job.input,job.attempt,job."claimToken""#;
+          job."itemDatasetVersion",job.input,job.attempt,job."claimToken",job."agentRun""#;
 
-#[derive(Clone)]
-pub(crate) struct ManagedDatasetRuntime;
+pub(crate) struct ManagedDatasetRuntime {
+    project: ProjectReads,
+}
 
 impl ManagedDatasetRuntime {
-    pub(crate) fn new() -> Self {
-        Self
+    pub(crate) fn new(project: ProjectReads) -> Self {
+        Self { project }
     }
 
-    pub(crate) async fn run(self, pool: PgPool, mut shutdown: watch::Receiver<bool>) -> u64 {
+    pub(crate) async fn run(self, mut shutdown: watch::Receiver<bool>) -> u64 {
         let mut settled = 0_u64;
-        loop {
-            if *shutdown.borrow() || shutdown.has_changed().is_err() {
-                break;
-            }
-            match pump(&pool, &mut shutdown).await {
-                Ok(true) => settled = settled.saturating_add(1),
-                Ok(false) => tokio::select! {
-                    _ = sleep(POLL_INTERVAL) => (),
-                    changed = shutdown.changed() => if changed.is_err() { break },
-                },
-                Err(error) => {
-                    tracing::error!(%error, "Managed dataset run worker failed");
-                    tokio::select! {
-                        _ = sleep(POLL_INTERVAL) => (),
-                        changed = shutdown.changed() => if changed.is_err() { break },
+        let mut active = FuturesUnordered::new();
+        while !stopping(&shutdown) {
+            if active.len() < MAX_ACTIVE_ITEMS {
+                match claim(&self.project.pool).await {
+                    Ok(Some(job)) => {
+                        active.push(self.run_job(job, shutdown.clone()));
+                        continue;
                     }
+                    Ok(None) => {}
+                    Err(error) => tracing::error!(%error, "Could not claim a managed dataset item"),
                 }
             }
+            tokio::select! {
+                Some(done) = active.next() => settled = settled.saturating_add(u64::from(done)),
+                () = sleep(POLL_INTERVAL) => (),
+                changed = shutdown.changed() => if changed.is_err() { break },
+            }
+        }
+        // Each job sees the same stop signal and hands its claim back.
+        while let Some(done) = active.next().await {
+            settled = settled.saturating_add(u64::from(done));
+        }
+        settled
+    }
+
+    async fn run_job(&self, job: ClaimedJob, mut shutdown: watch::Receiver<bool>) -> bool {
+        let settled = settle_job(&self.project, &job, &mut shutdown)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "Managed dataset item failed");
+                false
+            });
+        if !settled {
+            sleep(POLL_INTERVAL).await;
         }
         settled
     }
 }
 
-async fn pump(pool: &PgPool, shutdown: &mut watch::Receiver<bool>) -> sqlx::Result<bool> {
-    let Some(job) = claim(pool).await? else {
-        return Ok(false);
-    };
+fn stopping(shutdown: &watch::Receiver<bool>) -> bool {
+    *shutdown.borrow() || shutdown.has_changed().is_err()
+}
+
+/// Returns once the claim belongs to someone else.
+async fn hold_lease(pool: &PgPool, job: &ClaimedJob) {
+    loop {
+        sleep(LEASE_RENEWAL).await;
+        let renewed = sqlx::query(
+            r#"UPDATE scarlett_dataset_run_jobs
+               SET "leaseUntil"=statement_timestamp()+($3::integer * interval '1 second')
+               WHERE id=$1 AND "claimToken"=$2 AND status='running'"#,
+        )
+        .bind(&job.id)
+        .bind(&job.claim_token)
+        .bind(CLAIM_LEASE_SECONDS)
+        .execute(pool)
+        .await;
+        match renewed {
+            Ok(result) if result.rows_affected() == 0 => return,
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "Could not renew a managed dataset item lease"),
+        }
+    }
+}
+
+async fn settle_job(
+    project: &ProjectReads,
+    job: &ClaimedJob,
+    shutdown: &mut watch::Receiver<bool>,
+) -> sqlx::Result<bool> {
+    let pool = &project.pool;
     let key = RunKey {
         dataset: &job.dataset_id,
         experiment: &job.experiment_id,
@@ -91,12 +148,23 @@ async fn pump(pool: &PgPool, shutdown: &mut watch::Receiver<bool>) -> sqlx::Resu
         return Ok(false);
     }
     let started_at = Utc::now();
-    let outcome = output_processor::execute(&job.input, &Map::new());
+    let (outcome, retries) = match &job.agent {
+        None => (output_processor::execute(&job.input, &Map::new()), 0),
+        Some(agent) => tokio::select! {
+            run = agent.execute(project, &job.input) => run,
+            () = hold_lease(pool, job) => return Ok(false),
+            () = async { while !stopping(shutdown) { let _ = shutdown.changed().await; } } => {
+                release(pool, &job.id, &job.claim_token).await?;
+                return Ok(false);
+            }
+        },
+    };
     let completed_at = Utc::now();
     let execution = Execution {
         started_at,
         completed_at,
         outcome: Some(outcome),
+        retries,
     };
     #[cfg(test)]
     if let Ok(hook) = MANAGED_BEFORE_SETTLEMENT.try_with(Clone::clone) {
@@ -154,37 +222,33 @@ struct ClaimedJob {
     input: Value,
     attempt: i32,
     claim_token: String,
+    agent: Option<AgentRun>,
 }
 
 async fn claim(pool: &PgPool) -> sqlx::Result<Option<ClaimedJob>> {
     let mut tx = pool.begin().await?;
-    let claimed =
-        sqlx::query_as::<_, (String, String, String, String, i32, Value, i32, String)>(CLAIM_SQL)
-            .bind(CLAIM_LEASE_SECONDS)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let claimed = sqlx::query(CLAIM_SQL)
+        .bind(CLAIM_LEASE_SECONDS)
+        .fetch_optional(&mut *tx)
+        .await?;
     tx.commit().await?;
-    Ok(claimed.map(
-        |(
-            id,
-            experiment_id,
-            dataset_id,
-            item_id,
-            item_dataset_version,
-            input,
-            attempt,
-            claim_token,
-        )| ClaimedJob {
-            id,
-            experiment_id,
-            dataset_id,
-            item_id,
-            item_dataset_version,
-            input,
-            attempt,
-            claim_token,
-        },
-    ))
+    claimed
+        .map(|row| {
+            Ok(ClaimedJob {
+                id: row.try_get("id")?,
+                experiment_id: row.try_get("experimentId")?,
+                dataset_id: row.try_get("datasetId")?,
+                item_id: row.try_get("itemId")?,
+                item_dataset_version: row.try_get("itemDatasetVersion")?,
+                input: row.try_get("input")?,
+                attempt: row.try_get("attempt")?,
+                claim_token: row.try_get("claimToken")?,
+                agent: row
+                    .try_get::<Option<Json<AgentRun>>, _>("agentRun")?
+                    .map(|Json(agent)| agent),
+            })
+        })
+        .transpose()
 }
 
 async fn release(pool: &PgPool, id: &str, token: &str) -> sqlx::Result<()> {
@@ -214,6 +278,11 @@ pub(super) async fn install(connection: &mut sqlx::PgConnection) -> sqlx::Result
         CHECK ((status='running' AND "claimToken" IS NOT NULL AND "leaseUntil" IS NOT NULL)
             OR (status<>'running' AND "claimToken" IS NULL AND "leaseUntil" IS NULL))
     )"#).execute(&mut *connection).await?;
+    sqlx::query(
+        r#"ALTER TABLE scarlett_dataset_run_jobs ADD COLUMN IF NOT EXISTS "agentRun" JSONB"#,
+    )
+    .execute(&mut *connection)
+    .await?;
     sqlx::query(r#"CREATE INDEX IF NOT EXISTS scarlett_dataset_run_jobs_claim_idx ON scarlett_dataset_run_jobs("createdAt",id) WHERE status IN ('pending','running')"#).execute(&mut *connection).await?;
     Ok(())
 }
@@ -224,7 +293,13 @@ pub(super) async fn create_experiment(
     dataset_id: &str,
     headers: &HeaderMap,
     requested_version: Option<i32>,
+    agent: Option<AgentRun>,
 ) -> Response {
+    let (target_type, target_id) = agent
+        .as_ref()
+        .map_or(("workflow", output_processor::TARGET_ID), |agent| {
+            ("agent", agent.id.as_str())
+        });
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -297,14 +372,6 @@ pub(super) async fn create_experiment(
         || !matches!(
             request_value.get("start").and_then(Value::as_bool),
             None | Some(true)
-        )
-        || !matches!(
-            request_value.get("targetType").and_then(Value::as_str),
-            None | Some("workflow")
-        )
-        || !matches!(
-            request_value.get("targetId").and_then(Value::as_str),
-            None | Some(output_processor::TARGET_ID)
         )
         || request_value
             .get("scorerVersions")
@@ -383,17 +450,21 @@ pub(super) async fn create_experiment(
                     headers,
                 );
             }
+            let input = match &agent {
+                Some(_) => agent::validate(&item.input),
+                None => output_processor::validate(&item.input),
+            };
             if has_scorers(item.scorer_ids.as_ref())
                 || item
                     .request_context
                     .as_ref()
                     .is_some_and(|context| !context.is_object())
-                || output_processor::validate(&item.input).is_err()
+                || input.is_err()
             {
                 transaction.rollback().await.ok();
                 return native_json(
                     StatusCode::BAD_REQUEST,
-                    json!({"error":format!("Item {} has unsupported input for target workflow", item.item_id)}),
+                    json!({"error":format!("Item {} has unsupported input for target {target_type}", item.item_id)}),
                     headers,
                 );
             }
@@ -422,7 +493,7 @@ pub(super) async fn create_experiment(
         );
     };
     let started_at = Utc::now();
-    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'workflow','code-agent-output-processor',NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC') RETURNING id"#)
+    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC') RETURNING id"#)
         .bind(request_value.get("id").and_then(Value::as_str))
         .bind(request_value.get("name").and_then(Value::as_str))
         .bind(request_value.get("description").and_then(Value::as_str))
@@ -433,6 +504,7 @@ pub(super) async fn create_experiment(
         .bind(request_value.pointer("/grouping/variantId").and_then(Value::as_str))
         .bind(request_value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()))
         .bind(dataset_id).bind(version).bind(total_items).bind(organization_id).bind(project_id).bind(started_at)
+        .bind(target_type).bind(target_id)
         .fetch_one(&mut *transaction).await;
     if inserted.is_err() {
         transaction.rollback().await.ok();
@@ -455,7 +527,7 @@ pub(super) async fn create_experiment(
     };
     for batch in items.chunks(1_000) {
         let mut builder = QueryBuilder::<Postgres>::new(
-            r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext") "#,
+            r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext","agentRun") "#,
         );
         builder.push_values(batch.iter(), |mut row, item| {
             row.push_bind(&experiment_id)
@@ -465,7 +537,8 @@ pub(super) async fn create_experiment(
                 .push_bind(Json(&item.input))
                 .push_bind(item.ground_truth.as_ref().map(Json))
                 .push_bind(item.metadata.as_ref().map(Json))
-                .push_bind(item.request_context.as_ref().map(Json));
+                .push_bind(item.request_context.as_ref().map(Json))
+                .push_bind(agent.as_ref().map(Json));
         });
         if builder.build().execute(&mut *transaction).await.is_err() {
             transaction.rollback().await.ok();

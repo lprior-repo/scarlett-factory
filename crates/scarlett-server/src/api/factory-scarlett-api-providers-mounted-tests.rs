@@ -165,7 +165,7 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     let url = db.url();
     let unconfigured = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = get(&unconfigured, "/api/tool-providers").await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, json!({"error":"Editor is not configured"}));
 
     let router = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));

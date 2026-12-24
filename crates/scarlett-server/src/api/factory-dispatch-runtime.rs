@@ -14,7 +14,7 @@ use scarlett_core::board_engine::board::{Board, Boards};
 use scarlett_core::board_engine::card_facts::card_rule_facts;
 use scarlett_core::board_engine::factory_contract::has_pull_request;
 use scarlett_core::board_engine::phase_automation::{
-    Decision as PhaseDecision, StageEntry, WorkItem, starts_in_auto_phase,
+    Decision as PhaseDecision, StageEntry, WorkItem, auto_approved_exit_tool, starts_in_auto_phase,
 };
 use scarlett_core::board_engine::rule_group::JsRuleEvaluator;
 use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
@@ -38,6 +38,7 @@ use scarlett_runtime::pg::factory_open_runs::FactoryOpenRun;
 use scarlett_runtime::run_start::StartError;
 use scarlett_runtime::run_start::pending_start::{ActiveBinding, PendingStart, PendingStartStore};
 use scarlett_runtime::run_start::session::RunBinding;
+use scarlett_runtime::turn::FactoryError;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use sqlx::Row;
@@ -299,7 +300,7 @@ impl DecisionEffects for Effects {
 
     async fn execute(&self, row: &DeferredDecisionRow, now: i64) -> Result<(), AttemptError> {
         if authoring::is_follow_up(row) {
-            return authoring::retry(&self.storage, row).await;
+            return authoring::retry(&self.runtime.live_runs, &self.storage, row).await;
         }
         let status = self.registered_child(row).await?;
         match status.as_ref().map(|(status, _, _, _)| status.as_str()) {
@@ -341,8 +342,8 @@ impl DecisionEffects for Effects {
     }
 }
 
-fn storage_error(error: impl std::fmt::Display) -> StartError {
-    StartError::unknown(error.to_string())
+fn storage_error(error: sqlx::Error) -> StartError {
+    StartError::unknown(FactoryError::database(&error).0)
 }
 
 fn metered_end(meter: &TurnMeter, requested: RunOutcome) -> RunEnd<'_> {
@@ -576,7 +577,12 @@ impl Effects {
                 tracing::warn!(pending_start_id = %record.id, reason = "fleet_pressure", "Factory kickoff deferred");
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
-            Err(error) => return Err(StartError::unknown(error.to_string())),
+            Err(super::factory_scarlett_api_agent_controller::FleetAdmissionFailure::Preflight(error)) => {
+                return Err(StartError::unknown(error.to_string()));
+            }
+            Err(super::factory_scarlett_api_agent_controller::FleetAdmissionFailure::Ledger(error)) => {
+                return Err(StartError::unknown(error.to_string()));
+            }
         };
         let opened = Arc::new(Notify::new());
         let (admission, kickoff) = match admission {
@@ -850,7 +856,7 @@ fn settlement_failure(
             // A kickoff that fails here used to settle in silence; name the
             // error so an operator can see why dispatch never reached the model.
             tracing::warn!(%error, "Kickoff settlement failed before the provider turn");
-            Err(storage_error(error))
+            Err(StartError::unknown(error.to_string()))
         }
     }
 }
@@ -877,12 +883,22 @@ impl PendingHandler for Effects {
                     reason = "handler_failed",
                     "Factory pending-start dispatch failed"
                 ),
-                StartError::Unknown(_) => tracing::warn!(
-                    pending_start_id = %pending_start_id,
-                    attempts,
-                    reason = "handler_unknown_failure",
-                    "Factory pending-start dispatch failed"
-                ),
+                StartError::Unknown(message) => {
+                    // The text can quote foreign words, so it is reduced to its kind.
+                    let FailureLabel {
+                        kind,
+                        status,
+                        sqlstate,
+                        transport,
+                    } = failure_label(message);
+                    tracing::warn!(
+                        kind, status, sqlstate, transport,
+                        pending_start_id = %pending_start_id,
+                        attempts,
+                        reason = "handler_unknown_failure",
+                        "Factory pending-start dispatch failed"
+                    );
+                }
                 StartError::Stopped => tracing::debug!(
                     pending_start_id = %pending_start_id,
                     attempts,
@@ -1195,6 +1211,19 @@ async fn decision_boards(pool: &PgPool, org: &str, project: &str) -> Result<Boar
     Ok(boards)
 }
 
+pub(super) async fn plan_auto_approved(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    card: &str,
+) -> Result<bool, DispatchError> {
+    let boards = decision_boards(pool, org, project).await?;
+    let card = decision_card(pool, org, project, card).await?;
+    let facts = card_rule_facts(&card)?;
+    let tool = auto_approved_exit_tool(&boards, &work_item_of(&card), &facts, &JsRuleEvaluator);
+    Ok(tool == Some("submit_plan"))
+}
+
 fn board_of(definition: &Value) -> Board {
     let mut phases = Map::new();
     if let Some(array) = definition.get("phases").and_then(Value::as_array) {
@@ -1336,6 +1365,48 @@ mod tests {
         assert_eq!(settled, 17);
         assert!(drained_after_stop);
         Ok(())
+    }
+
+    #[test]
+    fn an_unknown_start_failure_is_logged_by_its_cause() {
+        let record = PendingStart {
+            id: "p".into(),
+            org_id: "o".into(),
+            factory_project_id: "f".into(),
+            binding_id: "b".into(),
+            message: None,
+            kickoff_key: "k".into(),
+            attempts: 1,
+        };
+        let settled = |error| match settlement_failure(&record, error) {
+            Err(StartError::Unknown(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        for (message, kind) in [
+            (
+                settled(kickoff_settlement::Error::Unsettled),
+                "Kickoff attempt is already in progress",
+            ),
+            (
+                settled(scarlett_runtime::events::EventError::InvalidReceipt("sk-x".into()).into()),
+                "invalid completion receipt",
+            ),
+            (
+                super::super::factory_scarlett_api_agent_controller::FleetPreflightError::MissingRoute
+                    .to_string(),
+                "configured fleet project has no route",
+            ),
+            (
+                scarlett_runtime::fleet_turn_lease::TurnLeaseError::SupervisorStopped.to_string(),
+                "turn lease supervisor stopped",
+            ),
+        ] {
+            assert_eq!(failure_label(&message).kind, kind);
+        }
+        let StartError::Unknown(message) = storage_error(sqlx::Error::PoolTimedOut) else {
+            panic!("a storage failure has an unknown end");
+        };
+        assert_eq!(failure_label(&message).kind, "database pool timed out");
     }
 
     #[test]

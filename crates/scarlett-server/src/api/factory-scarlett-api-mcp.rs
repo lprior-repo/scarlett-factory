@@ -16,36 +16,6 @@ fn a2a_agent_id(path: &str) -> Option<&str> {
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
-fn public_origin(request: &Request) -> String {
-    let headers = request.headers();
-    if let Some(host) = headers
-        .get("x-forwarded-host")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return format!("https://{host}");
-    }
-    let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return String::new();
-    };
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map_or_else(
-            || request.uri().scheme_str().map_or("http", |scheme| scheme),
-            |value| value,
-        );
-    format!("{scheme}://{host}")
-}
-
 fn instruction_text(instructions: &Value) -> String {
     match instructions {
         Value::String(text) => text.clone(),
@@ -661,7 +631,8 @@ pub(super) async fn handle(request: Request) -> Response {
                 serve_agent_card(
                     id,
                     storage,
-                    public_origin(&request),
+                    super::factory_public_origin::trusted_origin(request.headers())
+                        .unwrap_or_default(),
                     request.headers(),
                     version == "1.0",
                 )

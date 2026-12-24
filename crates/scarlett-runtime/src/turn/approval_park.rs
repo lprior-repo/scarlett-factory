@@ -876,3 +876,7 @@ impl Drop for CancelGateOnDrop {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "approval_park_model_tests.rs"]
+mod model_tests;

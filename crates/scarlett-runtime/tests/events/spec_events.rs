@@ -379,30 +379,43 @@ async fn an_existing_event_table_is_upgraded_to_accept_unknown_run_ends(pool: Pg
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
-async fn an_existing_event_table_is_upgraded_to_accept_run_events(pool: PgPool) {
+async fn an_existing_event_table_is_upgraded_to_accept_run_events_and_publishes(pool: PgPool) {
     installed(&pool).await;
     sqlx::raw_sql(
-        "ALTER TABLE scarlett.event DROP CONSTRAINT event_kind_check, \
-         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit'))",
+        "ALTER TABLE scarlett.event DROP CONSTRAINT event_kind_check, DROP CONSTRAINT event_run_id_check, \
+         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit')), \
+         ADD CONSTRAINT event_check3 CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))",
     )
     .execute(&pool)
     .await
     .unwrap();
 
+    let publish = Publish {
+        kind: "candidate_branch",
+        repository: "https://example.invalid/r.git",
+        branch: "scarlett/x",
+        commit: "c1",
+        tree: "t1",
+    };
+    let at = 1_797_210_000_000;
     let id = "factory-kickoff:legacy-kind:1";
-    let error = record_run_start(&pool, &run(id), 1_797_210_000_000, None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("event_kind_check"), "{error}");
+    assert!(record_run_start(&pool, &run(id), at, None).await.is_err());
+    record_run_start(&pool, &run("r1"), at, None).await.unwrap();
+    assert!(record_publish(&pool, &run("r1"), at, &publish).await.is_err());
 
     ensure_schema(&pool).await.unwrap();
     ensure_schema(&pool).await.unwrap();
-    assert!(
-        record_run_start(&pool, &run(id), 1_797_210_000_000, None)
-            .await
-            .unwrap()
-    );
-    assert_eq!(count(&pool).await, 1);
+    assert!(record_run_start(&pool, &run(id), at, None).await.unwrap());
+    assert!(record_publish(&pool, &run("r1"), at, &publish).await.unwrap());
+    assert!(!record_publish(&pool, &run("r1"), at, &publish).await.unwrap());
+    let commit: String = sqlx::query_scalar(
+        "SELECT detail->>'commit' FROM scarlett.event WHERE kind = 'publish'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(commit, "c1");
+    assert_eq!(count(&pool).await, 3);
 }
 
 #[sqlx::test(migrations = false)]

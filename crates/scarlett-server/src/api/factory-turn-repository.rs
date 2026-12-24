@@ -10,6 +10,7 @@ use super::factory_run_outcome::AttemptIdentity;
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
+use scarlett_runtime::events::{Publish as PublishEvent, Run, record_publish};
 use scarlett_runtime::funding_policy::FundingAuthorization;
 use scarlett_runtime::pg::factory_attempt_archive::{
     AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome,
@@ -18,6 +19,7 @@ use scarlett_runtime::pg::factory_attempt_archive::{
 use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
 };
+use scarlett_runtime::run_start::checkout::{MAX_COMMIT_MESSAGE_BYTES, check_commit_message};
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_turn::FailedRepairEvidence;
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
@@ -124,9 +126,42 @@ impl Repository {
         }
     }
 
+    pub(super) fn checkout(&self) -> &Checkout {
+        &self.checkout
+    }
+
     /// Set once this attempt has published, or was retired while publishing.
     pub(super) fn published(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.published)
+    }
+
+    /// The push has already happened, so a failed write is logged and never
+    /// reported to the agent as a failed publish.
+    async fn record_published(
+        &self,
+        kind: &str,
+        authorization: &TrustedPublicationAuthorization,
+        commit: &str,
+    ) {
+        let run = Run {
+            run_id: &self.attempt.run_id,
+            org_id: &self.attempt.org_id,
+            factory_project_id: &self.attempt.factory_project_id,
+            work_item_id: &self.attempt.work_item_id,
+            role: &self.attempt.role,
+            attempt: self.attempt.attempt_ordinal,
+        };
+        let publish = PublishEvent {
+            kind,
+            repository: &authorization.repository,
+            branch: &authorization.branch,
+            commit,
+            tree: &authorization.tree,
+        };
+        let at_ms = chrono::Utc::now().timestamp_millis();
+        if let Err(error) = record_publish(&self.pool, &run, at_ms, &publish).await {
+            tracing::error!(run = %self.run, %commit, reason = ?error, "a verified publish was not recorded and will count as unpublished");
+        }
     }
 
     async fn authorize_publication(
@@ -331,17 +366,17 @@ impl Repository {
         };
         tools.push(read_schema());
         if self.writable().await? {
-            tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
-            if self
+            tools.push(tool(APPLY,"Add, edit or delete ordinary files. This run started from a fresh checkout of the base branch: edits from earlier runs in this conversation, published or not, are not in it. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            if let Some(candidate) = self
                 .checkout
                 .publish_branch()
-                .is_some_and(is_candidate_branch)
+                .filter(|branch| is_candidate_branch(branch))
             {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
-                    "branch":{"type":"string","description":"Configured candidate branch, or main/master/develop/trunk/release/* only with a matching trusted release-owner signature"},
+                    "branch":{"type":"string","description":format!("Use {candidate}, the configured candidate branch. main/master/develop/trunk/release/* only with a matching trusted release-owner signature")},
                     "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
-                    "message":{"type":"string","description":"Commit message"}
+                    "message":{"type":"string","description":format!("Commit message, at most {MAX_COMMIT_MESSAGE_BYTES} bytes")}
                 })));
             }
         }
@@ -436,15 +471,21 @@ impl Repository {
                 .and_then(|path| read_file(&self.checkout.roots.worktree, path))
                 .unwrap_or_else(|error| refused(&error)));
         }
+        if self.published.load(Ordering::Relaxed) {
+            return Ok(refused(
+                &"This checkout has already published its approved branch and cannot change again",
+            ));
+        }
         if !self.writable().await? {
             return Err(FactoryError::new("No active writable repository binding"));
         }
         if name == PUBLISH {
             let branch = args["branch"].as_str().unwrap_or_default();
             if !is_candidate_branch(branch) && !is_protected_branch(branch) {
-                return Err(FactoryError::new(
-                    "Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs",
-                ));
+                return Ok(refused(&format!(
+                    "Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs. Publish to the configured candidate branch {}",
+                    self.checkout.publish_branch().unwrap_or("(none)")
+                )));
             }
         }
         if name == APPLY {
@@ -455,16 +496,6 @@ impl Repository {
             {
                 return Ok(refused(
                     &"This checkout already has successful terminal test evidence and cannot be patched again",
-                ));
-            }
-            if self.checkout.applied_tree().is_some()
-                && !self
-                    .checked_tree
-                    .as_ref()
-                    .is_some_and(|checked| matches!(&checked.result, CheckedResult::Failed { .. }))
-            {
-                return Ok(refused(
-                    &"An existing tree may be repaired only after a completed failed unfiltered test run",
                 ));
             }
             if remaining_rounds == 0 && self.checked_tree.is_some() {
@@ -487,10 +518,15 @@ impl Repository {
             );
         }
         if name != PUBLISH {
-            return Err(FactoryError::new("Unknown repository operation"));
+            return Ok(refused(&"Unknown repository operation"));
         }
-        let input =
-            Publish::deserialize(args).map_err(|error| FactoryError::new(error.to_string()))?;
+        let input = match Publish::deserialize(args) {
+            Ok(input) => input,
+            Err(error) => return Ok(refused(&error)),
+        };
+        if let Err(error) = check_commit_message(input.message) {
+            return Ok(refused(&error));
+        }
         let Some((tree, package, passed)) = self
             .checked_tree
             .as_ref()
@@ -518,7 +554,7 @@ impl Repository {
                             ))
                         })?;
                 }
-                return Err(FactoryError::new(format!(
+                return Ok(refused(&format!(
                     "{}: {}",
                     rejection.code(),
                     rejection.message()
@@ -531,31 +567,29 @@ impl Repository {
                 .unwrap_or_else(|| {
                     "Publishing requires a successful unfiltered test run with positive test evidence".to_owned()
                 });
-            return Err(FactoryError::new(message));
+            return Ok(refused(&message));
         };
-        if name != PUBLISH || tree != input.tree {
-            return Err(FactoryError::new("Only the verified tree may be published"));
+        if tree != input.tree {
+            return Ok(refused(&format!(
+                "Only the verified tree {tree} may be published"
+            )));
         }
         let protected_target = if is_candidate_branch(input.branch) {
             if self.checkout.publish_branch() != Some(input.branch) {
-                return Err(FactoryError::new(
-                    "Only the configured candidate branch may be published",
-                ));
+                return Ok(refused(&format!(
+                    "Only the configured candidate branch {} may be published",
+                    self.checkout.publish_branch().unwrap_or("(none)")
+                )));
             }
             None
         } else if is_protected_branch(input.branch) {
             Some(input.branch)
         } else {
-            return Err(FactoryError::new("Invalid publication destination"));
+            return Ok(refused(&"Invalid publication destination"));
         };
         if self.checkout.remote_url() != Some(input.repository) {
-            return Err(FactoryError::new(
-                "Only the configured repository destination may be published",
-            ));
-        }
-        if self.published.load(Ordering::Relaxed) {
-            return Err(FactoryError::new(
-                "this checkout has already published its approved branch",
+            return Ok(refused(
+                &"Only the configured repository destination may be published",
             ));
         }
         let authorization = self
@@ -628,6 +662,8 @@ impl Repository {
         } else {
             "candidate_branch"
         };
+        self.record_published(publication_kind, &authorization, &commit)
+            .await;
         let release_owner = authorization
             .protected
             .as_ref()
@@ -742,6 +778,10 @@ fn evidence_command(
     args: &Value,
     result: &Value,
 ) -> Result<CargoVerificationCommand, RejectionCode> {
+    // A refused invocation produced no cargo result at all; it is never evidence.
+    if result["isError"] == true {
+        return Err(RejectionCode::VerificationFailed);
+    }
     let command = match name {
         RUN_CARGO_CHECK => CargoVerificationCommand::Check,
         RUN_CARGO_TEST if !args["filter"].is_null() || !args["directory"].is_null() => {
@@ -794,6 +834,34 @@ fn publication_requires_real_test_counts() {
             Err(code)
         );
     }
+}
+
+#[test]
+fn refused_outputs_are_never_build_evidence() {
+    let refused = json!({"isError":true,"content":"Expected only patch"});
+    assert_eq!(
+        build_evidence(RUN_CARGO_TEST, &json!({}), &refused),
+        Err(RejectionCode::VerificationFailed)
+    );
+    assert_eq!(
+        build_evidence(RUN_CARGO_CHECK, &json!({}), &refused),
+        Err(RejectionCode::VerificationFailed)
+    );
+    assert_eq!(
+        next_checked_tree(
+            None,
+            Some("tree"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &Ok(refused.clone())
+        ),
+        None
+    );
+    assert_eq!(
+        test_count(RUN_CARGO_TEST, &json!({}), &refused),
+        None,
+        "a refused result cannot be counted as passing tests"
+    );
 }
 
 #[cfg(test)]
@@ -1372,7 +1440,8 @@ mod publication_wait_tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     const CHILD: &str = "SCARLETT_PUBLICATION_WAIT_CHILD";
-    const NAME: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
+    const PUBLISHING: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
+    const REVIEWING: &str = "only_a_review_of_outside_content_gets_a_checkout";
     const REMOTE: &str = "https://example.invalid/fixture.git";
     const BRANCH: &str = "scarlett/fixture";
     const PATCH: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
@@ -1394,8 +1463,8 @@ mod publication_wait_tests {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
-    /// Prepares the files and runs this test again with the server's settings.
-    fn run_as_server() -> TestResult {
+    /// Prepares the files and runs the named test again with the server's settings.
+    fn run_as_server(name: &str) -> TestResult {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
         for name in [
@@ -1425,6 +1494,10 @@ mod publication_wait_tests {
         git(&seed, &["init", "-q", "-b", "main"])?;
         git(&seed, &["add", "."])?;
         git(&seed, &["commit", "-qm", "base"])?;
+        git(&seed, &["checkout", "-qb", "change"])?;
+        fs::write(seed.join("src/lib.rs"), "// changed\n")?;
+        git(&seed, &["commit", "-qam", "change"])?;
+        git(&seed, &["checkout", "-q", "main"])?;
         git(&dir, &["clone", "-q", "--bare", "seed", "mirror.git"])?;
         fs::write(
             dir.join("repositories.json"),
@@ -1449,7 +1522,7 @@ mod publication_wait_tests {
             fs::set_permissions(dir.join("policy.json"), fs::Permissions::from_mode(0o600))?;
         }
         fs::write(dir.join("verifier.pub"), [7; 32])?;
-        let test = format!("{}::{NAME}", module_path!());
+        let test = format!("{}::{name}", module_path!());
         let test = test.split_once("::").ok_or("test path")?.1;
         let status = Command::new(std::env::current_exe()?)
             .args([test, "--exact", "--nocapture"])
@@ -1471,7 +1544,7 @@ mod publication_wait_tests {
                 Path::new(env!("CARGO")).with_file_name("rustc"),
             )
             .status()?;
-        assert!(status.success(), "publication failed as the server");
+        assert!(status.success(), "{name} failed as the server");
         Ok(())
     }
 
@@ -1559,9 +1632,55 @@ mod publication_wait_tests {
     }
 
     #[tokio::test]
+    async fn only_a_review_of_outside_content_gets_a_checkout() -> TestResult {
+        let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            return run_as_server(REVIEWING);
+        };
+        let schema = format!("isolated_review_{}", uuid::Uuid::new_v4().simple());
+        let binding = uuid::Uuid::new_v4().to_string();
+        let pool = leased_pool(&schema, &uuid::Uuid::new_v4().to_string(), &binding).await?;
+        // Outside content keeps its memory in its own session, not the project's.
+        sqlx::raw_sql(
+            "UPDATE factory_run_bindings SET resource_id = 'session';
+             UPDATE scarlett_threads SET \"resourceId\" = 'session';",
+        )
+        .execute(&pool)
+        .await?;
+        let run = RunBinding {
+            id: binding,
+            session_id: "session".into(),
+            resource_id: "session".into(),
+            thread_id: "thread".into(),
+        };
+        let roots = AllowedRoots {
+            worktree: dir.join("sandbox"),
+            temp: dir.join("sandbox"),
+        };
+        let head = git(&dir.join("mirror.git"), &["rev-parse", "change"])?;
+
+        let other = provision(&pool, &run, &roots, None, Some(head.clone()), false, false).await?;
+        assert!(other.is_none(), "an isolated build got the repository");
+
+        let checkout = provision(&pool, &run, &roots, None, Some(head.clone()), false, true)
+            .await?
+            .ok_or("an isolated review got no checkout")?;
+        assert_eq!(checkout.observed_parent(), head);
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("src/lib.rs"))?,
+            "// changed\n"
+        );
+
+        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&pool)
+            .await?;
+        pool.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn publishing_asks_the_independent_verifier_and_obeys_its_answer() -> TestResult {
         let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
-            return run_as_server();
+            return run_as_server(PUBLISHING);
         };
         let schema = format!("publication_wait_{}", uuid::Uuid::new_v4().simple());
         let task = uuid::Uuid::new_v4().to_string();
@@ -1586,6 +1705,7 @@ mod publication_wait_tests {
                 pool: pool.clone(),
             }),
             None,
+            false,
             false,
         )
         .await?
@@ -1664,6 +1784,38 @@ mod publication_wait_tests {
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
         let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
+        let added = repository
+            .run(
+                APPLY,
+                &json!({"patch": "*** Begin Patch\n*** Add File: src/extra.rs\n+fn extra() {}\n*** End Patch"}),
+                1,
+            )
+            .await?;
+        assert_eq!(added["status"], "applied", "{added}");
+        assert_ne!(added["tree"], tree);
+        let removed = repository
+            .run(
+                APPLY,
+                &json!({"patch": "*** Begin Patch\n*** Delete File: src/extra.rs\n*** End Patch"}),
+                1,
+            )
+            .await?;
+        assert_eq!(removed["tree"], tree, "{removed}");
+        let early = json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
+        for (args, reason) in [
+            (early.clone(), "requires a successful unfiltered test run"),
+            (json!({"branch": BRANCH}), "missing field"),
+            (json!({"branch": "feature"}), BRANCH),
+        ] {
+            let refusal = repository.run(PUBLISH, &args, 1).await?;
+            assert_eq!(refusal["isError"], true, "{refusal}");
+            assert!(
+                refusal["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{refusal}"
+            );
+        }
         repository.record_build(
             RUN_CARGO_TEST,
             &json!({"package": "fixture"}),
@@ -1672,6 +1824,19 @@ mod publication_wait_tests {
         let publish =
             json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
         let requests = dir.join("requests");
+        let oversized = "x".repeat(MAX_COMMIT_MESSAGE_BYTES + 1);
+        for (field, value) in [
+            ("tree", "0000000000000000000000000000000000000000"),
+            ("branch", "scarlett/other"),
+            ("message", oversized.as_str()),
+            ("message", " "),
+            ("repository", "https://example.invalid/other.git"),
+        ] {
+            let mut wrong = publish.clone();
+            wrong[field] = json!(value);
+            let refusal = repository.run(PUBLISH, &wrong, 1).await?;
+            assert_eq!(refusal["isError"], true, "{refusal}");
+        }
 
         let rejected = exchange::VerificationAnswer::Rejected {
             code: RejectionCode::RequiredTestMissing,

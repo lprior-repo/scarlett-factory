@@ -341,6 +341,53 @@ pub(super) struct Card {
     pub revision: u64,
     #[serde(default, deserialize_with = "deserialize_card_sessions")]
     pub sessions: BTreeMap<String, CardSession>,
+    #[serde(default, deserialize_with = "deserialize_or_default")]
+    pub metadata: CardMetadata,
+    #[serde(
+        default,
+        rename = "workItem",
+        deserialize_with = "deserialize_or_default"
+    )]
+    pub work_item: CardWorkItem,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CardMetadata {
+    pub open_pull_request_number: Option<u64>,
+    pub pull_request_head_sha: Option<String>,
+    pub reviewed_pull_request_number: Option<u64>,
+    pub reviewed_head_sha: Option<String>,
+    pub review_verdict: Option<String>,
+    pub review_findings: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub(super) struct CardWorkItem {
+    #[serde(default)]
+    pub sources: Vec<CardSource>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct CardSource {
+    pub url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_or_default")]
+    pub metadata: CardSourceMetadata,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CardSourceMetadata {
+    pub github_pull_request_number: Option<u64>,
+}
+
+fn deserialize_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl Card {

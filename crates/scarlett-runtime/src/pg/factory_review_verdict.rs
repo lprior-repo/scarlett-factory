@@ -54,6 +54,8 @@ pub struct RecordedReviewVerdict {
     pub self_review_rounds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip)]
+    pub card_revision: i32,
 }
 
 #[derive(Debug, Error)]
@@ -344,11 +346,14 @@ async fn record_pull_request_review(
         });
     }
     let reviewed_number = reviewed_pull_request_number(card);
+    let findings = normalize_findings(request.findings)?;
     let recorded_at = db_timestamp(transaction).await?;
     let mut metadata = card.metadata.as_object().cloned().unwrap_or_default();
     metadata.insert("reviewVerdict".into(), request.verdict.as_str().into());
     metadata.insert("reviewedHeadSha".into(), head_sha.into());
     metadata.insert("reviewedAt".into(), recorded_at.as_str().into());
+    metadata.insert("reviewFindings".into(), findings.into());
+    metadata.remove("reviewCommentPosted");
     if let Some(number) = reviewed_number {
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));
     }
@@ -369,6 +374,7 @@ async fn record_pull_request_review(
         reviewed_at: recorded_at,
         self_review_rounds: None,
         note: None,
+        card_revision: card.revision.saturating_add(1),
     })
 }
 
@@ -442,6 +448,7 @@ async fn record_self_review(
         self_review_rounds: Some(rounds),
         note: (request.verdict == ReviewVerdict::RequestChanges)
             .then(|| format!("Factory moves the card to {to} once this run ends.")),
+        card_revision: card.revision.saturating_add(1),
     })
 }
 
