@@ -2239,3 +2239,196 @@ fn cancel_during_approval_keeps_the_step_text() {
         .expect("the step is saved");
     assert_eq!(reply["content"]["content"], "plan");
 }
+
+fn calls(text: &str, tools: &[(&str, ToolKind)]) -> Round {
+    Round::Calls {
+        text: text.to_owned(),
+        calls: tools
+            .iter()
+            .map(|(id, tool)| SimCall {
+                id: (*id).to_owned(),
+                tool: *tool,
+                args: Some(json!({"call": id}).to_string()),
+                pieces: 1,
+            })
+            .collect(),
+    }
+}
+
+fn assistant_rows(rows: &[Value]) -> Vec<&Value> {
+    rows.iter()
+        .filter(|row| row["role"] == "assistant")
+        .collect()
+}
+
+fn saved(log: &Log) -> &[Value] {
+    log.saves.last().map_or(&[], Vec::as_slice)
+}
+
+/// A tool that crashes mid-step fails the turn, but the step's text and the
+/// results that came before it are saved; with nothing before it, no empty
+/// row is saved.
+#[test]
+fn crashed_tool_saves_what_the_step_already_did() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![calls(
+            "plan",
+            &[("call-1", ToolKind::Echo), ("call-2", ToolKind::Boom)],
+        )],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert!(run.result.is_err());
+    let rows = assistant_rows(saved(&run.log));
+    let step = rows
+        .iter()
+        .find(|row| row.to_string().contains("call-1"))
+        .expect("the step before the crash is saved");
+    assert_eq!(step["content"]["content"], "plan");
+
+    let run = quick(
+        &config,
+        vec![one_call(ToolKind::Boom)],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert!(run.result.is_err());
+    for row in assistant_rows(saved(&run.log)) {
+        assert!(
+            row["content"]["parts"]
+                .as_array()
+                .is_some_and(|parts| !parts.is_empty()),
+            "no empty row: {row}"
+        );
+    }
+}
+
+fn stored_invocation<'r>(rows: &'r [Value], call: &str) -> &'r Value {
+    rows.iter()
+        .flat_map(|row| row["content"]["parts"].as_array().into_iter().flatten())
+        .find(|part| part["toolInvocation"]["toolCallId"] == call)
+        .map(|part| &part["toolInvocation"])
+        .expect("the call is stored")
+}
+
+/// Outside yolo a stored result records that it was approved; in yolo it
+/// carries no approval.
+#[test]
+fn stored_results_record_approval_only_outside_yolo() {
+    for yolo in [false, true] {
+        let config = sim_config(2, yolo);
+        let run = quick(
+            &config,
+            vec![one_call(ToolKind::Echo), text("done")],
+            &mut DefaultGate,
+            Entry::Plain,
+            None,
+            None,
+        );
+        let rows = &run.result.as_ref().expect("complete").rows;
+        let invocation = stored_invocation(rows, "call-1");
+        assert_eq!(invocation["state"], "result");
+        if yolo {
+            assert!(invocation.get("approval").is_none());
+        } else {
+            assert_eq!(invocation["approval"]["approved"], true);
+        }
+    }
+}
+
+/// A cancel during a tool run keeps the step's text with the aborted row.
+#[test]
+fn cancel_during_a_tool_keeps_the_step_text() {
+    let mut scenario = plain(vec![calls("plan", &[("call-1", ToolKind::Echo)])], 2, false);
+    scenario.cancel_in_tool = Some(1);
+    let outcome = run_scenario(&scenario);
+    let completion = outcome.result.as_ref().expect("an abort is not an error");
+    assert_eq!(completion.terminal, TurnTerminalReason::Aborted);
+    let step = assistant_rows(&completion.rows)
+        .into_iter()
+        .find(|row| row.to_string().contains("call-1"))
+        .expect("the step is saved");
+    assert_eq!(step["content"]["content"], "plan");
+}
+
+/// A finished step outside yolo saves its text as the row's text.
+#[test]
+fn finished_step_row_keeps_its_text() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![calls("plan", &[("call-1", ToolKind::Echo)]), text("done")],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let rows = &run.result.as_ref().expect("complete").rows;
+    let step = assistant_rows(rows)
+        .into_iter()
+        .find(|row| row.to_string().contains("call-1"))
+        .expect("the step is saved");
+    assert_eq!(step["content"]["content"], "plan");
+}
+
+/// Results of one step are indexed in call order, and in yolo the next
+/// step's parts continue after the parts already in the message.
+#[test]
+fn result_parts_are_indexed_in_order_across_yolo_steps() {
+    let step = |calls: &[(&str, ToolKind)]| super::sim_tests::calls("", calls);
+    let config = sim_config(3, false);
+    let run = quick(
+        &config,
+        vec![
+            step(&[("call-1", ToolKind::Echo), ("call-2", ToolKind::Echo)]),
+            text("done"),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(part_indexes(&run.log.events, "tool-invocation"), [0, 1]);
+
+    let config = sim_config(3, true);
+    let run = quick(
+        &config,
+        vec![
+            step(&[("call-1", ToolKind::Echo), ("call-2", ToolKind::Echo)]),
+            step(&[("call-3", ToolKind::Echo)]),
+            text("done"),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let indexes = part_indexes(&run.log.events, "tool-invocation");
+    assert_eq!(indexes.first(), Some(&0));
+    assert_eq!(indexes.last(), Some(&2), "{indexes:?}");
+}
+
+/// Distinct call ids in one step are kept as the model sent them.
+#[test]
+fn distinct_call_ids_are_kept() {
+    let config = sim_config(2, true);
+    let run = quick(
+        &config,
+        vec![
+            calls("", &[("alpha", ToolKind::Echo), ("beta", ToolKind::Echo)]),
+            text("done"),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let ran: Vec<_> = run.log.runs.iter().map(|(id, _, _)| id.as_str()).collect();
+    assert_eq!(ran, ["alpha", "beta"]);
+}
