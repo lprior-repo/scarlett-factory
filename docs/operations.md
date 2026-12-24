@@ -263,6 +263,10 @@ Vendor again when the followed branch changes its dependencies.
 - `SCARLETT_VERIFICATION_REQUESTS`, `SCARLETT_VERIFIED_RECEIPTS` and `SCARLETT_ARTIFACT_STORE`: if you change one in `native.env`, set the same value in `verifier.env`.
 - The server reads `policy.json` for each patch, so it needs no restart. The verifier reads the policy when it starts, so restart the verifier after a change.
 - A package without required tests is refused at start. To accept one anyway, set `"required_tests": []` and `"allow_no_required_tests": true` for it. Any passing test then counts, including one the candidate wrote.
+- To check requirements with tests the agent never sees, list `holdouts` for a package: `"holdouts": [{"clause": "REQ-7", "file": "/home/me/.config/scarlett/verifier/holdouts/req_7.rs"}]`. Each file is one integration test file for that package, with at least one test. Keep the files outside the repository and the shared directories, and closed to writing by other accounts.
+  - They run after the visible tests pass. If one fails, the agent is told the clause id and nothing else. The verifier log may show more.
+  - They cost one more build and test run per publish, and one more per clause after a failure. Raise `SCARLETT_VERIFICATION_WAIT_SECONDS` if needed. At most 16 clauses for each package.
+  - An older release refuses a policy with `holdouts`. Remove the list before you roll back past this feature.
 - Use one policy entry per repository URL.
 - To allow more paths, list path patterns under `editable` for a package. The list replaces the default. Patterns start at the repository root and are case-sensitive. `*` matches inside one name. `**` matches any number of directories.
 

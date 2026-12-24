@@ -17,10 +17,13 @@ use crate::artifacts::{
         TrustedTestPolicy as TrustedPolicy, VerificationRejection, validate_required_tests,
     },
 };
-use crate::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
+use crate::run_start::checkout::{
+    candidate::{EditRules, FixedPaths, TrustedBuild},
+    exchange::Holdout,
+};
 use crate::sandbox::{
-    AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, ResourceLimits,
-    Toolchain, supervisor,
+    AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobOutcome, JobRequest, JobSpec, JobStatus,
+    ResourceLimits, Toolchain, supervisor,
 };
 use clap::{Args, Parser, Subcommand};
 use ring::{
@@ -680,6 +683,7 @@ pub async fn run(arguments: impl Iterator<Item = OsString>) -> Result<()> {
             patch: approved,
             access: &access,
             expected_passed: None,
+            holdouts: Vec::new(),
             cache_authority: Some(&public_key),
         },
         temp.path(),
@@ -706,8 +710,111 @@ struct Candidate<'a> {
     access: &'a AuthorizedAccess,
     /// Test count the builder claims, when the receipt must match it.
     expected_passed: Option<u64>,
+    holdouts: Vec<Holdout>,
     /// Pins the evidence cache. Absent when no evidence cache is kept.
     cache_authority: Option<&'a [u8]>,
+}
+
+async fn cargo_test(
+    v: &Verification,
+    temp: &Path,
+    cancel: &tokio::sync::watch::Receiver<bool>,
+) -> Result<JobOutcome> {
+    let outcome = supervisor::run(
+        JobSpec {
+            roots: AllowedRoots {
+                worktree: v.checkout.canonicalize()?,
+                temp: temp.to_owned(),
+            },
+            toolchain: Toolchain {
+                cargo: v.cargo.clone(),
+                rustc: v.rustc.clone(),
+            },
+            request: JobRequest::CargoTest {
+                package: v.package.clone(),
+                filter: None,
+            },
+            directory: None,
+            timeout: Duration::from_secs(900),
+            output_limit_bytes: 1_048_576,
+            staging_limit_bytes: DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: Some(300),
+            resources: ResourceLimits::from_environment()?,
+        },
+        cancel.clone(),
+    )
+    .await?;
+    if outcome.status == JobStatus::Cancelled {
+        return Err("verification was cancelled".into());
+    }
+    if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
+        eprintln!("Sandboxed tests ended with {:?}", outcome.status);
+        log_tail(&outcome.stderr);
+    }
+    Ok(outcome)
+}
+
+/// Runs the hidden tests after the visible ones passed. One build covers all of
+/// them; only a failure costs a build per clause, to name the first unmet one.
+async fn check_holdouts(
+    v: &Verification,
+    package: &Path,
+    holdouts: &[Holdout],
+    visible: u64,
+    temp: &Path,
+    cancel: &tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
+    if holdouts.is_empty() || holdouts_pass(v, package, holdouts, visible, temp, cancel).await? {
+        return Ok(());
+    }
+    for holdout in holdouts {
+        let alone = std::slice::from_ref(holdout);
+        if holdouts.len() == 1 || !holdouts_pass(v, package, alone, visible, temp, cancel).await? {
+            return Err(report_detailed_rejection(
+                &v.store,
+                RejectionCode::HoldoutFailed,
+                Some(holdout.clause.clone()),
+            ));
+        }
+    }
+    eprintln!("The hidden tests fail together, but each clause passes alone");
+    reject(&v.store, RejectionCode::VerificationFailed)
+}
+
+async fn holdouts_pass(
+    v: &Verification,
+    package: &Path,
+    holdouts: &[Holdout],
+    visible: u64,
+    temp: &Path,
+    cancel: &tokio::sync::watch::Receiver<bool>,
+) -> Result<bool> {
+    let tests = package.join("tests");
+    fs::create_dir_all(&tests)?;
+    let mut files = Vec::with_capacity(holdouts.len());
+    for (index, holdout) in holdouts.iter().enumerate() {
+        let path = tests.join(format!("holdout_{index}.rs"));
+        fs::File::create_new(&path)?.write_all(&holdout.source)?;
+        files.push(path);
+    }
+    let outcome = cargo_test(v, temp, cancel).await?;
+    for file in files {
+        fs::remove_file(file)?;
+    }
+    v.check(&v.tree)?;
+    if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
+        return Ok(false);
+    }
+    let Some(passed) = scarlett_core::verification::complete_harness_runs(&outcome.stdout) else {
+        return Ok(false);
+    };
+    if passed < visible.saturating_add(u64::try_from(holdouts.len())?) {
+        eprintln!(
+            "The hidden tests did not run. Each file needs a test, and the package must not set autotests = false"
+        );
+        return reject(&v.store, RejectionCode::VerificationFailed);
+    }
+    Ok(true)
 }
 
 /// Rebuilds the candidate from the pinned inputs, runs the tests in the
@@ -804,36 +911,8 @@ async fn verify_patch(
     let inputs = VerificationInputs::new(&v.tree, toolchain, "scarlett-cargo-v1", inputs)?;
     // The evidence cache is written only after today's independent run passes;
     // it never skips verification or decides whether verified output is emitted.
-    let outcome = supervisor::run(
-        JobSpec {
-            roots: AllowedRoots {
-                worktree: v.checkout.canonicalize()?,
-                temp: temp.to_owned(),
-            },
-            toolchain: Toolchain {
-                cargo: v.cargo.clone(),
-                rustc: v.rustc.clone(),
-            },
-            request: JobRequest::CargoTest {
-                package: v.package.clone(),
-                filter: None,
-            },
-            directory: None,
-            timeout: Duration::from_secs(900),
-            output_limit_bytes: 1_048_576,
-            staging_limit_bytes: DEFAULT_STAGING_LIMIT_BYTES,
-            cpu_seconds: Some(300),
-            resources: ResourceLimits::from_environment()?,
-        },
-        cancel,
-    )
-    .await?;
-    if outcome.status == JobStatus::Cancelled {
-        return Err("verification was cancelled".into());
-    }
+    let outcome = cargo_test(&v, temp, &cancel).await?;
     if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
-        eprintln!("Sandboxed tests ended with {:?}", outcome.status);
-        log_tail(&outcome.stderr);
         return reject(&v.store, RejectionCode::VerificationFailed);
     }
     let passed = verified_test_count(
@@ -849,6 +928,15 @@ async fn verify_patch(
         return reject(&v.store, RejectionCode::Mismatch);
     }
     v.check(&v.tree)?;
+    check_holdouts(
+        &v,
+        &v.checkout.join(rules.package_directory()),
+        &candidate.holdouts,
+        passed,
+        temp,
+        &cancel,
+    )
+    .await?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
         "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0});
     if !v.require_tests.is_empty() {

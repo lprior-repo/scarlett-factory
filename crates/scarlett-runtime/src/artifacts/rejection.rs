@@ -40,6 +40,8 @@ pub enum RejectionCode {
     RequiredTestFailed,
     #[serde(rename = "required_test_duplicate")]
     RequiredTestDuplicate,
+    #[serde(rename = "holdout_failed")]
+    HoldoutFailed,
     #[serde(rename = "verification_failed")]
     VerificationFailed,
     #[serde(rename = "tests_filtered")]
@@ -219,6 +221,7 @@ impl RejectionCode {
             | Self::RequiredTestIgnored
             | Self::RequiredTestFailed
             | Self::RequiredTestDuplicate
+            | Self::HoldoutFailed
             | Self::VerificationFailed
             | Self::TestsFiltered
             | Self::TestsEmpty
@@ -254,6 +257,7 @@ impl RejectionCode {
             Self::RequiredTestIgnored => "required_test_ignored",
             Self::RequiredTestFailed => "required_test_failed",
             Self::RequiredTestDuplicate => "required_test_duplicate",
+            Self::HoldoutFailed => "holdout_failed",
             Self::VerificationFailed => "verification_failed",
             Self::TestsFiltered => "tests_filtered",
             Self::TestsEmpty => "tests_empty",
@@ -289,6 +293,7 @@ impl RejectionCode {
             "required_test_ignored" => Self::RequiredTestIgnored,
             "required_test_failed" => Self::RequiredTestFailed,
             "required_test_duplicate" => Self::RequiredTestDuplicate,
+            "holdout_failed" => Self::HoldoutFailed,
             "verification_failed" => Self::VerificationFailed,
             "tests_filtered" => Self::TestsFiltered,
             "tests_empty" => Self::TestsEmpty,
@@ -327,6 +332,7 @@ impl RejectionCode {
             Self::RequiredTestDuplicate => {
                 "A required verification test produced ambiguous evidence"
             }
+            Self::HoldoutFailed => "A hidden test shows that a requirement is not met",
             Self::VerificationFailed => "Independent verification failed",
             Self::TestsFiltered => "Verification tests were filtered",
             Self::TestsEmpty => "No verification tests ran",

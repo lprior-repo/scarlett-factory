@@ -156,6 +156,15 @@ impl Verifier {
         {
             validate_required_tests(&package.required_tests)
                 .map_err(|_| "verifier policy has an invalid required test list")?;
+            package.read_holdouts()?;
+            for file in package.holdout_files() {
+                let file = file.canonicalize()?;
+                if roots.iter().any(|root| file.starts_with(root)) {
+                    return Err(
+                        "holdout tests must be outside every directory the verifier shares".into(),
+                    );
+                }
+            }
         }
         let repository_toolchains = policy
             .repositories()
@@ -442,6 +451,7 @@ impl Verifier {
                 patch,
                 access: &approved.access,
                 expected_passed: Some(request.passed),
+                holdouts: approved.package.read_holdouts()?,
                 cache_authority: None,
             },
             &work,

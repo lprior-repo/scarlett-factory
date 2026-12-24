@@ -426,6 +426,7 @@ impl TrustedBuild {
         });
         Ok(EditRules {
             package: package.to_owned(),
+            location: location.to_owned(),
             patterns,
             own,
             fixed,
@@ -471,6 +472,8 @@ impl TrustedBuild {
 #[derive(Debug)]
 pub struct EditRules {
     package: String,
+    /// Directory of the package, relative to the repository root.
+    location: String,
     patterns: Vec<Pattern>,
     /// Set for the default: the file must belong to this very package.
     own: Option<String>,
@@ -480,6 +483,10 @@ pub struct EditRules {
 }
 
 impl EditRules {
+    pub fn package_directory(&self) -> &str {
+        &self.location
+    }
+
     /// Judges `git diff --raw -z --no-renames` between base and candidate.
     pub fn check(&self, raw: &str) -> Result<(), String> {
         for path in changed_files(raw)? {

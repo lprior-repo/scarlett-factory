@@ -33,6 +33,8 @@ const PUBLISH_RESERVE: Duration = Duration::from_secs(30);
 const MAX_MESSAGE_BYTES: u64 = 16 * 1024;
 const MAX_POLICY_BYTES: u64 = 256 * 1024;
 const MAX_DETAIL_CHARS: usize = 600;
+const MAX_HOLDOUTS: usize = 16;
+const MAX_HOLDOUT_BYTES: u64 = 256 * 1024;
 const REQUEST_SUFFIX: &str = ".request.json";
 const ANSWER_SUFFIX: &str = ".answer.json";
 const PENDING_PREFIX: &str = ".pending-";
@@ -443,9 +445,68 @@ pub struct VerifiedPackage {
     /// the `*.rs` files in this package's `src`.
     #[serde(default)]
     editable: Option<Vec<String>>,
+    /// Tests the agent never sees. A failure tells it only the clause.
+    #[serde(default)]
+    holdouts: Vec<HoldoutFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HoldoutFile {
+    clause: String,
+    file: PathBuf,
+}
+
+/// One hidden integration test file and the requirement it checks.
+pub struct Holdout {
+    pub clause: String,
+    pub source: Vec<u8>,
 }
 
 impl VerifiedPackage {
+    pub fn holdout_files(&self) -> impl Iterator<Item = &Path> {
+        self.holdouts.iter().map(|holdout| holdout.file.as_path())
+    }
+
+    /// Only the verifier may call this: the server must not hold the contents.
+    pub fn read_holdouts(&self) -> Result<Vec<Holdout>, String> {
+        self.holdouts
+            .iter()
+            .map(|HoldoutFile { clause, file }| {
+                let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
+                    .map_err(|error| format!("holdout test {clause} is unavailable: {error}"))?;
+                if metadata.permissions().mode() & 0o022 != 0 {
+                    return Err(format!(
+                        "holdout test {clause} must not be writable by group or others"
+                    ));
+                }
+                Ok(Holdout {
+                    clause: clause.clone(),
+                    source,
+                })
+            })
+            .collect()
+    }
+
+    fn validate_holdouts(&self) -> Result<(), String> {
+        let mut clauses = BTreeSet::new();
+        let valid = self.holdouts.len() <= MAX_HOLDOUTS
+            && self.holdouts.iter().all(|HoldoutFile { clause, file }| {
+                (1..=64).contains(&clause.len())
+                    && clause
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+                    && file.is_absolute()
+                    && clauses.insert(clause)
+            });
+        valid.then_some(()).ok_or_else(|| {
+            format!(
+                "verifier policy, package {:?}: holdouts needs at most {MAX_HOLDOUTS} entries, each with its own clause id (letters, digits, '-', '_', '.') and an absolute file",
+                self.name
+            )
+        })
+    }
+
     /// Empty means the default.
     pub fn editable(&self) -> &[String] {
         self.editable.as_deref().unwrap_or_default()
@@ -503,6 +564,7 @@ impl VerifierPolicy {
                 ));
             }
             for package in &repository.packages {
+                package.validate_holdouts()?;
                 if let Some(editable) = &package.editable {
                     candidate::validate_patterns(editable).map_err(|error| {
                         format!("verifier policy, package {:?}: {error}", package.name)
