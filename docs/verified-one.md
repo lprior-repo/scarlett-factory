@@ -79,7 +79,7 @@ Interactive Git commit, push and PR actions have a separate human approval bound
 
 ## Runtime and review limits
 
-- Each controller turn admits at most its configured rounds, including approved calls, and 131,072 estimated input tokens across requests. The estimate uses serialized bytes divided by three, rounded up. It resets for a new turn and is separate from provider usage. History reads take the latest 128 persisted rows and project up to 64 KiB beginning at an exchange boundary. Full transcripts remain available for replay.
+- Each controller turn admits at most its configured rounds, including approved calls, and 393,216 estimated input tokens across requests. The estimate uses serialized bytes divided by three, rounded up. It resets for a new turn and is separate from provider usage. History reads take the latest 128 persisted rows and project up to 64 KiB beginning at an exchange boundary. Full transcripts remain available for replay.
 - SCARLETT_DB_CONNECTIONS defaults to 4 and accepts 4–256. SCARLETT_RUN_SLOTS and SCARLETT_INTERACTIVE_SLOTS default to 8 and 2 and accept 1–256. Checkout admission leaves a pool slot free and caps concurrent leases at 32. Size all worker pools against the database limit and measure queue age and lease waits before scaling.
 - /ready covers schema access and dispatcher availability. Check model inference and sandbox execution separately using final. Missing comparison refs now require fetching the base or explicitly selecting scope=uncommitted.
 - CLI gates use GNU timeout with a 900-second deadline, a five-second kill grace and a bounded 4 KiB tail per stream. Missing scheduled gates block acceptance. The final iteration cannot write a repair without a later verification pass.

@@ -366,14 +366,14 @@ impl Repository {
         tools.push(read_schema());
         if self.writable().await? {
             tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
-            if self
+            if let Some(candidate) = self
                 .checkout
                 .publish_branch()
-                .is_some_and(is_candidate_branch)
+                .filter(|branch| is_candidate_branch(branch))
             {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
-                    "branch":{"type":"string","description":"Configured candidate branch, or main/master/develop/trunk/release/* only with a matching trusted release-owner signature"},
+                    "branch":{"type":"string","description":format!("Use {candidate}, the configured candidate branch. main/master/develop/trunk/release/* only with a matching trusted release-owner signature")},
                     "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
                     "message":{"type":"string","description":"Commit message"}
                 })));
@@ -481,9 +481,10 @@ impl Repository {
         if name == PUBLISH {
             let branch = args["branch"].as_str().unwrap_or_default();
             if !is_candidate_branch(branch) && !is_protected_branch(branch) {
-                return Ok(refused(
-                    &"Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs",
-                ));
+                return Ok(refused(&format!(
+                    "Protected integration requires explicit authorization from a separate trusted release owner; autonomous workers cannot push protected refs. Publish to the configured candidate branch {}",
+                    self.checkout.publish_branch().unwrap_or("(none)")
+                )));
             }
         }
         if name == APPLY {
@@ -581,9 +582,10 @@ impl Repository {
         }
         let protected_target = if is_candidate_branch(input.branch) {
             if self.checkout.publish_branch() != Some(input.branch) {
-                return Ok(refused(
-                    &"Only the configured candidate branch may be published",
-                ));
+                return Ok(refused(&format!(
+                    "Only the configured candidate branch {} may be published",
+                    self.checkout.publish_branch().unwrap_or("(none)")
+                )));
             }
             None
         } else if is_protected_branch(input.branch) {
@@ -1740,10 +1742,7 @@ mod publication_wait_tests {
         for (args, reason) in [
             (early.clone(), "requires a successful unfiltered test run"),
             (json!({"branch": BRANCH}), "missing field"),
-            (
-                json!({"branch": "feature"}),
-                "separate trusted release owner",
-            ),
+            (json!({"branch": "feature"}), BRANCH),
         ] {
             let refusal = repository.run(PUBLISH, &args, 1).await?;
             assert_eq!(refusal["isError"], true, "{refusal}");

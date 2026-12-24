@@ -28,7 +28,7 @@ use futures::StreamExt;
 
 pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 
-const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
+const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 393_216;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
 const CONTROLLER_RESPONSE_BYTES_LIMIT: usize = 4 * 1024 * 1024;
 

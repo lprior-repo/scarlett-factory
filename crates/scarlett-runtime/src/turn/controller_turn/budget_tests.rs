@@ -1040,8 +1040,8 @@ async fn exhausted_budget_never_consults_gate_in_yolo() {
 
 #[tokio::test]
 async fn declined_calls_still_charge_cumulatively() {
-    let instructions = "I".repeat(30_000);
-    let args = json!({"text": "x".repeat(6_000)}).to_string();
+    let instructions = "I".repeat(90_000);
+    let args = json!({"text": "x".repeat(18_000)}).to_string();
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = FakeProvider {
         steps: tool_rounds(50, &args),
