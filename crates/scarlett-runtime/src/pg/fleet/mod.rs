@@ -1,4 +1,5 @@
 pub mod census;
+mod held;
 mod ledger;
 mod model;
 pub mod policy;
@@ -7,6 +8,7 @@ pub mod schema;
 pub mod status;
 
 pub use census::{observe_provider_running, renew_worker_lease};
+pub use held::{HeldTurnRelease, held_turns, release_held_turn};
 pub use ledger::{
     get_reservation, promote, reconcile, recover_expired, recover_stale, release, renew, reserve,
 };

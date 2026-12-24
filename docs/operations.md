@@ -493,6 +493,27 @@ After you stop a run:
 - Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
 - If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
 - Restarting the server ends any run that waits for a tool approval. Send the message again.
+- The turn keeps its fleet capacity when nobody knows whether the provider finished. Release it by hand, as below.
+
+### Release a held turn
+
+List the turns that still hold capacity after their lease expired. Set `DATABASE_URL` first, as in section 5:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-native fleet-control --schema public held-turns
+```
+
+First check that the provider no longer runs the turn. If it does, releasing the turn lets more work start than the fleet limit allows. Then release it. The `--confirm` text must match the turn and the generation exactly:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-native fleet-control --schema public release-turn \
+  --turn ID --generation N --reason "provider shows no run" \
+  --confirm "RELEASE FLEET TURN ID GENERATION N"
+```
+
+The command refuses a turn whose lease is still live. It frees capacity only. Settle the provider call's charge as in section 5.
+
+### Move a card after a stop
 
 Only a card in a resting stage can be moved into a working stage by hand. A canceled or done card can be reopened to the resting stages its board declares. Moving or canceling a card does not change a linked outside issue. Close that issue yourself.
 

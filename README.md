@@ -160,7 +160,7 @@ The server binary also carries the operator commands. An installed release names
 | --- | --- |
 | `dev` | Run the server |
 | `dev verify` | Check an approved patch in a sandbox and issue a signed receipt. See [the verification walkthrough](docs/verified-one.md). |
-| `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake |
+| `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake, settle provider calls, release held turns |
 
 ## Configuration
 

@@ -89,7 +89,10 @@ pub async fn ensure_fleet_schema_in(
     ] {
         sqlx::query(&migration).execute(&mut *tx).await?;
     }
-    sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT)"))
+    sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT, released_by TEXT, release_reason TEXT)"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS scarlett_fleet_active_work_idx ON {reservations}(work_id) WHERE status IN ('reserved','running')"))

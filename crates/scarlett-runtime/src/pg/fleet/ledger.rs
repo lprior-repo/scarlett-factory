@@ -169,7 +169,7 @@ pub async fn reserve(
             let expires = now
                 .checked_add(request.lease_ms)
                 .ok_or(FleetError::InvalidLease)?;
-            sqlx::query(&format!("INSERT INTO {reservations}(reservation_id,generation,work_id,owner_id,repo_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes,resource_disk_bytes,reserved_slots,status,lease_expires_at_ms,created_at_ms,updated_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::numeric,$14::text::numeric,1,'reserved',$15,$16,$16) ON CONFLICT(reservation_id) DO UPDATE SET generation=EXCLUDED.generation,work_id=EXCLUDED.work_id,owner_id=EXCLUDED.owner_id,repo_id=EXCLUDED.repo_id,role=EXCLUDED.role,provider=EXCLUDED.provider,model=EXCLUDED.model,effort=EXCLUDED.effort,model_tier=EXCLUDED.model_tier,resource_builds=EXCLUDED.resource_builds,resource_gpu_slots=EXCLUDED.resource_gpu_slots,resource_memory_bytes=EXCLUDED.resource_memory_bytes,resource_disk_bytes=EXCLUDED.resource_disk_bytes,reserved_slots=1,status='reserved',lease_expires_at_ms=EXCLUDED.lease_expires_at_ms,created_at_ms=EXCLUDED.created_at_ms,updated_at_ms=EXCLUDED.updated_at_ms,started_at_ms=NULL,ended_at_ms=NULL,worker_id=NULL,provider_run_id=NULL,outcome=NULL"))
+            sqlx::query(&format!("INSERT INTO {reservations}(reservation_id,generation,work_id,owner_id,repo_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes,resource_disk_bytes,reserved_slots,status,lease_expires_at_ms,created_at_ms,updated_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::numeric,$14::text::numeric,1,'reserved',$15,$16,$16) ON CONFLICT(reservation_id) DO UPDATE SET generation=EXCLUDED.generation,work_id=EXCLUDED.work_id,owner_id=EXCLUDED.owner_id,repo_id=EXCLUDED.repo_id,role=EXCLUDED.role,provider=EXCLUDED.provider,model=EXCLUDED.model,effort=EXCLUDED.effort,model_tier=EXCLUDED.model_tier,resource_builds=EXCLUDED.resource_builds,resource_gpu_slots=EXCLUDED.resource_gpu_slots,resource_memory_bytes=EXCLUDED.resource_memory_bytes,resource_disk_bytes=EXCLUDED.resource_disk_bytes,reserved_slots=1,status='reserved',lease_expires_at_ms=EXCLUDED.lease_expires_at_ms,created_at_ms=EXCLUDED.created_at_ms,updated_at_ms=EXCLUDED.updated_at_ms,started_at_ms=NULL,ended_at_ms=NULL,worker_id=NULL,provider_run_id=NULL,outcome=NULL,released_by=NULL,release_reason=NULL"))
                 .bind(request.reservation_id).bind(generation).bind(request.work_id).bind(request.owner_id).bind(request.repo_id).bind(request.role)
                 .bind(request.provider).bind(request.model).bind(request.effort).bind(model_tier_name(request.model_tier))
                 .bind(i32::from(request.resources.builds)).bind(i32::from(request.resources.gpu_slots))
@@ -311,29 +311,37 @@ pub async fn release(
     outcome: TerminalOutcome,
 ) -> Result<Option<FleetReceipt>, FleetError> {
     validate_fence(fence)?;
-    let reservations = schema::reservations_table(schema_name)?;
-    let heartbeats = schema::heartbeat_table(schema_name)?;
     let mut tx = pool.begin().await?;
     lock_fleet_state(&mut tx, schema_name).await?;
-    let now = db_now(&mut tx).await?;
-    let row = fenced_row(&mut tx, &reservations, fence).await?;
-    let Some(row) = row else {
-        tx.commit().await?;
+    let receipt = release_in_tx(&mut tx, schema_name, fence, outcome).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+pub(super) async fn release_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    schema_name: &str,
+    fence: &ReservationFence,
+    outcome: TerminalOutcome,
+) -> Result<Option<FleetReceipt>, FleetError> {
+    let reservations = schema::reservations_table(schema_name)?;
+    let heartbeats = schema::heartbeat_table(schema_name)?;
+    let now = db_now(tx).await?;
+    let Some(row) = fenced_row(tx, &reservations, fence).await? else {
         return Ok(None);
     };
     let status: String = row.try_get("status")?;
     if !matches!(status.as_str(), "reserved" | "running") {
-        tx.commit().await?;
         return Ok(None);
     }
     sqlx::query(&format!("UPDATE {reservations} SET status=$4,outcome=$5,ended_at_ms=$6,updated_at_ms=$6 WHERE reservation_id=$1 AND generation=$2 AND owner_id=$3"))
-        .bind(&fence.reservation_id).bind(fence.generation).bind(&fence.owner_id).bind(terminal_state(outcome)).bind(outcome_name(outcome)).bind(now).execute(&mut *tx).await?;
+        .bind(&fence.reservation_id).bind(fence.generation).bind(&fence.owner_id).bind(terminal_state(outcome)).bind(outcome_name(outcome)).bind(now).execute(&mut **tx).await?;
     sqlx::query(&format!(
         "DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2"
     ))
     .bind(&fence.reservation_id)
     .bind(fence.generation)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let receipt = FleetReceipt {
         fence: fence.clone(),
@@ -355,7 +363,7 @@ pub async fn release(
         TerminalOutcome::Expired => Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
     };
     record_event_in_tx(
-        &mut tx,
+        tx,
         schema_name,
         &FleetMetricEvent {
             event_id: metric_event_id(fence, "terminal"),
@@ -370,7 +378,6 @@ pub async fn release(
         },
     )
     .await?;
-    tx.commit().await?;
     Ok(Some(receipt))
 }
 
@@ -580,7 +587,7 @@ fn validate_lease(value: i64) -> Result<(), FleetError> {
         Ok(())
     }
 }
-fn validate_opaque(value: &str) -> Result<(), FleetError> {
+pub(super) fn validate_opaque(value: &str) -> Result<(), FleetError> {
     if value.is_empty()
         || value.len() > 512
         || !value
@@ -592,7 +599,7 @@ fn validate_opaque(value: &str) -> Result<(), FleetError> {
         Ok(())
     }
 }
-fn validate_text(value: &str, max: usize) -> Result<(), FleetError> {
+pub(super) fn validate_text(value: &str, max: usize) -> Result<(), FleetError> {
     if value.is_empty() || value.len() > max || value.chars().any(char::is_control) {
         Err(FleetError::InvalidRequest)
     } else {
@@ -610,7 +617,7 @@ fn validate_fence(fence: &ReservationFence) -> Result<(), FleetError> {
         Ok(())
     }
 }
-async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, FleetError> {
+pub(super) async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, FleetError> {
     Ok(
         sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint")
             .fetch_one(&mut **tx)
@@ -740,7 +747,7 @@ async fn fenced_row(
 ) -> Result<Option<sqlx::postgres::PgRow>, FleetError> {
     Ok(sqlx::query(&format!("SELECT reservation_id,generation,work_id,owner_id,repo_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,reserved_slots,status,lease_expires_at_ms,created_at_ms,updated_at_ms,started_at_ms,ended_at_ms,worker_id,provider_run_id,outcome FROM {table} WHERE reservation_id=$1 AND generation=$2 AND owner_id=$3 AND work_id=$4 AND repo_id=$5 FOR UPDATE")).bind(&fence.reservation_id).bind(fence.generation).bind(&fence.owner_id).bind(&fence.work_id).bind(&fence.repo_id).fetch_optional(&mut **tx).await?)
 }
-async fn get_reservation_tx(
+pub(super) async fn get_reservation_tx(
     tx: &mut Transaction<'_, Postgres>,
     table: &str,
     id: &str,
@@ -748,7 +755,9 @@ async fn get_reservation_tx(
     let row=sqlx::query(&format!("SELECT reservation_id,generation,work_id,owner_id,repo_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,reserved_slots,status,lease_expires_at_ms,created_at_ms,updated_at_ms,started_at_ms,ended_at_ms,worker_id,provider_run_id,outcome FROM {table} WHERE reservation_id=$1")).bind(id).fetch_optional(&mut **tx).await?;
     row.map(|row| reservation_from_row(&row)).transpose()
 }
-fn reservation_from_row(row: &sqlx::postgres::PgRow) -> Result<FleetReservation, FleetError> {
+pub(super) fn reservation_from_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<FleetReservation, FleetError> {
     let status: String = row.try_get("status")?;
     let fence = ReservationFence {
         reservation_id: row.try_get("reservation_id")?,
