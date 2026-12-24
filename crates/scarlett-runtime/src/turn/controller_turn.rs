@@ -1215,15 +1215,17 @@ async fn pause(cancel: &AtomicBool, wait: std::time::Duration) {
 fn reply_fault(error: &FactoryError) -> String {
     let text = error.0.as_str();
     if text.starts_with("HttpError: ") {
-        return crate::providers::TRANSPORT_FAILURES
-            .into_iter()
-            .find(|reason| {
-                text.strip_suffix(']')
-                    .and_then(|text| text.strip_suffix(reason))
-                    .is_some_and(|text| text.ends_with(" ["))
-            })
-            .unwrap_or("no transport reason")
-            .to_owned();
+        if let Some(reason) = transport_reason(text) {
+            return reason.to_owned();
+        }
+        let detail = text
+            .split_once(" with message: ")
+            .map_or(text, |(head, _)| head);
+        let detail = redact_urls(detail);
+        if detail.is_empty() {
+            return "no transport reason".to_owned();
+        }
+        return detail.chars().take(120).collect();
     }
     let head = text
         .split(['"', '`', '\n'])
@@ -1244,6 +1246,38 @@ fn reply_fault(error: &FactoryError) -> String {
         Some(_) => head,
         None => format!("{head}…{position}"),
     }
+}
+
+fn transport_reason(text: &str) -> Option<&'static str> {
+    crate::providers::TRANSPORT_FAILURES
+        .into_iter()
+        .find(|reason| {
+            text.strip_suffix(']')
+                .and_then(|text| text.strip_suffix(reason))
+                .is_some_and(|text| text.ends_with(" ["))
+        })
+}
+
+fn redact_urls(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((start, scheme)) = ["http://", "https://"]
+        .into_iter()
+        .filter_map(|scheme| rest.find(scheme).map(|index| (index, scheme)))
+        .min_by_key(|(index, _)| *index)
+    {
+        redacted.push_str(&rest[..start]);
+        let tail = &rest[start + scheme.len()..];
+        let end = tail
+            .find(|ch: char| {
+                ch.is_whitespace() || matches!(ch, ')' | ']' | '"' | '`')
+            })
+            .unwrap_or(tail.len());
+        redacted.push_str("[url]");
+        rest = &tail[end..];
+    }
+    redacted.push_str(rest);
+    redacted
 }
 
 fn thinking_len(chunk: &Value) -> usize {

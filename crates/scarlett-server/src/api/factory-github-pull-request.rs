@@ -92,15 +92,20 @@ pub(super) async fn sync(
             let Some(plan) = factory_work_item_patch_source::plan(board, source, &patch) else {
                 continue;
             };
-            handled = true;
             let receipt = json!({"status":"accepted", "itemId":id.as_str(), "revision":*revision, "code":null, "reason":null, "decisions":[]});
-            if record_result(&mut tx, org, project, &ingest.identity, &receipt, now)
+            let identity = format!(
+                "{}:{}",
+                ingest.identity,
+                source["id"].as_str().unwrap_or_default()
+            );
+            if record_result(&mut tx, org, project, &identity, &receipt, now)
                 .await?
                 .is_none()
             {
                 continue;
             }
             if plan.update_source(&mut tx, source).await? {
+                handled = true;
                 sqlx::query("UPDATE factory_board_items SET changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),date_trunc('milliseconds',changed_at)+interval '1 millisecond') WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
                     .bind(id.as_str()).bind(org).bind(project).execute(&mut *tx).await?;
                 bump_board_version(&mut *tx, org, project).await?;
