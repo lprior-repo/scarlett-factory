@@ -6,6 +6,9 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::pg::factory_open_runs::FactoryOpenRun;
 
+/// The largest value `scarlett.event.cost_usd`, a `numeric(14, 6)`, can hold.
+const MAX_COST_USD: f64 = 99_999_999.999_999;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EventError {
     #[error("time {0} ms is outside the range a timestamp can hold")]
@@ -14,6 +17,8 @@ pub enum EventError {
     FailureWithoutError,
     #[error("usage must not be negative")]
     NegativeUsage,
+    #[error("cost is too large for the event store")]
+    UnstorableCost,
     #[error("conflicting audit identity for {0}")]
     AuditConflict(String),
     #[error("invalid completion receipt for {0}")]
@@ -91,6 +96,9 @@ impl RunEnd<'_> {
                         .is_some_and(|cost| cost.is_nan() || cost < 0.0) =>
             {
                 Err(EventError::NegativeUsage)
+            }
+            Some(usage) if usage.cost_usd.is_some_and(|cost| cost > MAX_COST_USD) => {
+                Err(EventError::UnstorableCost)
             }
             _ => Ok(()),
         }

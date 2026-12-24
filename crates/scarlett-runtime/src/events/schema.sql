@@ -23,6 +23,54 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
 
 DO $$
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.kickoff_completion_telemetry'::regclass
+          AND confrelid = 'scarlett.kickoff_completion'::regclass
+          AND conname = 'kickoff_completion_telemetry_run_id_fkey'
+          AND contype = 'f' AND confdeltype = 'c'
+    ) THEN
+        ALTER TABLE scarlett.kickoff_completion_telemetry
+            DROP CONSTRAINT IF EXISTS kickoff_completion_telemetry_run_id_fkey,
+            ADD CONSTRAINT kickoff_completion_telemetry_run_id_fkey
+                FOREIGN KEY (run_id) REFERENCES scarlett.kickoff_completion(run_id)
+                ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+    ELSIF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.kickoff_completion_telemetry'::regclass
+          AND conname = 'kickoff_completion_telemetry_run_id_fkey' AND NOT convalidated
+    ) THEN
+        ALTER TABLE scarlett.kickoff_completion_telemetry
+            VALIDATE CONSTRAINT kickoff_completion_telemetry_run_id_fkey;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_telemetry_drain (
+    run_id text PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    started_at_ms bigint,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted'))
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'scarlett.kickoff_telemetry_drain'::regclass
+          AND attname = 'started_at_ms' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE scarlett.kickoff_telemetry_drain ADD COLUMN started_at_ms bigint;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
+    ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
+
+DO $$
+BEGIN
     IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conrelid = to_regclass('scarlett.event') AND conname = 'event_kind_check'
@@ -90,7 +138,7 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_kind_check'
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_kind_check'
           AND pg_get_constraintdef(oid) LIKE '%''stage_enter''%'
           AND pg_get_constraintdef(oid) LIKE '%''stage_exit''%'
           AND pg_get_constraintdef(oid) LIKE '%''run_start''%'
@@ -139,6 +187,11 @@ CREATE OR REPLACE TRIGGER event_no_truncate
 CREATE OR REPLACE FUNCTION scarlett.try_timestamptz(value text) RETURNS timestamptz
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
+    -- Only dated values: 'now', 'today' and 'infinity' also cast, and a row in
+    -- this append-only table can never be corrected.
+    IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]' THEN
+        RETURN NULL;
+    END IF;
     RETURN value::timestamptz;
 EXCEPTION WHEN others THEN
     RETURN NULL;
