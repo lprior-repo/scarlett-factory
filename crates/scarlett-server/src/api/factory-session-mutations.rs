@@ -139,7 +139,7 @@ async fn transfer_owner(
         "UPDATE source_control_sessions s SET user_id = $2, \
          updated_at = date_trunc('milliseconds', clock_timestamp()) \
          WHERE s.session_id = $1 AND s.org_id = $3 AND s.user_id = $4 \
-           AND s.visibility <> 'private' \
+           AND s.visibility IS DISTINCT FROM 'private' \
            AND EXISTS (SELECT 1 FROM factory_project_repositories l \
              JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
              WHERE l.id = s.project_repository_id::uuid AND c.integration_id = ANY($5)) \
@@ -525,7 +525,11 @@ pub(super) async fn owner(
             StatusCode::CONFLICT,
         ),
         Ok(false)
-            if session.branch.starts_with("slack/") || session.origin_session_id.is_some() =>
+            if session.branch.starts_with("slack/")
+                || session
+                    .origin_session_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty()) =>
         {
             error_response(
                 &parts.headers,
