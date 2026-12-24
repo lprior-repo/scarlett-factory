@@ -49,7 +49,7 @@ impl Mounted {
         storage.integrations = &["github"];
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         db.apply(include_str!(
-            "../../../../rust/parity/sql/controller-draft-project-fixtures.sql"
+            "../../../../verification/legacy-rust/parity/sql/controller-draft-project-fixtures.sql"
         ))
         .await?;
         let pool = storage.pool.clone();
@@ -191,13 +191,19 @@ async fn card_draft_requires_a_work_item_in_the_selected_project() -> TestResult
     ] {
         let body = json!({"sessionId":"draft-card","threadId":"draft-card","resourceId":"local",
             "factoryProjectId":project,"factoryWorkItemId":card});
-        let (status, response) = mounted.request(
-            Method::POST, "/api/agent-controller/code/sessions", Body::from(body.to_string()),
-        ).await?;
+        let (status, response) = mounted
+            .request(
+                Method::POST,
+                "/api/agent-controller/code/sessions",
+                Body::from(body.to_string()),
+            )
+            .await?;
         assert_eq!(status, expected, "{response}");
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT metadata->>'factoryWorkItemId' FROM scarlett_threads WHERE id='draft-card'",
-        ).fetch_optional(&mounted.pool).await?;
+        )
+        .fetch_optional(&mounted.pool)
+        .await?;
         assert_eq!(stored.as_deref(), expected.is_success().then_some(card));
     }
     Ok(())

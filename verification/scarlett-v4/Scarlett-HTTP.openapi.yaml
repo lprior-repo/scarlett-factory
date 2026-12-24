@@ -190680,26 +190680,69 @@ paths:
       operationId: get_swagger_ui
   /auth/github/callback:
     get:
-      summary: Return from GitHub connection
-      description: Always redirects to the connected page. Query values are ignored
-        and replay writes nothing.
+      summary: Complete the GitHub App connection
+      description: >-
+        Local requests only. Completion requires a configured GitHub App and OAuth client ID and secret.
+        The form-encoded query may not exceed 8192 bytes. Duplicate required parameters or any error
+        parameter cause the error redirect; unrelated parameters are ignored. A missing, expired or
+        mismatched OAuth session redirects to error without contacting GitHub. The handler deletes the
+        matching unexpired local GitHub authorization-code session for the client ID and app slug before
+        exchanging the code for a user access token. It uses the token to check that the requested
+        installation is visible to the user, belongs to the configured app, is not suspended, and provides
+        an account login and type. It searches at most 50 pages of 100 installations.
+        Success requires upserting the installation by GitHub integration, local organization and
+        installation ID, recording the account login and type, local connecting user, empty provider
+        metadata and refreshed created_at. Failures before state consumption perform no writes.
+        Later failures do not restore the consumed state and do not confirm an installation write;
+        the user access token is not stored. Replaying consumed state redirects to error without
+        another code exchange or installation write.
+      parameters:
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: code
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - name: installation_id
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
       responses:
         '302':
-          description: Empty redirect
+          description: Empty redirect. Connected only after the upsert succeeds; error otherwise.
           headers:
             Location:
               schema:
                 type: string
                 enum:
                 - /?github=connected
-      x-source: crates/scarlett-server/src/api/factory-legacy-api-auth.rs:321
+                - /?github=error
+        '401':
+          description: Non-local request; no callback effects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    const: unauthorized
+                required:
+                - error
+      x-source: crates/scarlett-server/src/api/factory-scarlett-api-auth.rs:428
       x-contract-level: handler-derived
       x-client-policy:
-        retry: Reissue reads only while the principal and scope remain valid. Reconnect
-          streams using endpoint-specific rules.
+        retry: Do not retry consumed state. Start a new connection flow instead.
         deadline: Apply a bounded client deadline. A timeout leaves completion unknown.
-        access: Check operation prerequisites and the selected deployment before sending.
-          No anonymous-access guarantee.
+        access: Caller must pass the local request gate.
       operationId: get_auth_github_callback
   /auth/github/connect:
     get:

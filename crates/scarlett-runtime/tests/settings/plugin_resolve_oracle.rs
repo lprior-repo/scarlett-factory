@@ -21,8 +21,10 @@ fn substitute(template: &str, root: &Path) -> String {
 }
 
 fn scratch_root(name: &str) -> PathBuf {
-    let root =
-        std::env::temp_dir().join(format!("scarlett-settings-resolve-{}-{name}", process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "scarlett-settings-resolve-{}-{name}",
+        process::id()
+    ));
     let _ = fs::remove_dir_all(&root);
     root
 }
@@ -87,7 +89,10 @@ fn resolver_matches_node_vectors() -> Result<(), String> {
     if vectors.len() != 53 {
         return Err(format!("expected 53 Node vectors, found {}", vectors.len()));
     }
-    let failures: Vec<String> = vectors.iter().filter_map(|vector| check(vector).err()).collect();
+    let failures: Vec<String> = vectors
+        .iter()
+        .filter_map(|vector| check(vector).err())
+        .collect();
     assert!(
         failures.is_empty(),
         "{} vector(s) disagree with Node:\n{}",

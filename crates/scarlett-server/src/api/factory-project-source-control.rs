@@ -769,10 +769,6 @@ mod tests {
     use super::super::input::{parse_repository_link_input, parse_repository_update_input};
     use super::*;
 
-    
-
-    
-
     fn epoch() -> chrono::DateTime<chrono::Utc> {
         chrono::DateTime::parse_from_rfc3339("2026-02-02T10:01:00.000Z")
             .expect("time")
@@ -784,8 +780,4 @@ mod tests {
             .expect("time")
             .into()
     }
-
-    
-
-    
 }

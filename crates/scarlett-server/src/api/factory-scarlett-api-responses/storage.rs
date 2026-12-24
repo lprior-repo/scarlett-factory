@@ -1,8 +1,8 @@
-use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage};
 use scarlett_runtime::pg::responses_lineage::{
     self, LineageError, NewResponse, StoredResponse, check_turn_in, content_in, get_in,
     previous_in, turn_in,
 };
+use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -23,6 +23,8 @@ pub(super) enum Error {
     AgentChanged,
     #[error("Access denied: thread belongs to a different resource")]
     Denied,
+    #[error("Stored Responses anchor is referenced by a later response")]
+    Referenced,
     #[error("Previous response does not match {0}")]
     Mismatch(&'static str),
 }
@@ -204,6 +206,13 @@ async fn check_agent_version(
     caller: &str,
     lock: bool,
 ) -> Result<(), Error> {
+    if id == agent::CODE_AGENT {
+        return if version == agent::CODE_AGENT_VERSION {
+            Ok(())
+        } else {
+            Err(Error::AgentChanged)
+        };
+    }
     const VERSION: &str = r#"SELECT a."authorId", a.visibility FROM public.scarlett_agents a
         JOIN public.scarlett_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
         WHERE a.id=$1 AND a.status='published' AND v.id=$2"#;
@@ -231,7 +240,7 @@ async fn lookup(
     let Some(row) = get_in(tx, id).await? else {
         return Ok(None);
     };
-    if !visible_agent(&mut **tx, &row.agent_id, caller, false).await? {
+    if !visible_agent(tx, &row.agent_id, caller, false).await? {
         return Ok(None);
     }
     if caller != row.resource_id {
@@ -246,6 +255,9 @@ async fn visible_agent(
     caller: &str,
     lock: bool,
 ) -> Result<bool, sqlx::Error> {
+    if agent == agent::CODE_AGENT {
+        return Ok(true);
+    }
     const VISIBLE: &str = r#"SELECT true FROM public.scarlett_agents a
         JOIN public.scarlett_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
         WHERE a.id=$1 AND a.status='published' AND
@@ -288,8 +300,20 @@ pub(super) async fn delete(pool: &PgPool, id: &str, caller: &str) -> Result<Opti
     let Some(row) = lookup(&mut transaction, id, caller).await? else {
         return Ok(None);
     };
-    responses_lineage::delete_in(&mut transaction, &row).await?;
-    if !visible_agent(&mut *transaction, &row.agent_id, caller, true).await? {
+    responses_lineage::delete_in(&mut transaction, &row)
+        .await
+        .map_err(|source| {
+            let referenced = matches!(&source, LineageError::Database(sql) if sql
+                .as_database_error()
+                .and_then(|database| database.constraint())
+                == Some("scarlett_responses_anchor_referenced"));
+            if referenced {
+                Error::Referenced
+            } else {
+                Error::Lineage(source)
+            }
+        })?;
+    if !visible_agent(&mut transaction, &row.agent_id, caller, true).await? {
         return Ok(None);
     }
     transaction.commit().await?;

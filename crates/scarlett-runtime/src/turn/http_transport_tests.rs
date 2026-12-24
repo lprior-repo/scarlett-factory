@@ -725,7 +725,6 @@ fn redirect_reply_peer(listener: TcpListener, target_url: &str) -> std::io::Resu
     stream.flush()
 }
 
-
 fn header_capturing_peer(
     listener: TcpListener,
     seen: mpsc::SyncSender<BTreeMap<String, String>>,

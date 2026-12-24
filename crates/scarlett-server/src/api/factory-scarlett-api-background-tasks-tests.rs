@@ -205,12 +205,18 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
     .await?;
     assert_eq!(list, json!({"tasks":[archived],"total":1}));
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
-        assert!(list["tasks"][0].get(field).is_none(), "undeclared response field {field}");
+        assert!(
+            list["tasks"][0].get(field).is_none(),
+            "undeclared response field {field}"
+        );
     }
     let detail = get(&first, path, StatusCode::OK).await?;
     assert_eq!(detail, archived);
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
-        assert!(detail.get(field).is_none(), "undeclared response field {field}");
+        assert!(
+            detail.get(field).is_none(),
+            "undeclared response field {field}"
+        );
     }
     drop(first);
     first_pool.close().await;
@@ -222,7 +228,10 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
         json!({"message":"tool failed","stack":"fixture stack"})
     );
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
-        assert!(failed.get(field).is_none(), "undeclared response field {field}");
+        assert!(
+            failed.get(field).is_none(),
+            "undeclared response field {field}"
+        );
     }
     let cancelled = get(&reopened, "/api/background-tasks/cancelled", StatusCode::OK).await?;
     assert_eq!(cancelled["status"], "cancelled");
@@ -792,7 +801,10 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
         assert_eq!(mirror.get(field), Some(&Value::Null), "{field}");
     }
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
-        assert!(mirror.get(field).is_none(), "undeclared response field {field}");
+        assert!(
+            mirror.get(field).is_none(),
+            "undeclared response field {field}"
+        );
     }
     let legacy = get(&router, "/api/background-tasks/failed", StatusCode::OK).await?;
     let local_instant = Local
@@ -807,7 +819,10 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
     assert_eq!(legacy.get("createdAt"), Some(&Value::Null));
     assert!(legacy.get("suspendedAt").is_none());
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
-        assert!(legacy.get(field).is_none(), "undeclared response field {field}");
+        assert!(
+            legacy.get(field).is_none(),
+            "undeclared response field {field}"
+        );
     }
     let page = get(
         &router,

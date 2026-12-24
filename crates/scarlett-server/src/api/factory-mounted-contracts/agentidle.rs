@@ -20,7 +20,7 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
             base,
             key: "test-key".into(),
         }));
-    for (id, route) in [("explicit", "stream-until-idle"), ("option", "stream")] {
+    for (id, route) in [("explicit", "stream"), ("option", "stream")] {
         for (task, agent, task_run, resource, status) in [
             ("owned", "workflow-builder", id, None, "completed"),
             (
@@ -44,11 +44,7 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
         }
         let mut input =
             json!({"runId":id,"messages":"archive","model":"openai/gpt-4o-mini","activeTools":[]});
-        if route == "stream" {
-            input["untilIdle"] = json!({"maxIdleMs":20});
-        } else {
-            input["maxIdleMs"] = json!(20);
-        }
+        input["untilIdle"] = json!({"maxIdleMs":20});
         let (status, _, bytes) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             raw(
@@ -106,27 +102,19 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
 async fn invalid_idle_deadlines_are_rejected_before_generation() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    for (route, input, field) in [
-        (
-            "stream-until-idle",
-            json!({"messages":"hi","maxIdleMs":0}),
-            "maxIdleMs",
-        ),
-        (
-            "stream",
-            json!({"messages":"hi","untilIdle":{"maxIdleMs":1.5}}),
-            "untilIdle",
-        ),
+    for input in [
+        json!({"messages":"hi","untilIdle":{"maxIdleMs":0}}),
+        json!({"messages":"hi","untilIdle":{"maxIdleMs":1.5}}),
     ] {
         let (status, body) = send(
             &router,
             Method::POST,
-            &format!("/api/agents/workflow-builder/{route}"),
+            "/api/agents/workflow-builder/stream",
             Some(input),
         )
         .await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["issues"][0]["field"], field);
+        assert_eq!(body["issues"][0]["field"], "untilIdle");
     }
     Ok(())
 }

@@ -110,6 +110,21 @@ fn from_not_before_to_is_rejected() {
 }
 
 #[test]
+fn pagination_rejects_unrecognized_keys() {
+    let mut body = valid_body();
+    body["pagination"] = json!({"page": 0, "perPage": 10, "unexpected": true});
+    let err = parse(&body).expect_err("strict pagination object");
+    match err {
+        Rejection::Validation(issues) => {
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0].path, vec![Value::from("pagination")]);
+            assert_eq!(issues[0].message, GENERIC);
+        }
+        other => panic!("expected validation, got {other:?}"),
+    }
+}
+
+#[test]
 fn environment_equality_is_supported_and_cursor_round_trips() {
     let mut body = valid_body();
     body["where"] =

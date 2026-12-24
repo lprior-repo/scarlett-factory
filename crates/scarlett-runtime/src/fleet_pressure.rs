@@ -237,13 +237,14 @@ fn disk_bytes_from_blocks(available_blocks: u64, fragment_size: u64) -> Result<u
 }
 
 fn available_disk_bytes(checkout: &Path) -> Result<u64, String> {
-    let stats = rustix::fs::statvfs(checkout).map_err(|error| format!("checkout filesystem space: {error}"))?;
+    let stats = rustix::fs::statvfs(checkout)
+        .map_err(|error| format!("checkout filesystem space: {error}"))?;
     disk_bytes_from_blocks(stats.f_bavail, stats.f_frsize)
 }
 
 fn host_available_memory_bytes() -> Result<u64, String> {
-    let contents = fs::read_to_string("/proc/meminfo")
-        .map_err(|error| format!("host memory: {error}"))?;
+    let contents =
+        fs::read_to_string("/proc/meminfo").map_err(|error| format!("host memory: {error}"))?;
     contents
         .lines()
         .find_map(|line| parse_meminfo_kib(line, "MemAvailable:"))
@@ -259,7 +260,13 @@ fn parse_meminfo_kib(line: &str, key: &str) -> Option<u64> {
     value.checked_mul(1024)
 }
 
-fn cgroup_available_memory_bytes() -> Result<u64, String> {
+struct MemoryCgroup {
+    version: CgroupVersion,
+    mountpoint: PathBuf,
+    leaf: PathBuf,
+}
+
+fn own_memory_cgroup() -> Result<MemoryCgroup, String> {
     let contents = fs::read_to_string("/proc/self/cgroup")
         .map_err(|error| format!("cgroup membership: {error}"))?;
     let membership = parse_memory_cgroup(&contents)
@@ -271,9 +278,60 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
     let relative = cgroup_effective_path(&mount.root, &membership.path)
         .ok_or_else(|| "cgroup membership outside memory mount root".to_owned())?;
     let leaf = mount.mountpoint.join(relative);
-    let walk_limit = cgroup_walk_limit(&mount.mountpoint, &leaf)
+    Ok(MemoryCgroup {
+        version: membership.version,
+        mountpoint: mount.mountpoint,
+        leaf,
+    })
+}
+
+/// Processes the kernel has killed for lack of memory in this service's
+/// cgroup, or `None` when the counter cannot be read.
+pub(crate) fn own_oom_kills() -> Option<u64> {
+    let cgroup = own_memory_cgroup().ok()?;
+    let events = match cgroup.version {
+        CgroupVersion::V2 => "memory.events",
+        CgroupVersion::V1 => "memory.oom_control",
+    };
+    keyed_value(
+        &fs::read_to_string(cgroup.leaf.join(events)).ok()?,
+        "oom_kill",
+    )
+}
+
+fn keyed_value(contents: &str, key: &str) -> Option<u64> {
+    contents.lines().find_map(|line| {
+        let (name, value) = line.split_once(' ')?;
+        (name == key).then(|| value.trim().parse().ok()).flatten()
+    })
+}
+
+/// File cache the kernel drops before it runs out of memory, so it is not used
+/// memory. Active pages are likely to be read again, so only half of them
+/// count. A missing statistic counts as nothing reclaimable.
+fn reclaimable_cache_bytes(stat: &str, version: CgroupVersion) -> u64 {
+    let (inactive, active) = match version {
+        CgroupVersion::V2 => ("inactive_file", "active_file"),
+        CgroupVersion::V1 => ("total_inactive_file", "total_active_file"),
+    };
+    let bytes = |key| keyed_value(stat, key).unwrap_or(0);
+    bytes(inactive).saturating_add(bytes(active) / 2)
+}
+
+fn cgroup_reclaimable_bytes(directory: &Path, version: CgroupVersion) -> u64 {
+    fs::read_to_string(directory.join("memory.stat"))
+        .map_or(0, |stat| reclaimable_cache_bytes(&stat, version))
+}
+
+fn cgroup_available_memory_bytes() -> Result<u64, String> {
+    let MemoryCgroup {
+        version,
+        mountpoint,
+        leaf,
+    } = own_memory_cgroup()?;
+    let walk_limit = cgroup_walk_limit(&mountpoint, &leaf)
         .ok_or_else(|| "invalid memory cgroup hierarchy".to_owned())?;
-    let (limit_name, current_name) = match membership.version {
+    let (limit_name, current_name) = match version {
         CgroupVersion::V2 => ("memory.max", "memory.current"),
         CgroupVersion::V1 => ("memory.limit_in_bytes", "memory.usage_in_bytes"),
     };
@@ -282,15 +340,19 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
     let mut has_signal = false;
     for _ in 0..walk_limit {
         let is_leaf = directory == leaf;
-        let headroom = if membership.version == CgroupVersion::V2 {
+        let headroom = if version == CgroupVersion::V2 {
             read_cgroup_memory_pair_optional(
                 &directory,
                 limit_name,
                 current_name,
-                directory == mount.mountpoint,
+                directory == mountpoint,
             )?
         } else if is_leaf || v1_hierarchy_enabled(&directory)? {
-            Some(read_cgroup_memory_pair(&directory, limit_name, current_name)?)
+            Some(read_cgroup_memory_pair(
+                &directory,
+                limit_name,
+                current_name,
+            )?)
         } else {
             None
         };
@@ -298,24 +360,29 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
             available = minimum_cgroup_headroom(available, headroom);
             has_signal = true;
         }
-        if directory == mount.mountpoint {
+        if directory == mountpoint {
             return if has_signal {
                 Ok(available)
             } else {
                 Err("memory cgroup memory signal missing".to_owned())
             };
         }
-        if !directory.pop() || !directory.starts_with(&mount.mountpoint) {
+        if !directory.pop() || !directory.starts_with(&mountpoint) {
             return Err("invalid memory cgroup hierarchy".to_owned());
         }
     }
     Err("invalid memory cgroup hierarchy".to_owned())
 }
 
-fn read_cgroup_memory_pair(directory: &Path, limit_name: &str, current_name: &str) -> Result<u64, String> {
+fn read_cgroup_memory_pair(
+    directory: &Path,
+    limit_name: &str,
+    current_name: &str,
+) -> Result<u64, String> {
     let limit = read_cgroup_number(&directory.join(limit_name))?;
     let current = read_cgroup_number(&directory.join(current_name))?;
-    Ok(limit.saturating_sub(current))
+    let reclaimable = cgroup_reclaimable_bytes(directory, CgroupVersion::V1);
+    Ok(limit.saturating_sub(current.saturating_sub(reclaimable)))
 }
 
 fn read_cgroup_memory_pair_optional(
@@ -330,12 +397,18 @@ fn read_cgroup_memory_pair_optional(
         (Ok(limit), Ok(current)) => {
             let limit = parse_cgroup_number(&limit)?;
             let current = parse_cgroup_number(&current)?;
-            Ok(Some(limit.saturating_sub(current)))
+            let reclaimable = cgroup_reclaimable_bytes(directory, CgroupVersion::V2);
+            Ok(Some(
+                limit.saturating_sub(current.saturating_sub(reclaimable)),
+            ))
         }
         (Err(limit), Err(current))
             if allow_both_missing
                 && limit.kind() == std::io::ErrorKind::NotFound
-                && current.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                && current.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(None)
+        }
         (Err(error), _) | (_, Err(error)) => Err(format!("cgroup memory signal: {error}")),
     }
 }
@@ -365,8 +438,8 @@ fn parse_cgroup_mount(contents: &str, version: CgroupVersion) -> Option<CgroupMo
         let (mount_fields, filesystem_fields) = line.split_once(" - ")?;
         let mount_fields: Vec<&str> = mount_fields.split_whitespace().collect();
         let filesystem_fields: Vec<&str> = filesystem_fields.split_whitespace().collect();
-        let root = PathBuf::from(unescape_mount_path(*mount_fields.get(3)?));
-        let mountpoint = PathBuf::from(unescape_mount_path(*mount_fields.get(4)?));
+        let root = PathBuf::from(unescape_mount_path(mount_fields.get(3)?));
+        let mountpoint = PathBuf::from(unescape_mount_path(mount_fields.get(4)?));
         let filesystem = *filesystem_fields.first()?;
         let controllers = filesystem_fields.get(2).copied().unwrap_or("");
         let matches = match version {
@@ -378,7 +451,10 @@ fn parse_cgroup_mount(contents: &str, version: CgroupVersion) -> Option<CgroupMo
         let normalized_absolute = |path: &Path| {
             path.is_absolute()
                 && path.components().all(|component| {
-                    !matches!(component, std::path::Component::ParentDir | std::path::Component::CurDir)
+                    !matches!(
+                        component,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
                 })
         };
         if matches && normalized_absolute(&root) && normalized_absolute(&mountpoint) {
@@ -445,7 +521,10 @@ fn parse_memory_cgroup(contents: &str) -> Option<CgroupMembership> {
         let path = fields.next()?;
         let version = if controllers.is_empty() {
             CgroupVersion::V2
-        } else if controllers.split(',').any(|controller| controller == "memory") {
+        } else if controllers
+            .split(',')
+            .any(|controller| controller == "memory")
+        {
             CgroupVersion::V1
         } else {
             return None;
@@ -458,9 +537,12 @@ fn parse_memory_cgroup(contents: &str) -> Option<CgroupMembership> {
 fn safe_cgroup_path(path: &str) -> Option<PathBuf> {
     let parsed = Path::new(path);
     if !parsed.is_absolute()
-        || parsed
-            .components()
-            .any(|component| !matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_)))
+        || parsed.components().any(|component| {
+            !matches!(
+                component,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
     {
         return None;
     }
@@ -481,12 +563,16 @@ fn cgroup_walk_limit(mountpoint: &Path, leaf: &Path) -> Option<usize> {
 fn cgroup_effective_path(mount_root: &Path, membership: &Path) -> Option<PathBuf> {
     let mount_root = mount_root.strip_prefix("/").ok()?;
     let safe_relative = |path: &Path| {
-        path.components().all(|component| matches!(component, std::path::Component::Normal(_)))
+        path.components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
     };
     if !safe_relative(mount_root) || !safe_relative(membership) {
         return None;
     }
-    membership.strip_prefix(mount_root).ok().map(Path::to_path_buf)
+    membership
+        .strip_prefix(mount_root)
+        .ok()
+        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]
@@ -510,7 +596,8 @@ fn read_cgroup_memory_values(limit: &str, current: &str) -> Option<u64> {
     Some(limit.saturating_sub(current))
 }
 fn read_cgroup_number(path: &Path) -> Result<u64, String> {
-    let value = fs::read_to_string(path).map_err(|error| format!("cgroup memory signal: {error}"))?;
+    let value =
+        fs::read_to_string(path).map_err(|error| format!("cgroup memory signal: {error}"))?;
     parse_cgroup_number(&value)
 }
 
@@ -521,13 +608,28 @@ mod tests {
 
     #[test]
     fn meminfo_parsing_requires_valid_units_and_does_not_overflow() {
-        assert_eq!(parse_meminfo_kib("MemAvailable: 42 kB", "MemAvailable:"), Some(43_008));
+        assert_eq!(
+            parse_meminfo_kib("MemAvailable: 42 kB", "MemAvailable:"),
+            Some(43_008)
+        );
         assert_eq!(parse_meminfo_kib("MemFree: 42 kB", "MemAvailable:"), None);
-        assert_eq!(parse_meminfo_kib("MemAvailable: nope kB", "MemAvailable:"), None);
+        assert_eq!(
+            parse_meminfo_kib("MemAvailable: nope kB", "MemAvailable:"),
+            None
+        );
         assert_eq!(parse_meminfo_kib("MemAvailable: 42", "MemAvailable:"), None);
-        assert_eq!(parse_meminfo_kib("MemAvailable: 42 MB", "MemAvailable:"), None);
-        assert_eq!(parse_meminfo_kib("MemAvailable: 42 kB extra", "MemAvailable:"), None);
-        assert_eq!(parse_meminfo_kib("MemAvailable: 18446744073709551615 kB", "MemAvailable:"), None);
+        assert_eq!(
+            parse_meminfo_kib("MemAvailable: 42 MB", "MemAvailable:"),
+            None
+        );
+        assert_eq!(
+            parse_meminfo_kib("MemAvailable: 42 kB extra", "MemAvailable:"),
+            None
+        );
+        assert_eq!(
+            parse_meminfo_kib("MemAvailable: 18446744073709551615 kB", "MemAvailable:"),
+            None
+        );
     }
 
     #[test]
@@ -578,10 +680,24 @@ mod tests {
         );
         assert_eq!(parse_memory_cgroup("2:cpu:/group/worker"), None);
         assert_eq!(parse_memory_cgroup("0::/../../host"), None);
-        assert_eq!(cgroup_effective_path(Path::new("/delegated"), Path::new("delegated/worker")), Some(PathBuf::from("worker")));
-        assert_eq!(cgroup_effective_path(Path::new("/delegated"), Path::new("worker")), None);
-        assert_eq!(cgroup_effective_path(Path::new("/delegated"), Path::new("../host")), None);
-        let deep = PathBuf::from((0..65).map(|index| format!("level{index}")).collect::<Vec<_>>().join("/"));
+        assert_eq!(
+            cgroup_effective_path(Path::new("/delegated"), Path::new("delegated/worker")),
+            Some(PathBuf::from("worker"))
+        );
+        assert_eq!(
+            cgroup_effective_path(Path::new("/delegated"), Path::new("worker")),
+            None
+        );
+        assert_eq!(
+            cgroup_effective_path(Path::new("/delegated"), Path::new("../host")),
+            None
+        );
+        let deep = PathBuf::from(
+            (0..65)
+                .map(|index| format!("level{index}"))
+                .collect::<Vec<_>>()
+                .join("/"),
+        );
         let mountpoint = Path::new("/sys/fs/cgroup");
         let deep_leaf = mountpoint.join(&deep);
         assert_eq!(cgroup_walk_limit(mountpoint, &deep_leaf), Some(66));
@@ -621,17 +737,32 @@ mod tests {
             read_cgroup_memory_pair_optional(&child, "memory.max", "memory.current", false),
             Ok(Some(7168))
         );
-        assert!(read_cgroup_memory_pair_optional(mount_root, "memory.max", "memory.current", false).is_err());
+        assert!(
+            read_cgroup_memory_pair_optional(mount_root, "memory.max", "memory.current", false)
+                .is_err()
+        );
 
         fs::remove_file(child.join("memory.current")).expect("remove child usage");
-        assert!(read_cgroup_memory_pair_optional(&child, "memory.max", "memory.current", false).is_err());
+        assert!(
+            read_cgroup_memory_pair_optional(&child, "memory.max", "memory.current", false)
+                .is_err()
+        );
     }
 
     #[test]
     fn cgroup_hierarchy_uses_tightest_available_ancestor_and_fails_on_missing_value() {
-        assert_eq!(cgroup_effective_headroom(&[("8192", "1024"), ("1024", "900")]), Some(124));
-        assert_eq!(cgroup_effective_headroom(&[("max", "1024")]), Some(u64::MAX - 1024));
-        assert_eq!(cgroup_effective_headroom(&[("8192", "1024"), ("bad", "900")]), None);
+        assert_eq!(
+            cgroup_effective_headroom(&[("8192", "1024"), ("1024", "900")]),
+            Some(124)
+        );
+        assert_eq!(
+            cgroup_effective_headroom(&[("max", "1024")]),
+            Some(u64::MAX - 1024)
+        );
+        assert_eq!(
+            cgroup_effective_headroom(&[("8192", "1024"), ("bad", "900")]),
+            None
+        );
         assert_eq!(cgroup_effective_headroom(&[]), None);
     }
 
@@ -639,9 +770,15 @@ mod tests {
     fn snapshots_enforce_watermarks_and_bounded_freshness() {
         let start = Instant::now();
         let config = PressureConfig::new(
-            "/", 100, 200, Duration::from_secs(5), Duration::from_secs(15),
+            "/",
+            100,
+            200,
+            Duration::from_secs(5),
+            Duration::from_secs(15),
         );
-        let Ok(config) = config else { panic!("valid config rejected") };
+        let Ok(config) = config else {
+            panic!("valid config rejected")
+        };
         let monitor = PressureMonitor {
             config,
             sample: Arc::new(Mutex::new(Some(RawSample {
@@ -663,26 +800,43 @@ mod tests {
             failure: None,
         };
         assert_eq!(
-            monitor.make_snapshot(&cached, start + Duration::from_secs(15)).status,
+            monitor
+                .make_snapshot(&cached, start + Duration::from_secs(15))
+                .status,
             PressureStatus::Ready
         );
         assert_eq!(
-            monitor.make_snapshot(&cached, start + Duration::from_secs(15) + Duration::from_nanos(1)).status,
+            monitor
+                .make_snapshot(
+                    &cached,
+                    start + Duration::from_secs(15) + Duration::from_nanos(1)
+                )
+                .status,
             PressureStatus::Stale
         );
         let future_sample = RawSample {
             sampled_at: start + Duration::from_secs(1),
             ..cached
         };
-        assert_eq!(monitor.make_snapshot(&future_sample, start).status, PressureStatus::Stale);
-        assert_eq!(monitor.admit(start - Duration::from_secs(1)), Err(PressureError::Stale));
+        assert_eq!(
+            monitor.make_snapshot(&future_sample, start).status,
+            PressureStatus::Stale
+        );
+        assert_eq!(
+            monitor.admit(start - Duration::from_secs(1)),
+            Err(PressureError::Stale)
+        );
     }
 
     #[test]
     fn low_watermark_failure_is_fail_closed() {
         let start = Instant::now();
         let Ok(config) = PressureConfig::new(
-            "/", 100, 200, Duration::from_secs(5), Duration::from_secs(15),
+            "/",
+            100,
+            200,
+            Duration::from_secs(5),
+            Duration::from_secs(15),
         ) else {
             panic!("valid config rejected")
         };
@@ -695,8 +849,63 @@ mod tests {
                 failure: None,
             }))),
         };
-        assert_eq!(monitor.snapshot(start).status, PressureStatus::BelowDiskWatermark);
+        assert_eq!(
+            monitor.snapshot(start).status,
+            PressureStatus::BelowDiskWatermark
+        );
         assert_eq!(monitor.admit(start), Err(PressureError::BelowWatermark));
+    }
+
+    #[test]
+    fn reclaimable_file_cache_counts_as_available() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempdir()?;
+        let write = |name: &str, value: &str| fs::write(directory.path().join(name), value);
+        write("memory.max", "1000\n")?;
+        write("memory.current", "900\n")?;
+        let v2 = || {
+            read_cgroup_memory_pair_optional(
+                directory.path(),
+                "memory.max",
+                "memory.current",
+                false,
+            )
+        };
+        assert_eq!(
+            v2()?,
+            Some(100),
+            "no statistics means nothing is reclaimable"
+        );
+        write(
+            "memory.stat",
+            "anon 200\nfile 700\nshmem 100\ninactive_anon 50\nactive_file 200\ninactive_file 400\n",
+        )?;
+        assert_eq!(v2()?, Some(600));
+        write("memory.stat", "inactive_file broken\nactive_file\n")?;
+        assert_eq!(v2()?, Some(100));
+        // More cache than usage must not report more than the limit.
+        write("memory.stat", "inactive_file 5000\n")?;
+        assert_eq!(v2()?, Some(1000));
+        // cgroup v1 usage is hierarchical, so its hierarchical counters apply.
+        write(
+            "memory.stat",
+            "inactive_file 1\nactive_file 1\ntotal_inactive_file 300\ntotal_active_file 100\n",
+        )?;
+        assert_eq!(
+            read_cgroup_memory_pair(directory.path(), "memory.max", "memory.current")?,
+            450
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn oom_kill_counter_is_read_from_its_exact_key() {
+        let events = "low 0\nhigh 7\nmax 9\noom 3\noom_kill 2\noom_group_kill 1\n";
+        assert_eq!(keyed_value(events, "oom_kill"), Some(2));
+        assert_eq!(
+            keyed_value("oom_kill_disable 0\nunder_oom 0\n", "oom_kill"),
+            None
+        );
+        assert_eq!(keyed_value("oom_kill x\n", "oom_kill"), None);
     }
 
     #[test]

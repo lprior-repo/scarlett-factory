@@ -100,9 +100,8 @@ fn agent_model_issues(model: &Value, input: &Value) -> Vec<Value> {
         ),
     ]
     .into_iter()
-    .filter_map(|(invalid, message)| {
-        invalid.then(|| json!({"field":"agentModel","message":message}))
-    })
+    .filter(|&(invalid, _)| invalid)
+    .map(|(_, message)| json!({"field":"agentModel","message":message}))
     .collect()
 }
 

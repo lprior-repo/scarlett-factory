@@ -2,8 +2,7 @@
 
 use rig_reqwest::reqwest;
 use scarlett_core::domain::{
-    hono_query as factory_hono_query,
-    intake_board_compile as factory_intake_board_compile,
+    hono_query as factory_hono_query, intake_board_compile as factory_intake_board_compile,
     intake_board_migrations as factory_intake_board_migrations,
     intake_order_compare as factory_intake_order_compare,
     intake_order_input as factory_intake_order_input, js_fault as factory_js_fault,
@@ -19,6 +18,9 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[cfg(test)]
+#[path = "factory-mounted-contracts.rs"]
+mod factory_mounted_contracts;
 #[path = "factory-scarlett-api-auth.rs"]
 mod factory_scarlett_api_auth;
 #[path = "factory-scarlett-api-conversations.rs"]
@@ -26,9 +28,6 @@ mod factory_scarlett_api_conversations;
 #[cfg(test)]
 #[path = "factory-scarlett-api-conversations-mounted-tests.rs"]
 mod factory_scarlett_api_conversations_mounted_tests;
-#[cfg(test)]
-#[path = "factory-mounted-contracts.rs"]
-mod factory_mounted_contracts;
 #[path = "factory-observability-analytics/mod.rs"]
 mod observability_analytics;
 
@@ -38,8 +37,12 @@ mod factory_scarlett_api_responses;
 #[path = "factory-scarlett-api-responses-mounted-tests.rs"]
 mod factory_scarlett_api_responses_mounted_tests;
 
+#[path = "factory-api-reference.rs"]
+mod factory_api_reference;
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
+#[path = "factory-public-origin.rs"]
+mod factory_public_origin;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -115,16 +118,13 @@ mod factory_decision_list;
 mod factory_decision_query;
 #[path = "factory-decision-retry.rs"]
 mod factory_decision_retry;
+#[path = "factory-manual-run-consent.rs"]
+mod factory_manual_run_consent;
 
 #[path = "factory-dispatch-runtime.rs"]
 mod factory_dispatch_runtime;
 #[path = "factory-dispatch-supervisor.rs"]
 mod factory_dispatch_supervisor;
-#[path = "factory-fleet-status.rs"]
-mod factory_fleet_status;
-#[cfg(test)]
-#[path = "factory-fleet-mounted-tests.rs"]
-mod factory_fleet_mounted_tests;
 #[path = "factory-environment.rs"]
 mod factory_environment;
 #[path = "factory-environment-patch-input.rs"]
@@ -139,6 +139,11 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[cfg(test)]
+#[path = "factory-fleet-mounted-tests.rs"]
+mod factory_fleet_mounted_tests;
+#[path = "factory-fleet-status.rs"]
+mod factory_fleet_status;
 #[path = "factory-github-pat.rs"]
 mod factory_github_pat;
 #[path = "factory-gitlab-project-identity-store.rs"]
@@ -148,6 +153,9 @@ mod factory_health;
 
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
+
+#[path = "factory-json-schema.rs"]
+mod factory_json_schema;
 
 #[path = "factory-intake-bootstrap.rs"]
 mod factory_intake_bootstrap;
@@ -246,6 +254,8 @@ mod factory_scarlett_api_builder;
 pub(crate) mod factory_scarlett_api_datasets;
 pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
+#[path = "factory-observability-trace-aggregate.rs"]
+mod factory_observability_trace_aggregate;
 #[path = "factory-scarlett-api-a2a.rs"]
 mod factory_scarlett_api_a2a;
 #[path = "factory-scarlett-api-gate.rs"]
@@ -269,8 +279,6 @@ mod factory_scarlett_api_observability_span_query_tests;
 mod factory_scarlett_api_providers;
 #[path = "factory-scarlett-api-schedules.rs"]
 mod factory_scarlett_api_schedules;
-#[path = "factory-observability-trace-aggregate.rs"]
-mod factory_observability_trace_aggregate;
 #[path = "factory-observability-date-input.rs"]
 mod observability_date_input;
 #[path = "factory-observability-discovery.rs"]
@@ -359,7 +367,9 @@ mod observability_trace_query;
 mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
-pub(crate) use factory_scarlett_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
+pub(crate) use factory_scarlett_api_schedules::{
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+};
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
 
@@ -408,12 +418,16 @@ mod factory_workflow_live_catalog;
 #[path = "factory-workflow-preflight.rs"]
 mod factory_workflow_preflight;
 
+#[path = "factory-goals-route.rs"]
+mod factory_goals_route;
 #[path = "factory-metrics-route.rs"]
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
 #[path = "factory-model-catalog.rs"]
 mod factory_model_catalog;
+#[path = "factory-model-chat-route.rs"]
+mod factory_model_chat_route;
 #[path = "factory-model-credential-readiness.rs"]
 pub(crate) mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
@@ -434,6 +448,8 @@ mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
 
+#[path = "factory-gitlab-oauth.rs"]
+mod factory_gitlab_oauth;
 #[path = "factory-oauth-device.rs"]
 mod factory_oauth_device;
 #[path = "factory-oauth-device-copilot.rs"]
@@ -444,8 +460,6 @@ mod factory_oauth_device_openai;
 mod factory_oauth_device_xai;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
-#[path = "factory-gitlab-oauth.rs"]
-mod factory_gitlab_oauth;
 #[cfg(test)]
 #[path = "factory-oauth-refresh.rs"]
 mod factory_oauth_refresh;
@@ -462,6 +476,9 @@ mod factory_personal_models;
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
 mod factory_project_delete;
+#[cfg(test)]
+#[path = "factory-project-delete-tests.rs"]
+mod factory_project_delete_tests;
 #[path = "factory-project-patch.rs"]
 mod factory_project_patch;
 #[path = "factory-project-source-control-routes.rs"]
@@ -562,15 +579,20 @@ mod factory_tenant_model_fallback;
 use scarlett_runtime::run_start::checkout as factory_turn_checkout;
 #[path = "factory-turn-repository.rs"]
 mod factory_turn_repository;
-#[path = "factory-web-provider-key.rs"]
-mod factory_web_provider_key;
+#[path = "factory-turn-review.rs"]
+mod factory_turn_review;
 #[path = "factory-web-jira-routes.rs"]
 mod factory_web_jira_routes;
+#[path = "factory-web-provider-key.rs"]
+mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]
 pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
-pub(crate) use factory_webhooks::{run_github_backlog, run_notifications};
+pub(crate) use factory_webhooks::{run_github_backlog, run_gitlab_backlog, run_notifications};
+#[path = "factory-review-comments.rs"]
+mod factory_review_comments;
+pub(crate) use factory_review_comments::run as run_review_comments;
 #[path = "factory-work-item-card-update.rs"]
 mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]
@@ -599,6 +621,8 @@ mod factory_work_item_reads;
 mod factory_work_item_split_migration;
 #[path = "factory-work-item-split-pass.rs"]
 mod factory_work_item_split_pass;
+pub(crate) use factory_intake_sources::run_boot_source_migrations;
+pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
 pub(crate) use factory_work_item_split_pass::complete_legacy_split;
 #[path = "factory-work-item-starters.rs"]
@@ -654,8 +678,8 @@ pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
-pub(crate) use factory_scarlett_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_router::router;
+pub(crate) use factory_scarlett_api_background_tasks::BackgroundTaskReads;
 
 #[cfg(test)]
 pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
@@ -719,10 +743,10 @@ pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum
 }
 
 pub(crate) use factory_dispatch_runtime::Runtime as DispatchRuntime;
+pub(crate) use factory_gitlab_oauth::load_access_token as load_gitlab_oauth_access_token;
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
-pub(crate) use factory_gitlab_oauth::load_access_token as load_gitlab_oauth_access_token;
 
 #[path = "factory-builtin-mcp.rs"]
 pub(crate) mod builtin_mcp;
@@ -756,7 +780,13 @@ pub struct ProjectReads {
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,
     pub dispatch_limits: DispatchLimits,
+    pub dispatch_pause: scarlett_runtime::dispatcher::pause::DispatchPause,
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests observe the legacy copy window")
+    )]
+    pub(crate) split_window: SplitWindow,
 }
 
 #[derive(serde::Deserialize)]
@@ -778,8 +808,7 @@ fn plain_loopback_request(request: &Request) -> bool {
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    request.uri().path().split('/').nth(5) == Some("skills")
-        || factory_request_gate::local_request(request)
+    factory_request_gate::local_request(request)
 }
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();

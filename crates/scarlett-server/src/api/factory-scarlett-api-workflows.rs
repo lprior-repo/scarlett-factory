@@ -13,6 +13,7 @@ use scarlett_runtime::pg::workflow_lifecycle::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use std::sync::LazyLock;
 
 async fn run_status(
     pool: &PgPool,
@@ -103,6 +104,29 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
         headers,
     )
+}
+
+fn create_run_body(bytes: &[u8]) -> Result<Option<String>, ()> {
+    let body = serde_json::from_slice::<Value>(bytes).map_err(|_| ())?;
+    let object = body.as_object().ok_or(())?;
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "resourceId" | "disableScorers"))
+    {
+        return Err(());
+    }
+    let resource_id = match object.get("resourceId") {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => return Err(()),
+    };
+    if object
+        .get("disableScorers")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(());
+    }
+    Ok(resource_id)
 }
 
 fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
@@ -219,6 +243,14 @@ pub(super) fn run_state_conflict(
     headers: &HeaderMap,
 ) -> Option<Response> {
     match (route, status) {
+        ("time-travel" | "time-travel-stream", Some("running" | "waiting")) => Some(native_json(
+            StatusCode::CONFLICT,
+            json!({
+                "code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING",
+                "error":"This workflow run is still running, cannot time travel"
+            }),
+            headers,
+        )),
         ("restart", Some("suspended" | "canceled" | "bailed")) => Some(native_json(
             StatusCode::OK,
             json!({"message":"Workflow run restarted"}),
@@ -226,6 +258,70 @@ pub(super) fn run_state_conflict(
         )),
         _ => None,
     }
+}
+
+const BULK_RESTART_MESSAGE: &str = "All active workflow runs restarted";
+const BULK_RESTART_SWEEP_SLOTS: usize = 4;
+const BULK_RESTART_SWEEP_QUEUE_CAP: usize = 8;
+
+struct BulkRestartSweeps {
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
+}
+
+static BULK_RESTART_SWEEPS: LazyLock<BulkRestartSweeps> = LazyLock::new(|| BulkRestartSweeps {
+    permits: std::sync::Arc::new(tokio::sync::Semaphore::new(BULK_RESTART_SWEEP_SLOTS)),
+    tasks: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
+});
+
+async fn bulk_restart(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+    background: bool,
+    headers: &HeaderMap,
+) -> Response {
+    if background && spawn_bulk_restart_sweep(pool, workflow_id, workflow).await {
+        return native_json(
+            StatusCode::OK,
+            json!({"message": BULK_RESTART_MESSAGE}),
+            headers,
+        );
+    }
+    if let Err(cause) = execution::bulk_restart_sweep(pool, workflow_id, workflow).await {
+        tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error restarting workflow",
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"message": BULK_RESTART_MESSAGE}),
+        headers,
+    )
+}
+
+async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &Value) -> bool {
+    let Ok(permit) = BULK_RESTART_SWEEPS.permits.clone().try_acquire_owned() else {
+        return false;
+    };
+    let mut tasks = BULK_RESTART_SWEEPS.tasks.lock().await;
+    while tasks.try_join_next().is_some() {}
+    if tasks.len() >= BULK_RESTART_SWEEP_QUEUE_CAP {
+        return false;
+    }
+    let pool = pool.clone();
+    let workflow_id = workflow_id.to_owned();
+    let workflow = workflow.clone();
+    tasks.spawn(async move {
+        let _permit = permit;
+        if let Err(cause) = execution::bulk_restart_sweep(&pool, &workflow_id, &workflow).await {
+            tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+        }
+    });
+    true
 }
 
 async fn create_run(
@@ -590,8 +686,7 @@ pub(super) async fn handle(
             let workflow = if let Some(registered) = workflows.get(workflow_id) {
                 registered
             } else {
-                definition = match dynamic::lookup(&storage, workflow_id, headers).await
-                {
+                definition = match dynamic::lookup(&storage, workflow_id, headers).await {
                     Ok(saved) => saved,
                     Err(response) => return response,
                 };
@@ -609,6 +704,14 @@ pub(super) async fn handle(
                         .await;
                     }
                     (&Method::POST, [_, "create-run" | "observe"])
+                    | (
+                        &Method::POST,
+                        [
+                            _,
+                            "restart-all-active-workflow-runs"
+                            | "restart-all-active-workflow-runs-async",
+                        ],
+                    )
                     | (&Method::POST, [_, "runs", _, "steps", "execute"])
                     | (&Method::POST, [_, "runs", _, "cancel"])
                     | (&Method::DELETE, [_, "runs", _]) => &definition,
@@ -642,6 +745,23 @@ pub(super) async fn handle(
             }
             if request.method() == Method::POST
                 && segments.len() == 2
+                && matches!(
+                    segments.get(1),
+                    Some(&"restart-all-active-workflow-runs")
+                        | Some(&"restart-all-active-workflow-runs-async")
+                )
+            {
+                return bulk_restart(
+                    &storage.pool,
+                    workflow_id,
+                    workflow,
+                    segments.get(1) == Some(&"restart-all-active-workflow-runs"),
+                    headers,
+                )
+                .await;
+            }
+            if request.method() == Method::POST
+                && segments.len() == 2
                 && segments.get(1) == Some(&"create-run")
             {
                 let bytes = match to_bytes(request.into_body(), 1_048_576).await {
@@ -650,16 +770,18 @@ pub(super) async fn handle(
                         return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
                     }
                 };
-                let body = match serde_json::from_slice::<Value>(&bytes) {
-                    Ok(body) => body,
-                    Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid body", headers),
+                let resource_id = match create_run_body(&bytes) {
+                    Ok(resource_id) => resource_id,
+                    Err(()) => {
+                        return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
+                    }
                 };
                 return create_run(
                     &storage.pool,
                     workflow_id,
                     workflow,
                     params.run_id.as_deref(),
-                    body.get("resourceId").and_then(Value::as_str),
+                    resource_id.as_deref(),
                     headers,
                 )
                 .await;
@@ -667,7 +789,8 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [
                     _,
-                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"),
+                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"
+                    | "time-travel-stream"),
                 ] = segments.as_slice()
             {
                 let run_id = match params.run_id.as_deref() {
@@ -801,18 +924,22 @@ pub(super) async fn handle(
 }
 
 #[cfg(test)]
+#[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
+mod bulk_restart_tests;
+#[cfg(test)]
 #[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
 mod cancel_tests;
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-start-tests.rs"]
 mod start_tests;
 #[cfg(test)]
+#[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
+mod timetravel_tests;
+#[cfg(test)]
 mod processor_tests {
     use serde_json::json;
 
     use super::{processor_output, processor_run};
-
-    
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

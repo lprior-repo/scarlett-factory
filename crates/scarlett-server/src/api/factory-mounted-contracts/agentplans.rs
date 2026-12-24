@@ -5,6 +5,7 @@ const FILE: &str = "/api/agents/planner/plans/file";
 const PLAN: &str = ".artifacts/plans/issue-42.md";
 const V4_PLAN: &str = ".legacycode/plans/nested/example.md";
 const COMPAT_PLAN: &str = ".scarlettcode/plans/example.md";
+const EARLIER_PLAN: &str = ".mastracode/plans/nested/example.md";
 
 async fn create_planner(fx: &Fixture, bound: bool) -> TestResult<Value> {
     let mut body = json!({"id":"planner","name":"Planner","instructions":"Plan",
@@ -55,6 +56,8 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
     fs::write(fx.checkout.join(V4_PLAN), "# V4 plan\n")?;
     fs::create_dir_all(fx.checkout.join(".scarlettcode/plans"))?;
     fs::write(fx.checkout.join(COMPAT_PLAN), "# Compatible plan\n")?;
+    fs::create_dir_all(fx.checkout.join(".mastracode/plans/nested"))?;
+    fs::write(fx.checkout.join(EARLIER_PLAN), "# Earlier plan\n")?;
     fx.publish().await?;
     assert_eq!(
         fx.request(Method::GET, &uri, None).await?,
@@ -64,27 +67,27 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         )
     );
     assert_eq!(
-        fx.request(
-            Method::GET,
-            &format!("{FILE}?path={V4_PLAN}"),
-            None
-        )
-        .await?,
+        fx.request(Method::GET, &format!("{FILE}?path={V4_PLAN}"), None)
+            .await?,
         (
             StatusCode::OK,
             json!({"path":V4_PLAN,"content":"# V4 plan\n"})
         )
     );
     assert_eq!(
-        fx.request(
-            Method::GET,
-            &format!("{FILE}?path={COMPAT_PLAN}"),
-            None
-        )
-        .await?,
+        fx.request(Method::GET, &format!("{FILE}?path={COMPAT_PLAN}"), None)
+            .await?,
         (
             StatusCode::OK,
             json!({"path":COMPAT_PLAN,"content":"# Compatible plan\n"})
+        )
+    );
+    assert_eq!(
+        fx.request(Method::GET, &format!("{FILE}?path={EARLIER_PLAN}"), None)
+            .await?,
+        (
+            StatusCode::OK,
+            json!({"path":EARLIER_PLAN,"content":"# Earlier plan\n"})
         )
     );
     assert_eq!(
@@ -110,7 +113,9 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["resolvedVersionId"], first);
+    assert!(detail.get("resolvedVersionId").is_none());
+    assert_eq!(detail["activeVersionId"], updated["resolvedVersionId"]);
+    assert_eq!(detail["hasDraft"], true);
     assert!(detail["workspace"].is_null());
     sqlx::query("UPDATE source_control_sessions SET user_id='another' WHERE id=$1::uuid")
         .bind(ROW)

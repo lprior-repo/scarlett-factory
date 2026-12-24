@@ -367,11 +367,11 @@ fn BoardForm(
                 p { class: "warning", role: "alert", "Phase {missing} is not on this board." }
             }
             if confirming() {
-                section { class: "board-reset-confirm", "data-testid": "board-reset-confirm",
+                section { class: "board-reset-confirm confirmation", "data-testid": "board-reset-confirm",
                     h2 { "Reset {name} to default?" }
                     p { "Every change made to this board's name and phases is replaced with Factory's version." }
                     button { r#type: "button", disabled: busy(), onclick: move |_| confirming.set(false), "Cancel" }
-                    button { r#type: "button", disabled: busy(),
+                    button { class: "danger", r#type: "button", disabled: busy(),
                         onclick: {
                             let (project, key) = (project_id.clone(), board.key.clone());
                             move |_| {
@@ -399,12 +399,12 @@ fn BoardForm(
                 }
             }
             if confirming_delete() {
-                section { class: "board-delete-confirm", "data-testid": "board-delete-confirm",
+                section { class: "board-delete-confirm confirmation", "data-testid": "board-delete-confirm",
                     h2 { "Delete {name}?" }
                     p { "This removes the board from the project. Its phases and settings are lost, and the board can't be restored from here." }
                     button { r#type: "button", "data-testid": "board-delete-cancel", disabled: busy(),
                         onclick: move |_| confirming_delete.set(false), "Cancel" }
-                    button { r#type: "button", "data-testid": "board-delete-submit", disabled: busy(),
+                    button { class: "danger", r#type: "button", "data-testid": "board-delete-submit", disabled: busy(),
                         onclick: {
                             let (project, key) = (project_id.clone(), board.key.clone());
                             move |_| {
@@ -477,7 +477,7 @@ fn BoardForm(
                         }
                     }
                 }
-                button { r#type: "submit", "data-testid": "board-save", disabled: !writable || busy(),
+                crate::ui::Button { primary: true, submit: true, test_id: "board-save", disabled: !writable || busy(),
                     "Save changes" }
             }
         }

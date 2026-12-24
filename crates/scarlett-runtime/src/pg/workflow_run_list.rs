@@ -169,9 +169,10 @@ async fn materialize_page(
     Ok(runs)
 }
 
-async fn read_page(
+async fn read_page<'a>(
     tx: &mut Transaction<'_, Postgres>,
-    filter: &PublicWorkflowRunFilter<'_>,
+    filter: &PublicWorkflowRunFilter<'a>,
+    header_owner: Option<(&'a str, &'a str)>,
 ) -> Result<WorkflowRunListPage, WorkflowRunListError> {
     let plan = V2ListPlan::new(
         "public",
@@ -182,6 +183,7 @@ async fn read_page(
             status: filter.status,
             from: filter.from_ms.map(DateBound::WallMillis),
             to: filter.to_ms.map(DateBound::WallMillis),
+            header_owner,
         },
     );
     let rows = read_admitted_rows(tx, &plan, filter.pagination, filter.summary).await?;
@@ -204,6 +206,14 @@ pub async fn list_public_v2_workflow_runs(
     pool: &PgPool,
     filter: PublicWorkflowRunFilter<'_>,
 ) -> Result<WorkflowRunListPage, WorkflowRunListError> {
+    list_public_v2_workflow_runs_with_header_owner(pool, filter, None).await
+}
+
+pub async fn list_public_v2_workflow_runs_with_header_owner<'a>(
+    pool: &PgPool,
+    filter: PublicWorkflowRunFilter<'a>,
+    header_owner: Option<(&'a str, &'a str)>,
+) -> Result<WorkflowRunListPage, WorkflowRunListError> {
     if filter.workflow_name.is_empty()
         || filter.pagination.is_some_and(|(limit, offset)| {
             limit <= 0 || offset < 0 || offset.checked_add(MAX_ROWS).is_none()
@@ -215,7 +225,7 @@ pub async fn list_public_v2_workflow_runs(
         let mut tx = begin_read_snapshot(pool).await?;
         sqlx::query("SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'")
             .execute(&mut *tx).await?;
-        let page = read_page(&mut tx, &filter).await?;
+        let page = read_page(&mut tx, &filter, header_owner).await?;
         tx.commit().await?;
         Ok(page)
     }).await;

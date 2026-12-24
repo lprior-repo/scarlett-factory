@@ -36,6 +36,7 @@ pub(super) enum StoredAgentError {
     Internal,
     NotFound,
     Unsupported(&'static str),
+    SemanticRecall,
     Prompt(compose::Error),
 }
 
@@ -52,13 +53,16 @@ pub(super) fn error_response(
         StoredAgentError::Unsupported(field) => {
             json!({"error": format!("Unsupported native generation option: {field}")})
         }
+        StoredAgentError::SemanticRecall => return super::memory::semantic_recall_error(headers),
         StoredAgentError::Prompt(source) => json!({"error":source.to_string()}),
     };
     super::super::native_json(
         match error {
             StoredAgentError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             StoredAgentError::NotFound => StatusCode::NOT_FOUND,
-            StoredAgentError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+            StoredAgentError::Unsupported(_) | StoredAgentError::SemanticRecall => {
+                StatusCode::NOT_IMPLEMENTED
+            }
             StoredAgentError::Prompt(_) => StatusCode::BAD_REQUEST,
         },
         body,
@@ -143,11 +147,18 @@ pub(super) async fn resolve(
             }
         }
     }
+    if super::memory::semantic_recall_requested(&config["memory"]) {
+        return Err(StoredAgentError::SemanticRecall);
+    }
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
     check_config(&config, options.prompt.is_some(), options.network)?;
     let model = Selections::generation(options.selections, agent_id, &config, pinned)
         .await
+        .map_err(|error| {
+            tracing::error!(%error, "stored agent model selection read failed");
+            StoredAgentError::Internal
+        })?
         .ok_or(StoredAgentError::Unsupported("configured model"))?;
     let (provider, _) = model
         .split_once('/')

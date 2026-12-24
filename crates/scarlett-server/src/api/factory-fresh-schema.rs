@@ -4,6 +4,8 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
+/// How long one startup statement waits for a lock another session holds.
+const LOCK_TIMEOUT: &str = "30s";
 const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
 const MESSAGE_METADATA_DECODER: &str = r#"
     CREATE OR REPLACE FUNCTION public.scarlett_message_metadata(message_content text)
@@ -16,6 +18,7 @@ const MESSAGE_METADATA_DECODER: &str = r#"
         RETURN NULL;
     END;
     $fn$"#;
+
 /// Indexes added after the pinned fragments shipped, as `(name, definition after ON)`. Each is
 /// installed only when absent and is never unique, so upgrading a populated database cannot fail
 /// on existing rows or tighten a constraint.
@@ -42,6 +45,39 @@ pub enum StartupSchemaError {
     Database(#[from] sqlx::Error),
     #[error("fresh schema composition has {actual} DDL statements; expected {expected}")]
     InvalidComposition { actual: usize, expected: usize },
+    #[error(
+        "the database upgrade gave up waiting for a lock and changed nothing; stop every other \
+         Scarlett server, backup or psql session using this database, then start again"
+    )]
+    LockTimeout,
+    #[error(
+        "this database was upgraded by a newer server (step {step}, applied by version \
+         {server_version}); start that version or newer, or restore a backup taken before the \
+         upgrade. Nothing was changed"
+    )]
+    NewerDatabase {
+        step: String,
+        server_version: String,
+    },
+    #[error(
+        "schema upgrade {step}, applied by version {server_version}, is not the one this server \
+         knows by that name; start the version that applied it. Nothing was changed"
+    )]
+    ChangedUpgrade {
+        step: String,
+        server_version: String,
+    },
+    #[error(
+        "both the old and the new copy of these tables contain rows: {tables}. Back up the \
+         database, then merge each pair and empty the copy you do not need. Nothing was changed"
+    )]
+    BothTablesPopulated { tables: String },
+    #[error(
+        "rows that belong in schema public are in schema scarlett: {tables}. An earlier server \
+         wrote them there because the database role is named scarlett. Back up the database, \
+         copy the rows into the public tables, then empty the copies. Nothing was changed"
+    )]
+    ShadowTablesPopulated { tables: String },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -54,8 +90,32 @@ pub enum StartupSchemaOutcome {
 pub async fn ensure_public_schema(
     connection: &mut PgConnection,
 ) -> Result<StartupSchemaOutcome, StartupSchemaError> {
+    initialize(connection, LOCK_TIMEOUT).await.map_err(explain)
+}
+
+fn explain(error: StartupSchemaError) -> StartupSchemaError {
+    match error {
+        StartupSchemaError::Database(sqlx::Error::Database(database))
+            if database.code().as_deref() == Some("55P03") =>
+        {
+            StartupSchemaError::LockTimeout
+        }
+        error => error,
+    }
+}
+
+async fn initialize(
+    connection: &mut PgConnection,
+    lock_timeout: &str,
+) -> Result<StartupSchemaOutcome, StartupSchemaError> {
     let mut transaction = connection.begin().await?;
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(lock_timeout)
+        .execute(&mut *transaction)
+        .await?;
     lock_schema_initialization(&mut transaction).await?;
+    let applied = ledger::check(&mut transaction).await?;
+    let renamed = rename::run(&mut transaction).await?;
 
     let existing: Vec<String> =
         sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
@@ -97,18 +157,30 @@ pub async fn ensure_public_schema(
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
     ensure_manual_run_receipt_columns(&mut transaction).await?;
+    ensure_workspace_operation_timeout_numeric(&mut transaction).await?;
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/protected-publication-effects.sql"))
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/gitlab-notification-deliveries.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/verification-rejections.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/protected-publication-effects.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/factory-manual-run-consent.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
@@ -125,6 +197,17 @@ pub async fn ensure_public_schema(
     )
     .execute(&mut *transaction)
     .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS public.scarlett_agent_model_selections (
+            agent_id text PRIMARY KEY,
+            version_id text,
+            model text,
+            model_list jsonb,
+            updated_at timestamp with time zone NOT NULL
+        )",
+    )
+    .execute(&mut *transaction)
+    .await?;
     for (name, definition) in ADDITIVE_INDEXES {
         ensure_index(&mut transaction, name, definition).await?;
     }
@@ -138,7 +221,27 @@ pub async fn ensure_public_schema(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/scarlett-message-content-decoder.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    // A table that an older server filled after the recorded upgrade also holds old values.
+    let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
+        stored_values::run(&mut transaction).await?
+    } else {
+        0
+    };
+    // Last, because the steps above may only now have created the public copy of a table.
+    shadow::check(&mut transaction).await?;
+    ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
+    if renamed > 0 {
+        eprintln!("moved {renamed} mastra_* table(s) to their scarlett_* names");
+    }
+    if rewritten > 0 {
+        eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
+    }
     Ok(outcome)
 }
 
@@ -188,6 +291,31 @@ async fn ensure_manual_run_receipt_columns(
     Ok(())
 }
 
+async fn ensure_workspace_operation_timeout_numeric(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    let is_integer: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.scarlett_workspace_versions')
+               AND attname = 'operationTimeout'
+               AND atttypid = 'integer'::regtype
+               AND NOT attisdropped
+         )",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if is_integer {
+        sqlx::query(
+            "ALTER TABLE public.scarlett_workspace_versions
+             ALTER COLUMN \"operationTimeout\" TYPE NUMERIC",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn ensure_index(
     tx: &mut Transaction<'_, Postgres>,
     name: &str,
@@ -217,6 +345,24 @@ pub(crate) async fn lock_schema_initialization(
         .execute(&mut **transaction)
         .await?;
     Ok(())
+}
+
+/// Connections for the startup DDL that runs outside `ensure_public_schema`, so that it also
+/// fails instead of hanging behind a lock. Request traffic must not use this pool.
+pub async fn startup_ddl_pool(pool: &sqlx::PgPool) -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('lock_timeout', $1, false)")
+                    .bind(LOCK_TIMEOUT)
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
 }
 
 pub async fn reconcile_scarlett_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
@@ -256,14 +402,26 @@ async fn apply(
     Ok(())
 }
 
+#[path = "factory-fresh-schema/ledger.rs"]
+mod ledger;
+#[path = "factory-fresh-schema/rename.rs"]
+mod rename;
+#[path = "factory-fresh-schema/shadow.rs"]
+mod shadow;
 #[path = "factory-fresh-schema/sources.rs"]
 mod sources;
+#[path = "factory-fresh-schema/stored_values.rs"]
+mod stored_values;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 273;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "factory-fresh-schema/upgrade-tests.rs"]
+mod upgrade_tests;

@@ -1,10 +1,11 @@
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 use tokio::sync::{oneshot, watch};
@@ -13,16 +14,19 @@ use crate::turn::controller_chat::{CancelFlag, TurnFuture};
 
 use crate::sandbox::supervisor;
 use crate::sandbox::{
-    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, SandboxError, Toolchain,
+    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, ResourceLimits, SandboxError,
+    Toolchain,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::AsyncToolRunner;
+use crate::turn::thread_history::truncate_head_tail;
 
 pub const RUN_CARGO_CHECK: &str = "run_cargo_check";
 pub const RUN_CARGO_TEST: &str = "run_cargo_test";
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(900);
 const OUTPUT_LIMIT_BYTES: usize = 1_048_576;
+const SANDBOX_STREAM_OUTPUT_LIMIT_BYTES: usize = 24 * 1024;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -162,7 +166,11 @@ async fn run_command(
     oneshot::Sender<Result<JobOutcome, SandboxError>>,
     Result<JobOutcome, SandboxError>,
 )> {
-    let Command { spec, cancel, reply } = command;
+    let Command {
+        spec,
+        cancel,
+        reply,
+    } = command;
     if reply.is_closed() {
         return None;
     }
@@ -207,15 +215,76 @@ fn status_name(status: &JobStatus) -> &'static str {
         JobStatus::TimedOut => "timed_out",
         JobStatus::Cancelled => "cancelled",
         JobStatus::OutputLimit => "output_limit",
+        JobStatus::ResourceLimit => "resource_limit",
     }
 }
 
+fn is_test_evidence_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("test result: ")
+        || (trimmed.starts_with("test ") && trimmed.ends_with(" ... ignored"))
+        || trimmed.contains(" ... ignored,")
+}
+
+/// Bound cargo stdout with head+tail truncation while preserving any omitted
+/// `test result:` / `... ignored` summary lines needed for test verification.
+fn truncate_cargo_stdout(stdout: &str, max_bytes: usize) -> String {
+    if stdout.len() <= max_bytes {
+        return stdout.to_owned();
+    }
+    let worst_marker = format!("\n... [truncated {} bytes] ...\n", stdout.len());
+    if max_bytes <= worst_marker.len() {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let content_budget = max_bytes - worst_marker.len();
+    let head_budget = content_budget / 3;
+    let tail_budget = content_budget - head_budget;
+    let head_end = stdout.floor_char_boundary(head_budget);
+    let tail_start = stdout.ceil_char_boundary(stdout.len().saturating_sub(tail_budget));
+    if head_end >= tail_start {
+        return stdout.to_owned();
+    }
+    let omitted_slice = &stdout[head_end..tail_start];
+    let preserved: Vec<&str> = omitted_slice
+        .lines()
+        .filter(|line| is_test_evidence_line(line))
+        .collect();
+    if preserved.is_empty() {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let summary_block = format!("{}\n", preserved.join("\n"));
+    let available = max_bytes
+        .saturating_sub(worst_marker.len())
+        .saturating_sub(summary_block.len());
+    if available < 256 {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let head_end = stdout.floor_char_boundary(available / 3);
+    let tail_start =
+        stdout.ceil_char_boundary(stdout.len().saturating_sub(available - available / 3));
+    if head_end >= tail_start {
+        return stdout.to_owned();
+    }
+    let omitted = tail_start - head_end;
+    let marker = format!("\n... [truncated {omitted} bytes] ...\n");
+    let mut out = String::with_capacity(
+        head_end + marker.len() + summary_block.len() + (stdout.len() - tail_start),
+    );
+    out.push_str(&stdout[..head_end]);
+    out.push_str(&marker);
+    out.push_str(&summary_block);
+    out.push_str(&stdout[tail_start..]);
+    out
+}
+
 fn outcome_json(outcome: &JobOutcome) -> Value {
+    let stdout = truncate_cargo_stdout(&outcome.stdout, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+    let stderr = truncate_head_tail(&outcome.stderr, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
     json!({
         "status": status_name(&outcome.status),
         "exit_code": outcome.exit_code,
-        "stdout": outcome.stdout,
-        "stderr": outcome.stderr,
+        "stdout": stdout,
+        "stderr": stderr,
         "duration_millis": outcome.duration_millis,
         "process_group": outcome.process_group,
     })
@@ -244,6 +313,7 @@ pub struct SandboxToolRunner {
     roots: AllowedRoots,
     toolchain: Toolchain,
     limits: RunnerLimits,
+    resources: ResourceLimits,
     cancel: CancelFlag,
     worker: Option<Worker>,
 }
@@ -253,16 +323,36 @@ impl SandboxToolRunner {
         Self::with_cancel(roots, RunnerLimits::default(), cancel)
     }
 
+    pub fn for_repository(
+        roots: AllowedRoots,
+        toolchain: Option<Toolchain>,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
+        let toolchain = toolchain.map_or_else(toolchain_from_env, Ok)?;
+        Self::with_toolchain(roots, toolchain, RunnerLimits::default(), cancel)
+    }
+
     pub fn with_cancel(
         roots: AllowedRoots,
         limits: RunnerLimits,
         cancel: CancelFlag,
     ) -> Result<Self, FactoryError> {
-        let toolchain = toolchain_from_env()?;
+        Self::with_toolchain(roots, toolchain_from_env()?, limits, cancel)
+    }
+
+    fn with_toolchain(
+        roots: AllowedRoots,
+        toolchain: Toolchain,
+        limits: RunnerLimits,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
+        let resources = ResourceLimits::from_environment()
+            .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {
             roots,
             toolchain,
             limits,
+            resources,
             cancel,
             worker: None,
         })
@@ -282,17 +372,23 @@ impl AsyncToolRunner for SandboxToolRunner {
                         package,
                         filter,
                         directory,
-                    } = serde_json::from_value(args.clone())
-                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    } = match CargoTestArgs::deserialize(args) {
+                        Ok(args) => args,
+                        Err(error) => return Ok(refused(name, &error)),
+                    };
                     (JobRequest::CargoTest { package, filter }, directory)
                 }
                 RUN_CARGO_CHECK => {
-                    let CargoCheckArgs { package, directory } = serde_json::from_value(args.clone())
-                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    let CargoCheckArgs { package, directory } =
+                        match CargoCheckArgs::deserialize(args) {
+                            Ok(args) => args,
+                            Err(error) => return Ok(refused(name, &error)),
+                        };
                     (JobRequest::CargoCheck { package }, directory)
                 }
-                _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
+                _ => return Ok(refused(name, &"unsupported tool")),
             };
+            let names_directory = directory.is_some();
             let spec = JobSpec {
                 roots: self.roots.clone(),
                 toolchain: self.toolchain.clone(),
@@ -302,6 +398,7 @@ impl AsyncToolRunner for SandboxToolRunner {
                 output_limit_bytes: self.limits.output_limit_bytes,
                 staging_limit_bytes: self.limits.staging_limit_bytes,
                 cpu_seconds: self.limits.cpu_seconds,
+                resources: self.resources,
             };
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(FactoryError::new("controller turn cancelled"));
@@ -331,10 +428,34 @@ impl AsyncToolRunner for SandboxToolRunner {
                     return Err(stopped());
                 }
             };
-            let outcome = outcome
-                .map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
-            Ok(outcome_json(&outcome))
+            job_result(name, names_directory, outcome)
         })
+    }
+}
+
+/// An error result the model can read and correct in its next step.
+fn refused(tool: &str, reason: &dyn std::fmt::Display) -> Value {
+    json!({"isError":true,"content":format!("{tool}: {reason}")})
+}
+
+/// Arguments the sandbox rejected go back to the model. Every other sandbox
+/// failure is ours, so it still ends the turn.
+fn job_result(
+    tool: &str,
+    names_directory: bool,
+    outcome: Result<JobOutcome, SandboxError>,
+) -> Result<Value, FactoryError> {
+    match outcome {
+        Ok(outcome) => Ok(outcome_json(&outcome)),
+        Err(
+            error @ (SandboxError::InvalidName { .. } | SandboxError::NotCargoDirectory { .. }),
+        ) => Ok(refused(tool, &error)),
+        Err(error @ (SandboxError::NotAbsolute { .. } | SandboxError::PathEscape { .. }))
+            if names_directory =>
+        {
+            Ok(refused(tool, &error))
+        }
+        Err(error) => Err(FactoryError::new(error.to_string())),
     }
 }
 
@@ -357,6 +478,52 @@ mod tests {
             state: Arc::new(Mutex::new(WorkerState::default())),
             thread: Some(thread),
         }
+    }
+
+    #[tokio::test]
+    async fn wrong_arguments_are_answered_instead_of_ending_the_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scratch = tempfile::tempdir()?;
+        let [worktree, temp] = ["worktree", "temp"].map(|name| scratch.path().join(name));
+        std::fs::create_dir(&worktree)?;
+        std::fs::create_dir(&temp)?;
+        let tool = PathBuf::from("/usr/bin/true");
+        let mut runner = SandboxToolRunner::for_repository(
+            AllowedRoots { worktree, temp },
+            Some(Toolchain {
+                cargo: tool.clone(),
+                rustc: tool,
+            }),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        for (tool, args, reason) in [
+            (RUN_CARGO_TEST, json!({}), "package"),
+            (
+                RUN_CARGO_CHECK,
+                json!({"package":"a","filter":"b"}),
+                "filter",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"crates/a"}),
+                "omit directory",
+            ),
+            (
+                RUN_CARGO_TEST,
+                json!({"package":"a","directory":"../out"}),
+                "escapes",
+            ),
+        ] {
+            let answer = runner.run(tool, &args).await?;
+            assert_eq!(answer["isError"], true, "{answer}");
+            assert!(
+                answer["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(reason)),
+                "{answer}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -419,6 +586,7 @@ mod tests {
                 rustc: PathBuf::from("/unused/bin/rustc"),
             },
             limits: RunnerLimits::default(),
+            resources: ResourceLimits::default(),
             cancel,
             worker: Some(dying_worker()),
         };
@@ -450,5 +618,94 @@ mod tests {
             runner.worker.is_some(),
             "a live worker must be kept for later runs"
         );
+    }
+
+    #[tokio::test]
+    async fn model_mistakes_are_answered_and_infrastructure_failures_end_the_turn() {
+        let mut runner = SandboxToolRunner {
+            roots: AllowedRoots {
+                worktree: PathBuf::from("/unused/worktree"),
+                temp: PathBuf::from("/unused/temp"),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/unused/bin/cargo"),
+                rustc: PathBuf::from("/unused/bin/rustc"),
+            },
+            limits: RunnerLimits::default(),
+            resources: ResourceLimits::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: None,
+        };
+        for (tool, args) in [
+            (RUN_CARGO_TEST, json!({"package": 7})),
+            (RUN_CARGO_CHECK, json!({"package": "a", "extra": true})),
+            ("rm_rf", json!({})),
+        ] {
+            let answer = runner.run(tool, &args).await.expect("an error result");
+            assert_eq!(answer["isError"], true, "{answer}");
+        }
+        assert!(
+            runner.worker.is_none(),
+            "a refused call must not start a job"
+        );
+
+        let escape = || {
+            Err(SandboxError::PathEscape {
+                path: PathBuf::from("/etc"),
+            })
+        };
+        assert_eq!(
+            job_result(RUN_CARGO_CHECK, true, escape()).expect("the model chose this path")["isError"],
+            true
+        );
+        job_result(RUN_CARGO_CHECK, false, escape()).expect_err("the configured roots are wrong");
+        job_result(
+            RUN_CARGO_CHECK,
+            true,
+            Err(SandboxError::Isolation {
+                message: "no namespace".into(),
+            }),
+        )
+        .expect_err("a broken sandbox is not the model's mistake");
+    }
+
+    #[test]
+    fn outcome_json_bounds_noisy_stdout_and_stderr_while_keeping_tails_and_test_summaries() {
+        let head_stdout = "running 200 tests\ntest alpha ... ok\n";
+        let middle_noise = "noisy output line from cargo test\n".repeat(1_500);
+        let mid_summary = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n";
+        let tail_stdout = "test zeta ... FAILED\nfailures:\n    zeta\ntest result: FAILED. 199 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s\n";
+        let stdout = format!("{head_stdout}{middle_noise}{mid_summary}{middle_noise}{tail_stdout}");
+
+        let head_stderr = "   Compiling huge-crate v0.1.0\n";
+        let warning_spam = "warning: unused variable `x`\n".repeat(2_000);
+        let tail_stderr = "error[E0308]: mismatched types\n  --> src/lib.rs:42:5\nerror: could not compile `huge-crate`\n";
+        let stderr = format!("{head_stderr}{warning_spam}{tail_stderr}");
+
+        let outcome = JobOutcome {
+            status: JobStatus::Failed { code: Some(101) },
+            exit_code: Some(101),
+            stdout,
+            stderr,
+            duration_millis: 1_234,
+            process_group: Some(42),
+        };
+        let value = outcome_json(&outcome);
+        assert_eq!(value["status"], "failed");
+        assert_eq!(value["exit_code"], 101);
+        assert_eq!(value["duration_millis"], 1_234);
+        assert_eq!(value["process_group"], 42);
+
+        let bounded_stdout = value["stdout"].as_str().expect("stdout string");
+        let bounded_stderr = value["stderr"].as_str().expect("stderr string");
+        assert!(bounded_stdout.len() <= SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+        assert!(bounded_stderr.len() <= SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+        assert!(bounded_stdout.contains("running 200 tests"));
+        assert!(bounded_stdout.contains("... [truncated "));
+        assert!(bounded_stdout.contains(mid_summary.trim()));
+        assert!(bounded_stdout.contains("test zeta ... FAILED"));
+        assert!(bounded_stderr.contains("Compiling huge-crate"));
+        assert!(bounded_stderr.contains("... [truncated "));
+        assert!(bounded_stderr.contains("error[E0308]: mismatched types"));
     }
 }

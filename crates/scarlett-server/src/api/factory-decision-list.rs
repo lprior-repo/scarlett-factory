@@ -329,6 +329,14 @@ async fn decision_rows(
             .push_bind(&query.statuses)
             .push(")");
     }
+    if let Some(decision_id) = query.decision_id {
+        sql.push(" AND id = ").push_bind(decision_id).push("::uuid");
+    }
+    if let Some(request_id) = query.automation_request_id {
+        sql.push(" AND idempotency_key = ('external-orchestrator:' || ")
+            .push_bind(request_id)
+            .push(")");
+    }
     if let Some(before) = &query.before {
         let days = before.millis.div_euclid(MILLIS_PER_DAY) as i32;
         let millis = before.millis.rem_euclid(MILLIS_PER_DAY) as i32;
@@ -457,6 +465,21 @@ impl Decision {
             completed_at: self.completed_at.map(iso),
         }
     }
+    pub(super) fn requires_work_item_funding(&self) -> bool {
+        self.work_item_id.is_some()
+            && matches!(self.field("type"), Some("invokeSkill" | "sendMessage"))
+    }
+
+    /// A comment goes to the session its card already has and starts no run, so
+    /// retrying it needs neither a consent to spend nor an unchanged card.
+    pub(super) fn is_gitlab_comment(&self) -> bool {
+        self.field("type") == Some("sendMessage")
+            && self.field("idempotencyKey").is_some_and(|key| {
+                key.starts_with("gitlab:")
+                    && key.ends_with(super::factory_webhooks::authoring::COMMENT)
+            })
+    }
+
     pub(super) fn retryable_failure(&self) -> bool {
         self.status == "failed"
             && failure(self.failure_code.as_deref()).is_none_or(|(_, can_retry)| can_retry)

@@ -7,25 +7,33 @@ mod factory_board_workflow;
 mod factory_board_workflow_native;
 mod factory_dispatch_cycle_atomic;
 mod factory_dispatch_lease_renewal;
-#[allow(dead_code)]
-#[path = "support/factory_schema.rs"]
-mod factory_schema;
 mod factory_dispatch_leases;
 mod factory_dispatch_loop;
 mod factory_run_bindings;
-mod scarlett_memory_append_turn;
+#[allow(dead_code)]
+#[path = "support/factory_schema.rs"]
+mod factory_schema;
+mod funded_controller_spend;
 mod memory_settings;
 mod notification_receipt;
 mod om_lifecycle;
 mod om_record;
+mod project_funding;
 mod protected_incarnation;
 mod responses_lineage;
+mod scarlett_memory_append_turn;
 mod source_control_session_audit;
+#[allow(dead_code)]
+mod support;
 mod task_signal;
 mod thread_state;
 mod thread_store;
 mod thread_transfer;
 mod tool_provider_connections;
+mod verification_rejections;
+mod work_item_attempt_archive;
+mod work_item_funding;
+mod work_item_lineage;
 mod workflow_append;
 mod workflow_delete;
 mod workflow_execution_lease;
@@ -48,7 +56,3 @@ mod workflow_state_writes;
 mod workflow_step_merge;
 mod workflow_step_reads;
 mod workflow_summary_list;
-mod work_item_attempt_archive;
-mod work_item_funding;
-mod work_item_lineage;
-mod verification_rejections;

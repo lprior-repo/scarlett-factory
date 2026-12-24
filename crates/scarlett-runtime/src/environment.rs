@@ -107,6 +107,10 @@ pub fn build_source_control_config(
 }
 
 pub fn gh_cli_auth_token() -> Option<String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "local sign-in reads the token from the GitHub CLI"
+    )]
     let output = std::process::Command::new("gh")
         .args(["auth", "token"])
         .stdin(std::process::Stdio::null())

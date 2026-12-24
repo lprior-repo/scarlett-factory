@@ -1,5 +1,6 @@
 use super::issue_update::{label_names, nonempty_field, usernames};
 use super::{event_name, keys::route_source_keys, non_empty_str};
+use crate::js_date::parse_js_date;
 use scarlett_core::contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde_json::{Map, Value, json};
 
@@ -13,6 +14,19 @@ pub fn embedded_author<'a>(payload: &'a Value, username: &'a str) -> Option<&'a 
             .filter(|id| *id != 0 && attrs["author_id"] == *id)
             .map(|_| username)
     })
+}
+
+/// The head commit of a merge request payload, lowercased, and when it was
+/// reported in epoch milliseconds.
+pub fn merge_request_head(attrs: &Value) -> Option<(String, Option<i64>)> {
+    let commit = &attrs["last_commit"];
+    let sha = commit["id"].as_str().filter(|sha| {
+        matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })?;
+    let at = [&attrs["updated_at"], &commit["timestamp"]]
+        .into_iter()
+        .find_map(|value| value.as_str().and_then(parse_js_date));
+    Some((sha.to_lowercase(), at))
 }
 
 pub fn untrusted_arrival(
@@ -98,14 +112,18 @@ pub fn untrusted_arrival(
         metadata["requestedReviewers"] = json!(usernames(list("reviewers")));
         metadata["headBranch"] = json!(attrs["source_branch"].as_str().unwrap_or_default());
         metadata["baseBranch"] = json!(attrs["target_branch"].as_str().unwrap_or_default());
+        if let Some((head, at)) = merge_request_head(attrs) {
+            metadata["pullRequestHeadSha"] = json!(head);
+            if let Some(at) = at {
+                metadata["pullRequestHeadAt"] = json!(at);
+            }
+        }
     }
     Some(json!({
         "type":"upsertLinkedWorkItem", "idempotencyKey":format!("{identity}:{suffix}-intake"),
         "board":"work","stage":"intake","source":source,"sourceKey":key,"title":title,"url":url,"metadata":metadata
     }))
 }
-
-
 
 #[test]
 fn rejects_invalid_project_ids_and_iids() {
@@ -179,6 +197,54 @@ fn rejects_invalid_arrival_context_and_missing_title() {
             payload: value,
         };
         assert!(untrusted_arrival(&parsed, host, username, "identity").is_none());
+    }
+}
+
+#[test]
+fn merge_request_records_head_from_last_commit() {
+    let mr = |id: &str| {
+        json!({
+            "project": {"id": 99, "path_with_namespace": "group/project"},
+            "object_attributes": {
+                "action": "open", "iid": 7, "title": "MR",
+                "source_branch": "feature", "target_branch": "main",
+                "last_commit": {"id": id, "timestamp": "2026-12-23T00:00:00Z"}
+            }
+        })
+    };
+    for sha in [
+        "a".repeat(40),
+        "ABCDEF0123456789ABCDEF0123456789ABCDEF01".to_owned(),
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
+    ] {
+        let parsed = ParsedGitLabWebhook {
+            event: "Merge Request Hook".to_owned(),
+            delivery_id: "d".to_owned(),
+            instance_host: None,
+            payload: mr(&sha),
+        };
+        let arrival =
+            untrusted_arrival(&parsed, "gitlab.example", "alice", "identity").expect("arrival");
+        assert_eq!(
+            arrival["metadata"]["pullRequestHeadSha"],
+            json!(sha.to_lowercase())
+        );
+        assert_eq!(
+            arrival["metadata"]["pullRequestHeadAt"],
+            json!(1_797_984_000_000_i64)
+        );
+        assert_eq!(arrival["metadata"]["baseBranch"], json!("main"));
+    }
+    for bad in ["", "short", &"z".repeat(40), &"g".repeat(64)] {
+        let parsed = ParsedGitLabWebhook {
+            event: "Merge Request Hook".to_owned(),
+            delivery_id: "d".to_owned(),
+            instance_host: None,
+            payload: mr(bad),
+        };
+        let arrival = untrusted_arrival(&parsed, "gitlab.example", "alice", "identity").unwrap();
+        assert!(arrival["metadata"].get("pullRequestHeadSha").is_none());
+        assert!(arrival["metadata"].get("pullRequestHeadAt").is_none());
     }
 }
 

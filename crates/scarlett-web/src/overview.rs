@@ -128,7 +128,13 @@ fn duration_ms(ms: f64) -> String {
         return NOT_AVAILABLE.to_owned();
     }
     let hours = ms / 3_600_000.0;
-    if ms < 60_000.0 {
+    if ms == 0.0 {
+        "0 ms".to_owned()
+    } else if ms < 1.0 {
+        "<1 ms".to_owned()
+    } else if ms < 1000.0 {
+        format!("{:.0} ms", ms.floor())
+    } else if ms < 60_000.0 {
         format!("{:.1} s", ms / 1000.0)
     } else if hours < 1.0 {
         format!("{:.0} min", ms / 60_000.0)
@@ -166,6 +172,8 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     applied.set(Range::default());
                 }, "Reset range" }
             }
+            crate::goals::GoalsPanel { project_id: project_id.clone() }
+            crate::daily::DailyPanel { project_id: project_id.clone() }
             form { class: "overview-range", "aria-label": "Operations date range",
                 onsubmit: move |event| {
                     event.prevent_default();
@@ -179,15 +187,19 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                 label { r#for: "overview-from", "From" }
                 input {
                     id: "overview-from", name: "from", r#type: "date", value: "{draft().from}",
+                    "aria-invalid": if reversed { "true" } else { "false" },
+                    aria_describedby: reversed.then_some("overview-range-error"),
                     oninput: move |event| draft.with_mut(|range| range.from = event.value()),
                 }
                 label { r#for: "overview-to", "To" }
                 input {
                     id: "overview-to", name: "to", r#type: "date", value: "{draft().to}",
+                    "aria-invalid": if reversed { "true" } else { "false" },
+                    aria_describedby: reversed.then_some("overview-range-error"),
                     oninput: move |event| draft.with_mut(|range| range.to = event.value()),
                 }
-                button { r#type: "submit", disabled: reversed, "Apply range" }
-                if reversed { p { class: "error", role: "alert", "From must be on or before To." } }
+                crate::ui::Button { primary: true, submit: true, disabled: reversed, "Apply range" }
+                if reversed { p { id: "overview-range-error", class: "error", role: "alert", "From must be on or before To." } }
             }
             div { class: "operations-live-note", role: "status", "Stage outcomes count passes, not unique cards. Select a period for delivery and model usage; queue and agent cards show current state." }
             ScopedMetrics { key: "{metrics_url}", url: metrics_url }
@@ -305,8 +317,8 @@ fn MetricsBody(metrics: Metrics) -> Element {
             dl { class: "metrics-tiles",
                 div { dt { "Completed work items" } dd { "{completed}" } }
                 div { dt { "Work in progress" } dd { "{metrics.wip_total}" } }
-                div { dt { "Median lead time" } dd { {optional_duration(lead.median_ms)} } }
-                div { dt { "P90 lead time" } dd { {optional_duration(lead.p90_ms)} } }
+                div { dt { "Median lead time" } dd { class: if lead.median_ms.is_none() { "unmeasured" }, {optional_duration(lead.median_ms)} } }
+                div { dt { "P90 lead time" } dd { class: if lead.p90_ms.is_none() { "unmeasured" }, {optional_duration(lead.p90_ms)} } }
             }
             p { class: "muted metrics-sample", "{metrics.days_covered} days covered · {lead.samples} lead-time samples" }
         }
@@ -395,8 +407,86 @@ fn MetricsBody(metrics: Metrics) -> Element {
 }
 
 fn coverage(by_agent: u64, passes: u64) -> String {
-    if passes == 0 {
+    if passes == 0 || by_agent > passes {
         return NOT_AVAILABLE.to_owned();
     }
-    format!("{:.0}%", by_agent as f64 / passes as f64 * 100.0)
+    let passes_wide = u128::from(passes);
+    let scaled = u128::from(by_agent) * 100;
+    let whole = scaled / passes_wide;
+    let twice_remainder = (scaled % passes_wide) * 2;
+    let round_up =
+        twice_remainder > passes_wide || (twice_remainder == passes_wide && whole % 2 != 0);
+    let percent = whole + u128::from(round_up);
+    match percent {
+        0 if by_agent != 0 => "<1%".to_owned(),
+        100 if by_agent != passes => ">99%".to_owned(),
+        _ => format!("{percent}%"),
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::{NOT_AVAILABLE, coverage};
+
+    #[test]
+    fn rejects_unmeasured_or_inconsistent_counts() {
+        assert_eq!(coverage(0, 0), NOT_AVAILABLE);
+        assert_eq!(coverage(1, 0), NOT_AVAILABLE);
+        assert_eq!(coverage(2, 1), NOT_AVAILABLE);
+    }
+
+    #[test]
+    fn distinguishes_partial_from_exact_endpoints() {
+        assert_eq!(coverage(0, 1), "0%");
+        assert_eq!(coverage(1, 1), "100%");
+        assert_eq!(coverage(1, 1000), "<1%");
+        assert_eq!(coverage(999, 1000), ">99%");
+        assert_eq!(coverage(1, 2), "50%");
+    }
+
+    #[test]
+    fn preserves_nearest_even_ties() {
+        assert_eq!(coverage(1, 8), "12%");
+        assert_eq!(coverage(3, 8), "38%");
+        assert_eq!(coverage(5, 8), "62%");
+        assert_eq!(coverage(7, 8), "88%");
+    }
+
+    #[test]
+    fn handles_maximum_counts() {
+        assert_eq!(coverage(1, u64::MAX), "<1%");
+        assert_eq!(coverage(u64::MAX - 1, u64::MAX), ">99%");
+        assert_eq!(coverage(u64::MAX, u64::MAX), "100%");
+    }
+
+    #[test]
+    fn endpoint_labels_are_exact_for_bounded_ratios() {
+        for denominator in 1..=1000 {
+            for numerator in 0..=denominator {
+                let display = coverage(numerator, denominator);
+                assert_eq!(display == "0%", numerator == 0);
+                assert_eq!(display == "100%", numerator == denominator);
+                assert_ne!(display, NOT_AVAILABLE);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_zero_short_and_missing_measurements() {
+        assert_eq!(optional_duration(None), NOT_AVAILABLE);
+        assert_eq!(duration_ms(f64::NAN), NOT_AVAILABLE);
+        assert_eq!(duration_ms(-1.0), NOT_AVAILABLE);
+        assert_eq!(duration_ms(0.0), "0 ms");
+        assert_eq!(duration_ms(0.25), "<1 ms");
+        assert_eq!(duration_ms(1.0), "1 ms");
+        assert_eq!(duration_ms(12.0), "12 ms");
+        assert_eq!(duration_ms(999.9), "999 ms");
+        assert_eq!(duration_ms(1000.0), "1.0 s");
+        assert_eq!(duration_ms(60_000.0), "1 min");
+    }
 }

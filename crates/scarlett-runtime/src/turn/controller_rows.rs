@@ -47,12 +47,7 @@ impl<'a> UserSignal<'a> {
         }
     }
 
-    pub(crate) fn with_signal(
-        id: &'a str,
-        text: &'a str,
-        now: &'a str,
-        signal: &'a Value,
-    ) -> Self {
+    pub(crate) fn with_signal(id: &'a str, text: &'a str, now: &'a str, signal: &'a Value) -> Self {
         Self {
             id,
             text,
@@ -62,15 +57,21 @@ impl<'a> UserSignal<'a> {
         }
     }
 
+    pub(crate) fn id(&self) -> &str {
+        self.id
+    }
+
     fn accepted_at(&self) -> &str {
         self.authenticated.map_or(self.now, |turn| turn.accepted_at)
     }
 
     pub(crate) fn start(&self) -> Value {
-        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
-            "id": self.id, "type": "user", "tagName": "user",
-            "contents": self.text, "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        }));
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| {
+            json!({
+                "id": self.id, "type": "user", "tagName": "user",
+                "contents": self.text, "createdAt": self.now, "acceptedAt": self.accepted_at(),
+            })
+        });
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
             signal["providerOptions"] = json!({"scarlett": {"author": turn.author.json()}});
@@ -92,10 +93,12 @@ impl<'a> UserSignal<'a> {
             "format": 2,
             "parts": [{"type": "text", "text": self.text, "createdAt": self.now}],
         });
-        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
-            "id": self.id, "type": "user", "tagName": "user",
-            "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        }));
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| {
+            json!({
+                "id": self.id, "type": "user", "tagName": "user",
+                "createdAt": self.now, "acceptedAt": self.accepted_at(),
+            })
+        });
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
             content["providerMetadata"] = json!({"scarlett": {"author": turn.author.json()}});
@@ -146,7 +149,7 @@ pub fn call_part(call_id: &str, name: &str, args: &Value) -> Value {
 pub fn result_part(call_id: &str, name: &str, args: &Value, result: &Value) -> Value {
     json!({"type": "tool-invocation", "toolInvocation": {
         "state": "result", "toolCallId": call_id, "toolName": name,
-        "args": args, "result": result, "isError": false,
+        "args": args, "result": result, "isError": result["isError"] == true,
     }})
 }
 

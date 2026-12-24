@@ -2,8 +2,8 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use scarlett_runtime::pg::memory_threads::delete_thread;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use scarlett_runtime::pg::thread_transfer::update_thread_resource_id;
 use serde_json::json;
 

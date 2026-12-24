@@ -1,11 +1,6 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 use rig_core::completion::CompletionRequest;
-use rig_core::completion::message::{
-    AssistantContent, AssistantMessage, CallId, Message as RigMessage, ToolChoice, ToolName,
-    ToolResult, ToolResultContent,
-};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{AnthropicConfig, Messages, ToolInputStreaming};
 use rig_core::wire::{Body, Encoded, Mode, Wire};
@@ -13,8 +8,6 @@ use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
-use crate::turn::turn_messages::{Message, Part, Role, ToolOutput, upsert};
-use crate::turn::turn_tools::ToolSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WireKind {
@@ -32,84 +25,6 @@ const TOP_LEVEL_ORDER: [&str; 6] = [
     "tools",
     "tool_choice",
 ];
-
-#[derive(Clone, PartialEq)]
-pub struct ModelConfig {
-    pub model: String,
-    pub max_tokens: u64,
-    pub instructions: Option<String>,
-    pub api_key: Option<String>,
-}
-
-impl std::fmt::Debug for ModelConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ModelConfig")
-            .field("model", &self.model)
-            .field("max_tokens", &self.max_tokens)
-            .field("instructions", &self.instructions)
-            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
-            .finish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_output_never_contains_the_api_key() {
-        let config = ModelConfig {
-            model: "claude-test".to_owned(),
-            max_tokens: 8,
-            instructions: None,
-            api_key: Some("sk-ant-secret-value".to_owned()),
-        };
-        let debug = format!("{config:?}");
-        assert!(!debug.contains("sk-ant-secret-value"));
-        assert!(debug.contains("<redacted>"));
-    }
-}
-
-pub fn build_request(
-    config: &ModelConfig,
-    api_key: &str,
-    prompt: &str,
-    history: &[Message],
-    tools: &ToolSet,
-    mode: Mode,
-) -> Result<WireRequest, FactoryError> {
-    let wire = anthropic_wire(api_key, !tools.is_empty(), config.model.as_str());
-
-    let mut request =
-        CompletionRequest::new(RigMessage::user(prompt)).max_tokens(config.max_tokens);
-    if let Some(instructions) = &config.instructions {
-        request = request.preamble(instructions.as_str());
-    }
-    for message in history {
-        request.chat_history.push(Arc::new(to_rig(message)?));
-    }
-    if !tools.is_empty() {
-        let definitions = tools
-            .tool_definitions()
-            .iter()
-            .map(|tool| {
-                json!({
-                    "name": tool.name.to_string(),
-                    "description": tool.description,
-                    "input_schema": tool.parameters,
-                })
-            })
-            .collect::<Vec<_>>();
-        request = request
-            .additional_params(json!({ "tools": definitions }))
-            .tool_choice(ToolChoice::Auto);
-    }
-
-    encode_request(&wire, request, mode, |body| {
-        restore_tool_results(body, history);
-        restore_blank_prompt(body, prompt);
-    })
-}
 
 pub(crate) fn anthropic_wire(api_key: &str, has_tools: bool, model: &str) -> Messages {
     let mut client = AnthropicConfig::new(api_key).with_version(ANTHROPIC_VERSION);
@@ -156,111 +71,6 @@ pub(crate) fn encode_request(
     })
 }
 
-fn tool_name(name: &str) -> Result<ToolName, FactoryError> {
-    ToolName::new(name).map_err(|error| FactoryError::new(error.to_string()))
-}
-
-fn to_rig(message: &Message) -> Result<RigMessage, FactoryError> {
-    match message.role {
-        Role::Assistant => {
-            let content = message
-                .parts
-                .iter()
-                .map(|part| match part {
-                    Part::Text(text) => Ok(AssistantContent::text(text.as_str())),
-                    Part::ToolCall { id, name, input } => Ok(AssistantContent::tool_call(
-                        id.as_str(),
-                        tool_name(name)?,
-                        input.clone(),
-                    )),
-                    Part::ToolResult { .. } => {
-                        Err(FactoryError::new("tool result in an assistant message"))
-                    }
-                })
-                .collect::<Result<Vec<_>, FactoryError>>()?;
-            Ok(RigMessage::Assistant(AssistantMessage::new(content)))
-        }
-        Role::Tool => {
-            let results = message
-                .parts
-                .iter()
-                .map(|part| match part {
-                    Part::ToolResult {
-                        id, name, output, ..
-                    } => Ok(ToolResult {
-                        call: CallId::from_wire(id.as_str()),
-                        name: tool_name(name)?,
-                        content: vec![ToolResultContent::text(output_text(output))],
-                        is_error: matches!(output, ToolOutput::ErrorText(_)),
-                    }),
-                    Part::Text(_) | Part::ToolCall { .. } => {
-                        Err(FactoryError::new("non-result part in a tool message"))
-                    }
-                })
-                .collect::<Result<Vec<_>, FactoryError>>()?;
-            Ok(RigMessage::tool_results(results))
-        }
-    }
-}
-
-fn output_text(output: &ToolOutput) -> String {
-    match output {
-        ToolOutput::Json(value) => value.to_string(),
-        ToolOutput::ErrorText(text) => text.clone(),
-        ToolOutput::Denied(reason) => reason.clone(),
-    }
-}
-
-fn restore_tool_results(body: &mut Value, history: &[Message]) {
-    let mut outputs: HashMap<&str, VecDeque<&ToolOutput>> = HashMap::new();
-    for part in history.iter().flat_map(|message| message.parts.iter()) {
-        if let Part::ToolResult { id, output, .. } = part {
-            outputs.entry(id.as_str()).or_default().push_back(output);
-        }
-    }
-    let Some(messages) = body["messages"].as_array_mut() else {
-        return;
-    };
-    for block in messages
-        .iter_mut()
-        .filter_map(|message| message["content"].as_array_mut())
-        .flatten()
-        .filter(|block| block["type"] == "tool_result")
-    {
-        let Some(id) = block["tool_use_id"].as_str() else {
-            continue;
-        };
-        let Some(output) = outputs.get_mut(id).and_then(VecDeque::pop_front) else {
-            continue;
-        };
-        *block = match output {
-            ToolOutput::Json(_) | ToolOutput::Denied(_) => json!({
-                "type": "tool_result",
-                "tool_use_id": id,
-                "content": output_text(output),
-            }),
-            ToolOutput::ErrorText(_) => json!({
-                "type": "tool_result",
-                "tool_use_id": id,
-                "content": output_text(output),
-                "is_error": true,
-            }),
-        };
-    }
-}
-
-fn restore_blank_prompt(body: &mut Value, prompt: &str) {
-    if !prompt.trim().is_empty() {
-        return;
-    }
-    if let Some(messages) = body["messages"].as_array_mut() {
-        messages.insert(
-            0,
-            json!({"role": "user", "content": [{"type": "text", "text": prompt}]}),
-        );
-    }
-}
-
 fn order_top_level(body: Value) -> Value {
     let Value::Object(mut fields) = body else {
         return body;
@@ -275,148 +85,109 @@ fn order_top_level(body: Value) -> Value {
     Value::Object(ordered)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopReason {
-    EndTurn,
-    ToolUse,
-    Length,
-    ContentFilter,
-    Other,
-}
+/// Minimum combined byte length of static system instructions before attaching
+/// provider prompt-caching metadata, avoiding cache-write noise on short
+/// one-off prompts below provider caching thresholds.
+pub(crate) const STATIC_SYSTEM_CACHE_MIN_BYTES: usize = 2_048;
 
-impl StopReason {
-    pub fn finish_reason(self) -> &'static str {
-        match self {
-            StopReason::EndTurn => "stop",
-            StopReason::ToolUse => "tool-calls",
-            StopReason::Length => "length",
-            StopReason::ContentFilter => "content-filter",
-            StopReason::Other => "other",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelStep {
-    pub parts: Vec<Part>,
-    pub stop: StopReason,
-}
-
-pub fn parse_step(body: &Value) -> Result<ModelStep, FactoryError> {
-    let blocks = body["content"]
-        .as_array()
-        .ok_or_else(|| FactoryError::new("provider body has no content array"))?;
-    let parts = blocks
-        .iter()
-        .map(parse_block)
-        .collect::<Result<Vec<_>, _>>()?;
-    let stop = match body["stop_reason"].as_str() {
-        Some("end_turn") => StopReason::EndTurn,
-        Some("tool_use") => StopReason::ToolUse,
-        other => {
-            return Err(FactoryError::new(format!(
-                "unported stop_reason: {other:?}"
-            )));
-        }
+/// Attaches Anthropic ephemeral `cache_control` to the last `system` text block
+/// when the combined static system text meets [`STATIC_SYSTEM_CACHE_MIN_BYTES`].
+pub(crate) fn attach_anthropic_system_cache(body: &mut Value) {
+    let Some(blocks) = body.get_mut("system").and_then(Value::as_array_mut) else {
+        return;
     };
-    Ok(ModelStep { parts, stop })
-}
-
-fn parse_block(block: &Value) -> Result<Part, FactoryError> {
-    match block["type"].as_str() {
-        Some("text") => Ok(Part::Text(
-            block["text"].as_str().unwrap_or_default().to_owned(),
-        )),
-        Some("tool_use") => Ok(Part::ToolCall {
-            id: block["id"].as_str().unwrap_or_default().to_owned(),
-            name: block["name"].as_str().unwrap_or_default().to_owned(),
-            input: block["input"].clone(),
-        }),
-        other => Err(FactoryError::new(format!(
-            "unported content block: {other:?}"
-        ))),
+    let total_bytes: usize = blocks
+        .iter()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .map(str::len)
+        .sum();
+    if total_bytes < STATIC_SYSTEM_CACHE_MIN_BYTES {
+        return;
+    }
+    if let Some(last) = blocks.last_mut().and_then(Value::as_object_mut) {
+        last.entry("cache_control")
+            .or_insert_with(|| json!({"type": "ephemeral"}));
     }
 }
 
-pub trait TurnWire {
-    type Transcript: Default;
-
-    fn request(
-        &self,
-        transcript: &Self::Transcript,
-        tools: &ToolSet,
-    ) -> Result<WireRequest, FactoryError>;
-
-    fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError>;
-
-    fn record_step(
-        &self,
-        transcript: &mut Self::Transcript,
-        request: &WireRequest,
-        reply: &Value,
-        step: ModelStep,
-    );
-
-    fn record_results(&self, transcript: &mut Self::Transcript, results: Vec<Part>);
-
-    fn messages(transcript: &Self::Transcript) -> &[Message];
+/// Computes a deterministic OpenAI `prompt_cache_key` (<= 64 chars) when the
+/// combined static system prefix meets [`STATIC_SYSTEM_CACHE_MIN_BYTES`].
+pub(crate) fn static_system_cache_key<'a>(
+    namespace: &str,
+    parts: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let mut hasher = blake3::Hasher::new();
+    let mut total_bytes = 0usize;
+    for part in parts {
+        total_bytes = total_bytes.saturating_add(part.len());
+        hasher.update(&(part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    if total_bytes < STATIC_SYSTEM_CACHE_MIN_BYTES {
+        return None;
+    }
+    let hex = hasher.finalize().to_hex();
+    Some(format!("{namespace}-{}", &hex[..32]))
 }
 
-pub struct AnthropicWire<'a> {
-    pub config: &'a ModelConfig,
-    pub api_key: &'a str,
-    pub prompt: &'a str,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl TurnWire for AnthropicWire<'_> {
-    type Transcript = Vec<Message>;
+    #[test]
+    fn anthropic_system_cache_marks_only_last_block_at_threshold() {
+        let short = "s".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES - 1);
+        let mut short_body = json!({
+            "system": [{"type": "text", "text": short}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+        });
+        attach_anthropic_system_cache(&mut short_body);
+        assert!(short_body["system"][0].get("cache_control").is_none());
 
-    fn request(
-        &self,
-        messages: &Self::Transcript,
-        tools: &ToolSet,
-    ) -> Result<WireRequest, FactoryError> {
-        build_request(
-            self.config,
-            self.api_key,
-            self.prompt,
-            messages,
-            tools,
-            Mode::Unary,
-        )
-    }
-
-    fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError> {
-        parse_step(reply)
-    }
-
-    fn record_step(
-        &self,
-        messages: &mut Self::Transcript,
-        _request: &WireRequest,
-        _reply: &Value,
-        step: ModelStep,
-    ) {
-        upsert(
-            messages,
-            Message {
-                role: Role::Assistant,
-                parts: step.parts,
-            },
+        let half = "s".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 2);
+        let mut long_body = json!({
+            "system": [
+                {"type": "text", "text": half},
+                {"type": "text", "text": half},
+            ],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+        });
+        attach_anthropic_system_cache(&mut long_body);
+        assert!(long_body["system"][0].get("cache_control").is_none());
+        assert_eq!(
+            long_body["system"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(
+            long_body["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
         );
     }
 
-    fn record_results(&self, messages: &mut Self::Transcript, results: Vec<Part>) {
-        upsert(
-            messages,
-            Message {
-                role: Role::Tool,
-                parts: results,
-            },
+    #[test]
+    fn static_system_cache_key_is_deterministic_and_bounded() {
+        let short = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES - 1);
+        assert_eq!(
+            static_system_cache_key("scarlett-text", [short.as_str()]),
+            None
         );
-    }
 
-    fn messages(transcript: &Self::Transcript) -> &[Message] {
-        transcript
+        let long = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
+        let key_a = static_system_cache_key("scarlett-structured", [long.as_str()])
+            .expect("long system prompt must produce a cache key");
+        let key_b = static_system_cache_key("scarlett-structured", [long.as_str()])
+            .expect("long system prompt must produce a cache key");
+        assert_eq!(key_a, key_b);
+        assert!(key_a.starts_with("scarlett-structured-"));
+        assert!(
+            key_a.len() <= 64,
+            "OpenAI prompt_cache_key limit is 64 chars"
+        );
+
+        let different = "y".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
+        let key_c = static_system_cache_key("scarlett-structured", [different.as_str()])
+            .expect("different long prompt must produce a cache key");
+        assert_ne!(key_a, key_c);
     }
 }

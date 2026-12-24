@@ -54,13 +54,11 @@ fn parse(request: &Request, local: bool) -> Result<Query, Issue> {
         ]
         .into_iter()
         .find(|field| *field == name)
-        {
-            if params
+            && params
                 .insert(name.into_owned(), Value::String(value.into_owned()))
                 .is_some()
-            {
-                return Err((field, "Invalid input: expected string, received array"));
-            }
+        {
+            return Err((field, "Invalid input: expected string, received array"));
         }
     }
     let transport = params.get("transportId").and_then(Value::as_str).ok_or((

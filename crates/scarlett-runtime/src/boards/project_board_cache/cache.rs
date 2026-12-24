@@ -90,6 +90,9 @@ pub(super) struct State {
     pub generations: HashMap<String, u64>,
     pub warned: HashSet<String>,
     pub seeded: HashSet<String>,
+    /// Keys with a seed pass currently running, so two generations cannot run
+    /// seed writes (migrations, adoption) concurrently.
+    pub seeding: HashSet<String>,
     pub app_boards: Vec<StoredBoard>,
     pub next_flight: u64,
 }
@@ -567,21 +570,17 @@ impl ProjectBoardCache {
         }
         let entry = self.inner.state.borrow().entries.get(&scope.key()).cloned();
         if let Some(entry) = entry {
+            // Serve the cached registry, but start a refresh when it is older
+            // than recheck_ms so a stale registry cannot persist indefinitely.
+            let fresh = (self.inner.cfg.now)() - entry.checked_at.get() < self.inner.cfg.recheck_ms;
+            let warm_up = (!fresh).then(|| self.spawn_warm_up(scope));
             return ForProject {
                 registry: Rc::clone(&entry.boards.registry),
-                warm_up: None,
+                warm_up,
             };
         }
         let warm_up = match self.inner.lookup(scope) {
-            Lookup::Running(_) => {
-                let inner = Rc::clone(&self.inner);
-                let scope = scope.clone();
-                let loading = self.inner.sched.spawn(async move {
-                    let _ = inner.load(&scope).await;
-                });
-                let wait: Fut<()> = Box::pin(async move { loading.wait().await });
-                Some(wait)
-            }
+            Lookup::Running(_) => Some(self.spawn_warm_up(scope)),
             Lookup::Fresh(_) => None,
         };
         self.inner.warn_once(
@@ -596,6 +595,21 @@ impl ProjectBoardCache {
             registry: code,
             warm_up,
         }
+    }
+
+    fn spawn_warm_up(&self, scope: &Scope) -> Fut<()> {
+        let inner = Rc::clone(&self.inner);
+        let scope = scope.clone();
+        let loading = self.inner.sched.spawn(async move {
+            if let Err(error) = inner.load(&scope).await {
+                inner.warn_once(
+                    format!("warm-up:{}", scope.key()),
+                    &format!("Board warm-up load failed: {error}"),
+                    false,
+                );
+            }
+        });
+        Box::pin(async move { loading.wait().await })
     }
 
     pub async fn project_skill_names(&self, scope: &Scope) -> PortResult<Vec<String>> {

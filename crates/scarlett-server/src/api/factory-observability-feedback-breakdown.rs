@@ -10,15 +10,15 @@ use super::observability_analytics::{
     json_type_name, root_issue, static_member, string_issue, string_issue_message,
 };
 use super::observability_feedback_percentiles::{
-    Bind, FeedbackFilters as Filters, feedback_conditions, validate_feedback_filters,
+    Bind, FEEDBACK_MEASURE, FeedbackFilters as Filters, feedback_conditions,
+    validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, STATEMENT_TIMEOUT_SQL};
-
-#[path = "factory-observability-score-breakdown/date.rs"]
-pub mod date;
+use super::observability_score_breakdown::date;
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 const FEEDBACK_SOURCE: &str =
     super::observability_feedback_percentiles::FEEDBACK_SOURCE_EQ_PROJECTION;
 const EXECUTION_SOURCE: &str = super::observability_score_filters::EXECUTION_SOURCE_PROJECTION;
@@ -37,42 +37,56 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Vec<u8>), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, value) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok(respond(status, value));
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(status, value),
+        ));
     };
     let request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, value)) => return Ok(respond(status, value)),
+        Err((status, value)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                respond(status, value),
+            ));
+        }
     };
     if !local {
-        return Ok(respond(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": DOMAIN_UNAVAILABLE}),
+            ),
         ));
     }
     let resolved = match resolve_group_by(&request.group_by, &GROUP_BY_COLUMNS) {
         Ok(resolved) => resolved,
         Err(message) => {
-            return Ok(respond(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": message}),
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                respond(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": message})),
             ));
         }
     };
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok(respond(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"Feedback breakdown is busy"}),
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy(
+            respond(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Feedback breakdown is busy"}),
+            ),
         ));
     };
-    let outcome = tokio::time::timeout(QUERY_DEADLINE, breakdown(pool, &request, &resolved))
+    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, &request, &resolved))
         .await
         .map_err(|_| AggregateError::Deadline("feedback breakdown"))??;
     match outcome {
-        FetchOutcome::Early(response) => Ok(response),
-        FetchOutcome::Rows(rows) => encode_groups(rows, &resolved),
+        FetchOutcome::Early(response) => Ok(
+            super::observability_analytics::AdmissionReply::Complete(response),
+        ),
+        FetchOutcome::Rows(rows) => encode_groups(rows, &resolved)
+            .map(super::observability_analytics::AdmissionReply::Complete),
     }
 }
 
@@ -207,7 +221,7 @@ pub(super) fn resolve_group_by(keys: &[String], columns: &[&str]) -> Result<Vec<
 fn dimension_expression(key: &str) -> String {
     match key {
         "feedbackId" => "id".to_owned(),
-        "valueNumber" => "(payload->>'value')::double precision".to_owned(),
+        "valueNumber" => "measure".to_owned(),
         "timestamp" => "\"timestamp\"::text".to_owned(),
         "feedbackSource" => FEEDBACK_SOURCE.to_owned(),
         "executionSource" => EXECUTION_SOURCE.to_owned(),
@@ -303,11 +317,11 @@ async fn fetch(
     }
     let grouped = format!(
         "SELECT {selection}, {} AS \"value\" \
-         FROM {TABLE} WHERE {where_clause} \
+         FROM (SELECT id, payload, timestamp, {FEEDBACK_MEASURE} AS measure FROM {TABLE} WHERE {where_clause}) AS samples WHERE measure IS NOT NULL \
          GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST {limit}",
         super::observability_analytics::aggregate_numeric_expression(
             request.aggregation,
-            "feedback"
+            "measure"
         )
     );
     let sql = format!(
@@ -364,8 +378,8 @@ fn encode_groups(
         RESPONSE_BYTE_BUDGET,
         OVERFLOW_ISSUE,
         db_error,
-        |group, body| scarlett_core::contracts::js_json::write_js_value(group, body),
-        |row, keys, zone| encode_group(row, keys, zone),
+        scarlett_core::contracts::js_json::write_js_value,
+        encode_group,
     )?;
     Ok((status, body))
 }

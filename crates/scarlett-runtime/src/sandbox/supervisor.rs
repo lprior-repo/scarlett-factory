@@ -8,16 +8,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinHandle;
 
+use crate::fleet_pressure::own_oom_kills;
 use crate::sandbox::bwrap::BwrapPlan;
 use crate::sandbox::compiler_image::{
     CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
 };
 use crate::sandbox::paths::Scope;
-use crate::sandbox::{JobOutcome, JobSpec, JobStatus, SandboxError, Toolchain};
+use crate::sandbox::vendor::LockedSources;
+use crate::sandbox::{JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain};
 
 // Bound concurrent staging and processes across all runner threads in this service.
 static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -43,6 +46,10 @@ const REAP_ROUNDS: u32 = 100;
 const REAP_INTERVAL: Duration = Duration::from_millis(10);
 const RESWEEP_ROUNDS: u32 = 3;
 const RESWEEP_INTERVAL: Duration = Duration::from_millis(150);
+const STOP_ROUNDS: u32 = 100;
+const STOP_INTERVAL: Duration = Duration::from_millis(1);
+const MONITOR_EXIT_ROUNDS: u32 = 50;
+const TASK_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
 const LEGACY_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
 
@@ -130,9 +137,21 @@ fn spawn_if_active(
         })
 }
 
-pub async fn run(
+pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutcome, SandboxError> {
+    run_with_toolchain_store(
+        spec,
+        cancel,
+        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
+        CompilerImageStore::from_environment,
+    )
+    .await
+}
+
+async fn run_with_toolchain_store(
     spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
+    legacy_selection: Option<&OsStr>,
+    image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError> + Send,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
     let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
@@ -174,12 +193,7 @@ pub async fn run(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    let toolchain = select_job_toolchain(
-        &spec,
-        job.path(),
-        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
-        CompilerImageStore::from_environment,
-    )?;
+    let toolchain = select_job_toolchain(&spec, job.path(), legacy_selection, image_store)?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
@@ -203,6 +217,11 @@ pub async fn run(
         Some(directory) => scope.cargo_directory(directory)?,
         None => scope.worktree().to_path_buf(),
     };
+    tokio::select! {
+        biased;
+        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
+        () = crate::sandbox::vendor_fetch::fetch_missing(&cargo_directory) => {}
+    }
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
     let plan = match &toolchain {
         JobToolchain::Cached { .. } => {
@@ -226,8 +245,7 @@ pub async fn run(
             ) => cache?,
         },
         JobToolchain::Legacy(_) => {
-            fs::create_dir_all(&target_dir)
-                .map_err(|error| staging_error(&target_dir, error))?;
+            fs::create_dir_all(&target_dir).map_err(|error| staging_error(&target_dir, error))?;
             None
         }
     };
@@ -266,6 +284,7 @@ pub async fn run(
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let oom_kills_before = own_oom_kills();
     let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {
         return Ok(cancelled_outcome(started));
     };
@@ -298,6 +317,8 @@ pub async fn run(
     let timeout = tokio::time::sleep(spec.timeout);
     let readers = join_readers(stdout_task, stderr_task);
     tokio::pin!(timeout, readers);
+    let mut task_check = tokio::time::interval(TASK_CHECK_INTERVAL);
+    task_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut joined = None;
     let completion = {
         let child_wait = child.wait();
@@ -312,6 +333,11 @@ pub async fn run(
                 output = &mut readers, if joined.is_none() => joined = Some(output),
                 _ = timeout.as_mut() => break Completion::Killed(JobStatus::TimedOut),
                 _ = cancel_watched(&mut cancel) => break Completion::Killed(JobStatus::Cancelled),
+                _ = task_check.tick(), if waited.is_none() => {
+                    if job_tasks(pgid) >= spec.resources.tasks() {
+                        break Completion::Killed(JobStatus::ResourceLimit);
+                    }
+                }
             }
             if waited.is_some() && joined.is_some() {
                 let Some(waited) = waited.take() else {
@@ -333,7 +359,7 @@ pub async fn run(
             }
         }
     };
-    let (status, exit_code, stdout, stderr) = match completion {
+    let finished = match completion {
         Completion::Normal(status, exit_code, stdout, stderr) => {
             if overflow.load(Ordering::Relaxed) {
                 // The pumps already killed the tree on overflow; sweep again
@@ -341,14 +367,14 @@ pub async fn run(
                 let process_groups = terminate_process_tree(pgid).await;
                 wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
             }
-            (status, exit_code, stdout, stderr)
+            Ok((status, exit_code, stdout, stderr))
         }
         Completion::WaitFailed(message) => {
             let process_groups = terminate_process_tree(pgid).await;
             let _ = child.wait().await;
             let _ = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
-            return Err(SandboxError::Spawn { message });
+            Err(SandboxError::Spawn { message })
         }
         Completion::Killed(status) => {
             let process_groups = terminate_process_tree(pgid).await;
@@ -358,9 +384,37 @@ pub async fn run(
             };
             let (stdout, stderr) = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
-            (status, exit_code, stdout, stderr)
+            Ok((status, exit_code, stdout, stderr))
         }
     };
+    if let JobToolchain::Cached { store, pinned } = toolchain {
+        tokio::task::spawn_blocking(move || store.verify_completed_toolchain(&pinned))
+            .await
+            .map_err(|error| SandboxError::Staging {
+                message: error.to_string(),
+            })??;
+    }
+    let (status, exit_code, stdout, mut stderr) = finished?;
+    let (status, note) = match status {
+        JobStatus::ResourceLimit => (
+            status,
+            Some(format!(
+                "sandbox: the job was stopped at its limit of {} processes and threads",
+                spec.resources.tasks()
+            )),
+        ),
+        JobStatus::Failed { .. } if was_sigkilled(exit_code, &stdout, &stderr) => {
+            sigkill_verdict(status, oom_kills_before, own_oom_kills())
+        }
+        JobStatus::Failed { .. } => {
+            let note = limit_note(&spec.resources, &stdout, &stderr);
+            (status, note)
+        }
+        _ => (status, None),
+    };
+    if let Some(note) = note {
+        stderr.extend_from_slice(format!("\n{note}\n").as_bytes());
+    }
     let duration_millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if let Some(cache) = target_cache.take() {
         cache.publish(status == JobStatus::Succeeded);
@@ -501,19 +555,25 @@ fn copy_entry(
         }
     } else if file_type.is_dir() {
         fs::create_dir_all(dest).map_err(|error| staging_error(source, error))?;
-        let _ = fs::set_permissions(dest, metadata.permissions());
-        let children: Vec<PathBuf> = fs::read_dir(source)
-            .map_err(|error| staging_error(source, error))?
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
-        children.into_iter().try_for_each(|child| {
-            let name = match child.file_name() {
-                Some(name) => name,
-                None => return Ok(()),
-            };
-            copy_entry(&child, &dest.join(name), symlinks, budget, depth + 1)
-        })?;
+        // The owner keeps access, or a read-only source could be neither filled nor removed.
+        let mode = metadata.permissions().mode() | 0o700;
+        fs::set_permissions(dest, fs::Permissions::from_mode(mode))
+            .map_err(|error| staging_error(source, error))?;
+        for entry in fs::read_dir(source).map_err(|error| staging_error(source, error))? {
+            let entry = entry.map_err(|error| staging_error(source, error))?;
+            copy_entry(
+                &entry.path(),
+                &dest.join(entry.file_name()),
+                symlinks,
+                budget,
+                depth + 1,
+            )?;
+        }
+    } else if !file_type.is_file() {
+        // Copying a FIFO would block until something writes to it.
+        return Err(SandboxError::Staging {
+            message: format!("staging {}: unsupported file type", source.display()),
+        });
     } else {
         budget.charge(source, metadata.len())?;
         let _ = fs::remove_file(dest);
@@ -522,58 +582,6 @@ fn copy_entry(
             .map_err(|error| staging_error(source, error))?;
     }
     Ok(())
-}
-
-fn lock_packages(lock: &str) -> Vec<String> {
-    let mut packages: Vec<String> = Vec::new();
-    let mut name: Option<String> = None;
-    let mut version: Option<String> = None;
-    let mut registry = false;
-    let flush = |name: &mut Option<String>,
-                 version: &mut Option<String>,
-                 registry: &mut bool,
-                 packages: &mut Vec<String>| {
-        if *registry
-            && let (Some(name), Some(version)) = (name.take(), version.take())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-            && version
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '+')
-        {
-            packages.push(format!("{name}-{version}"));
-        }
-        *name = None;
-        *version = None;
-        *registry = false;
-    };
-    for line in lock.lines() {
-        let line = line.trim();
-        if line == "[[package]]" {
-            flush(&mut name, &mut version, &mut registry, &mut packages);
-        } else if let Some(value) = line.strip_prefix("name = ") {
-            name = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .map(str::to_owned);
-        } else if let Some(value) = line.strip_prefix("version = ") {
-            version = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .map(str::to_owned);
-        } else if let Some(value) = line.strip_prefix("source = ") {
-            let value = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value);
-            registry = value.starts_with("registry+");
-        }
-    }
-    flush(&mut name, &mut version, &mut registry, &mut packages);
-    packages.sort();
-    packages.dedup();
-    packages
 }
 
 fn stage_vendor(worktree: &Path, temp: &Path, limit: u64) -> Result<(), SandboxError> {
@@ -596,8 +604,9 @@ fn stage_vendor_from(
         Ok(lock) => lock,
         Err(_) => return Ok(()),
     };
-    let packages = lock_packages(&lock);
-    if packages.is_empty() {
+    let sources = LockedSources::parse(&lock);
+    let mut packages = sources.directories().peekable();
+    if packages.peek().is_none() {
         return Ok(());
     }
     let Some(source) = source else {
@@ -606,16 +615,14 @@ fn stage_vendor_from(
     let source = canonical_dir(source)?;
     create_dir_all(&vendor)?;
     let mut budget = StageBudget::new(limit);
-    packages.into_iter().try_for_each(|package| {
+    packages.try_for_each(|package| {
         let entry = source.join(&package);
         if entry.is_dir() {
-            copy_entry(
-                &entry,
-                &vendor.join(&package),
-                Symlinks::Reject,
-                &mut budget,
-                0,
-            )
+            let target = vendor.join(&package);
+            if let Some(parent) = target.parent() {
+                create_dir_all(parent)?;
+            }
+            copy_entry(&entry, &target, Symlinks::Reject, &mut budget, 0)
         } else {
             Err(SandboxError::Staging {
                 message: format!("vendor is missing {package}"),
@@ -630,9 +637,7 @@ fn stage_vendor_from(
     }
     let cargo_home = temp.join("cargo");
     create_dir_all(&cargo_home)?;
-    let config = format!(
-        "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"{directory}\"\n"
-    );
+    let config = sources.cargo_config(&directory);
     fs::write(cargo_home.join("config.toml"), config).map_err(|error| SandboxError::Staging {
         message: format!("vendor config: {error}"),
     })
@@ -797,8 +802,53 @@ async fn pkill_group(pgid: u32) {
         .await;
 }
 
+/// Kill the root's children while it is stopped, then let it reap them and exit.
+///
+/// Until the sandbox init calls setsid it shares the bwrap monitor's process
+/// group. Killing that group at once can kill the monitor first, and its dead
+/// child then stays a member of the group until PID 1 gets round to reaping it.
+/// Stopping the monitor also keeps it from starting a child we did not see.
+async fn kill_children_before_root(root_pid: u32) {
+    let Some(root) = raw_pid(root_pid) else {
+        return;
+    };
+    let _ = kill_process(root, Signal::STOP);
+    for _ in 0..STOP_ROUNDS {
+        match process_stat(root_pid) {
+            Some(stat) if !matches!(stat.state, b'T' | b't' | b'Z' | b'X') => {
+                tokio::time::sleep(STOP_INTERVAL).await;
+            }
+            _ => break,
+        }
+    }
+    let children: Vec<Pid> = process_table()
+        .get(&root_pid)
+        .into_iter()
+        .flatten()
+        .filter_map(|child| raw_pid(child.pid))
+        .collect();
+    for child in &children {
+        let _ = kill_process(*child, Signal::KILL);
+    }
+    if children.is_empty() {
+        return;
+    }
+    let _ = kill_process(root, Signal::CONT);
+    for _ in 0..MONITOR_EXIT_ROUNDS {
+        if process_stat(root_pid).is_none_or(|stat| matches!(stat.state, b'Z' | b'X')) {
+            return;
+        }
+        tokio::time::sleep(REAP_INTERVAL).await;
+    }
+}
+
+fn raw_pid(pid: u32) -> Option<Pid> {
+    i32::try_from(pid).ok().and_then(Pid::from_raw)
+}
+
 async fn kill_process_tree(root_pid: u32) -> Vec<u32> {
     let process_groups = descendant_process_groups(root_pid);
+    kill_children_before_root(root_pid).await;
     for pgid in process_groups.iter().rev().copied() {
         pkill_group(pgid).await;
     }
@@ -828,36 +878,111 @@ async fn terminate_process_tree(root_pid: u32) -> Vec<u32> {
     groups
 }
 
-fn descendant_process_groups(root_pid: u32) -> Vec<u32> {
-    let entries = match fs::read_dir("/proc") {
-        Ok(entries) => entries,
-        Err(_) => return vec![root_pid],
-    };
-    let mut children: HashMap<u32, Vec<(u32, u32, u8)>> = HashMap::new();
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
-            continue;
-        };
-        let Some((state, parent, pgid)) = process_state_parent_group(&entry.path()) else {
-            continue;
-        };
-        children.entry(parent).or_default().push((pid, pgid, state));
+/// Nothing in the supervisor kills a job that is still reported as failed, so
+/// a SIGKILL there came from the kernel or from the job itself.
+fn was_sigkilled(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+    const SIGKILL_EXIT: i32 = 128 + 9;
+    matches!(exit_code, None | Some(SIGKILL_EXIT))
+        || [stdout, stderr].into_iter().any(|output| {
+            let output = String::from_utf8_lossy(output);
+            // Cargo, the standard library and gcc each word it differently.
+            [
+                "signal: 9, SIGKILL",
+                "signal: 9 (SIGKILL)",
+                "signal 9 [Killed]",
+            ]
+            .into_iter()
+            .any(|message| output.contains(message))
+        })
+}
+
+/// The kernel's own counter decides whether a SIGKILL was an out-of-memory
+/// kill. Jobs share the service's cgroup, so the counter covers all of them;
+/// it is only consulted for a job that also lost a process to SIGKILL.
+fn sigkill_verdict(
+    failed: JobStatus,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> (JobStatus, Option<String>) {
+    match (before, after) {
+        (Some(before), Some(after)) if after > before => (
+            JobStatus::ResourceLimit,
+            Some(String::from(
+                "sandbox: the kernel killed a process of this job because the service ran out of memory",
+            )),
+        ),
+        (Some(_), Some(_)) => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL; the kernel recorded no out-of-memory kill",
+            )),
+        ),
+        _ => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL, possibly for lack of memory; the kernel's counter is not readable",
+            )),
+        ),
     }
+}
+
+/// A process that hits a limit only sees a failed call, so name the limits
+/// beside the job's own error. This never changes the job's status.
+fn limit_note(limits: &ResourceLimits, stdout: &[u8], stderr: &[u8]) -> Option<String> {
+    let refused = [stdout, stderr].into_iter().any(|output| {
+        let output = String::from_utf8_lossy(output);
+        [
+            "memory allocation of ",
+            "LLVM ERROR: out of memory",
+            "Cannot allocate memory",
+            "Resource temporarily unavailable",
+            "No space left on device",
+        ]
+        .into_iter()
+        .any(|message| output.contains(message))
+    });
+    refused.then(|| {
+        format!(
+            "sandbox limits: {} bytes of memory per process, {} processes and threads, {} bytes in /tmp",
+            limits.memory_bytes(),
+            limits.tasks(),
+            limits.tmpfs_bytes()
+        )
+    })
+}
+
+/// Processes and threads of the job below its bwrap monitor. Orphans stay in
+/// the job's pid namespace, so they remain descendants and are counted.
+fn job_tasks(root_pid: u32) -> u64 {
+    let table = process_table();
+    let mut pending = vec![root_pid];
+    let mut visited = HashSet::from([root_pid]);
+    let mut tasks = 0_u64;
+    while let Some(parent) = pending.pop() {
+        for child in table.get(&parent).into_iter().flatten() {
+            if visited.insert(child.pid) {
+                pending.push(child.pid);
+                tasks = tasks.saturating_add(child.threads.max(1));
+            }
+        }
+    }
+    tasks
+}
+
+fn descendant_process_groups(root_pid: u32) -> Vec<u32> {
+    let table = process_table();
     let mut pending = vec![root_pid];
     let mut visited = HashSet::from([root_pid]);
     let mut groups = vec![root_pid];
     while let Some(parent) = pending.pop() {
-        if let Some(descendants) = children.get(&parent) {
-            for &(pid, pgid, state) in descendants {
-                if visited.insert(pid) {
-                    pending.push(pid);
-                    if !matches!(state, b'Z' | b'X') && pgid != 0 && !groups.contains(&pgid) {
-                        groups.push(pgid);
-                    }
+        for child in table.get(&parent).into_iter().flatten() {
+            if visited.insert(child.pid) {
+                pending.push(child.pid);
+                if !matches!(child.state, b'Z' | b'X')
+                    && child.group != 0
+                    && !groups.contains(&child.group)
+                {
+                    groups.push(child.group);
                 }
             }
         }
@@ -879,30 +1004,65 @@ async fn wait_for_process_groups_reap(groups: &[u32], rounds_left: u32) {
 fn group_has_live_member(pgid: u32) -> bool {
     match fs::read_dir("/proc") {
         Ok(entries) => entries.flatten().any(|entry| {
-            process_state_parent_group(&entry.path())
-                .is_some_and(|(state, _, group)| group == pgid && !matches!(state, b'Z' | b'X'))
+            parse_stat(&entry.path())
+                .is_some_and(|stat| stat.group == pgid && !matches!(stat.state, b'Z' | b'X'))
         }),
         Err(_) => false,
     }
 }
 
-fn process_state_parent_group(process: &Path) -> Option<(u8, u32, u32)> {
+struct ProcessStat {
+    pid: u32,
+    state: u8,
+    parent: u32,
+    group: u32,
+    threads: u64,
+}
+
+/// Every visible process, keyed by its parent.
+fn process_table() -> HashMap<u32, Vec<ProcessStat>> {
+    let mut children: HashMap<u32, Vec<ProcessStat>> = HashMap::new();
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for stat in entries
+            .flatten()
+            .filter_map(|entry| parse_stat(&entry.path()))
+        {
+            children.entry(stat.parent).or_default().push(stat);
+        }
+    }
+    children
+}
+
+fn process_stat(pid: u32) -> Option<ProcessStat> {
+    parse_stat(&Path::new("/proc").join(pid.to_string()))
+}
+
+fn parse_stat(process: &Path) -> Option<ProcessStat> {
+    let pid = process.file_name()?.to_str()?.parse().ok()?;
     let stat = fs::read_to_string(process.join("stat")).ok()?;
     let close = stat.rfind(')')?;
     let mut fields = stat[close + 1..].split_whitespace();
     let state = fields.next()?.as_bytes().first().copied()?;
     let parent = fields.next()?.parse().ok()?;
-    let pgid = fields.next()?.parse().ok()?;
-    Some((state, parent, pgid))
+    let group = fields.next()?.parse().ok()?;
+    // num_threads is field 20 of proc(5) stat; the group just read is field 5.
+    let threads = fields.nth(14)?.parse().ok()?;
+    Some(ProcessStat {
+        pid,
+        state,
+        parent,
+        group,
+        threads,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        group_has_live_member, lock_packages, parse_legacy_staging_selection,
-        select_job_toolchain, stage_vendor_from, terminate_process_tree,
+        group_has_live_member, parse_legacy_staging_selection, select_job_toolchain,
+        stage_vendor_from, terminate_process_tree,
     };
-    use crate::sandbox::compiler_image::toolchain_root;
+    use crate::sandbox::compiler_image::{make_removable, toolchain_root};
     use crate::sandbox::{JobSpec, SandboxError, Toolchain};
     use std::error::Error;
     use std::fs;
@@ -913,6 +1073,59 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
     use tokio::io::AsyncReadExt;
+
+    struct RemovableTempDir(TempDir);
+
+    impl RemovableTempDir {
+        fn new() -> std::io::Result<Self> {
+            TempDir::new().map(Self)
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for RemovableTempDir {
+        fn drop(&mut self) {
+            make_removable(self.0.path());
+        }
+    }
+
+    #[test]
+    fn staging_fills_read_only_directories_and_refuses_pipes() -> Result<(), Box<dyn Error>> {
+        use super::{StageBudget, Symlinks, copy_entry};
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = RemovableTempDir::new()?;
+        let dest = TempDir::new()?;
+        let sealed = source.path().join("sealed");
+        fs::create_dir(&sealed)?;
+        fs::write(sealed.join("file"), b"content")?;
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555))?;
+        let staged = dest.path().join("sealed");
+        let mut budget = StageBudget::new(1024);
+        copy_entry(&sealed, &staged, Symlinks::Reject, &mut budget, 0)?;
+        assert_eq!(fs::read(staged.join("file"))?, b"content");
+        fs::remove_dir_all(&staged)?;
+
+        let pipe = source.path().join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()?
+                .success()
+        );
+        let refused = copy_entry(
+            &pipe,
+            &dest.path().join("pipe"),
+            Symlinks::Reject,
+            &mut budget,
+            0,
+        );
+        assert!(matches!(refused, Err(SandboxError::Staging { .. })));
+        Ok(())
+    }
 
     #[test]
     fn legacy_staging_selector_is_explicit_and_rejects_other_values() {
@@ -932,7 +1145,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let source = TempDir::new()?;
-        let cache = TempDir::new()?;
+        let cache = RemovableTempDir::new()?;
         let job = TempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
@@ -951,20 +1164,26 @@ mod tests {
             fs::create_dir_all(destination.join("bin")).map_err(|error| SandboxError::Staging {
                 message: error.to_string(),
             })?;
-            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| SandboxError::Staging {
-                message: error.to_string(),
+            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
+                SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             for name in ["cargo", "rustc", "rustdoc"] {
                 let executable = destination.join("bin").join(name);
                 fs::write(&executable, b"verified").map_err(|error| SandboxError::Staging {
                     message: error.to_string(),
                 })?;
-                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
-                    SandboxError::Staging { message: error.to_string() }
-                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(
+                    |error| SandboxError::Staging {
+                        message: error.to_string(),
+                    },
+                )?;
             }
             fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
-                SandboxError::Staging { message: error.to_string() }
+                SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             Ok(())
         })?;
@@ -977,24 +1196,184 @@ mod tests {
                 temp: job.path().to_path_buf(),
             },
             toolchain,
-            request: crate::sandbox::JobRequest::CargoCheck { package: String::from("fixture") },
+            request: crate::sandbox::JobRequest::CargoCheck {
+                package: String::from("fixture"),
+            },
             directory: None,
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
             staging_limit_bytes: 1024,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let spawned = AtomicUsize::new(0);
-        let result = select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
-            Ok(store.clone())
-        })
-        .and_then(|verified| {
-            let _verified = verified;
-            spawned.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        });
+        let result =
+            select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
+                Ok(store.clone())
+            })
+            .and_then(|verified| {
+                let _verified = verified;
+                spawned.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            });
         assert!(matches!(result, Err(SandboxError::Staging { .. })));
         assert_eq!(spawned.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    enum ImageMutation {
+        PreservePath,
+        ReplacePath,
+        CancelJob,
+    }
+
+    #[tokio::test]
+    async fn compiler_image_mutated_in_place_during_job_rejects_result()
+    -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::PreservePath).await
+    }
+
+    #[tokio::test]
+    async fn changed_pin_never_quarantines_a_replacement_directory() -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::ReplacePath).await
+    }
+
+    #[tokio::test]
+    async fn cancelled_job_checks_the_changed_compiler_image() -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::CancelJob).await
+    }
+
+    async fn check_live_image_mutation(mutation: ImageMutation) -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let lab = RemovableTempDir::new()?;
+        let worktree = lab.path().join("worktree");
+        let jobs = lab.path().join("jobs");
+        let images = lab.path().join("cache");
+        let toolchain = lab.path().join("source");
+        fs::create_dir(&worktree)?;
+        fs::write(
+            worktree.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\n",
+        )?;
+        fs::write(worktree.join("Cargo.lock"), "version = 4\n")?;
+        fs::create_dir(&jobs)?;
+        fs::create_dir_all(toolchain.join("bin"))?;
+        fs::create_dir_all(toolchain.join("lib/rustlib"))?;
+        fs::write(toolchain.join("lib/librustc_driver-fixture.so"), b"driver")?;
+        fs::write(toolchain.join("lib/libLLVM-fixture.so"), b"llvm")?;
+        for (name, contents) in [
+            (
+                "cargo",
+                "#!/bin/sh\nset -eu\n: > /target/started\nwhile [ ! -f /target/release ]; do sleep 0.01; done\n",
+            ),
+            ("rustc", "#!/bin/sh\nexit 0\n"),
+            ("rustdoc", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let file = toolchain.join("bin").join(name);
+            fs::write(&file, contents)?;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755))?;
+        }
+        let spec = JobSpec {
+            roots: crate::sandbox::AllowedRoots {
+                worktree,
+                temp: jobs.clone(),
+            },
+            toolchain: Toolchain {
+                cargo: toolchain.join("bin/cargo"),
+                rustc: toolchain.join("bin/rustc"),
+            },
+            request: crate::sandbox::JobRequest::CargoCheck {
+                package: "fixture".into(),
+            },
+            directory: None,
+            timeout: Duration::from_secs(5),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: 8192,
+            cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
+        };
+        let store = super::CompilerImageStore::new(&images)?;
+        let (cancel, rx) = tokio::sync::watch::channel(false);
+        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store));
+        tokio::pin!(run);
+        let target = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                for entry in fs::read_dir(&jobs)? {
+                    let target = entry?.path().join("scratch/target");
+                    if target.join("started").is_file() {
+                        return Ok::<_, std::io::Error>(target);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let target = tokio::select! {
+            early = &mut run => return Err(format!("job did not reach barrier: {early:?}").into()),
+            target = target => target??,
+        };
+        let image = fs::read_dir(images.join("images"))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .find(|entry| entry.path().join("toolchain/bin/rustc").is_file())
+            .ok_or("no pinned image")?;
+        let replaced = matches!(mutation, ImageMutation::ReplacePath);
+        let pinned_path = if replaced {
+            let moved = lab.path().join("displaced");
+            fs::rename(image.path(), &moved)?;
+            fs::create_dir_all(image.path().join("toolchain/bin"))?;
+            fs::write(image.path().join("toolchain/bin/rustc"), b"replacement")?;
+            moved
+        } else {
+            image.path()
+        };
+        let rustc = pinned_path.join("toolchain/bin/rustc");
+        fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755))?;
+        fs::write(&rustc, b"changed after pin")?;
+        if matches!(mutation, ImageMutation::CancelJob) {
+            cancel.send(true)?;
+        } else {
+            fs::write(target.join("release"), [])?;
+        }
+
+        let result = run.await;
+        assert!(
+            matches!(result, Err(SandboxError::CompilerImageChanged { .. })),
+            "modified compiler image was accepted: {result:?}"
+        );
+        if replaced {
+            assert_eq!(
+                fs::read(image.path().join("toolchain/bin/rustc"))?,
+                b"replacement"
+            );
+        } else {
+            assert!(!image.path().exists());
+            let quarantine = fs::read_dir(images.join("images"))?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .as_encoded_bytes()
+                        .starts_with(b"quarantine-")
+                })
+                .ok_or("invalid image not quarantined")?;
+            assert_eq!(
+                fs::read(
+                    quarantine
+                        .path()
+                        .join(image.file_name())
+                        .join("toolchain/bin/rustc")
+                )?,
+                b"changed after pin"
+            );
+        }
+        for entry in fs::read_dir(images.join("targets"))? {
+            assert!(
+                !entry?.path().join("integrity").exists(),
+                "invalid result was cached"
+            );
+        }
         Ok(())
     }
 
@@ -1009,7 +1388,10 @@ mod tests {
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
-        fs::write(source.path().join("lib/librustc_driver-fixture.so"), b"driver")?;
+        fs::write(
+            source.path().join("lib/librustc_driver-fixture.so"),
+            b"driver",
+        )?;
         fs::write(source.path().join("lib/libLLVM-fixture.so"), b"llvm")?;
         for name in ["cargo", "rustc", "rustdoc"] {
             let executable = bindir.join(name);
@@ -1029,18 +1411,23 @@ mod tests {
                     temp: first_job.path().to_path_buf(),
                 },
                 toolchain: toolchain.clone(),
-                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                request: crate::sandbox::JobRequest::CargoCheck {
+                    package: String::new(),
+                },
                 directory: None,
                 timeout: Duration::from_secs(1),
                 output_limit_bytes: 1024,
                 staging_limit_bytes: 1024,
                 cpu_seconds: None,
+                resources: crate::sandbox::ResourceLimits::default(),
             },
             first_job.path(),
             Some(std::ffi::OsStr::new("1")),
-            || Err(SandboxError::Staging {
-                message: "image store must not be consulted".into(),
-            }),
+            || {
+                Err(SandboxError::Staging {
+                    message: "image store must not be consulted".into(),
+                })
+            },
         )?;
         let second = select_job_toolchain(
             &JobSpec {
@@ -1049,18 +1436,23 @@ mod tests {
                     temp: second_job.path().to_path_buf(),
                 },
                 toolchain: toolchain.clone(),
-                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                request: crate::sandbox::JobRequest::CargoCheck {
+                    package: String::new(),
+                },
                 directory: None,
                 timeout: Duration::from_secs(1),
                 output_limit_bytes: 1024,
                 staging_limit_bytes: 1024,
                 cpu_seconds: None,
+                resources: crate::sandbox::ResourceLimits::default(),
             },
             second_job.path(),
             Some(std::ffi::OsStr::new("1")),
-            || Err(SandboxError::Staging {
-                message: "image store must not be consulted".into(),
-            }),
+            || {
+                Err(SandboxError::Staging {
+                    message: "image store must not be consulted".into(),
+                })
+            },
         )?;
         let JobToolchain::Legacy(first_path) = first else {
             return Err("legacy selector unexpectedly used the compiler image".into());
@@ -1070,9 +1462,18 @@ mod tests {
         };
         assert_ne!(first_path, second_path);
         assert_eq!(fs::read(first_path.join("bin/cargo"))?, b"source cargo");
-        assert_eq!(fs::read(second_path.join("lib/rustlib/marker"))?, b"toolchain data");
-        assert_eq!(fs::read(first_path.join("lib/librustc_driver-fixture.so"))?, b"driver");
-        assert_eq!(fs::read(second_path.join("lib/libLLVM-fixture.so"))?, b"llvm");
+        assert_eq!(
+            fs::read(second_path.join("lib/rustlib/marker"))?,
+            b"toolchain data"
+        );
+        assert_eq!(
+            fs::read(first_path.join("lib/librustc_driver-fixture.so"))?,
+            b"driver"
+        );
+        assert_eq!(
+            fs::read(second_path.join("lib/libLLVM-fixture.so"))?,
+            b"llvm"
+        );
         assert_ne!(
             fs::canonicalize(first_path.join("bin/rustc"))?,
             fs::canonicalize(bindir.join("rustc"))?
@@ -1144,12 +1545,6 @@ mod tests {
     }
 
     #[test]
-    fn lock_packages_excludes_git_but_keeps_registry_lookalikes_out() {
-        let lock = "[[package]]\nname = \"lookalike\"\nversion = \"1.0.0\"\nsource = \"git+https://example.invalid/registry+x#abc\"\n";
-        assert!(lock_packages(lock).is_empty());
-    }
-
-    #[test]
     fn staging_rejects_vendor_symlinks() -> Result<(), Box<dyn Error>> {
         let (worktree, temp) = vendor_fixture()?;
         let source = TempDir::new()?;
@@ -1216,24 +1611,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn lock_packages_keeps_only_registry_entries() {
-        let lock = "version = 4\n\n[[package]]\nname = \"zeta\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"00\"\n\n[[package]]\nname = \"local\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"gitcrate\"\nversion = \"0.2.0\"\nsource = \"git+https://example.invalid/repo#abc\"\n\n[[package]]\nname = \"alpha\"\nversion = \"4.5.6\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"wasi\"\nversion = \"0.11.1+wasi-snapshot-preview1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        assert_eq!(
-            lock_packages(lock),
-            vec![
-                String::from("alpha-4.5.6"),
-                String::from("wasi-0.11.1+wasi-snapshot-preview1"),
-                String::from("zeta-1.2.3")
-            ]
-        );
-    }
-
-    #[test]
-    fn lock_packages_rejects_unsafe_names() {
-        let lock = "[[package]]\nname = \"../escape\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        assert!(lock_packages(lock).is_empty());
-    }
     #[tokio::test(start_paused = true)]
     async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
     -> Result<(), Box<dyn Error>> {
@@ -1291,6 +1668,170 @@ mod tests {
         let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
         drop(next);
         assert!(slots.try_acquire().is_ok());
+        Ok(())
+    }
+
+    fn group_members(pgid: u32) -> Vec<(u32, char)> {
+        fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let stat = super::parse_stat(&entry.path())?;
+                (stat.group == pgid).then_some((stat.pid, char::from(stat.state)))
+            })
+            .collect()
+    }
+
+    /// Makes this process adopt orphans and never reap them, like a slow PID 1,
+    /// so an orphaned zombie stays visible instead of depending on the host.
+    /// The setting is process-wide, so tests that use it take turns.
+    struct AdoptOrphans(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+
+    impl AdoptOrphans {
+        async fn start() -> Result<Self, Box<dyn Error>> {
+            static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let turn = TURN.lock().await;
+            rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
+            Ok(Self(turn))
+        }
+    }
+
+    impl Drop for AdoptOrphans {
+        fn drop(&mut self) {
+            let _ = rustix::process::set_child_subreaper(None);
+        }
+    }
+
+    #[tokio::test]
+    async fn termination_lets_the_parent_reap_its_child() -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let _adopt = AdoptOrphans::start().await?;
+        let mut child = tokio::process::Command::new("/usr/bin/sh")
+            .args(["-c", "sleep 10 & echo ready; wait"])
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let root = child.id().ok_or("missing child")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
+        tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await??;
+        terminate_process_tree(root).await;
+        child.wait().await?;
+        assert_eq!(group_members(root), []);
+        Ok(())
+    }
+
+    /// Before the sandbox init calls setsid it shares its monitor's group.
+    #[tokio::test]
+    async fn termination_during_bwrap_startup_leaves_no_group_member() -> Result<(), Box<dyn Error>>
+    {
+        let _adopt = AdoptOrphans::start().await?;
+        for attempt in 0..120_u64 {
+            let mut child = tokio::process::Command::new("/usr/bin/bwrap")
+                .args(["--unshare-all", "--die-with-parent", "--new-session"])
+                .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib"])
+                .args([
+                    "--symlink",
+                    "usr/lib64",
+                    "/lib64",
+                    "--",
+                    "/usr/bin/sleep",
+                    "10",
+                ])
+                .process_group(0)
+                .kill_on_drop(true)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let root = child.id().ok_or("missing child")?;
+            let delay = Duration::from_micros((attempt % 40) * 50);
+            std::thread::sleep(delay);
+            terminate_process_tree(root).await;
+            child.wait().await?;
+            assert_eq!(group_members(root), [], "killed after {delay:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn limit_note_is_added_only_to_resource_failures() {
+        let limits = crate::sandbox::ResourceLimits::default();
+        for output in [
+            "memory allocation of 4096 bytes failed",
+            "LLVM ERROR: out of memory",
+            "fork: Cannot allocate memory",
+            "Resource temporarily unavailable (os error 11)",
+            "No space left on device (os error 28)",
+        ] {
+            assert!(
+                super::limit_note(&limits, b"", output.as_bytes()).is_some(),
+                "{output}"
+            );
+            assert!(
+                super::limit_note(&limits, output.as_bytes(), b"").is_some(),
+                "{output}"
+            );
+        }
+        assert_eq!(
+            super::limit_note(&limits, b"assertion failed", b"error[E0308]"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sigkill_is_a_resource_failure_only_when_the_kernel_counted_an_oom_kill() {
+        use crate::sandbox::JobStatus;
+        let failed = || JobStatus::Failed { code: Some(101) };
+        let cargo = b"process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)";
+        assert!(super::was_sigkilled(Some(101), b"", cargo));
+        assert!(super::was_sigkilled(
+            Some(101),
+            b"exit status: signal: 9 (SIGKILL)",
+            b""
+        ));
+        assert!(super::was_sigkilled(
+            Some(101),
+            b"",
+            b"ld terminated with signal 9 [Killed]"
+        ));
+        assert!(super::was_sigkilled(Some(137), b"", b""));
+        assert!(super::was_sigkilled(None, b"", b""));
+        assert!(!super::was_sigkilled(
+            Some(101),
+            b"test result: FAILED",
+            b"error[E0308]"
+        ));
+
+        let (status, note) = super::sigkill_verdict(failed(), Some(4), Some(5));
+        assert_eq!(status, JobStatus::ResourceLimit);
+        assert!(note.is_some_and(|note| note.contains("ran out of memory")));
+        for (before, after) in [(Some(4), Some(4)), (None, Some(5)), (Some(4), None)] {
+            let (status, note) = super::sigkill_verdict(failed(), before, after);
+            assert_eq!(status, failed(), "{before:?} {after:?}");
+            assert!(note.is_some_and(|note| note.contains("SIGKILL")));
+        }
+    }
+
+    #[tokio::test]
+    async fn job_tasks_count_every_descendant() -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut child = tokio::process::Command::new("/usr/bin/sh")
+            .args([
+                "-c",
+                "sleep 10 & setsid sh -c 'sleep 10 & echo ready; wait' & wait",
+            ])
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let root = child.id().ok_or("missing child")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
+        tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await??;
+        // sleep, the setsid shell and its sleep; the root is the monitor, not the job.
+        assert_eq!(super::job_tasks(root), 3);
+        terminate_process_tree(root).await;
+        child.wait().await?;
         Ok(())
     }
 

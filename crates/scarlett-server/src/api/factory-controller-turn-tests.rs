@@ -2,13 +2,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use futures_util::StreamExt;
 use rig_core::completion::Usage;
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::providers::CompletedUsage;
 use scarlett_runtime::run_start::session::RunBinding;
 use scarlett_runtime::turn::approval_park::ApprovalHub;
 use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
-use futures_util::StreamExt;
 use scarlett_runtime::turn::controller_turn::AsyncRowSink;
 use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope};
 use serde_json::{Map, Value, json};
@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 const TEST_TURN_THREAD: &str = "controller-sink-thread";
 const TEST_TURN_RESOURCE: &str = "controller-sink-resource";
 
-async fn turn_sink_storage() -> Result<(replay_db_rs::ReplayDb, ProjectReads), Box<dyn std::error::Error>> {
+async fn turn_sink_storage()
+-> Result<(replay_db_rs::ReplayDb, ProjectReads), Box<dyn std::error::Error>> {
     let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage = storage_at(&database.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
@@ -45,8 +46,13 @@ fn text_row(id: &str) -> Value {
     stored_row(id, "assistant", "text", json!([{"type":"text"}]))
 }
 
-fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: Arc<SavedError>) -> super::AsyncTurnRowSink<N> {
+fn turn_sink<N: FnMut() + Send>(
+    storage: &ProjectReads,
+    notify: N,
+    saved_error: Arc<SavedError>,
+) -> super::AsyncTurnRowSink<'static, N> {
     super::AsyncTurnRowSink {
+        finish_wait: None,
         inner: PgTurnRowSink::new(
             storage.pool.clone(),
             TurnStoreScope::new(TEST_TURN_THREAD, TEST_TURN_RESOURCE),
@@ -57,23 +63,30 @@ fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: 
 }
 
 use super::super::ProjectReads;
-use super::super::lifecycle::{Session, ensure_thread};
-use super::super::test_support::{registry, storage_at};
+use super::super::lifecycle::Session;
+use super::super::test_support::registry;
+pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at};
 use super::{
-    ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
-    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal,
-    attach_persisted_error, readiness_error, require_same_authorization,
+    Address, RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error,
+    cargo_schema, locked_packages, readiness_error, require_same_authorization, turn_session_id,
 };
+
+#[path = "factory-controller-turn-restart-tests.rs"]
+mod restart;
 
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
 
 #[path = "factory-fleet-turn-tests.rs"]
 mod fleet;
 
-#[path = "factory-controller-model-discovery-refusal-tests.rs"]
-mod model_discovery_refusal;
+#[cfg(target_os = "linux")]
+#[path = "factory-controller-approval-scope-rotation-tests.rs"]
+mod approval_scope_rotation;
 #[path = "factory-controller-credential-scope-tests.rs"]
 mod credential_scope;
+#[path = "factory-controller-model-discovery-refusal-tests.rs"]
+mod model_discovery_refusal;
 
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {
@@ -96,8 +109,6 @@ fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntim
     }
 }
 
-
-
 #[test]
 fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
     let registry = Arc::new(super::TurnCancellationRegistry::default());
@@ -112,10 +123,7 @@ fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
     };
     let _first = registry.register("session-a".to_owned(), make(Arc::clone(&first_cancel)));
     let _second = registry.register("session-a".to_owned(), make(Arc::clone(&second_cancel)));
-    let _unrelated = registry.register(
-        "session-b".to_owned(),
-        make(Arc::clone(&unrelated_cancel)),
-    );
+    let _unrelated = registry.register("session-b".to_owned(), make(Arc::clone(&unrelated_cancel)));
 
     assert!(registry.cancel_session_thread("session-a", "thread"));
     assert!(!registry.cancel_session_thread("session-a", "other-thread"));
@@ -168,8 +176,14 @@ fn cancellation_registry_is_session_scoped_and_removes_only_its_own_registration
         run: "run-a".to_owned(),
     };
 
-    let first = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&first_cancel)));
-    let other = registry.register("session-b".to_owned(), make_cancellation(Arc::clone(&other_cancel)));
+    let first = registry.register(
+        "session-a".to_owned(),
+        make_cancellation(Arc::clone(&first_cancel)),
+    );
+    let other = registry.register(
+        "session-b".to_owned(),
+        make_cancellation(Arc::clone(&other_cancel)),
+    );
     assert!(!registry.cancel_session_thread("session-c", "thread-a"));
     assert!(registry.cancel_session_thread("session-a", "thread-a"));
     assert!(first_cancel.load(Ordering::Relaxed));
@@ -194,7 +208,10 @@ fn stale_cancellation_registration_does_not_remove_replacement_turn() {
         run: "run-a".to_owned(),
     };
 
-    let stale = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&stale_cancel)));
+    let stale = registry.register(
+        "session-a".to_owned(),
+        make_cancellation(Arc::clone(&stale_cancel)),
+    );
     let replacement = registry.register(
         "session-a".to_owned(),
         make_cancellation(Arc::clone(&replacement_cancel)),
@@ -219,7 +236,8 @@ fn timeout_drops_late_frames_and_never_publishes_a_second_terminal() {
 }
 
 #[tokio::test]
-async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Result<(), Box<dyn std::error::Error>> {
+async fn later_provider_calls_fail_closed_when_route_authority_changes()
+-> Result<(), Box<dyn std::error::Error>> {
     use axum::{Router, routing::post};
     use scarlett_runtime::providers::RigChatProvider;
     use tokio::net::TcpListener;
@@ -300,6 +318,126 @@ async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Resu
 }
 
 #[tokio::test]
+async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let provider_id = "unsupported-turn-provider";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let provider_effects = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&provider_effects);
+    let provider_router = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let provider_task = tokio::spawn(async move { axum::serve(listener, provider_router).await });
+    let encrypted_key = storage
+        .sandbox_env_key
+        .encrypt(&"unsupported-turn-private-key")?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, auth_scheme, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, $2, $3, $4, NULL, 'bearer', $5::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000093")
+    .bind(provider_id)
+    .bind(&endpoint)
+    .bind(encrypted_key)
+    .bind(json!(["supported-model"]))
+    .execute(&storage.pool)
+    .await?;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000094";
+    let session = PROJECT;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let inherited_packs = json!([{"id":"unsupported-inherited-pack","name":"Unsupported inherited","models":[{"modelId":"opencode/o4-mini","thinkingLevel":"low"}]}]);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported turn fixture', 'factory', $2, $3::jsonb, 'unsupported-inherited-pack', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind("opencode/o4-mini")
+    .bind(inherited_packs)
+    .execute(&storage.pool)
+    .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata - 'factoryModelSelection' - 'factoryModelPacks' - 'currentModelId' WHERE id=$1"#)
+        .bind(session)
+        .execute(&storage.pool)
+        .await?;
+    let inherited = runtime
+        .start(
+            &registry,
+            &storage,
+            session,
+            None,
+            None,
+            "unsupported-inherited",
+            "hello",
+        )
+        .await;
+    assert!(matches!(
+        inherited,
+        Err(TurnStartError::ChatRouteUnavailable(reason))
+            if reason == crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let inherited_current: Option<String> = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(inherited_current, None);
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId":"missing-turn-provider/not-configured",
+            "factoryModelSelection":{"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+    assert!(matches!(
+        runtime
+            .start(
+                &registry,
+                &storage,
+                session,
+                None,
+                None,
+                "unsupported-direct",
+                "hello"
+            )
+            .await,
+        Err(TurnStartError::CustomProviderUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let direct_current: String = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(direct_current, "missing-turn-provider/not-configured");
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+    provider_task.abort();
+    let _ = provider_task.await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn explicitly_retired_gateway_selection_is_unavailable_before_provider_effects()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -341,6 +479,18 @@ fn unavailable_scoped_model_is_denied_without_becoming_a_storage_failure() {
     assert_eq!(
         readiness_error(TurnStartError::ModelUnavailable),
         TurnReadinessError::ModelUnavailable
+    );
+}
+
+#[test]
+fn unavailable_chat_route_keeps_its_user_actionable_reason() {
+    assert_eq!(
+        readiness_error(TurnStartError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )),
+        TurnReadinessError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )
     );
 }
 
@@ -500,6 +650,128 @@ async fn reserved_starts_are_refused_before_registration_or_effects()
 }
 
 #[tokio::test]
+async fn a_start_refused_by_a_busy_thread_keeps_its_manual_consent()
+-> Result<(), Box<dyn std::error::Error>> {
+    const PROJECT: &str = "a9400000-0000-4000-8000-000000000001";
+    const DECISION: &str = "a9400000-0000-4000-8000-000000000002";
+    const CARD: &str = "a9400000-0000-4000-8000-000000000003";
+    const BINDING: &str = "a9400000-0000-4000-8000-000000000004";
+    const PENDING: &str = "a9400000-0000-4000-8000-000000000005";
+    const OWNER: &str = "pending:1:1:550e8400-e29b-41d4-a716-446655440001";
+    let session = "manual-consent-session";
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let record = scarlett_runtime::run_start::pending_start::PendingStart {
+        id: PENDING.to_owned(),
+        org_id: "local".to_owned(),
+        factory_project_id: PROJECT.to_owned(),
+        binding_id: BINDING.to_owned(),
+        message: Some("Build".to_owned()),
+        kickoff_key: format!("decision:{DECISION}:0"),
+        attempts: 1,
+    };
+    let claim = super::factory_run_outcome::OutcomeClaim::new(&record, OWNER);
+    let run_id = claim.run_id();
+    for statement in [
+        format!(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+             VALUES ('{PROJECT}', 'local', 'local', 'Consent', now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at)
+             VALUES ('{CARD}', 'local', '{PROJECT}', 'work', 'work', '[\"planning\"]', '[]', '{{}}', '{{}}', 1, now(), 'local', now(), now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain, decision, status, attempts, claim_generation, delivery_generation, failure_occurrence, approved_by, available_at, created_at, updated_at)
+             VALUES ('{DECISION}', 'local', '{PROJECT}', 'evaluation', '{CARD}', 'key', '[]', '{{\"type\":\"invokeSkill\"}}', 'pending', 0, 1, 0, 0, 'local', now(), now(), now())"
+        ),
+        format!(
+            "INSERT INTO factory_manual_run_consents (org_id, factory_project_id, decision_id, delivery_generation, actor_id, authorized_revision)
+             VALUES ('local', '{PROJECT}', '{DECISION}', 0, 'local', 1)"
+        ),
+        format!(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ('{BINDING}', 'local', '{PROJECT}', '{CARD}', 'work', '{session}', '{PROJECT}', '{session}', 'main', 'active', now())"
+        ),
+        format!(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation)
+             VALUES ('{PENDING}', 'local', '{PROJECT}', '{BINDING}', 'decision:{DECISION}:0', 'Build', 'leased', 1, 1, now(), '{OWNER}', now() + interval '5 minutes', now(), now(), 1)"
+        ),
+        format!(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id, factory_project_id, work_item_id, session_id, thread_id, branch, owner_id, created_at)
+             VALUES ('{run_id}', '{BINDING}', 'work', 'local', 'local', '{PROJECT}', '{CARD}', '{session}', '{session}', 'main', '{OWNER}', now())"
+        ),
+    ] {
+        sqlx::query(&statement).execute(&storage.pool).await?;
+    }
+    let run = scarlett_runtime::pg::factory_open_runs::FactoryOpenRun {
+        kickoff_id: run_id.clone(),
+        binding_id: BINDING.to_owned(),
+        role: "work".to_owned(),
+        started_by: "local".to_owned(),
+        org_id: "local".to_owned(),
+        factory_project_id: PROJECT.to_owned(),
+        work_item_id: CARD.to_owned(),
+        work_item_name: None,
+        session_id: session.to_owned(),
+        thread_id: session.to_owned(),
+        branch: "main".to_owned(),
+        owner_id: Some(OWNER.to_owned()),
+        heartbeat_at: None,
+        started_at: None,
+    };
+    let binding = RunBinding {
+        id: BINDING.to_owned(),
+        thread_id: session.to_owned(),
+        session_id: session.to_owned(),
+        resource_id: PROJECT.to_owned(),
+    };
+    let attempt = claim
+        .try_attempt_identity(&run, &binding)
+        .map_err(|error| error.to_string())?;
+    let feed = Arc::new(super::Feed::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, true);
+
+    let busy = runtime.live_runs.reserve(session).map_err(|_| "busy")?;
+    let refused = runtime
+        .start(
+            &registry,
+            &storage,
+            session,
+            Some(session),
+            Some(super::Dispatch {
+                feed: &feed,
+                fleet_plan: None,
+                run: &run,
+                project: PROJECT,
+                role: None,
+                skill: None,
+                cancel: &cancel,
+                binding: &binding,
+                claim,
+                meter: Arc::default(),
+            }),
+            &run_id,
+            "Build",
+        )
+        .await;
+    let refused = refused.err().ok_or("a busy thread started")?;
+    assert!(matches!(refused, TurnStartError::Conflict(_)), "{refused}");
+    drop(busy);
+
+    crate::units::factory_manual_run_consent::consume(&storage.pool, &attempt).await?;
+    assert!(matches!(
+        crate::units::factory_manual_run_consent::check(&storage.pool, &attempt).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_start_passes_the_reservation_guard() -> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
@@ -649,7 +921,8 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
 }
 
 #[tokio::test]
-async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() -> Result<(), Box<dyn std::error::Error>> {
+async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_database, storage) = turn_sink_storage().await?;
     let frames = std::sync::Mutex::new(Vec::new());
     let terminal = TurnTerminal::default();
@@ -659,7 +932,11 @@ async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_fr
     let notify_count = Arc::clone(&notifies);
     let mut sink = turn_sink(
         &storage,
-        move || terminal.publish_after_terminal(|| { notify_count.fetch_add(1, Ordering::SeqCst); }),
+        move || {
+            terminal.publish_after_terminal(|| {
+                notify_count.fetch_add(1, Ordering::SeqCst);
+            })
+        },
         saved_error,
     );
     sink.save(&[text_row("a1")]).await.expect("commit succeeds");
@@ -675,6 +952,7 @@ fn observed_provider_usage_sums_once_and_preserves_prior_session_usage() {
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new()
@@ -738,6 +1016,7 @@ async fn observed_controller_usage_persists_and_reloads_without_fabrication()
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new()
@@ -751,8 +1030,8 @@ async fn observed_controller_usage_persists_and_reloads_without_fabrication()
         thread,
         &meter.token_usage().ok_or("missing provider usage")?,
     )
-        .await
-        .map_err(std::io::Error::other)?;
+    .await
+    .map_err(std::io::Error::other)?;
     let metadata = sqlx::query_scalar::<_, Option<Value>>(
         r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
     )
@@ -763,14 +1042,20 @@ async fn observed_controller_usage_persists_and_reloads_without_fabrication()
     let saved_metadata = metadata.as_ref().ok_or("thread metadata was null")?;
     let snapshot = super::super::stream::Snapshot::new(Some(saved_metadata));
     let usage = &saved_metadata["tokenUsage"];
-    assert_eq!(usage, &json!({"promptTokens":11,"completionTokens":3,"totalTokens":14}));
+    assert_eq!(
+        usage,
+        &json!({"promptTokens":11,"completionTokens":3,"totalTokens":14})
+    );
     let frame = match snapshot.full() {
         scarlett_runtime::stream::session_sse::SseMessage::Raw(frame) => frame,
         _ => return Err(std::io::Error::other("snapshot was not a raw SSE frame").into()),
     };
     let replay: Value = serde_json::from_str(
-        frame.as_str().strip_prefix("data: ")
-            .ok_or("snapshot missing SSE data prefix")?.trim(),
+        frame
+            .as_str()
+            .strip_prefix("data: ")
+            .ok_or("snapshot missing SSE data prefix")?
+            .trim(),
     )?;
     assert_eq!(
         replay["displayState"]["tokenUsage"],
@@ -795,6 +1080,7 @@ fn unreported_provider_usage_is_not_fabricated_or_counted_twice() {
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(11).output_tokens(3),
@@ -815,16 +1101,18 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(0),
         provider_reported_cost: None,
+        billable: Default::default(),
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
-    for tokens in 1..=12 {
+    let limit = u64::try_from(super::MAX_METERED_COMPLETIONS).unwrap_or(u64::MAX);
+    for tokens in 1..=limit {
         meter.record_completion(CompletedUsage {
             usage: Usage::new().output_tokens(tokens),
             ..first.clone()
         });
         meter.add(&json!({"total_tokens": tokens, "cost_usd": 0.25}));
-        assert_eq!(meter.completion_overflow(), tokens == 12);
+        assert_eq!(meter.completion_overflow(), tokens == limit);
     }
     let retained = meter.completions();
     assert_eq!(retained.first(), Some(&first));
@@ -834,20 +1122,27 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
             .skip(1)
             .map(|call| call.usage.output_tokens)
             .collect::<Vec<_>>(),
-        (1..=11).map(Some).collect::<Vec<_>>()
+        (1..limit).map(Some).collect::<Vec<_>>()
     );
-    assert_eq!(meter.tokens(), Some(78));
+    assert_eq!(meter.tokens(), Some((1..=limit).sum()));
     assert_eq!(meter.cost_usd(), None);
 }
 
 #[tokio::test]
-async fn rejected_commit_neither_notifies_nor_records_an_error_id() -> Result<(), Box<dyn std::error::Error>> {
+async fn rejected_commit_neither_notifies_nor_records_an_error_id()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_database, storage) = turn_sink_storage().await?;
     storage.pool.close().await;
     let notifies = Arc::new(AtomicUsize::new(0));
     let saved_error = Arc::new(SavedError::default());
     let notify_count = Arc::clone(&notifies);
-    let mut sink = turn_sink(&storage, move || { notify_count.fetch_add(1, Ordering::SeqCst); }, Arc::clone(&saved_error));
+    let mut sink = turn_sink(
+        &storage,
+        move || {
+            notify_count.fetch_add(1, Ordering::SeqCst);
+        },
+        Arc::clone(&saved_error),
+    );
     assert!(sink.save(&[error_row("e1")]).await.is_err());
     assert_eq!(notifies.load(Ordering::SeqCst), 0);
     assert_eq!(saved_error.take(), None);
@@ -855,11 +1150,14 @@ async fn rejected_commit_neither_notifies_nor_records_an_error_id() -> Result<()
 }
 
 #[tokio::test]
-async fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() -> Result<(), Box<dyn std::error::Error>> {
+async fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_database, storage) = turn_sink_storage().await?;
     let saved_error = Arc::new(SavedError::default());
     let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
-    sink.save(&[text_row("a1"), error_row("e1")]).await.expect("commit succeeds");
+    sink.save(&[text_row("a1"), error_row("e1")])
+        .await
+        .expect("commit succeeds");
 
     let mut suspend = json!({"type": "agent_end", "reason": "suspend"});
     attach_persisted_error(&mut suspend, &saved_error);
@@ -876,7 +1174,8 @@ async fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() -> 
 }
 
 #[tokio::test]
-async fn user_row_with_error_part_is_not_recorded_as_a_persisted_error() -> Result<(), Box<dyn std::error::Error>> {
+async fn user_row_with_error_part_is_not_recorded_as_a_persisted_error()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_database, storage) = turn_sink_storage().await?;
     let saved_error = Arc::new(SavedError::default());
     let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
@@ -909,7 +1208,7 @@ const ROLE_LEASE_OWNER: &str = "controller-role-test:1:1:00000000-0000-4000-8000
 const ROLE_TOOL_STREAM: &str = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"denied-read\",\"type\":\"function\",\"function\":{\"name\":\"run_cargo_check\",\"arguments\":\"{\\\"package\\\":\\\"fixture\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
 const ROLE_FINAL_STREAM: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Continued after the denied tool.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 
-type RoleTestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(super) type RoleTestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
 async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> RoleTestResult {
@@ -917,7 +1216,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         return resumed_role_child().await;
     }
 
-    use axum::{Json, Router, routing::post};
+    use axum::{Json, Router, response::IntoResponse, routing::post};
     use replay_db_rs::{ReplayDb, ToolPaths};
     use std::sync::Mutex;
     use tokio::{net::TcpListener, process::Command, time::Duration};
@@ -981,15 +1280,16 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
                     captured.push(body);
                     captured.len()
                 };
-                let stream = if request_number == 1 {
-                    ROLE_TOOL_STREAM
-                } else {
-                    ROLE_FINAL_STREAM
+                use axum::http::{StatusCode, header::CONTENT_TYPE};
+                let stream = match request_number {
+                    1 => ROLE_TOOL_STREAM,
+                    2 => ROLE_FINAL_STREAM,
+                    _ => {
+                        let at_once = [("retry-after-ms", "0")];
+                        return (StatusCode::SERVICE_UNAVAILABLE, at_once, "busy").into_response();
+                    }
                 };
-                (
-                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
-                    stream,
-                )
+                ([(CONTENT_TYPE, "text/event-stream")], stream).into_response()
             }
         }),
     );
@@ -1014,7 +1314,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
                 "perCallMaxMicrousd": 1_000_000,
                 "retryPolicy": {
                     "generationCap": 3,
-                    "reservationMicrousd": 2_000_000,
+                    "reservationMicrousd": 4_000_000,
                     "retryDelayMs": 1_500
                 }
             }]
@@ -1069,8 +1369,8 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
 
     let requests = requests.lock().expect("captured provider requests");
-    assert_eq!(requests.len(), 2, "{stdout}\n{stderr}");
-    for request in requests.iter() {
+    assert!(requests.len() > 2, "{stdout}\n{stderr}");
+    for request in &requests[..2] {
         assert_eq!(request["model"], "alpha");
         let messages = request["messages"]
             .as_array()
@@ -1090,9 +1390,14 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         // Rig groups consecutive user turns into ordered text blocks.
         assert!(
             messages.iter().any(|message| {
+                let texts = message["content"].as_array().into_iter().flatten()
+                    .filter_map(|part| part["text"].as_str()).collect::<Vec<_>>();
                 message["role"] == "user"
-                    && message["content"][0]["text"] == RESUMED_ROLE_HISTORY
-                    && message["content"][1]["text"] == "Resume using the saved plan."
+                    && matches!(texts.as_slice(), [history, phase, card, request]
+                        if *history == RESUMED_ROLE_HISTORY
+                            && phase.starts_with("<factory-phase ") && phase.contains("role=\"work\"")
+                            && card.starts_with("<factory-work-item ")
+                            && *request == "Resume using the saved plan.")
             }),
             "{messages:?}"
         );
@@ -1140,8 +1445,8 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .fetch_one(&storage.pool)
     .await?;
     assert_eq!(phase_outcome, None, "a denied tool must not execute");
-    // The two provider requests above were charged to the kickoff's durable
-    // budget, which a retried attempt of the same pending start resumes.
+    // The two provider requests above and the refused one were charged to the
+    // kickoff's durable budget, which a retried attempt of the same pending start resumes.
     let rounds = i64::try_from(super::MAX_STEPS)?;
     let budget: (i64, i64) = sqlx::query_as(
         "SELECT initial_rounds, remaining_rounds FROM public.scarlett_controller_turn_budgets \
@@ -1152,7 +1457,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .bind(format!("factory-kickoff:{ROLE_PENDING}"))
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(budget, (rounds, rounds - 2));
+    assert_eq!(budget, (rounds, rounds - 3));
     Ok(())
 }
 
@@ -1320,6 +1625,11 @@ async fn resumed_role_child() -> RoleTestResult {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let feed = Arc::new(crate::units::Feed::default());
+    let (cancel, _registration) = runtime
+        .turns
+        .register_kickoff_cancellation(&runtime.registry, &storage, &run)
+        .await
+        .map_err(|error| error.to_string())?;
     let (meter, disposition) = runtime
         .turns
         .dispatch(
@@ -1328,7 +1638,7 @@ async fn resumed_role_child() -> RoleTestResult {
             (&feed, &run),
             &binding,
             claim,
-            "Resume using the saved plan.",
+            ("Resume using the saved plan.", None, &cancel),
             super::FleetAdmission::Unconfigured,
             None,
         )
@@ -1340,7 +1650,9 @@ async fn resumed_role_child() -> RoleTestResult {
             super::TurnDisposition::Failed(reason) => format!("failed: {reason}"),
             super::TurnDisposition::Cancelled => "cancelled".to_owned(),
             super::TurnDisposition::Unknown(reason) => format!("unknown: {reason}"),
-            super::TurnDisposition::Deferred { available_at_ms } => format!("deferred until {available_at_ms}"),
+            super::TurnDisposition::Deferred { available_at_ms } => {
+                format!("deferred until {available_at_ms}")
+            }
         };
         return Err(format!(
             "resumed controller dispatch did not complete after the denied tool ({detail})"
@@ -1348,10 +1660,37 @@ async fn resumed_role_child() -> RoleTestResult {
         .into());
     }
     assert_eq!(meter.model.as_deref(), Some(ROLE_MODEL));
+    assert_eq!(meter.failure, None);
+
+    // The same run again: from its third request on, the provider answers 503.
+    let claim = crate::units::factory_run_outcome::OutcomeClaim::new(&record, ROLE_LEASE_OWNER);
+    let (meter, disposition) = runtime
+        .turns
+        .dispatch(
+            &runtime.registry,
+            &storage,
+            (&feed, &run),
+            &binding,
+            claim,
+            ("Go on.", None, &cancel),
+            super::FleetAdmission::Unconfigured,
+            None,
+        )
+        .await
+        .map_err(|_| std::io::Error::other("refused dispatch did not reach the provider"))?;
+    assert!(
+        matches!(disposition, super::TurnDisposition::Failed(_)),
+        "{disposition:?}"
+    );
+    assert_eq!(
+        meter.failure,
+        Some(scarlett_core::failure::FailureClass::EnvFailure),
+        "{disposition:?}"
+    );
     Ok(())
 }
 
-fn role_fixture_git(
+pub(super) fn role_fixture_git(
     directory: &std::path::Path,
     args: &[&str],
 ) -> RoleTestResult<std::process::Output> {
@@ -1368,4 +1707,396 @@ fn role_fixture_git(
         .into());
     }
     Ok(output)
+}
+
+/// A provider that rejects the key, and one that fails inside the stream, both
+/// quoting a key. Neither quote may reach the operator's log.
+#[tokio::test]
+async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::logging::capture::Capture;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    use std::ffi::OsStr;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-0000000000a4";
+    const LEAK: &str = "sk-fake-0123456789";
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let error =
+        json!({"error":{"message":format!("Incorrect API key provided: {LEAK}")}}).to_string();
+    let (rejected, streamed) = (error.clone(), format!("data: {error}\n\n"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let router = axum::Router::new()
+        .route(
+            "/rejected/chat/completions",
+            axum::routing::post(async move || (StatusCode::UNAUTHORIZED, rejected.clone())),
+        )
+        .route(
+            "/streamed/chat/completions",
+            axum::routing::post(async move || {
+                ([("content-type", "text/event-stream")], streamed.clone()).into_response()
+            }),
+        );
+    let provider = tokio::spawn(async move { axum::serve(listener, router).await });
+    let key = storage.sandbox_env_key.encrypt("synthetic-turn-key")?;
+    for name in ["rejected", "streamed"] {
+        sqlx::query(
+            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key,
+                 auth_scheme, models, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', 'local', $1, $1, $2, $3, 'bearer', '[\"alpha\"]', now(), now())",
+        )
+        .bind(name)
+        .bind(format!("{endpoint}/{name}"))
+        .bind(&key)
+        .execute(&storage.pool)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'local', 'Log fixture', 'factory', 'rejected/alpha', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&storage.pool)
+    .await?;
+    ensure_thread(&storage.pool, PROJECT, PROJECT, "").await?;
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let registry = super::Registry::new(shutdown);
+    let runtime = fixture_runtime(&storage, false);
+    let logged = async |filter: Option<&str>,
+                        name: &str|
+           -> Result<String, Box<dyn std::error::Error>> {
+        sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+            .bind(PROJECT)
+            .bind(json!({"currentModelId":format!("{name}/alpha"),"factoryModelSelection":{"kind":"model"}}))
+            .execute(&storage.pool)
+            .await?;
+        let capture = Capture::default();
+        let (subscriber, problem) =
+            crate::logging::subscriber(filter.map(OsStr::new), capture.clone());
+        assert_eq!(problem, None);
+        // The runtime is single-threaded, so the spawned turn logs here too.
+        let _logging = tracing::subscriber::set_default(subscriber);
+        let response = super::submit_message(
+            &runtime,
+            &registry,
+            &storage,
+            PROJECT.to_owned(),
+            None,
+            "hello",
+            &HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{name}: {}",
+            capture.text()
+        );
+        // A provider that cannot be reached is asked again after 2, 4, 8 and 16 seconds.
+        for _ in 0..1800 {
+            if capture.text().contains("controller turn failed") {
+                return Ok(capture.text());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(format!("{name}: the failed turn was not logged: {}", capture.text()).into())
+    };
+
+    for filter in [
+        None,
+        Some("dev=debug,scarlett_runtime=debug,scarlett_core=debug,info"),
+        Some("trace"),
+    ] {
+        let output = logged(filter, "rejected").await?;
+        assert!(
+            output.contains(r#"kind="ProviderResponseError" status=401"#),
+            "{filter:?}: {output}"
+        );
+        assert!(!output.contains(LEAK), "{filter:?}: {output}");
+        let output = logged(filter, "streamed").await?;
+        assert!(
+            output.contains(r#"kind="ProviderResponseError""#),
+            "{filter:?}: {output}"
+        );
+        assert!(!output.contains(LEAK), "{filter:?}: {output}");
+    }
+    // No reply at all: the log says why the provider could not be reached.
+    let unused = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await?
+        .local_addr()?;
+    sqlx::query("UPDATE custom_providers SET url = $1 WHERE name = 'rejected'")
+        .bind(format!("http://{unused}/rejected"))
+        .execute(&storage.pool)
+        .await?;
+    let output = logged(None, "rejected").await?;
+    assert!(
+        output.contains(r#"kind="HttpError" transport="connection refused""#),
+        "{output}"
+    );
+    assert!(!output.contains(&unused.to_string()), "{output}");
+    // The dependency does log the stream error once its target is named, so the
+    // checks above are not passing for want of an event.
+    let output = logged(Some("info,rig_core=warn"), "streamed").await?;
+    assert!(output.contains(LEAK), "{output}");
+    provider.abort();
+    let _ = provider.await;
+    Ok(())
+}
+
+#[test]
+fn failure_kind_repeats_only_its_own_words() {
+    use super::failure_kind;
+
+    assert_eq!(
+        failure_kind("invalid authentication: status 401 Unauthorized: sk-secret"),
+        ("invalid authentication", Some(401))
+    );
+    assert_eq!(
+        failure_kind("controller turn timed out"),
+        ("controller turn timed out", None)
+    );
+    assert_eq!(failure_kind("sk-secret: status sk-secret"), ("other", None));
+    assert_eq!(failure_kind("status \u{e9}\u{e9}"), ("other", None));
+    assert_eq!(failure_kind("JsonError: sk-secret"), ("JsonError", None));
+    assert_eq!(
+        failure_kind("database error: SQLSTATE 55P03"),
+        ("database error", None)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_waiting_for_a_person_says_so() {
+    use super::{UNANSWERED_REQUEST, within_turn};
+    use scarlett_runtime::turn::approval_park::ParkingApprovalGate;
+    use scarlett_runtime::turn::controller_turn::AsyncApprovalGate;
+
+    let limit = std::time::Duration::from_millis(100);
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "thread", "run");
+    let args = json!({});
+    let waiting = gate.decide("call", "cargo_test", &args);
+    let ended = within_turn(limit, waiting, &hub, "thread", "run").await;
+    assert_eq!(ended.err(), Some(UNANSWERED_REQUEST));
+    let open = hub.with_state(|state| state.pending_tool_for("thread", "run"));
+    assert_eq!(open.unwrap(), None, "the request is withdrawn");
+
+    // Another run's open request is not this run's reason.
+    let mut other = ParkingApprovalGate::new(Arc::clone(&hub), "other", "run");
+    other.arm("call", "cargo_test", &args).await.unwrap();
+    let stuck = std::future::pending::<()>();
+    let ended = within_turn(limit, stuck, &hub, "thread", "run").await;
+    assert_eq!(ended, Err("controller turn timed out"));
+}
+
+#[test]
+fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
+    use super::failure_label;
+
+    let store = scarlett_runtime::turn::FactoryError::database(&sqlx::Error::PoolTimedOut);
+    assert_eq!(failure_label(&store.0).kind, "database pool timed out");
+    assert_eq!(
+        failure_label("database error: SQLSTATE 55P03").sqlstate,
+        Some("55P03")
+    );
+    for forged in [
+        "database error: SQLSTATE sk-se",
+        "ProviderError: database error: SQLSTATE 55P03",
+    ] {
+        assert_eq!(failure_label(forged).sqlstate, None, "{forged}");
+    }
+    let refused = failure_label("HttpError: Http client error: no route [connection refused]");
+    assert_eq!(
+        (refused.kind, refused.transport),
+        ("HttpError", Some("connection refused"))
+    );
+    assert_eq!(
+        failure_label("ProviderError: x [connection refused]").transport,
+        None
+    );
+    let charged = failure_label(
+        "fleet turn charge uncertain (RenewalUnconfirmed): Some(Provider(Unknown(\"sk-secret\")))",
+    );
+    assert_eq!(
+        charged.kind,
+        "fleet turn charge uncertain (RenewalUnconfirmed)"
+    );
+}
+
+#[test]
+fn a_failed_turn_gets_its_class_from_how_it_ended() {
+    use super::turn_failure_class;
+    use scarlett_core::failure::FailureClass;
+    use scarlett_runtime::turn::{
+        FactoryError,
+        controller_turn::{FailedRepairEvidence, TurnTerminalReason},
+    };
+
+    let repair = TurnTerminalReason::FailedRepair(FailedRepairEvidence {
+        tree: "t".into(),
+        package: "p".into(),
+        exit_code: 101,
+        stdout_tail: String::new(),
+        stderr_tail: String::new(),
+    });
+    let model = Some(FailureClass::ModelCapability);
+    let environment = Some(FailureClass::EnvFailure);
+    for (outcome, class) in [
+        (Ok(TurnTerminalReason::BudgetExhausted), model),
+        (Ok(repair), model),
+        (Ok(TurnTerminalReason::ProviderError), environment),
+        (Err(FactoryError::answered("busy", Some(503))), environment),
+        (
+            Err(FactoryError::new("ProviderResponseError: status 503 x")),
+            None,
+        ),
+        (Ok(TurnTerminalReason::Complete), None),
+        (Ok(TurnTerminalReason::Aborted), None),
+    ] {
+        assert_eq!(turn_failure_class(&outcome), class, "{outcome:?}");
+    }
+}
+
+/// The kind and SQLSTATE of a real PostgreSQL error, whose message quotes the row.
+#[tokio::test]
+async fn a_database_failure_keeps_its_sqlstate_and_drops_the_stored_value()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let error = sqlx::query("SELECT 'sk-secret'::int")
+        .execute(&storage.pool)
+        .await
+        .err()
+        .ok_or("the cast succeeded")?;
+    assert!(error.to_string().contains("sk-secret"));
+    let text = scarlett_runtime::turn::FactoryError::database(&error).0;
+    assert_eq!(text, "database error: SQLSTATE 22P02");
+    assert_eq!(super::failure_label(&text).sqlstate, Some("22P02"));
+    Ok(())
+}
+
+#[test]
+fn cargo_tools_list_the_packages_of_the_checkout() {
+    let lock = r#"
+version = 4
+
+[[package]]
+name = "inventory-fleet-core"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let packages = locked_packages(lock);
+    assert_eq!(packages, ["inventory-fleet-core"]);
+    let package = |packages: &[String]| {
+        cargo_schema(RUN_CARGO_TEST, packages)["function"]["parameters"]["properties"]["package"]
+            .clone()
+    };
+    assert_eq!(package(&packages)["enum"], json!(["inventory-fleet-core"]));
+    assert_eq!(package(&[]), json!({"type":"string"}));
+    assert!(locked_packages("not a lock file").is_empty());
+}
+
+#[test]
+fn locked_packages_are_deterministically_sorted_and_deduplicated() {
+    let lock_a = r#"
+version = 4
+
+[[package]]
+name = "zeta-crate"
+version = "0.1.0"
+
+[[package]]
+name = "alpha-crate"
+version = "0.1.0"
+
+[[package]]
+name = "zeta-crate"
+version = "0.2.0"
+
+[[package]]
+name = "middle-crate"
+version = "0.1.0"
+
+[[package]]
+name = "external-crate"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let lock_b = r#"
+version = 4
+
+[[package]]
+name = "middle-crate"
+version = "0.1.0"
+
+[[package]]
+name = "zeta-crate"
+version = "0.1.0"
+
+[[package]]
+name = "alpha-crate"
+version = "0.1.0"
+"#;
+    let expected = vec![
+        "alpha-crate".to_owned(),
+        "middle-crate".to_owned(),
+        "zeta-crate".to_owned(),
+    ];
+    assert_eq!(locked_packages(lock_a), expected);
+    assert_eq!(locked_packages(lock_b), expected);
+    assert_eq!(
+        cargo_schema(RUN_CARGO_TEST, &locked_packages(lock_a)),
+        cargo_schema(RUN_CARGO_TEST, &locked_packages(lock_b)),
+    );
+}
+
+#[test]
+fn turn_session_id_is_bounded_deterministic_and_router_safe() {
+    let simple = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: "thread-123_abc.v1",
+        session: "sess-1",
+    });
+    assert_eq!(simple, "thread-123_abc.v1");
+
+    let long_thread = "t".repeat(80);
+    let hashed_a = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: &long_thread,
+        session: "sess-1",
+    });
+    let hashed_b = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: &long_thread,
+        session: "sess-1",
+    });
+    assert_eq!(hashed_a, hashed_b);
+    assert!(hashed_a.len() <= 64);
+    assert!(hashed_a.starts_with("turn-"));
+    assert!(
+        hashed_a
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    );
+
+    let colon_thread = turn_session_id(Address {
+        resource: "res",
+        thread: "bad:colon/thread",
+        session: "sess-2",
+    });
+    assert!(colon_thread.len() <= 64);
+    assert!(colon_thread.starts_with("turn-"));
+    assert!(
+        colon_thread
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    );
 }

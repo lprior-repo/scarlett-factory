@@ -165,11 +165,16 @@ fn mass_attrition_keeps_running_workers_and_ramps_ratio_without_counting_planned
         return;
     };
     assert_eq!(low_ratio_plan.selected.len(), 99);
-    assert!(low_ratio_plan
-        .selected
-        .iter()
-        .all(|allocation| allocation.model_tier == ModelTier::Auto));
-    assert_eq!(decision_for(&low_ratio_plan, "auto-ramp-0"), Some(&DecisionResult::Selected));
+    assert!(
+        low_ratio_plan
+            .selected
+            .iter()
+            .all(|allocation| allocation.model_tier == ModelTier::Auto)
+    );
+    assert_eq!(
+        decision_for(&low_ratio_plan, "auto-ramp-0"),
+        Some(&DecisionResult::Selected)
+    );
     assert_eq!(low_ratio_plan.available_slots, 197);
     assert_eq!(snapshot.reservations, stale_reservation);
     assert_eq!(
@@ -201,15 +206,24 @@ fn mass_attrition_keeps_running_workers_and_ramps_ratio_without_counting_planned
         return;
     };
     assert_eq!(ramped_plan.selected.len(), 2);
-    assert!(ramped_plan
-        .selected
-        .iter()
-        .all(|allocation| allocation.model_tier == ModelTier::SolLow));
+    assert!(
+        ramped_plan
+            .selected
+            .iter()
+            .all(|allocation| allocation.model_tier == ModelTier::SolLow)
+    );
     assert_eq!(
-        ramped_plan.selected.iter().map(|allocation| allocation.work_id.as_str()).collect::<Vec<_>>(),
+        ramped_plan
+            .selected
+            .iter()
+            .map(|allocation| allocation.work_id.as_str())
+            .collect::<Vec<_>>(),
         vec!["sol-ramp-a", "sol-ramp-b"]
     );
-    assert_eq!(decision_for(&ramped_plan, "sol-ramp-b"), Some(&DecisionResult::Selected));
+    assert_eq!(
+        decision_for(&ramped_plan, "sol-ramp-b"),
+        Some(&DecisionResult::Selected)
+    );
     assert_eq!(
         decision_for(&ramped_plan, "blocked-sol"),
         Some(&DecisionResult::Blocked(BlockReason::NotReady))

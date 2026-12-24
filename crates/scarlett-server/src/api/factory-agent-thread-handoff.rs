@@ -107,6 +107,7 @@ impl RunPermit {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn begin_thread_run(
     storage_instance: usize,
     agent_id: &str,
@@ -115,6 +116,7 @@ pub(super) fn begin_thread_run(
     run_id: &str,
     model: &str,
     standalone: bool,
+    starting: bool,
 ) -> Result<ThreadRunGuard, ThreadRunError> {
     if run_id.is_empty() && !standalone {
         return Err(ThreadRunError::RunIdRequired);
@@ -133,6 +135,9 @@ pub(super) fn begin_thread_run(
     let channel = channels
         .entry(key.clone())
         .or_insert_with(ThreadChannel::new);
+    if channel.deleting {
+        return Err(ThreadRunError::ReservationCanceled);
+    }
     if let Some(active) = &channel.active_run {
         return Err(ThreadRunError::AlreadyActive {
             active_run_id: active.run_id.clone(),
@@ -147,7 +152,7 @@ pub(super) fn begin_thread_run(
                 .unwrap_or_default(),
         });
     }
-    activate_run(channel, key, run_id, model, None).map(RunPermit::into_guard)
+    activate_run(channel, key, run_id, model, None, starting).map(RunPermit::into_guard)
 }
 
 fn activate_run(
@@ -156,6 +161,7 @@ fn activate_run(
     run_id: &str,
     model: &str,
     ticket: Option<u64>,
+    starting: bool,
 ) -> Result<RunPermit, ThreadRunError> {
     let epoch = next_epoch()?;
     let (cancel, cancellation) = watch::channel(false);
@@ -172,6 +178,7 @@ fn activate_run(
             admitted: pending.len(),
             pending,
             closed: false,
+            starting,
         },
     });
     Ok(RunPermit {
@@ -183,6 +190,7 @@ fn activate_run(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_thread_work(
     storage_instance: usize,
     agent_id: &str,
@@ -217,6 +225,9 @@ pub(super) fn reserve_thread_work(
     let channel = channels
         .entry(key.clone())
         .or_insert_with(ThreadChannel::new);
+    if channel.deleting {
+        return Err(ThreadRunError::ReservationCanceled);
+    }
     if let Some(active) = &channel.active_run {
         if active_run_id_filter.is_some_and(|expected| expected != active.run_id) {
             return Err(ThreadRunError::TargetRunMismatch {
@@ -270,7 +281,7 @@ pub(super) fn reserve_thread_work(
     let Some(model) = model else {
         return Err(ThreadRunError::ModelRequired);
     };
-    activate_run(channel, key, new_run_id, model, None)
+    activate_run(channel, key, new_run_id, model, None, false)
         .map(RunPermit::into_guard)
         .map(ThreadWorkAdmission::Immediate)
 }
@@ -319,7 +330,7 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(channel) = channels.get_mut(&key) else {
+    let Some(channel) = channels.get_mut(key) else {
         return;
     };
     channel.idle_pending.clear();
@@ -342,7 +353,10 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     prune_if_idle(&mut channels, key);
 }
 
-fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
+pub(super) fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
+    if channel.deleting {
+        return;
+    }
     loop {
         let Some(work) = channel.deferred.pop_front() else {
             return;
@@ -353,6 +367,7 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
             &work.new_run_id,
             &work.model,
             Some(work.ticket),
+            false,
         ) {
             Ok(permit) => permit,
             Err(error) => {
@@ -474,9 +489,10 @@ pub(super) async fn abort_thread(
                 let _ = work.sender.send(Err(ThreadRunError::ReservationCanceled));
             }
         }
-        let active = channel.active_run.as_ref().map(|active| {
-            (active.cancel.clone(), active.acknowledged.clone())
-        });
+        let active = channel
+            .active_run
+            .as_ref()
+            .map(|active| (active.cancel.clone(), active.acknowledged.clone()));
         if active.is_none() {
             prune_if_idle(&mut channels, &key);
         }

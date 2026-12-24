@@ -39,7 +39,7 @@ pub(super) fn coerce_page(value: &Value) -> Result<i64, ()> {
 
 pub(super) fn coerce_per_page(value: &Value) -> Result<i64, ()> {
     let number = js_coerce_offset(value);
-    if !number.is_finite() || number.fract() != 0.0 || number < 1.0 || number > 100.0 {
+    if !number.is_finite() || number.fract() != 0.0 || !(1.0..=100.0).contains(&number) {
         return Err(());
     }
     Ok(number as i64)
@@ -48,7 +48,7 @@ pub(super) fn coerce_per_page(value: &Value) -> Result<i64, ()> {
 pub(super) fn offset_bind(page: i64, per_page: i64) -> i64 {
     let product = (page as f64) * (per_page as f64);
     let text = js_number_string(product);
-    text.parse::<i64>().unwrap_or_else(|_| product as i64)
+    text.parse::<i64>().unwrap_or(product as i64)
 }
 
 pub(super) fn offset_has_more(page: i64, per_page: i64, total: i64) -> bool {

@@ -175,6 +175,12 @@ struct RawRoute {
 struct RawPublication {
     target: String,
     base: String,
+    // The merge worker enforces these two. The server reads the same file, so it
+    // has to accept them.
+    #[serde(default, rename = "requireReviewerIdentity")]
+    _require_reviewer_identity: bool,
+    #[serde(default, rename = "requireSignedReceipt")]
+    _require_signed_receipt: bool,
 }
 
 fn deserialize_provider_funding_scope<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -196,12 +202,14 @@ impl FleetConfig {
         Self::load_from_env_value(env::var_os(CONFIG_ENV))
     }
 
-    fn load_from_env_value(path: Option<std::ffi::OsString>) -> Result<Option<Self>, FleetConfigError> {
+    fn load_from_env_value(
+        path: Option<std::ffi::OsString>,
+    ) -> Result<Option<Self>, FleetConfigError> {
         match path {
             None => Ok(None),
-            Some(path) if path.is_empty() => {
-                Err(FleetConfigError::InvalidEnvironmentPath(CONFIG_ENV.to_owned()))
-            }
+            Some(path) if path.is_empty() => Err(FleetConfigError::InvalidEnvironmentPath(
+                CONFIG_ENV.to_owned(),
+            )),
             Some(path) => Self::load(Path::new(&path)).map(Some),
         }
     }
@@ -344,13 +352,19 @@ impl FleetConfig {
                     if !route_roles.insert(route.role.clone()) {
                         return Err(FleetConfigError::Duplicate("route role"));
                     }
-                    let identity = ProviderIdentity::new(route.provider, route.model, route.effort)?;
-                    let provider_funding_scope = route.provider_funding_scope.unwrap_or_else(|| {
-                        format!("fleet:{}:{}", raw_lane.project_id, route.role)
-                    });
+                    let identity =
+                        ProviderIdentity::new(route.provider, route.model, route.effort)?;
+                    let provider_funding_scope = route
+                        .provider_funding_scope
+                        .unwrap_or_else(|| format!("fleet:{}:{}", raw_lane.project_id, route.role));
                     validate_string("provider funding scope", &provider_funding_scope)?;
                     let resources = route.resources.into_charge();
-                    Ok(FleetRoute { role: route.role, identity, provider_funding_scope, resources })
+                    Ok(FleetRoute {
+                        role: route.role,
+                        identity,
+                        provider_funding_scope,
+                        resources,
+                    })
                 })
                 .collect::<Result<Vec<_>, FleetConfigError>>()?;
             let pressure = PressureConfig::new(
@@ -360,7 +374,10 @@ impl FleetConfig {
                 Duration::from_secs(raw_lane.pressure.sample_interval_secs),
                 Duration::from_secs(raw_lane.pressure.max_age_secs),
             )?;
-            let publication = raw_lane.publication.map(RawPublication::try_into).transpose()?;
+            let publication = raw_lane
+                .publication
+                .map(RawPublication::try_into)
+                .transpose()?;
             lanes.push(FleetLaneConfig {
                 key: raw_lane.key,
                 project_id: raw_lane.project_id,
@@ -383,7 +400,11 @@ impl FleetConfig {
             });
         }
         let workspace_scopes = WorkspaceScopes::new(scopes)?;
-        Ok(Self { policy, lanes, workspace_scopes })
+        Ok(Self {
+            policy,
+            lanes,
+            workspace_scopes,
+        })
     }
 }
 
@@ -422,32 +443,71 @@ impl TryFrom<RawPublication> for Publication {
         {
             return Err(FleetConfigError::InvalidPublication);
         }
-        Ok(Self { target: value.target, base: value.base })
+        Ok(Self {
+            target: value.target,
+            base: value.base,
+        })
     }
 }
 
 impl FleetLaneConfig {
-    pub fn key(&self) -> &str { &self.key }
-    pub fn project_id(&self) -> &str { &self.project_id }
-    pub fn project_name(&self) -> &str { &self.project_name }
-    pub fn repo_id(&self) -> &str { &self.repo_id }
-    pub fn owner_id(&self) -> &str { &self.owner_id }
-    pub fn owner(&self) -> &str { &self.owner }
-    pub fn actor(&self) -> Option<&str> { self.actor.as_deref() }
-    pub fn workspace_root(&self) -> &Path { self.workspace_root.path() }
-    pub fn checkout(&self) -> &Path { &self.checkout }
-    pub fn state_file(&self) -> &Path { &self.state_file }
-    pub fn gpu_slots(&self) -> u16 { self.gpu_slots }
-    pub fn max_active(&self) -> u16 { self.max_active }
-    pub fn max_parked(&self) -> u16 { self.max_parked }
-    pub fn project_prefix(&self) -> &str { &self.project_prefix }
-    pub fn model_prefix(&self) -> &str { &self.model_prefix }
-    pub fn publication(&self) -> Option<&Publication> { self.publication.as_ref() }
-    pub fn pressure(&self) -> &PressureConfig { &self.pressure }
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+    pub fn project_name(&self) -> &str {
+        &self.project_name
+    }
+    pub fn repo_id(&self) -> &str {
+        &self.repo_id
+    }
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+    pub fn actor(&self) -> Option<&str> {
+        self.actor.as_deref()
+    }
+    pub fn workspace_root(&self) -> &Path {
+        self.workspace_root.path()
+    }
+    pub fn checkout(&self) -> &Path {
+        &self.checkout
+    }
+    pub fn state_file(&self) -> &Path {
+        &self.state_file
+    }
+    pub fn gpu_slots(&self) -> u16 {
+        self.gpu_slots
+    }
+    pub fn max_active(&self) -> u16 {
+        self.max_active
+    }
+    pub fn max_parked(&self) -> u16 {
+        self.max_parked
+    }
+    pub fn project_prefix(&self) -> &str {
+        &self.project_prefix
+    }
+    pub fn model_prefix(&self) -> &str {
+        &self.model_prefix
+    }
+    pub fn publication(&self) -> Option<&Publication> {
+        self.publication.as_ref()
+    }
+    pub fn pressure(&self) -> &PressureConfig {
+        &self.pressure
+    }
     pub fn pressure_config(&self) -> Result<PressureConfig, PressureError> {
         Ok(self.pressure.clone())
     }
-    pub fn routes(&self) -> &[FleetRoute] { &self.routes }
+    pub fn routes(&self) -> &[FleetRoute] {
+        &self.routes
+    }
 
     pub fn route(&self, role: &str) -> Option<&FleetRoute> {
         self.routes.iter().find(|route| route.role == role)
@@ -455,16 +515,30 @@ impl FleetLaneConfig {
 }
 
 impl FleetRoute {
-    pub fn role(&self) -> &str { &self.role }
-    pub fn identity(&self) -> &ProviderIdentity { &self.identity }
-    pub fn provider_funding_scope(&self) -> &str { &self.provider_funding_scope }
-    pub fn model_tier(&self) -> ModelTier { self.identity.model_tier() }
-    pub fn resources(&self) -> ResourceCharge { self.resources }
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+    pub fn identity(&self) -> &ProviderIdentity {
+        &self.identity
+    }
+    pub fn provider_funding_scope(&self) -> &str {
+        &self.provider_funding_scope
+    }
+    pub fn model_tier(&self) -> ModelTier {
+        self.identity.model_tier()
+    }
+    pub fn resources(&self) -> ResourceCharge {
+        self.resources
+    }
 }
 
 impl Publication {
-    pub fn target(&self) -> &str { &self.target }
-    pub fn base(&self) -> &str { &self.base }
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+    pub fn base(&self) -> &str {
+        &self.base
+    }
 }
 
 fn validate_role(role: &str) -> Result<(), FleetConfigError> {
@@ -489,9 +563,9 @@ fn validate_absolute_normalized(path: &Path) -> Result<(), FleetConfigError> {
     let bytes = path.as_os_str().as_encoded_bytes();
     let normalized = bytes.starts_with(b"/")
         && bytes.len() > 1
-        && bytes[1..].split(|byte| *byte == b'/').all(|part| {
-            !part.is_empty() && part != b"." && part != b".."
-        });
+        && bytes[1..]
+            .split(|byte| *byte == b'/')
+            .all(|part| !part.is_empty() && part != b"." && part != b"..");
     if !normalized || !path.is_absolute() {
         return Err(FleetConfigError::InvalidPath(path.to_path_buf()));
     }
@@ -546,7 +620,15 @@ mod tests {
         let parsed = FleetConfig::load(&path).expect("valid fleet config");
         let route = parsed.route_for_role("p1", "work").expect("exact route");
         assert_eq!(route.model_tier(), ModelTier::Auto);
-        assert_eq!(route.resources(), ResourceCharge { builds: 1, gpu_slots: 1, memory_bytes: 1000, disk_bytes: 2000 });
+        assert_eq!(
+            route.resources(),
+            ResourceCharge {
+                builds: 1,
+                gpu_slots: 1,
+                memory_bytes: 1000,
+                disk_bytes: 2000
+            }
+        );
         assert!(parsed.route_for_role("other", "work").is_none());
         assert!(parsed.route_for_role("p1", "triage").is_none());
         assert!(matches!(
@@ -558,7 +640,10 @@ mod tests {
             Err(FleetConfigError::MissingRoute)
         ));
         assert_eq!(parsed.policy().global_cap, 4);
-        assert_eq!(parsed.lanes()[0].pressure().sample_interval, Duration::from_secs(5));
+        assert_eq!(
+            parsed.lanes()[0].pressure().sample_interval,
+            Duration::from_secs(5)
+        );
     }
 
     #[test]
@@ -576,8 +661,18 @@ mod tests {
         ]);
         fs::write(&path, value.to_string()).expect("config file");
         let parsed = FleetConfig::load(&path).expect("valid routes");
-        assert_eq!(parsed.route_for_role("p1", "work").map(|route| route.model_tier()), Some(ModelTier::Auto));
-        assert_eq!(parsed.route_for_role("p1", "review").map(|route| route.model_tier()), Some(ModelTier::SolLow));
+        assert_eq!(
+            parsed
+                .route_for_role("p1", "work")
+                .map(|route| route.model_tier()),
+            Some(ModelTier::Auto)
+        );
+        assert_eq!(
+            parsed
+                .route_for_role("p1", "review")
+                .map(|route| route.model_tier()),
+            Some(ModelTier::SolLow)
+        );
     }
 
     #[test]
@@ -593,7 +688,10 @@ mod tests {
         assert!(parsed.route_for_role("p1", "triage").is_some());
         let symlink = temp.path().join("linked.json");
         std::os::unix::fs::symlink(&path, &symlink).expect("config symlink");
-        assert!(matches!(FleetConfig::load(&symlink), Err(FleetConfigError::InvalidPath(_))));
+        assert!(matches!(
+            FleetConfig::load(&symlink),
+            Err(FleetConfigError::InvalidPath(_))
+        ));
     }
 
     #[test]
@@ -605,12 +703,21 @@ mod tests {
         let mut value = config(&root);
         value["active"] = json!(false);
         fs::write(&path, value.to_string()).expect("config file");
-        assert!(matches!(FleetConfig::load(&path), Err(FleetConfigError::Inactive)));
+        assert!(matches!(
+            FleetConfig::load(&path),
+            Err(FleetConfigError::Inactive)
+        ));
         let mut value = config(&root);
         let route = value["lanes"][0]["routes"][0].clone();
-        value["lanes"][0]["routes"].as_array_mut().expect("routes").push(route);
+        value["lanes"][0]["routes"]
+            .as_array_mut()
+            .expect("routes")
+            .push(route);
         fs::write(&path, value.to_string()).expect("config file");
-        assert!(matches!(FleetConfig::load(&path), Err(FleetConfigError::Duplicate("route role"))));
+        assert!(matches!(
+            FleetConfig::load(&path),
+            Err(FleetConfigError::Duplicate("route role"))
+        ));
         let mut value = config(&root);
         value["lanes"][0]["routes"][0]["effort"] = serde_json::Value::Null;
         fs::write(&path, value.to_string()).expect("config file");

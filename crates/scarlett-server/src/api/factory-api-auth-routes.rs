@@ -23,15 +23,19 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/auth/gitlab/connect",
-            axum::routing::get(|Extension(storage): Extension<ProjectReads>, request: Request| async move {
-                factory_gitlab_oauth::connect(storage, request).await
-            }),
+            axum::routing::get(
+                |Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                    factory_gitlab_oauth::connect(storage, request).await
+                },
+            ),
         )
         .route(
             "/auth/gitlab/callback",
-            axum::routing::get(|Extension(storage): Extension<ProjectReads>, request: Request| async move {
-                factory_gitlab_oauth::callback(storage, request).await
-            }),
+            axum::routing::get(
+                |Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                    factory_gitlab_oauth::callback(storage, request).await
+                },
+            ),
         )
 }
 

@@ -7,9 +7,9 @@ use thiserror::Error;
 use super::factory_audit_write;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
-use super::factory_work_item_patch_input::FIELDS;
 use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_parent::{self, Relation};
+use super::factory_work_item_patch_input::FIELDS;
 use super::factory_work_item_patch_source::{self, json_changed, merge_metadata, text_changed};
 use super::factory_work_item_wire::{CardWireError, card_wire, retained_review_card_wire};
 
@@ -348,7 +348,7 @@ pub(super) async fn patch(
         targets: json!([{"type":"work_item", "id":item["id"], "name":item["title"]}]),
         metadata: json!({"fields":fields}),
     };
-    factory_audit_write::record_tx(&mut *tx, event, headers).await?;
+    factory_audit_write::record_tx(&mut tx, event, headers).await?;
     if changed {
         bump_board_version(&mut *tx, org, &project).await?;
     }
@@ -592,9 +592,19 @@ mod tests {
         .await?;
         let mut fields = Map::new();
         fields.insert("title".into(), json!("Failed attempt"));
-        assert!(patch(&lab.pool, "local", "lewis", CARD, &fields, None, &HeaderMap::new())
+        assert!(
+            patch(
+                &lab.pool,
+                "local",
+                "lewis",
+                CARD,
+                &fields,
+                None,
+                &HeaderMap::new()
+            )
             .await
-            .is_err());
+            .is_err()
+        );
         assert_eq!(durable_state(&lab.pool).await?, before);
         sqlx::query("DROP TRIGGER reject_patch_board_version ON factory_board_versions")
             .execute(&lab.pool)

@@ -37,11 +37,7 @@ async fn send(
     Ok((status, payload))
 }
 
-async fn create(
-    router: &axum::Router,
-    path: &str,
-    body: Value,
-) -> TestResult<Value> {
+async fn create(router: &axum::Router, path: &str, body: Value) -> TestResult<Value> {
     let (status, created) = send(router, Method::POST, path, Some(body)).await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     Ok(created)
@@ -65,6 +61,115 @@ async fn version_snapshots(router: &axum::Router, path: &str) -> TestResult<Vec<
         .as_array()
         .ok_or("versions array missing")?
         .clone())
+}
+
+#[tokio::test]
+async fn stored_resource_lists_validate_filters_and_pagination() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    for (id, author_id, metadata) in [
+        (
+            "filter-scorer-a",
+            Some("reviewer"),
+            json!({"team":"red","rank":1}),
+        ),
+        (
+            "filter-scorer-b",
+            Some("reviewer"),
+            json!({"team":"blue","rank":2}),
+        ),
+        ("filter-scorer-c", None, json!({"team":"red","rank":3})),
+    ] {
+        let mut body = json!({"id":id,"name":id,"type":"faithfulness","metadata":metadata});
+        if let Some(author_id) = author_id {
+            body["authorId"] = json!(author_id);
+        }
+        create(&router, SCORERS, body).await?;
+    }
+    let (status, page) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft&authorId=reviewer&page=0&perPage=1",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["page"], 0);
+    assert_eq!(page["perPage"], 1);
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(page["scorerDefinitions"].as_array().map(Vec::len), Some(1));
+    let first_page_id = page["scorerDefinitions"][0]["id"]
+        .as_str()
+        .ok_or("first scorer page id missing")?;
+    let (status, filtered) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft&authorId=reviewer&metadata=%7B%22team%22%3A%22red%22%7D",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    let (status, second_page) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft&authorId=reviewer&page=1&perPage=1",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{second_page}");
+    assert_eq!(second_page["total"], 2);
+    assert_eq!(second_page["page"], 1);
+    assert_eq!(second_page["perPage"], 1);
+    assert_eq!(second_page["hasMore"], false);
+    assert_eq!(
+        second_page["scorerDefinitions"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let second_page_id = second_page["scorerDefinitions"][0]["id"]
+        .as_str()
+        .ok_or("second scorer page id missing")?;
+    assert_ne!(first_page_id, second_page_id);
+    let (status, filtered_second_page) = send(&router, Method::GET, "/api/stored/scorers?status=draft&authorId=reviewer&metadata=%7B%22team%22%3A%22red%22%7D&page=1&perPage=1", None).await?;
+    assert_eq!(status, StatusCode::OK, "{filtered_second_page}");
+    assert_eq!(filtered_second_page["total"], 1);
+    assert_eq!(filtered_second_page["page"], 1);
+    assert_eq!(filtered_second_page["hasMore"], false);
+    assert_eq!(
+        filtered_second_page["scorerDefinitions"]
+            .as_array()
+            .map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(filtered["total"], 1);
+    assert_eq!(filtered["scorerDefinitions"][0]["id"], "filter-scorer-a");
+    for path in [
+        "/api/stored/scorers?page=nope",
+        "/api/stored/scorers?perPage=0",
+        "/api/stored/scorers?orderBy=%7B%22field%22%3A%22invalid%22%7D",
+        "/api/stored/scorers?page=0&page=1",
+        "/api/stored/scorers?metadata=not-json",
+    ] {
+        let (status, _) = send(&router, Method::GET, path, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
+    let (status, invalid_type) = send(
+        &router,
+        Method::POST,
+        SCORERS,
+        Some(json!({"id":"invalid-type-scorer","name":"Invalid","type":"impossible"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_type}");
+    let (status, invalid_patch) = send(
+        &router,
+        Method::PATCH,
+        "/api/stored/scorers/filter-scorer-a",
+        Some(json!({"type":"impossible"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_patch}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -170,10 +275,10 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     let created = create(
         &router,
         PROMPTS,
-        json!({"id":"version-replay-prompt","name":"Prompt","content":"old","rules":{"checks":["original"]}}),
+        json!({"id":"version-replay-prompt","name":"Prompt","content":"old","rules":{"operator":"AND","conditions":[{"field":"scope","operator":"equals","value":"original"}]}}),
     )
     .await?;
-    sqlx::query("UPDATE scarlett_prompt_blocks SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00' WHERE id=$1")
+    sqlx::query("UPDATE scarlett_prompt_blocks SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00',\"updatedAtZ\"=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE id=$1")
         .bind("version-replay-prompt")
         .execute(&fixture.pool)
         .await?;
@@ -208,7 +313,10 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["resolvedVersionId"], changed_version);
     assert_eq!(replayed["updatedAt"], changed_at);
-    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?, updated_versions);
+    assert_eq!(
+        version_ids(&router, &format!("{item}/versions")).await?,
+        updated_versions
+    );
     assert_eq!(
         version_snapshots(&router, &format!("{item}/versions")).await?,
         updated_snapshots
@@ -260,7 +368,7 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
         }),
     )
     .await?;
-    sqlx::query("UPDATE scarlett_scorer_definitions SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00' WHERE id=$1")
+    sqlx::query("UPDATE scarlett_scorer_definitions SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00',\"updatedAtZ\"=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE id=$1")
         .bind("version-replay-scorer")
         .execute(&fixture.pool)
         .await?;
@@ -295,8 +403,14 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["resolvedVersionId"], changed_version);
     assert_eq!(replayed["updatedAt"], changed_at);
-    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?, updated_versions);
-    assert_eq!(version_snapshots(&router, &format!("{item}/versions")).await?, updated_snapshots);
+    assert_eq!(
+        version_ids(&router, &format!("{item}/versions")).await?,
+        updated_versions
+    );
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        updated_snapshots
+    );
 
     let (status, metadata) = send(
         &router,
@@ -326,38 +440,33 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
         &router,
         Method::PATCH,
         &item,
-        Some(json!({"model":{"provider":"test"}})),
+        Some(json!({"model":{"provider":"test","name":"judge-v1"}})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{model_set}");
     let model_set_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
     assert_eq!(model_set_snapshots.len(), updated_snapshots.len() + 1);
-    let (status, cleared) = send(
-        &router,
-        Method::PATCH,
-        &item,
-        Some(json!({"model":null})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{cleared}");
-    let cleared_version = cleared["resolvedVersionId"].clone();
-    let cleared_timestamp = cleared["updatedAt"].clone();
-    assert_ne!(cleared_version, changed_version);
-    let cleared_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
-    assert_eq!(cleared_snapshots.len(), model_set_snapshots.len() + 1);
-    let (status, replayed_clear) = send(
-        &router,
-        Method::PATCH,
-        &item,
-        Some(json!({"model":null})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{replayed_clear}");
-    assert_eq!(replayed_clear["resolvedVersionId"], cleared_version);
-    assert_eq!(replayed_clear["updatedAt"], cleared_timestamp);
+    for invalid_model in [Value::Null, json!({"provider":"test"})] {
+        let (status, rejected) = send(
+            &router,
+            Method::PATCH,
+            &item,
+            Some(json!({"model":invalid_model})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    }
+    let (status, unchanged) = send(&router, Method::GET, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["model"], model_set["model"]);
+    assert_eq!(
+        unchanged["resolvedVersionId"],
+        model_set["resolvedVersionId"]
+    );
+    assert_eq!(unchanged["updatedAt"], model_set["updatedAt"]);
     assert_eq!(
         version_snapshots(&router, &format!("{item}/versions")).await?,
-        cleared_snapshots
+        model_set_snapshots
     );
     let (status, author_update) = send(
         &router,
@@ -379,7 +488,7 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     assert_eq!(author_replay["updatedAt"], author_timestamp);
     assert_eq!(
         version_snapshots(&router, &format!("{item}/versions")).await?,
-        cleared_snapshots
+        model_set_snapshots
     );
     Ok(())
 }
@@ -389,14 +498,10 @@ async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<(
     let fixture = fixture().await?;
     let scoped_base = router_for(&fixture).await?;
     let scoped = scoped_base.clone().layer(axum::Extension(
-        super::super::factory_scarlett_api_conversations::ConversationScope(
-            "scope-a".to_owned(),
-        ),
+        super::super::factory_scarlett_api_conversations::ConversationScope("scope-a".to_owned()),
     ));
     let foreign_scope = scoped_base.layer(axum::Extension(
-        super::super::factory_scarlett_api_conversations::ConversationScope(
-            "scope-b".to_owned(),
-        ),
+        super::super::factory_scarlett_api_conversations::ConversationScope("scope-b".to_owned()),
     ));
     let prompt_id = "version-replay-scoped-prompt";
     let created = create(
@@ -423,11 +528,15 @@ async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<(
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     let versions_path = format!("{PROMPTS}/{prompt_id}/versions");
-    assert_eq!(version_ids(&scoped, &versions_path).await?.len(), 1);
+    let version_id = created["resolvedVersionId"]
+        .as_str()
+        .ok_or("created version id missing")?;
+    let listed_versions = version_ids(&scoped, &versions_path).await?;
+    assert_eq!(listed_versions, [version_id]);
     let (status, retained_version) = send(
         &scoped,
         Method::GET,
-        &format!("{versions_path}/{}", created["resolvedVersionId"]),
+        &format!("{versions_path}/{version_id}"),
         None,
     )
     .await?;
@@ -468,7 +577,12 @@ async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<(
     .await?;
     assert_eq!(status, StatusCode::OK, "{other_scope}");
     assert_eq!(other_scope["content"], "keep");
-    assert_eq!(version_ids(&foreign_scope, &format!("{other_scope_item}/versions")).await?.len(), 1);
+    assert_eq!(
+        version_ids(&foreign_scope, &format!("{other_scope_item}/versions"))
+            .await?
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -523,16 +637,16 @@ async fn scorer_patch_rolls_back_parent_when_version_insert_fails() -> TestResul
     cleanup?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
 
-    let (status, stored) = send(
-        &router,
-        Method::GET,
-        &format!("{item}?status=draft"),
-        None,
-    )
-    .await?;
+    let (status, stored) =
+        send(&router, Method::GET, &format!("{item}?status=draft"), None).await?;
     assert_eq!(status, StatusCode::OK, "{stored}");
     assert_eq!(stored["instructions"], "old");
-    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?.len(), 1);
+    assert_eq!(
+        version_ids(&router, &format!("{item}/versions"))
+            .await?
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -646,17 +760,14 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
     )
     .await?;
 
-    sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "organizationId"='foreign-org' WHERE id=$1"#)
-        .bind(first)
-        .execute(&fixture.pool)
-        .await?;
-    let (status, hidden) = send(
-        &router,
-        Method::DELETE,
-        &format!("{SCORERS}/{first}"),
-        None,
+    sqlx::query(
+        r#"UPDATE scarlett_scorer_definitions SET "organizationId"='foreign-org' WHERE id=$1"#,
     )
+    .bind(first)
+    .execute(&fixture.pool)
     .await?;
+    let (status, hidden) =
+        send(&router, Method::DELETE, &format!("{SCORERS}/{first}"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     let remaining: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
@@ -669,13 +780,8 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
         .bind(first)
         .execute(&fixture.pool)
         .await?;
-    let (status, deleted) = send(
-        &router,
-        Method::DELETE,
-        &format!("{SCORERS}/{first}"),
-        None,
-    )
-    .await?;
+    let (status, deleted) =
+        send(&router, Method::DELETE, &format!("{SCORERS}/{first}"), None).await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     let remaining: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
@@ -700,7 +806,12 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{removed_versions}");
-    assert_eq!(version_ids(&router, &format!("{SCORERS}/{second}/versions")).await?.len(), 1);
+    assert_eq!(
+        version_ids(&router, &format!("{SCORERS}/{second}/versions"))
+            .await?
+            .len(),
+        1
+    );
     let (status, survivor) = send(
         &router,
         Method::GET,

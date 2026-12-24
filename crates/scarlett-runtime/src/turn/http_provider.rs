@@ -229,7 +229,10 @@ struct RequestCancelGuard {
 
 impl RequestCancelGuard {
     fn new(cancel: Arc<AtomicBool>) -> Self {
-        Self { cancel, armed: true }
+        Self {
+            cancel,
+            armed: true,
+        }
     }
 
     fn disarm(&mut self) {

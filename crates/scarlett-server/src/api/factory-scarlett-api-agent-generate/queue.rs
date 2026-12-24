@@ -7,10 +7,10 @@ use tokio::sync::{Semaphore, oneshot};
 
 use super::super::{
     factory_agent_queue_input::{self, QueueTarget},
+    factory_request_auth::RequestAuth,
     factory_scarlett_api_agent_subscribe::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
-    factory_request_auth::RequestAuth,
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json};
@@ -283,7 +283,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let response_headers = headers.clone();
     let execution = tokio::spawn(async move {
         let _permit = permit;
-        match tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled))).await {
+        match tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled), None)).await {
             Ok(response) => {
                 if !response.status().is_success() {
                     tracing::warn!(status = %response.status(), "Queued agent generation failed");

@@ -104,7 +104,7 @@ impl<'a> TenantStore<'a> {
             }
             Err(error) => {
                 self.stores.failed_init_at.set(Some(self.now_ms));
-                if self.already_reported(&error) {
+                if self.mark_and_was_reported(&error) {
                     return Ok(false);
                 }
                 call_array(
@@ -120,7 +120,12 @@ impl<'a> TenantStore<'a> {
         }
     }
 
-    fn already_reported(&self, error: &Failure) -> bool {
+    fn mark_and_was_reported(&self, error: &Failure) -> bool {
+        // Records this failure identity and returns whether it was already
+        // recorded by a previous call. Mutates `last_reported` as a side
+        // effect. Cell ordering invariant in `TenantStores`: no borrow guard
+        // is ever held while calling another Cell accessor; each borrow is a
+        // temporary. Preserve that invariant to avoid borrow panics.
         let last = &self.stores.last_reported;
         let same = error.identity.is_some() && last.get() == error.identity;
         if !same {

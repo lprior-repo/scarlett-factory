@@ -5,8 +5,9 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_scarlett_api_agents as agents,
-    factory_request_auth::resolve_request_auth, native_json,
+    ProjectReads, factory_agent_lifecycle_runtime as runtime,
+    factory_request_auth::resolve_request_auth, factory_scarlett_api_agent_generate::approval,
+    factory_scarlett_api_agents as agents, native_json,
 };
 
 pub(super) async fn handle(
@@ -42,16 +43,12 @@ pub(super) async fn handle(
     let Some(Value::String(run_id)) = input.remove("runId") else {
         return invalid("runId", "Expected string", headers);
     };
-    let offset = match input.get("offset") {
-        None => 0,
-        Some(Value::Number(n)) => {
-            let value = n.as_f64().unwrap_or_default();
-            if !value.is_finite() || value.fract() != 0.0 {
-                return invalid("offset", "Expected an integer", headers);
-            }
-            value.max(0.0) as i32
-        }
-        Some(_) => return invalid("offset", "Expected number", headers),
+    if run_id.contains('\0') {
+        return invalid("runId", "Must not contain NUL characters", headers);
+    }
+    let offset = match parse_offset(input.get("offset")) {
+        Ok(offset) => offset,
+        Err(message) => return invalid("offset", message, headers),
     };
     let recover = parts.uri.path().ends_with("/recover");
     if recover && run_id.is_empty() {
@@ -67,12 +64,69 @@ pub(super) async fn handle(
     }
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
-        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, offset, headers),
-        Ok(None) if !registered => native_json(
+        Ok(Some(_)) => {
+            match approval::network_resume_pending(&storage.pool, &agent_id, &run_id, &auth.user_id)
+                .await
+            {
+                Ok(false) => runtime::observe(
+                    &storage.pool,
+                    run_id,
+                    &auth.user_id,
+                    &agent_id,
+                    offset,
+                    headers,
+                ),
+                Ok(true) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":approval::NETWORK_RESUME_UNCERTAIN}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not load network approval ownership");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
+        Ok(None) if !registered && recover => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),
             headers,
         ),
+        Ok(None) if !registered => {
+            let exists = sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS (SELECT 1 FROM scarlett_agents
+                   WHERE id=$1 AND status='published'
+                     AND ("authorId"=$2 OR visibility='public'))"#,
+            )
+            .bind(&agent_id)
+            .bind(&auth.user_id)
+            .fetch_one(&storage.pool)
+            .await;
+            match exists {
+                Ok(true) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Run not found"}),
+                    headers,
+                ),
+                Ok(false) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":format!("Agent with id {agent_id} not found")}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not verify stored agent visibility");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
         Ok(None) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Run not found"}),
@@ -89,6 +143,16 @@ pub(super) async fn handle(
     }
 }
 
+fn parse_offset(value: Option<&Value>) -> Result<i32, &'static str> {
+    let Some(value) = value else {
+        return Ok(0);
+    };
+    value
+        .as_u64()
+        .and_then(|number| i32::try_from(number).ok())
+        .ok_or("Expected an integer between 0 and 2147483647")
+}
+
 fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
@@ -103,4 +167,43 @@ fn not_durable(headers: &HeaderMap) -> Response {
         json!({"error":"Agent does not support recover. Only agents on a durable or evented execution engine can recover runs."}),
         headers,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_offset;
+    use serde_json::json;
+
+    #[test]
+    fn offset_defaults_to_zero_and_accepts_supported_integer_range() {
+        assert_eq!(parse_offset(None), Ok(0));
+        assert_eq!(parse_offset(Some(&json!(0))), Ok(0));
+        assert_eq!(parse_offset(Some(&json!(17))), Ok(17));
+        assert_eq!(parse_offset(Some(&json!(i32::MAX))), Ok(i32::MAX));
+    }
+
+    #[test]
+    fn offset_rejects_negative_fractional_and_above_range_values() {
+        for value in [
+            json!(-1),
+            json!(1.5),
+            json!(i64::from(i32::MAX) + 1),
+            json!(null),
+        ] {
+            assert!(
+                parse_offset(Some(&value)).is_err(),
+                "accepted offset {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn offset_rejects_non_numeric_values() {
+        for value in [json!("1"), json!(true), json!([]), json!({})] {
+            assert!(
+                parse_offset(Some(&value)).is_err(),
+                "accepted offset {value}"
+            );
+        }
+    }
 }

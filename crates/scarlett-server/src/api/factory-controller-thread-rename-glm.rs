@@ -12,7 +12,8 @@ use sqlx::PgPool;
 use super::lifecycle::{BindOutcome, CreateError};
 use super::stream::Events;
 use super::{
-    ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started, stream,
+    ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started,
+    stream,
 };
 use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
@@ -58,7 +59,10 @@ pub(super) async fn handle(
             headers,
         );
     }
-    rename_and_publish(storage, registry, &session, &thread, &resource, &title, headers).await
+    rename_and_publish(
+        storage, registry, &session, &thread, &resource, &title, headers,
+    )
+    .await
 }
 
 pub(super) async fn guarded_resource(
@@ -101,14 +105,14 @@ async fn rename_and_publish(
         Ok(tx) => tx,
         Err(error) => return failed(error, headers),
     };
-    match rename_session_started(registry, &mut *tx, session, resource).await {
+    match rename_session_started(registry, &mut tx, session, resource).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(StatusCode::NOT_FOUND, session_not_started(session), headers);
         }
         Err(error) => return failed(error, headers),
     }
-    match rename_thread(&mut *tx, thread, resource, title).await {
+    match rename_thread(&mut tx, thread, resource, title).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(
@@ -120,7 +124,7 @@ async fn rename_and_publish(
         Err(error) => return failed(error, headers),
     }
     let prepared = match registry
-        .prepare_thread_binding(storage, session, resource, thread, &mut *tx)
+        .prepare_thread_binding(storage, session, resource, thread, &mut tx)
         .await
     {
         Ok(prepared) => prepared,
@@ -144,7 +148,9 @@ async fn rename_and_publish(
     let thread = thread.to_owned();
     let title = title.to_owned();
     match prepared
-        .commit_with(tx, move |outcome| publish_rename_outcome(outcome, &thread, &title))
+        .commit_with(tx, move |outcome| {
+            publish_rename_outcome(outcome, &thread, &title)
+        })
         .await
     {
         Ok(()) => native_json(StatusCode::OK, json!({"ok":true}), headers),
@@ -265,17 +271,13 @@ mod tests {
     use serde_json::json;
     use tokio::time::timeout;
 
-    
-
-    
-
-    
-
     async fn seed(pool: &PgPool) {
-        sqlx::query("ALTER TABLE scarlett_threads DROP CONSTRAINT IF EXISTS thread_rename_retry_guard")
-            .execute(pool)
-            .await
-            .expect("clear retry guard from previous replay");
+        sqlx::query(
+            "ALTER TABLE scarlett_threads DROP CONSTRAINT IF EXISTS thread_rename_retry_guard",
+        )
+        .execute(pool)
+        .await
+        .expect("clear retry guard from previous replay");
         sqlx::query("DELETE FROM scarlett_threads WHERE id = 'thread-rename-live'")
             .execute(pool)
             .await
@@ -283,8 +285,16 @@ mod tests {
         for (id, resource, title) in [
             ("thread-rename-foreign", "local", "Foreign synthetic"),
             ("thread-rename-retry", "local", "Retry original"),
-            ("thread-rename-concurrent-a", "local", "Concurrent A original"),
-            ("thread-rename-concurrent-b", "local", "Concurrent B original"),
+            (
+                "thread-rename-concurrent-a",
+                "local",
+                "Concurrent A original",
+            ),
+            (
+                "thread-rename-concurrent-b",
+                "local",
+                "Concurrent B original",
+            ),
             (
                 "thread-rename-unowned",
                 "other-resource",
@@ -348,8 +358,6 @@ mod tests {
         database_url: &'a str,
     }
 
-    
-
     async fn row_snapshot(pool: &PgPool, thread_id: &str) -> Value {
         sqlx::query_scalar::<_, Value>(
             r#"SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id=$1"#,
@@ -391,6 +399,4 @@ mod tests {
         }
         events
     }
-
-    
 }

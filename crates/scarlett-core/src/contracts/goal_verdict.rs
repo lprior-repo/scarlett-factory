@@ -384,6 +384,4 @@ mod tests {
         assert!(json.get("shouldContinue").is_none());
         Ok(())
     }
-
-    
 }

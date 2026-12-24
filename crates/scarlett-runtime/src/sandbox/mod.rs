@@ -1,10 +1,15 @@
 pub mod bwrap;
 pub mod compiler_image;
+pub mod limits;
 pub mod paths;
 pub mod supervisor;
+pub(crate) mod vendor;
+pub(crate) mod vendor_fetch;
 
 use std::path::PathBuf;
 use std::time::Duration;
+
+pub use limits::ResourceLimits;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedRoots {
@@ -31,7 +36,8 @@ pub enum JobRequest {
     Probe(Probe),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Toolchain {
     pub cargo: PathBuf,
     pub rustc: PathBuf,
@@ -47,6 +53,7 @@ pub struct JobSpec {
     pub output_limit_bytes: usize,
     pub staging_limit_bytes: u64,
     pub cpu_seconds: Option<u64>,
+    pub resources: ResourceLimits,
 }
 
 pub const DEFAULT_STAGING_LIMIT_BYTES: u64 = 2_147_483_648;
@@ -54,10 +61,15 @@ pub const DEFAULT_STAGING_LIMIT_BYTES: u64 = 2_147_483_648;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobStatus {
     Succeeded,
-    Failed { code: Option<i32> },
+    Failed {
+        code: Option<i32>,
+    },
     TimedOut,
     Cancelled,
     OutputLimit,
+    /// The job was stopped at its process and thread cap, or the kernel killed
+    /// part of it for lack of memory.
+    ResourceLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +88,10 @@ pub enum SandboxError {
     NotAbsolute { path: PathBuf },
     #[error("path escapes the allowed roots: {path}")]
     PathEscape { path: PathBuf },
+    #[error(
+        "{path} is not a directory with a regular Cargo.toml and Cargo.lock; omit directory to use the repository root"
+    )]
+    NotCargoDirectory { path: PathBuf },
     #[error("invalid argument name: {value}")]
     InvalidName { value: String },
     #[error("missing tool: {path}")]
@@ -84,8 +100,16 @@ pub enum SandboxError {
     Spawn { message: String },
     #[error("staging failed: {message}")]
     Staging { message: String },
+    #[error("compiler image changed during execution{quarantine_detail}")]
+    CompilerImageChanged { quarantine_detail: String },
     #[error("sandbox isolation check failed: {message}")]
     Isolation { message: String },
+    #[error("{name} must be a whole number from {min} to {max}")]
+    InvalidLimit {
+        name: &'static str,
+        min: u64,
+        max: u64,
+    },
 }
 
 pub const STAT: &str = "/usr/bin/stat";

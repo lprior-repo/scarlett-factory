@@ -1,11 +1,13 @@
 use super::*;
 use sqlx::types::Json;
+use std::sync::Arc;
 
 #[path = "factory-scarlett-api-datasets-experiment-input.rs"]
 pub(super) mod input;
 
 use super::super::{
     factory_request_auth::resolve_request_auth,
+    factory_scarlett_api_stored_agents::models::Selections,
     factory_stored_judge_runtime::published_experiment_pins,
 };
 use input::{create_experiment_version, missing_scorer_ids, target_exists};
@@ -66,11 +68,13 @@ async fn explicit_id_result_echo(
 
 pub(super) async fn create_experiment(
     _original: State<Original>,
-    pool: &PgPool,
+    storage: &ProjectReads,
     request: Request,
     dataset_id: &str,
 ) -> Response {
+    let pool = &storage.pool;
     let headers = request.headers().clone();
+    let selections = request.extensions().get::<Arc<Selections>>().cloned();
     let scoring_auth = request
         .extensions()
         .get::<ScoringRuntime>()
@@ -272,16 +276,10 @@ pub(super) async fn create_experiment(
                 && existing_target_type.as_deref() == target_type
                 && existing_target_id.as_deref() == target_id =>
             {
-                let managed = if target_type == Some("workflow")
-                    && target_id == Some(super::analysis::output_processor::TARGET_ID)
-                {
-                    match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#)
-                        .bind(id).fetch_one(pool).await {
-                        Ok(managed) => managed,
-                        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
-                    }
-                } else {
-                    false
+                let managed = match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#)
+                    .bind(id).fetch_one(pool).await {
+                    Ok(managed) => managed,
+                    Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
                 };
                 let (status, started_at) = if existing_status == "pending" && !managed {
                     let update = async {
@@ -399,27 +397,41 @@ pub(super) async fn create_experiment(
         }
     }
     if start_requested
-        && (target_type, target_id)
-            == (
-                Some("workflow"),
-                Some(super::analysis::output_processor::TARGET_ID),
-            )
+        && matches!(
+            (target_type, target_id),
+            (Some("agent"), Some(_))
+                | (
+                    Some("workflow"),
+                    Some(super::analysis::output_processor::TARGET_ID)
+                )
+        )
     {
+        let agent = match (target_type, target_id) {
+            (Some("agent"), Some(id)) => {
+                match super::managed::AgentRun::admit(
+                    pool,
+                    selections.as_deref(),
+                    id,
+                    &value,
+                    &headers,
+                )
+                .await
+                {
+                    Ok(agent) => Some(agent),
+                    Err(response) => return response,
+                }
+            }
+            _ => None,
+        };
         return super::managed::create_experiment(
             pool,
             &value,
             dataset_id,
             &headers,
             requested_version,
+            agent,
         )
         .await;
-    }
-    if start_requested {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            &headers,
-        );
     }
     let mut missing = missing_scorer_ids(&value);
     let pins = match scoring_auth {
@@ -450,6 +462,13 @@ pub(super) async fn create_experiment(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":format!("Experiment scorers not found: {}", missing.join(", "))}),
+            &headers,
+        );
+    }
+    if start_requested {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
             &headers,
         );
     }
@@ -592,21 +611,91 @@ pub(super) async fn list_experiment_results(
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(10, |value| value);
-    let per_page = per_page.max(1);
+    let per_page = per_page.max(0);
     let offset = page.saturating_mul(per_page);
+    let pairs = form_urlencoded::parse(query.as_bytes());
+    let status = pairs
+        .clone()
+        .find(|(name, _)| name == "status")
+        .map(|(_, value)| value.into_owned());
+    if let Some(status) = status.as_deref()
+        && !matches!(status, "needs-review" | "reviewed" | "complete")
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"status","message":"Invalid option: expected one of \"needs-review\"|\"reviewed\"|\"complete\""}]}),
+            headers,
+        );
+    }
+    let tags = pairs
+        .filter(|(name, _)| name == "tags")
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    let tags = (!tags.is_empty()).then_some(tags);
+    let order_by = form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "orderBy")
+        .and_then(|(_, value)| serde_json::from_str::<Value>(&value).ok());
+    let (sort_column, sort_direction) = match order_by {
+        None => ("startedAt", "ASC"),
+        Some(Value::Object(fields)) => {
+            let column = match fields.get("field").and_then(Value::as_str) {
+                Some("startedAt") => "startedAt",
+                Some("createdAt") => "createdAt",
+                _ => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid input: expected one of \"startedAt\"|\"createdAt\""}]}),
+                        headers,
+                    );
+                }
+            };
+            let direction = match fields.get("direction").and_then(Value::as_str) {
+                Some("ASC") => "ASC",
+                Some("DESC") => "DESC",
+                _ => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option: expected one of \"ASC\"|\"DESC\""}]}),
+                        headers,
+                    );
+                }
+            };
+            (column, direction)
+        }
+        Some(value) => {
+            let received = match value {
+                Value::Null => "null",
+                Value::Bool(_) => "boolean",
+                Value::Number(_) => "number",
+                Value::String(_) => "string",
+                _ => "array",
+            };
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":format!("Invalid input: expected object, received {received}")}]}),
+                headers,
+            );
+        }
+    };
     let projection =
         super::analysis::targeted_results::experiment_result_projection(r#"e."targetType""#);
     let query = format!(
         r#"SELECT
-           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."startedAt",r.id),'[]'::jsonb)
-            FROM (SELECT * FROM scarlett_experiment_results WHERE "experimentId"=e.id
-                  ORDER BY "startedAt",id LIMIT $3 OFFSET $4) r),
-           (SELECT count(*) FROM scarlett_experiment_results WHERE "experimentId"=e.id)
+           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."{sort_column}" {sort_direction},r.id {sort_direction}),'[]'::jsonb)
+            FROM (SELECT * FROM scarlett_experiment_results
+                  WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
+                    AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[]))
+                  ORDER BY "{sort_column}" {sort_direction},id {sort_direction} LIMIT $5 OFFSET $6) r),
+           (SELECT count(*) FROM scarlett_experiment_results
+            WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
+              AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[])))
            FROM scarlett_experiments e WHERE e.id=$1 AND e."datasetId"=$2"#,
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&query)
         .bind(experiment_id)
         .bind(dataset_id)
+        .bind(status)
+        .bind(tags)
         .bind(per_page)
         .bind(offset)
         .fetch_optional(pool)
@@ -760,23 +849,44 @@ pub(super) async fn list_experiments(
         Err(response) => return response,
     };
     let target_type = query_value(query, "targetType");
-    if target_type.as_deref().is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value)) {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}), headers);
+    if target_type
+        .as_deref()
+        .is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value))
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}),
+            headers,
+        );
     }
     let raw_order_field = query_value(query, "orderBy[field]");
     let raw_order_direction = query_value(query, "orderBy[direction]");
     if raw_order_field.is_some() != raw_order_direction.is_some() {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}),
+            headers,
+        );
     }
     let order_field = raw_order_field.unwrap_or_else(|| "createdAt".to_owned());
     let order_direction = raw_order_direction.unwrap_or_else(|| "DESC".to_owned());
     let sort_column = match order_field.as_str() {
         "createdAt" => "e.\"createdAt\"",
         "status" => "e.status",
-        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}), headers),
+        _ => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}),
+                headers,
+            );
+        }
     };
     if !["ASC", "DESC"].contains(&order_direction.as_str()) {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}),
+            headers,
+        );
     }
     let offset = page.saturating_mul(per_page);
     let empty_page = per_page == 0;
@@ -804,7 +914,7 @@ pub(super) async fn list_experiments(
     match result {
         Ok((experiments, total)) => native_json(
             StatusCode::OK,
-            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":if empty_page { Value::Bool(false) } else { json!(per_page) },"hasMore":if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
+            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":json!(per_page),"hasMore":if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
             headers,
         ),
         Err(_) => native_json(
@@ -1240,7 +1350,13 @@ pub(super) async fn update_experiment_result(
 ) -> Response {
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
-        Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers()),
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
     };
     match sqlx::query_scalar::<_, i32>(
         "SELECT 1 FROM scarlett_experiments e JOIN scarlett_datasets d ON d.id=e.\"datasetId\"

@@ -4,7 +4,7 @@ use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::turn::FactoryError;
@@ -69,6 +69,37 @@ async fn find_session(
         .await
 }
 
+#[cfg(target_os = "linux")]
+pub(super) async fn restore_controller_workspace(
+    storage: &ProjectReads,
+    session_id: &str,
+    resource: &str,
+    expected: &Value,
+) -> Result<(), FactoryError> {
+    let missing = || FactoryError::new("controller workspace authorization is unavailable");
+    let session = find_session(&storage.pool, storage.integrations, session_id)
+        .await
+        .map_err(|error| FactoryError::new(error.to_string()))?
+        .ok_or_else(missing)?;
+    sandbox::permit_start(&session, &HeaderMap::new()).map_err(|_| missing())?;
+    let mapping = storage
+        .session_workspace_map
+        .as_ref()
+        .and_then(|map| {
+            map.find(
+                session_id,
+                &session.id,
+                &session.org_id,
+                &session.user_id,
+                session.factory_project_id.as_deref()?,
+                session.value["projectRepositoryId"].as_str()?,
+            )
+        })
+        .filter(|mapping| mapping.resume_scope() == *expected)
+        .ok_or_else(missing)?;
+    sandbox::restore_workspace(storage, session_id, resource, &session, mapping).await
+}
+
 async fn run_bound(
     pool: &PgPool,
     session: &Session,
@@ -90,6 +121,7 @@ async fn run_bound(
 enum OwnerTransfer {
     Transferred,
     Conflict,
+    BranchTaken,
 }
 
 async fn transfer_owner(
@@ -107,7 +139,7 @@ async fn transfer_owner(
         "UPDATE source_control_sessions s SET user_id = $2, \
          updated_at = date_trunc('milliseconds', clock_timestamp()) \
          WHERE s.session_id = $1 AND s.org_id = $3 AND s.user_id = $4 \
-           AND s.visibility <> 'private' \
+           AND s.visibility IS DISTINCT FROM 'private' \
            AND EXISTS (SELECT 1 FROM factory_project_repositories l \
              JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
              WHERE l.id = s.project_repository_id::uuid AND c.integration_id = ANY($5)) \
@@ -119,8 +151,14 @@ async fn transfer_owner(
     .bind(expected_owner_id)
     .bind(integrations)
     .fetch_optional(&mut *transaction)
-    .await?
-    .is_some();
+    .await;
+    let updated = match updated {
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            transaction.rollback().await?;
+            return Ok(OwnerTransfer::BranchTaken);
+        }
+        updated => updated?.is_some(),
+    };
     if !updated {
         transaction.rollback().await?;
         return Ok(OwnerTransfer::Conflict);
@@ -487,7 +525,11 @@ pub(super) async fn owner(
             StatusCode::CONFLICT,
         ),
         Ok(false)
-            if session.branch.starts_with("slack/") || session.origin_session_id.is_some() =>
+            if session.branch.starts_with("slack/")
+                || session
+                    .origin_session_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty()) =>
         {
             error_response(
                 &parts.headers,
@@ -555,6 +597,14 @@ pub(super) async fn owner(
                         ),
                     }
                 }
+                Ok(OwnerTransfer::BranchTaken) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": "You already have a session on this branch",
+                        "reason": "branch_session_exists"
+                    }),
+                    &parts.headers,
+                ),
                 Ok(OwnerTransfer::Conflict) => {
                     match find_session(&storage.pool, integrations, &session_id).await {
                         Ok(Some(current)) if current.user_id == LOCAL => {

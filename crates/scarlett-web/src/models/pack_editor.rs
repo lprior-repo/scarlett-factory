@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
 
+use crate::ui::{Actions, Button, Field, Icon, SectionHeader};
+
 use super::{DEFAULT_THINKING, MAX_MODELS, ModelPack, PackModel, THINKING_LEVELS, name_error};
 
 fn empty_model() -> PackModel {
@@ -86,9 +88,11 @@ pub(super) fn PackEditor(
         });
     };
     rsx! {
-        form { "aria-label": "Model pack editor", onsubmit: submit,
-            label { r#for: "pack-name", "Pack name" }
-            input { id: "pack-name", value: name(), disabled: busy, oninput: move |event| name.set(event.value()) }
+        form { class: "pack-editor", "aria-label": "Model pack editor", onsubmit: submit,
+            SectionHeader { title: if initial.is_some() { "Edit model pack" } else { "New model pack" } }
+            Field { id: "pack-name".to_owned(), label: "Pack name".to_owned(),
+                input { id: "pack-name", value: name(), disabled: busy, autofocus: true, oninput: move |event| name.set(event.value()) }
+            }
             datalist { id: "pack-model-catalog",
                 for id in &model_ids {
                     option { key: "{id}", value: "{id}" }
@@ -97,13 +101,17 @@ pub(super) fn PackEditor(
             for (index, model) in models.read().iter().enumerate() {
                 PackEditorRow { key: "{index}", index, model: model.clone(), models, busy }
             }
-            button { r#type: "button", disabled: busy || models.read().len() >= MAX_MODELS,
-                onclick: move |_| models.write().push(empty_model()), "Add model" }
+            Actions {
+                Button { icon: Some(Icon::Add), disabled: busy || models.read().len() >= MAX_MODELS,
+                    onclick: move |_| models.write().push(empty_model()), "Add model" }
+            }
             if let Some(message) = error().or(problem) {
                 p { class: "muted", "{message}" }
             }
-            button { r#type: "submit", disabled: busy || problem.is_some(), "Save pack" }
-            button { r#type: "button", disabled: busy, onclick: move |_| on_cancel.call(()), "Cancel" }
+            Actions {
+                Button { primary: true, submit: true, disabled: busy || problem.is_some(), "Save pack" }
+                Button { disabled: busy, onclick: move |_| on_cancel.call(()), "Cancel" }
+            }
         }
     }
 }
@@ -119,49 +127,55 @@ fn PackEditorRow(
     let number = index + 1;
     let len = models.read().len();
     rsx! {
-        fieldset { disabled: busy,
+        fieldset { class: "model-row", disabled: busy,
             legend { "Model {number}" }
-            label { r#for: "pack-model-{index}", "Model ID {number}" }
-            input { id: "pack-model-{index}", list: "pack-model-catalog",
-                placeholder: "provider/model", value: model.model_id,
-                oninput: move |event| if let Some(model) = models.write().get_mut(index) {
-                    model.model_id = event.value();
-                } }
-            label { r#for: "pack-thinking-{index}", "Thinking level {number}" }
-            select { id: "pack-thinking-{index}", value: model.thinking_level,
-                onchange: move |event| if let Some(model) = models.write().get_mut(index) {
-                    model.thinking_level = event.value();
-                },
-                for (value, label) in THINKING_LEVELS {
-                    option { key: "{value}", value: "{value}", selected: model.thinking_level == value, "{label}" }
+            div { class: "field-grid",
+                Field { id: format!("pack-model-{index}"), label: format!("Model ID {number}"),
+                    input { id: "pack-model-{index}", list: "pack-model-catalog",
+                        placeholder: "provider/model", value: model.model_id,
+                        oninput: move |event| if let Some(model) = models.write().get_mut(index) {
+                            model.model_id = event.value();
+                        } }
+                }
+                Field { id: format!("pack-thinking-{index}"), label: format!("Thinking level {number}"),
+                    select { id: "pack-thinking-{index}", value: model.thinking_level,
+                        onchange: move |event| if let Some(model) = models.write().get_mut(index) {
+                            model.thinking_level = event.value();
+                        },
+                        for (value, label) in THINKING_LEVELS {
+                            option { key: "{value}", value: "{value}", selected: model.thinking_level == value, "{label}" }
+                        }
+                    }
                 }
             }
-            button { r#type: "button", disabled: index == 0, "aria-label": "Move model {number} earlier",
-                onclick: move |_| {
-                    let mut draft = models.write();
-                    if let Some(previous) = index.checked_sub(1).filter(|_| index < draft.len()) {
-                        draft.swap(previous, index);
-                    }
-                },
-                "Move earlier"
-            }
-            button { r#type: "button", disabled: number >= len, "aria-label": "Move model {number} later",
-                onclick: move |_| {
-                    let mut draft = models.write();
-                    if number < draft.len() {
-                        draft.swap(index, number);
-                    }
-                },
-                "Move later"
-            }
-            button { r#type: "button", disabled: len <= 1, "aria-label": "Remove model {number}",
-                onclick: move |_| {
-                    let mut draft = models.write();
-                    if draft.len() > 1 && index < draft.len() {
-                        draft.remove(index);
-                    }
-                },
-                "Remove model"
+            Actions {
+                button { class: "action", r#type: "button", disabled: index == 0, aria_label: format!("Move model {number} earlier"),
+                    onclick: move |_| {
+                        let mut draft = models.write();
+                        if let Some(previous) = index.checked_sub(1).filter(|_| index < draft.len()) {
+                            draft.swap(previous, index);
+                        }
+                    },
+                    "Move earlier"
+                }
+                button { class: "action", r#type: "button", disabled: number >= len, aria_label: format!("Move model {number} later"),
+                    onclick: move |_| {
+                        let mut draft = models.write();
+                        if number < draft.len() {
+                            draft.swap(index, number);
+                        }
+                    },
+                    "Move later"
+                }
+                button { class: "action", r#type: "button", disabled: len <= 1, aria_label: format!("Remove model {number}"),
+                    onclick: move |_| {
+                        let mut draft = models.write();
+                        if draft.len() > 1 && index < draft.len() {
+                            draft.remove(index);
+                        }
+                    },
+                    "Remove model"
+                }
             }
         }
     }

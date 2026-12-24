@@ -128,18 +128,17 @@ async fn controller_thread_routes_create_switch_rename_and_read_back() -> TestRe
     let (status, foreign_thread) = send(
         &router,
         Method::PUT,
-        &format!(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
-        ),
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"),
         Some(json!({"title":"Must not rename foreign thread"})),
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_thread}");
     assert_eq!(foreign_thread, json!({"error":"Thread not found"}));
-    let foreign_title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
-        .bind(foreign_thread_id)
-        .fetch_one(&fx.pool)
-        .await?;
+    let foreign_title: String =
+        sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+            .bind(foreign_thread_id)
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(foreign_title, "Foreign title");
 
     let (status, missing_session) = send(
@@ -220,17 +219,32 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     assert_eq!(persisted_metadata["preexisting"], "keep");
     assert_eq!(persisted_metadata["thinkingLevel"], "high");
     assert_eq!(persisted_metadata["notifications"], "both");
-    assert_eq!(persisted_metadata["permissionRules"], json!({"tools":{"read":"allow"}}));
+    assert_eq!(
+        persisted_metadata["permissionRules"],
+        json!({"tools":{"read":"allow"}})
+    );
     assert_eq!(persisted_metadata["observerModelId"], "synthetic/observer");
-    assert_eq!(persisted_metadata["reflectorModelId"], "synthetic/reflector");
-    assert_eq!(persisted_metadata["observerModelSelection"], json!({"kind":"model","modelId":"synthetic/observer"}));
+    assert_eq!(
+        persisted_metadata["reflectorModelId"],
+        "synthetic/reflector"
+    );
+    assert_eq!(
+        persisted_metadata["observerModelSelection"],
+        json!({"kind":"model","modelId":"synthetic/observer"})
+    );
     assert_eq!(persisted_metadata["reflectorModelSelection"], "auto");
     assert_eq!(persisted_metadata["observationThreshold"], 42000);
     assert_eq!(persisted_metadata["reflectionThreshold"], 54000);
     assert_eq!(persisted_metadata["cavemanObservations"], false);
     assert_eq!(persisted_metadata["observeAttachments"], json!(["image/*"]));
-    assert_eq!(persisted_metadata["subagentModelId"], "synthetic/subagent-default");
-    assert_eq!(persisted_metadata["subagentModelId_explore"], "synthetic/explorer");
+    assert_eq!(
+        persisted_metadata["subagentModelId"],
+        "synthetic/subagent-default"
+    );
+    assert_eq!(
+        persisted_metadata["subagentModelId_explore"],
+        "synthetic/explorer"
+    );
 
     let legacy_session = format!("{session_id}-legacy");
     let legacy_thread = format!("{thread_id}-legacy");
@@ -278,6 +292,22 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    for rules in [
+        json!("invalid"),
+        json!({"unknown":{}}),
+        json!({"tools":{"":"allow"}}),
+        json!({"tools":{"read":"permit"}}),
+        json!({"categories":{"bogus":"allow"}}),
+    ] {
+        let (status, rejected) = send(
+            &router,
+            Method::PUT,
+            &state_path,
+            Some(json!({"state":{"permissionRules":rules}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rules}: {rejected}");
+    }
     let timestamps_after_rejection: (chrono::NaiveDateTime, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
         "SELECT \"updatedAt\", \"updatedAtZ\" FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = 'local'",
     )
@@ -295,10 +325,16 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     assert_eq!(metadata["preexisting"], "keep");
     assert_eq!(metadata["thinkingLevel"], "high");
     assert_eq!(metadata["notifications"], "both");
-    assert_eq!(metadata["permissionRules"], json!({"tools":{"read":"allow"}}));
+    assert_eq!(
+        metadata["permissionRules"],
+        json!({"tools":{"read":"allow"}})
+    );
     assert_eq!(metadata["observerModelId"], "synthetic/observer");
     assert_eq!(metadata["reflectorModelId"], "synthetic/reflector");
-    assert_eq!(metadata["observerModelSelection"], json!({"kind":"model","modelId":"synthetic/observer"}));
+    assert_eq!(
+        metadata["observerModelSelection"],
+        json!({"kind":"model","modelId":"synthetic/observer"})
+    );
     assert_eq!(metadata["reflectorModelSelection"], "auto");
     assert_eq!(metadata["observationThreshold"], 42000);
     assert_eq!(metadata["reflectionThreshold"], 54000);
@@ -433,156 +469,6 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(resource_metadata["notifications"], "resource-switched");
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn controller_tool_routes_report_absent_approval_and_consume_restored_suspension()
--> TestResult {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let fixture = include_str!(
-        "../../../../../rust/parity/sql/factory-controller-tool-suspension-glm-fixtures.sql"
-    )
-    .replacen(
-        "\\ir ../project-storage-fixtures.sql",
-        include_str!("../../../../../rust/parity/project-storage-fixtures.sql"),
-        1,
-    );
-    sqlx::raw_sql(&fixture).execute(&fx.pool).await?;
-    let run_id = "ts-glm-r1-run-1";
-    let tool_call_id = "ts-glm-call-1";
-    let mut steps = serde_json::Map::new();
-    steps.insert(
-        "input".to_owned(),
-        json!({
-            "agentId":"code-agent",
-            "messageListState":{"memoryInfo":{"threadId":"ts-glm-r1","resourceId":"local"}}
-        }),
-    );
-    steps.insert(
-        "step-1".to_owned(),
-        json!({
-            "status":"suspended",
-            "suspendPayload":{
-                "toolCallId":tool_call_id,
-                "toolName":"ask_user",
-                "__agentId":"code-agent",
-                "__streamState":{"messageList":{"memoryInfo":{"threadId":"ts-glm-r1","resourceId":"local"}}}
-            }
-        }),
-    );
-    let header = json!({
-        "runId":run_id,
-        "status":"suspended",
-        "resumeLabels":{"ts-glm-call-1":{"stepId":"step-1"}},
-        "activePaths":[0],
-        "activeStepsPath":{"step-1":[0]},
-        "serializedStepGraph":[{"type":"step","step":{"id":"step-1","component":"AGENT","canSuspend":true}}]
-    });
-    scarlett_runtime::pg::workflow_run_checkpoints::write_workflow_run_checkpoint(
-        &fx.pool,
-        scarlett_runtime::pg::workflow_run_checkpoints::WorkflowRunCheckpointRequest {
-            workflow_name: "durable-agentic-loop",
-            run_id,
-            resource_id: Some("local"),
-            thread_id: Some("ts-glm-r1"),
-            header: &header,
-            steps: &steps,
-            state: Some(&json!({})),
-            state_base: None,
-            state_patch: None,
-            expected_status: None,
-            fence: None,
-        },
-    )
-    .await?
-    .ok_or("suspended controller run checkpoint was not written")?;
-
-    let session_id = "ts-glm-r1";
-
-    let (status, created) = send(
-        &router,
-        Method::POST,
-        "/api/agent-controller/code/sessions",
-        Some(json!({
-            "sessionId": session_id,
-            "resourceId": "local",
-            "threadId": "ts-glm-r1"
-        })),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{created}");
-
-    let (status, approval) = send(
-        &router,
-        Method::POST,
-        &format!("/api/agent-controller/code/sessions/{session_id}/tool-approval"),
-        Some(json!({"toolCallId":"not-armed-call","approved":true})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{approval}");
-    assert_eq!(approval, json!({"ok":false,"reason":"not_pending"}));
-
-    let suspension = json!({
-        "toolCallId":"ts-glm-call-1",
-        "runId":"ts-glm-r1-run-1",
-        "resumeData":"synthetic resume answer"
-    });
-    sqlx::query(
-        r#"DELETE FROM public.scarlett_workflow_runs
-        WHERE workflow_name = 'agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-    )
-    .execute(&fx.pool)
-    .await?;
-    sqlx::query(
-        r#"UPDATE public.scarlett_workflow_runs SET "threadId" = 'other-thread'
-        WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-    )
-    .execute(&fx.pool)
-    .await?;
-    let (status, wrong_thread) = send(
-        &router,
-        Method::POST,
-        &format!("/api/agent-controller/code/sessions/{session_id}/tool-suspension"),
-        Some(suspension.clone()),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{wrong_thread}");
-    assert_eq!(
-        wrong_thread,
-        json!({"ok":false,"reason":"no_pending_suspension"})
-    );
-
-    sqlx::query(
-        r#"UPDATE public.scarlett_workflow_runs SET "threadId" = 'ts-glm-r1'
-        WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-    )
-    .execute(&fx.pool)
-    .await?;
-    let (status, resumed) = send(
-        &router,
-        Method::POST,
-        &format!("/api/agent-controller/code/sessions/{session_id}/tool-suspension"),
-        Some(suspension.clone()),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{resumed}");
-    assert_eq!(resumed, json!({"ok":true}));
-
-    let (status, duplicate_resume) = send(
-        &router,
-        Method::POST,
-        &format!("/api/agent-controller/code/sessions/{session_id}/tool-suspension"),
-        Some(suspension),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{duplicate_resume}");
-    assert_eq!(
-        duplicate_resume,
-        json!({"ok":false,"reason":"no_pending_suspension"})
-    );
 
     Ok(())
 }

@@ -263,18 +263,18 @@ pub(super) fn infer_graph_schemas(
                     .and_then(Value::as_array)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                if entry.get("type").and_then(Value::as_str) == Some("conditional") {
-                    if let Some(predicates) = entry.get("predicates").and_then(Value::as_array) {
-                        for (predicate_index, predicate) in predicates.iter().enumerate() {
-                            validate_predicate_refs(
-                                predicate,
-                                &format!("{path}.predicates.{predicate_index}"),
-                                member,
-                                current.as_ref(),
-                                &step_outputs,
-                                issues,
-                            );
-                        }
+                if entry.get("type").and_then(Value::as_str) == Some("conditional")
+                    && let Some(predicates) = entry.get("predicates").and_then(Value::as_array)
+                {
+                    for (predicate_index, predicate) in predicates.iter().enumerate() {
+                        validate_predicate_refs(
+                            predicate,
+                            &format!("{path}.predicates.{predicate_index}"),
+                            member,
+                            current.as_ref(),
+                            &step_outputs,
+                            issues,
+                        );
                     }
                 }
                 let mut properties = Map::new();
@@ -321,25 +321,22 @@ pub(super) fn infer_graph_schemas(
                     .as_ref()
                     .and_then(|schema| schema.get("items"))
                     .cloned();
-                let output = entry
-                    .get("step")
-                    .map(|child| {
-                        flow_leaf(
-                            child,
-                            &format!("{path}.step"),
-                            items.as_ref(),
-                            member,
-                            catalog,
-                            &step_outputs,
-                            true,
-                            issues,
-                        )
-                    })
-                    .flatten();
-                if let Some(child) = entry.get("step") {
-                    if let Some(id) = leaf_id(child) {
-                        step_outputs.insert(id.to_owned(), output.clone());
-                    }
+                let output = entry.get("step").and_then(|child| {
+                    flow_leaf(
+                        child,
+                        &format!("{path}.step"),
+                        items.as_ref(),
+                        member,
+                        catalog,
+                        &step_outputs,
+                        true,
+                        issues,
+                    )
+                });
+                if let Some(child) = entry.get("step")
+                    && let Some(id) = leaf_id(child)
+                {
+                    step_outputs.insert(id.to_owned(), output.clone());
                 }
                 current = output.map(|items| json!({"type":"array", "items":items}));
             }
@@ -452,6 +449,7 @@ fn step_output_schema(entry: &Value, catalog: &Catalog) -> Option<Value> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flow_leaf(
     entry: &Value,
     path: &str,

@@ -7,11 +7,40 @@ use serde_json::Value;
 
 use super::{API_BASE, reqwest};
 
+#[path = "github-comments.rs"]
+mod comments;
+
 pub(in crate::units) struct WriteAccess<'a> {
     token: Cow<'a, str>,
     client: &'a reqwest::Client,
     api: &'a str,
     git: &'a str,
+}
+
+#[derive(Debug)]
+pub(in crate::units) struct PullRequest {
+    pub(in crate::units) url: String,
+    pub(in crate::units) number: u64,
+    pub(in crate::units) repository_id: Option<u64>,
+}
+
+impl super::GithubTokenAuth {
+    pub(in crate::units) fn write_access(&self) -> WriteAccess<'_> {
+        #[cfg(test)]
+        let (api, git) = if self.api_base.starts_with("http://127.0.0.1:") {
+            (self.api_base.as_str(), self.api_base.as_str())
+        } else {
+            (API_BASE, "https://github.com")
+        };
+        #[cfg(not(test))]
+        let (api, git) = (API_BASE, "https://github.com");
+        WriteAccess {
+            token: Cow::Borrowed(&self.token),
+            client: &self.client,
+            api,
+            git,
+        }
+    }
 }
 
 impl crate::units::ProjectReads {
@@ -20,20 +49,7 @@ impl crate::units::ProjectReads {
         installation: Option<u64>,
     ) -> Option<WriteAccess<'_>> {
         if let Some(auth) = &self.github_token {
-            #[cfg(test)]
-            let (api, git) = if auth.api_base.starts_with("http://127.0.0.1:") {
-                (auth.api_base.as_str(), auth.api_base.as_str())
-            } else {
-                (API_BASE, "https://github.com")
-            };
-            #[cfg(not(test))]
-            let (api, git) = (API_BASE, "https://github.com");
-            return Some(WriteAccess {
-                token: Cow::Borrowed(&auth.token),
-                client: &auth.client,
-                api,
-                git,
-            });
+            return Some(auth.write_access());
         }
         let app = self.github_app.as_ref()?;
         let token = app.installation_access_token(installation? as f64).await?;
@@ -116,7 +132,7 @@ impl WriteAccess<'_> {
         branch: &str,
         base: &str,
         oid: &str,
-    ) -> Option<(String, u64)> {
+    ) -> Option<PullRequest> {
         if !valid_slug(slug) {
             return None;
         }
@@ -141,17 +157,51 @@ impl WriteAccess<'_> {
             .json()
             .await
             .ok()?;
-        let [pr] = rows.as_slice() else {
-            return None;
+        let mut matching = rows.into_iter().filter_map(|pr| {
+            let number = pr["number"].as_u64().filter(|n| *n > 0)?;
+            let url = format!("https://github.com/{slug}/pull/{number}");
+            (pr["html_url"] == url
+                && pr["head"]["ref"] == branch
+                && pr["base"]["ref"] == base
+                && pr["head"]["sha"] == oid
+                && pr["head"]["repo"]["full_name"] == slug)
+                .then(|| PullRequest {
+                    url,
+                    number,
+                    repository_id: pr["base"]["repo"]["id"].as_u64(),
+                })
+        });
+        let result = matching.next()?;
+        matching.next().is_none().then_some(result)
+    }
+
+    pub(in crate::units) async fn close_pull(&self, slug: &str, old: i64, new: u64) -> bool {
+        if !valid_slug(slug) {
+            return false;
+        }
+        let sent = |request: reqwest::RequestBuilder, body: Value| async move {
+            request
+                .bearer_auth(&*self.token)
+                .header(reqwest::header::USER_AGENT, "scarlett-factory")
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                .json(&body)
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success())
         };
-        let number = pr["number"].as_u64().filter(|n| *n > 0)?;
-        let url = format!("https://github.com/{slug}/pull/{number}");
-        (pr["html_url"] == url
-            && pr["head"]["ref"] == branch
-            && pr["base"]["ref"] == base
-            && pr["head"]["sha"] == oid
-            && pr["head"]["repo"]["full_name"] == slug)
-            .then_some((url, number))
+        let closed = sent(
+            self.client
+                .patch(format!("{}/repos/{slug}/pulls/{old}", self.api)),
+            serde_json::json!({"state":"closed"}),
+        )
+        .await;
+        closed
+            && sent(
+                self.client
+                    .post(format!("{}/repos/{slug}/issues/{old}/comments", self.api)),
+                serde_json::json!({"body":format!("Replaced by #{new}, which addresses the review.")}),
+            )
+            .await
     }
 
     pub(in crate::units) async fn create_pull(
@@ -159,7 +209,7 @@ impl WriteAccess<'_> {
         slug: &str,
         payload: &Value,
         oid: &str,
-    ) -> Option<(String, u64)> {
+    ) -> Option<PullRequest> {
         if !valid_slug(slug) {
             return None;
         }
@@ -180,6 +230,10 @@ impl WriteAccess<'_> {
         let number = body["number"].as_u64().filter(|n| *n > 0)?;
         let url = body["html_url"].as_str()?;
         (body["head"]["sha"] == oid && url == format!("https://github.com/{slug}/pull/{number}"))
-            .then(|| (url.to_owned(), number))
+            .then(|| PullRequest {
+                url: url.to_owned(),
+                number,
+                repository_id: body["base"]["repo"]["id"].as_u64(),
+            })
     }
 }

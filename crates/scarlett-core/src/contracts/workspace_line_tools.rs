@@ -268,6 +268,4 @@ mod tests {
             "totalLines": extraction.total_lines,
         })
     }
-
-    
 }

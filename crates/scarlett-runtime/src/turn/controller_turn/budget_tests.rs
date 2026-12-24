@@ -18,23 +18,47 @@ struct FakeProvider {
 }
 
 impl FakeProvider {
-    fn calls(&self) -> usize { self.state.lock().expect("provider state").0 }
-    fn bodies(&self) -> Vec<Value> { self.state.lock().expect("provider state").1.clone() }
+    fn calls(&self) -> usize {
+        self.state.lock().expect("provider state").0
+    }
+    fn bodies(&self) -> Vec<Value> {
+        self.state.lock().expect("provider state").1.clone()
+    }
 }
 
 impl AsyncChatProvider for FakeProvider {
-    fn stream<'a>(&'a self, body: &'a Value, _cancel: &'a CancelFlag) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        _cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
         Box::pin(async move {
             let chunks = {
-                let mut state = self.state.lock().map_err(|_| FactoryError::new("provider state poisoned"))?;
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| FactoryError::new("provider state poisoned"))?;
                 state.1.push(body.clone());
-                let chunks = self.steps.get(state.0).cloned().ok_or_else(|| FactoryError::new("provider script exhausted"))?;
+                let chunks = self
+                    .steps
+                    .get(state.0)
+                    .cloned()
+                    .ok_or_else(|| FactoryError::new("provider script exhausted"))?;
                 state.0 += 1;
                 chunks
             };
             let cancel = Arc::clone(&self.cancel);
             let stream = futures::stream::iter(chunks.into_iter().map(move |chunk| {
-                if chunk.get("_cancel").is_some() { cancel.store(true, Ordering::Relaxed); }
+                if chunk.get("_cancel").is_some() {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                if let Some(error) = chunk["_cancel_stream"].as_str() {
+                    cancel.store(true, Ordering::Relaxed);
+                    return Err(FactoryError::new(error));
+                }
+                if let Some(error) = chunk["_error"].as_str() {
+                    return Err(FactoryError::new(error));
+                }
                 Ok(chunk)
             }));
             Ok(AsyncChatReply::Stream(Box::pin(stream)))
@@ -67,10 +91,16 @@ struct EchoTools {
 }
 
 impl AsyncToolRunner for EchoTools {
-    fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+    fn run<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
             self.runs += 1;
-            if self.cancel_after == Some(self.runs) { self.cancel.store(true, Ordering::Relaxed); }
+            if self.cancel_after == Some(self.runs) {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
             match name {
                 "echo" => Ok(json!({"echoed": args["text"]})),
                 other => Err(FactoryError::new(format!("unknown tool {other}"))),
@@ -108,9 +138,18 @@ impl ThreadHistory for PendingHistory {
 
 impl AsyncRowSink for SavedRows {
     fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
-        Box::pin(async move { assert!(!rows.is_empty()); self.saves += 1; Ok(()) })
+        Box::pin(async move {
+            assert!(!rows.is_empty());
+            self.saves += 1;
+            Ok(())
+        })
     }
-    fn reserve_request<'a>(&'a mut self, _: &'a str, current: RequestBudget, tokens: usize) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+    fn reserve_request<'a>(
+        &'a mut self,
+        _: &'a str,
+        current: RequestBudget,
+        tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
         Box::pin(async move { Ok(current.after_request(tokens)) })
     }
 }
@@ -123,9 +162,19 @@ struct PersistedRows {
 
 impl AsyncRowSink for PersistedRows {
     fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
-        Box::pin(async move { assert!(!rows.is_empty()); self.rows = rows.to_vec(); self.saves += 1; Ok(()) })
+        Box::pin(async move {
+            assert!(!rows.is_empty());
+            self.rows = rows.to_vec();
+            self.saves += 1;
+            Ok(())
+        })
     }
-    fn reserve_request<'a>(&'a mut self, _: &'a str, current: RequestBudget, tokens: usize) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+    fn reserve_request<'a>(
+        &'a mut self,
+        _: &'a str,
+        current: RequestBudget,
+        tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
         Box::pin(async move { Ok(current.after_request(tokens)) })
     }
 }
@@ -144,12 +193,25 @@ impl DurableBudgetRows {
 }
 
 impl AsyncRowSink for DurableBudgetRows {
-    fn save<'a>(&'a mut self, _rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> { Box::pin(async { Ok(()) }) }
-    fn reserve_request<'a>(&'a mut self, logical_turn_id: &'a str, current: RequestBudget, request_tokens: usize) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+    fn save<'a>(&'a mut self, _rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn reserve_request<'a>(
+        &'a mut self,
+        logical_turn_id: &'a str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
         Box::pin(async move {
-            let mut budgets = self.store.0.lock().map_err(|_| FactoryError::new("durable budget state poisoned"))?;
+            let mut budgets = self
+                .store
+                .0
+                .lock()
+                .map_err(|_| FactoryError::new("durable budget state poisoned"))?;
             let budget = budgets.entry(logical_turn_id.to_owned()).or_insert(current);
-            let Some(next) = budget.after_request(request_tokens) else { return Ok(None); };
+            let Some(next) = budget.after_request(request_tokens) else {
+                return Ok(None);
+            };
             *budget = next;
             Ok(Some(next))
         })
@@ -161,9 +223,24 @@ struct AutoApprove {
 }
 
 impl AsyncApprovalGate for AutoApprove {
-    fn arm<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>> { Box::pin(async { Ok(()) }) }
-    fn decide<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
-        Box::pin(async move { self.decisions += 1; Ok(ApprovalDecision::Approved) })
+    fn arm<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn decide<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async move {
+            self.decisions += 1;
+            Ok(ApprovalDecision::Approved)
+        })
     }
 }
 
@@ -173,9 +250,26 @@ struct DenyGate {
 }
 
 impl AsyncApprovalGate for DenyGate {
-    fn arm<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>> { Box::pin(async { Ok(()) }) }
-    fn decide<'a>(&'a mut self, _: &'a str, _: &'a str, _: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
-        Box::pin(async move { self.decisions += 1; Ok(ApprovalDecision::Denied { reason: self.reason.clone() }) })
+    fn arm<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn decide<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async move {
+            self.decisions += 1;
+            Ok(ApprovalDecision::Denied {
+                reason: self.reason.clone(),
+            })
+        })
     }
 }
 
@@ -256,7 +350,8 @@ async fn run_durable_budget_turn(
         &mut sink,
         &cancel,
         |event| events.push(event),
-    ).await?;
+    )
+    .await?;
     Ok((
         provider.calls(),
         end_reason(&events).map(str::to_owned),
@@ -266,7 +361,8 @@ async fn run_durable_budget_turn(
 }
 
 #[tokio::test]
-async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> Result<(), FactoryError> {
+async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo()
+-> Result<(), FactoryError> {
     let mut first_request = build_chat_request("test-model", &[], &[]);
     first_request["messages"] = json!([
         {"role": "system", "content": "sys"},
@@ -284,7 +380,8 @@ async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> 
         &config,
         store.clone(),
         vec![vec![text_chunk("first response")]],
-    ).await?;
+    )
+    .await?;
     assert_eq!(calls, 1);
     assert_eq!(reason.as_deref(), Some("complete"));
     let after_first = RequestBudget {
@@ -306,7 +403,8 @@ async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> 
         &config,
         store.clone(),
         vec![vec![text_chunk("resumed response")]],
-    ).await?;
+    )
+    .await?;
     assert_eq!(
         calls, 1,
         "a resumed request uses the stored remaining rounds"
@@ -345,11 +443,12 @@ async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> 
             let mut config = self::config("sys", 5, yolo);
             config.logical_turn_id = "logical-turn".to_owned();
 
-        let (calls, reason, approvals, tool_runs) = run_durable_budget_turn(
-            &config,
-            store.clone(),
-            vec![vec![tool_chunk("c0", &args)]],
-        ).await?;
+            let (calls, reason, approvals, tool_runs) = run_durable_budget_turn(
+                &config,
+                store.clone(),
+                vec![vec![tool_chunk("c0", &args)]],
+            )
+            .await?;
             assert_eq!(calls, 1);
             assert_eq!(reason.as_deref(), Some("budget_exhausted"));
             assert_eq!(approvals, if yolo { 0 } else { 1 });
@@ -376,7 +475,8 @@ async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> 
                 &config,
                 store.clone(),
                 vec![vec![text_chunk("must not be sent")]],
-            ).await?;
+            )
+            .await?;
             assert_eq!(
                 calls, 0,
                 "reconstructing a turn must not restore its budget"
@@ -398,7 +498,8 @@ async fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> 
                 &independent,
                 store,
                 vec![vec![text_chunk("independent turn")]],
-            ).await?;
+            )
+            .await?;
             assert_eq!(calls, 1, "a distinct logical turn receives its own budget");
             assert_eq!(reason.as_deref(), Some("complete"));
         }
@@ -413,7 +514,10 @@ where
     F: FnMut(Value) + Send,
 {
     fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>> {
-        Box::pin(async move { (self.0)(event); Ok(()) })
+        Box::pin(async move {
+            (self.0)(event);
+            Ok(())
+        })
     }
 }
 
@@ -430,14 +534,7 @@ where
     F: FnMut(Value) + Send,
 {
     drive_with_history(
-        provider,
-        config,
-        gate,
-        tools,
-        sink,
-        cancel,
-        &NoHistory,
-        emit,
+        provider, config, gate, tools, sink, cancel, &NoHistory, emit,
     )
     .await
 }
@@ -484,8 +581,14 @@ async fn pending_follow_up_restarts_after_stream_completion() -> Result<(), Fact
         cancel: Arc::clone(&cancel),
     };
     let history = PendingHistory(Mutex::new(VecDeque::from([
-        vec![("please continue".to_owned(), json!({"text":"please continue","requestContext":{"turn":1}}))],
-        vec![("one more thing".to_owned(), json!({"text":"one more thing","files":["notes.txt"]}))],
+        vec![(
+            "please continue".to_owned(),
+            json!({"text":"please continue","requestContext":{"turn":1}}),
+        )],
+        vec![(
+            "one more thing".to_owned(),
+            json!({"text":"one more thing","files":["notes.txt"]}),
+        )],
     ])));
     let mut sink = PersistedRows::default();
     let mut events = Vec::new();
@@ -517,11 +620,15 @@ async fn pending_follow_up_restarts_after_stream_completion() -> Result<(), Fact
         json!({"role":"user","content":"please continue"}),
     );
     assert_eq!(
-        events.iter().find(|event| {
-            event["type"] == "message_start"
-                && event["message"]["role"] == "signal"
-                && event["message"]["content"]["metadata"]["signal"]["requestContext"]["turn"] == 1
-        }).is_some(),
+        events
+            .iter()
+            .find(|event| {
+                event["type"] == "message_start"
+                    && event["message"]["role"] == "signal"
+                    && event["message"]["content"]["metadata"]["signal"]["requestContext"]["turn"]
+                        == 1
+            })
+            .is_some(),
         true,
         "follow-up event retains its supplied signal metadata",
     );
@@ -543,13 +650,20 @@ async fn pending_follow_up_restarts_after_stream_completion() -> Result<(), Fact
     );
     assert_eq!(sink.saves, 1);
     for (message, metadata) in [
-        ("please continue", json!({"text":"please continue","requestContext":{"turn":1}})),
-        ("one more thing", json!({"text":"one more thing","files":["notes.txt"]})),
+        (
+            "please continue",
+            json!({"text":"please continue","requestContext":{"turn":1}}),
+        ),
+        (
+            "one more thing",
+            json!({"text":"one more thing","files":["notes.txt"]}),
+        ),
     ] {
         assert!(sink.rows.iter().any(|row| {
             row["role"] == "signal"
                 && row["content"]["parts"][0]["text"] == message
-                && row["content"]["metadata"]["signal"]["requestContext"] == metadata["requestContext"]
+                && row["content"]["metadata"]["signal"]["requestContext"]
+                    == metadata["requestContext"]
                 && row["content"]["metadata"]["signal"]["files"] == metadata["files"]
         }));
     }
@@ -559,9 +673,13 @@ async fn pending_follow_up_restarts_after_stream_completion() -> Result<(), Fact
 
 #[tokio::test]
 async fn empty_stream_never_reports_a_completed_coding_turn() {
-    for chunks in [vec![], vec![text_chunk("")], vec![json!({
-        "choices": [{"delta": {}, "finish_reason": "length"}]
-    })]] {
+    for chunks in [
+        vec![],
+        vec![text_chunk("")],
+        vec![json!({
+            "choices": [{"delta": {}, "finish_reason": "length"}]
+        })],
+    ] {
         let cancel = Arc::new(AtomicBool::new(false));
         let provider = FakeProvider {
             steps: vec![chunks],
@@ -582,7 +700,8 @@ async fn empty_stream_never_reports_a_completed_coding_turn() {
             &mut sink,
             &cancel,
             |event| events.push(event),
-        ).await;
+        )
+        .await;
         assert_eq!(
             result.err().map(|error| error.to_string()).as_deref(),
             Some("provider ended without assistant text or tool calls")
@@ -590,6 +709,199 @@ async fn empty_stream_never_reports_a_completed_coding_turn() {
         assert_ne!(end_reason(&events), Some("complete"));
         assert_eq!(sink.saves, 1);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_reply_is_asked_again_and_gives_up_after_four_retries() -> Result<(), FactoryError> {
+    let empty = || vec![json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})];
+    let tool = || vec![tool_chunk("c0", "{}")];
+    let answer = || vec![text_chunk("done")];
+    for (steps, calls, runs, outcome) in [
+        (vec![tool(), empty(), empty(), answer()], 4, 1, None),
+        (
+            vec![empty(), tool(), empty(), empty(), answer()],
+            5,
+            1,
+            None,
+        ),
+        (
+            vec![
+                tool(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                empty(),
+                answer(),
+            ],
+            6,
+            1,
+            Some("provider ended without assistant text or tool calls"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut tools = EchoTools {
+            runs: 0,
+            cancel_after: None,
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut tools,
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!((provider.calls(), tools.runs), (calls, runs));
+        let bodies = provider.bodies();
+        let last = bodies.last().map(messages_of).unwrap_or_default();
+        assert_eq!(
+            last.iter()
+                .rev()
+                .take_while(|message| message["content"] == super::EMPTY_REPLY_NOTICE)
+                .count(),
+            1
+        );
+        assert_eq!(end_reason(&events) == Some("complete"), outcome.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
+    for (error, fault) in [
+        (
+            "JsonError: EOF while parsing an object at line 1 column 9",
+            "JsonError: EOF while parsing an object at line 1 column 9",
+        ),
+        (
+            "JsonError: invalid type: string \"sk-secret\", expected a map at line 1 column 9",
+            "JsonError: invalid type: string … at line 1 column 9",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (http://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
+        ),
+        (
+            "HttpError: Http client error: error decoding response body from http://10.0.0.7:8080/v1",
+            "HttpError: Http client error: error decoding response body from [url]",
+        ),
+        (
+            "HttpError: Invalid status code 401 Unauthorized with message: {\"error\":{\"code\":\"invalid_api_key\"}}",
+            "HttpError: Invalid status code 401 Unauthorized",
+        ),
+        (
+            "HttpError: Invalid status code 500 Internal Server Error with message: gateway down",
+            "HttpError: Invalid status code 500 Internal Server Error",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (https://10.0.0.7:8080/v1) [connection refused]",
+            "connection refused",
+        ),
+        (
+            "HttpError: Http client error: error sending request for url (http://user:sk-secret@host/v1) [connection refused]",
+            "connection refused",
+        ),
+    ] {
+        assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_the_turn()
+-> Result<(), FactoryError> {
+    let broken = |error: &str| vec![json!({ "_error": error })];
+    let json_error = "JsonError: missing field `choices`";
+    let answer = || vec![text_chunk("done")];
+    let started = || vec![text_chunk("half"), json!({ "_error": json_error })];
+    for (steps, calls, outcome) in [
+        (vec![broken(json_error), answer()], 2, None),
+        (
+            vec![
+                broken("ResponseError: the reply ended before the provider ended it"),
+                broken("TimeoutError: the streamed reply sent no event for 60s"),
+                answer(),
+            ],
+            3,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            5,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            5,
+            Some(json_error),
+        ),
+        (vec![started(), answer()], 1, Some(json_error)),
+        (
+            vec![broken("invalid authentication: 401"), answer()],
+            1,
+            Some("invalid authentication: 401"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut EchoTools {
+                runs: 0,
+                cancel_after: None,
+                cancel: Arc::clone(&cancel),
+            },
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!(provider.calls(), calls);
+        let bodies = provider.bodies();
+        assert!(
+            bodies
+                .iter()
+                .all(|body| messages_of(body) == messages_of(&bodies[0]))
+        );
+    }
+    Ok(())
 }
 
 fn tool_rounds(count: usize, args: &str) -> Vec<Vec<Value>> {
@@ -636,7 +948,8 @@ async fn controller_request_at_byte_budget_is_sent_and_one_byte_over_is_rejected
             &mut sink,
             &cancel,
             |event| events.push(event),
-        ).await?;
+        )
+        .await?;
         let _rows = completion.rows;
         Ok::<_, FactoryError>((provider.calls(), events))
     };
@@ -874,8 +1187,8 @@ async fn exhausted_budget_never_consults_gate_in_yolo() {
 
 #[tokio::test]
 async fn declined_calls_still_charge_cumulatively() {
-    let instructions = "I".repeat(30_000);
-    let args = json!({"text": "x".repeat(6_000)}).to_string();
+    let instructions = "I".repeat(90_000);
+    let args = json!({"text": "x".repeat(18_000)}).to_string();
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = FakeProvider {
         steps: tool_rounds(50, &args),
@@ -922,6 +1235,86 @@ async fn declined_calls_still_charge_cumulatively() {
         .last()
         .expect("a declined tool row");
     assert_eq!(declined["content"], json!("nope"));
+}
+
+#[tokio::test]
+async fn provider_cancellation_error_preserves_partial_text_under_its_live_id() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: vec![vec![
+            text_chunk("partial"),
+            json!({"_cancel_stream":"chat stream cancelled"}),
+        ]],
+        state: Mutex::new((0, Vec::new())),
+        cancel: Arc::clone(&cancel),
+    };
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut events = Vec::new();
+    let completion = drive(
+        &provider,
+        &config("sys", 10, false),
+        &mut AutoApprove { decisions: 0 },
+        &mut tools,
+        &mut SavedRows { saves: 0 },
+        &cancel,
+        |event| events.push(event),
+    )
+    .await
+    .expect("cancellation settles the partial turn");
+    assert_eq!(end_reason(&events), Some("aborted"));
+    let live = events
+        .iter()
+        .find_map(|event| {
+            (event["type"] == "message_start" && event["message"]["role"] == "assistant")
+                .then(|| &event["message"]["id"])
+        })
+        .expect("live assistant message");
+    assert!(
+        completion
+            .rows
+            .iter()
+            .any(|row| &row["id"] == live && row.to_string().contains("partial"))
+    );
+}
+
+#[tokio::test]
+async fn provider_failure_racing_cancellation_still_reports_the_failure() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: vec![vec![
+            text_chunk("partial"),
+            json!({"_cancel_stream":"upstream failed"}),
+        ]],
+        state: Mutex::new((0, Vec::new())),
+        cancel: Arc::clone(&cancel),
+    };
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut sink = SavedRows { saves: 0 };
+    let mut events = Vec::new();
+    let result = drive(
+        &provider,
+        &config("sys", 10, false),
+        &mut AutoApprove { decisions: 0 },
+        &mut tools,
+        &mut sink,
+        &cancel,
+        |event| events.push(event),
+    )
+    .await;
+    assert_eq!(
+        result.expect_err("upstream failure is not an abort").0,
+        "upstream failed"
+    );
+    assert_eq!(sink.saves, 1);
+    assert_ne!(end_reason(&events), Some("aborted"));
 }
 
 #[tokio::test]
@@ -1004,7 +1397,11 @@ async fn cancellation_after_completed_tool_persists_its_result_without_starting_
     assert_eq!(persisted.len(), 3);
     assert_eq!(persisted[1]["tool_calls"][0]["id"], json!("c0"));
     assert_eq!(persisted[2]["tool_call_id"], json!("c0"));
-    assert!(persisted[2]["content"].as_str().is_some_and(|body| body.contains("hello")));
+    assert!(
+        persisted[2]["content"]
+            .as_str()
+            .is_some_and(|body| body.contains("hello"))
+    );
 }
 
 #[tokio::test]
@@ -1038,8 +1435,16 @@ async fn streamed_text_and_tool_arguments_share_a_cumulative_byte_limit() {
     .expect_err("combined output beyond the byte cap is rejected");
     assert!(error.to_string().contains("controller response exceeds"));
     assert_eq!(sink.saves, 1, "the provider failure is persisted");
-    assert!(sink.rows.iter().any(|row| row.to_string().contains("ProviderStreamError")));
-    assert!(!events.iter().any(|event| event["type"] == "tool_input_delta"));
+    assert!(
+        sink.rows
+            .iter()
+            .any(|row| row.to_string().contains("ProviderStreamError"))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == "tool_input_delta")
+    );
     assert_eq!(tools.runs, 0);
 }
 
@@ -1241,7 +1646,10 @@ async fn check_parked_rounds(limit: usize, yolo: bool) {
                 responder_hub.close().expect("close timed-out gate");
             }
             assert!(matches!(parked, Ok(ParkWait::Parked)));
-            assert_eq!(response.expect("approval response"), json!({"accepted":true}));
+            assert_eq!(
+                response.expect("approval response"),
+                json!({"accepted":true})
+            );
         }))
     };
     let completion = drive(
@@ -1300,7 +1708,10 @@ async fn parked_approval_cancelled_releases_gate_and_stops_turn() {
     let cancel = Arc::new(AtomicBool::new(false));
     let args = json!({"text": "hello"}).to_string();
     let provider = FakeProvider {
-        steps: vec![vec![tool_chunk("c0", &args)]],
+        steps: vec![vec![
+            text_chunk("waiting for approval"),
+            tool_chunk("c0", &args),
+        ]],
         state: Mutex::new((0, Vec::new())),
         cancel: Arc::clone(&cancel),
     };
@@ -1341,9 +1752,24 @@ async fn parked_approval_cancelled_releases_gate_and_stops_turn() {
     )
     .await;
     waiter.join().expect("cancellation thread completes");
-    let error = outcome.expect_err("cancellation must fail the parked turn");
-    assert!(error.to_string().contains("controller turn cancelled"));
+    let outcome = outcome.expect("cancellation settles the parked turn");
+    assert_eq!(end_reason(&events), Some("aborted"));
+    let live = events
+        .iter()
+        .find_map(|event| {
+            (event["type"] == "message_start" && event["message"]["role"] == "assistant")
+                .then(|| &event["message"]["id"])
+        })
+        .expect("live assistant message");
+    assert!(outcome.rows.iter().any(|row| {
+        &row["id"] == live
+            && row["content"]["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|part| part["text"] == "waiting for approval")
+    }));
     assert_eq!(provider.calls(), 1);
     assert_eq!(tools.runs, 0, "the cancelled call never runs");
-    assert_eq!(sink.saves, 0);
+    assert_eq!(sink.saves, 1);
 }

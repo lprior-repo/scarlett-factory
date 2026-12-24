@@ -4,8 +4,39 @@ use serde::Deserialize;
 use crate::{ErrorNotice, api};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
+enum FleetResponse {
+    On(FleetStatus),
+    Off(FleetOff),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct FleetOff {
+    #[serde(deserialize_with = "require_false")]
+    configured: bool,
+}
+
+fn require_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let configured = bool::deserialize(deserializer)?;
+    if configured {
+        return Err(serde::de::Error::custom("Fleet is configured"));
+    }
+    Ok(configured)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct FleetStatus {
+    #[serde(rename = "configured", deserialize_with = "require_true")]
+    _configured: bool,
     scope: String,
     observation_complete: bool,
     actual_running: Option<u16>,
@@ -78,8 +109,19 @@ struct FleetIntake {
     updated_at_ms: i64,
 }
 
-async fn load_status() -> Result<FleetStatus, api::ApiError> {
+async fn load_status() -> Result<FleetResponse, api::ApiError> {
     api::get("/api/factory/fleet/status").await
+}
+
+fn require_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let configured = bool::deserialize(deserializer)?;
+    if !configured {
+        return Err(serde::de::Error::custom("Fleet is not configured"));
+    }
+    Ok(configured)
 }
 
 fn drift_label(drift: i64) -> &'static str {
@@ -165,7 +207,13 @@ pub(crate) fn FleetPage() -> Element {
                         p { class: "muted", "No live fleet values are shown while the authenticated status endpoint is unavailable." }
                     }
                 },
-                Some(Ok(snapshot)) => {
+                Some(Ok(FleetResponse::Off(_))) => rsx! {
+                    section { class: "fleet-unavailable", "data-testid": "fleet-off", aria_labelledby: "fleet-off-heading",
+                        h2 { id: "fleet-off-heading", "Fleet is off" }
+                        p { class: "muted", "Configure and enable the fleet with SCARLETT_FLEET_CONFIG to view fleet status." }
+                    }
+                },
+                Some(Ok(FleetResponse::On(snapshot))) => {
                     let observation_complete = snapshot.observation_complete && snapshot.actual_running.is_some() && snapshot.drift.is_some();
                     let occupied = if observation_complete {
                         snapshot.actual_running.map(|running| u64::from(running) + u64::from(snapshot.reserved_slots))
@@ -221,7 +269,7 @@ pub(crate) fn FleetPage() -> Element {
                             }
                         }
                         div { class: "fleet-grid",
-                            section { class: "fleet-card", aria_labelledby: "fleet-capacity-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-capacity-heading",
                                 h2 { id: "fleet-capacity-heading", "Capacity" }
                                 p { class: "fleet-primary-stat", "{capacity_display}" }
                                 p { class: "muted", "Observed running workers plus durable reservations" }
@@ -245,7 +293,7 @@ pub(crate) fn FleetPage() -> Element {
                                     div { dt { "Parked" } dd { "{snapshot.parked}" } }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-queue-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-queue-heading",
                                 h2 { id: "fleet-queue-heading", "Queue & blockers" }
                                 p { class: "fleet-primary-stat", "{queue_age}" }
                                 p { class: "muted", "Oldest queued work age" }
@@ -262,7 +310,7 @@ pub(crate) fn FleetPage() -> Element {
                                     }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-ratio-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-ratio-heading",
                                 h2 { id: "fleet-ratio-heading", "Model tier policy" }
                                 p { class: "fleet-primary-stat", "{snapshot.sol_low_auto_ratio}:1" }
                                 p { class: "muted", "Configured policy {snapshot.policy.sol_low_auto_ratio}:1; maximum SolLow ratio to ledger running Auto" }
@@ -280,7 +328,7 @@ pub(crate) fn FleetPage() -> Element {
                                 }
                                 p { class: "muted", "{ratio_label(snapshot.sol_low_ratio_drift)}; ledger running + reserved SolLow minus target maximum." }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-reconciliation-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-reconciliation-heading",
                                 h2 { id: "fleet-reconciliation-heading", "Observation reconciliation" }
                                 if observation_complete {
                                     if let Some(drift) = snapshot.drift {
@@ -300,7 +348,7 @@ pub(crate) fn FleetPage() -> Element {
                                 p { class: "fleet-status-line", "{reconciliation_display}" }
                                 p { class: "muted", "Per-role drift is not reported by this endpoint." }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-throughput-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-throughput-heading",
                                 h2 { id: "fleet-throughput-heading", "Measured throughput" }
                                 p { class: "muted", "Event-ledger window: {snapshot.throughput.window_ms} ms" }
                                 if !snapshot.throughput.window_complete {
@@ -327,7 +375,7 @@ pub(crate) fn FleetPage() -> Element {
                                     div { dt { "Replenishment delay (average)" } dd { "{metric_ms(snapshot.throughput.replenishment_delay_avg_ms)}" } }
                                 }
                             }
-                            section { class: "fleet-card", aria_labelledby: "fleet-intake-heading",
+                            crate::ui::Panel { class: "fleet-card", heading: "fleet-intake-heading",
                                 h2 { id: "fleet-intake-heading", "Intake" }
                                 p { class: if snapshot.intake.paused { "fleet-status-line fleet-drift-warning" } else { "fleet-status-line fleet-drift-good" }, "{paused_label}" }
                                 if let Some(actor) = snapshot.intake.actor.as_deref() {
@@ -348,12 +396,13 @@ pub(crate) fn FleetPage() -> Element {
 
 #[cfg(test)]
 mod tests {
-    use super::{FleetStatus, drift_label, queue_age, ratio_label};
+    use super::{FleetOff, FleetResponse, FleetStatus, drift_label, queue_age, ratio_label};
 
     #[test]
     fn status_decodes_the_live_wire_contract_without_inventing_optional_values() {
         let parsed = serde_json::from_str::<FleetStatus>(
             r#"{
+                "configured":true,
                 "scope":"global",
                 "observationComplete":true,
                 "actualRunning":12,
@@ -399,12 +448,19 @@ mod tests {
                 "intake":{"paused":true,"actor":null,"reason":"operator hold","updatedAtMs":42}
             }"#,
         );
-        assert!(parsed.is_ok(), "status should match the observer endpoint contract: {parsed:?}");
+        assert!(
+            parsed.is_ok(),
+            "status should match the observer endpoint contract: {parsed:?}"
+        );
         let Ok(status) = parsed else {
             return;
         };
 
         assert_eq!(status.scope, "global");
+        assert!(matches!(
+            serde_json::from_str::<FleetResponse>(r#"{"configured":true,"scope":"global"}"#),
+            Err(_)
+        ));
         assert_eq!(status.policy.global_cap, 20);
         assert_eq!(status.policy.sol_low_auto_ratio, 2);
         assert!(status.observation_complete);
@@ -440,11 +496,23 @@ mod tests {
     }
 
     #[test]
+    fn fleet_off_response_decodes_without_fabricating_status_values() {
+        assert!(matches!(
+            serde_json::from_str::<FleetResponse>(r#"{"configured":false}"#),
+            Ok(FleetResponse::Off(FleetOff { configured: false }))
+        ));
+        assert!(serde_json::from_str::<FleetResponse>(r#"{"configured":true}"#).is_err());
+    }
+
+    #[test]
     fn missing_live_fields_fail_closed_instead_of_defaulting_to_zero() {
         assert!(serde_json::from_str::<FleetStatus>(r#"{"scope":"global"}"#).is_err());
-        let incomplete = r#"{"scope":"global","observationComplete":false,"actualRunning":null,"ledgerRunning":4,"reservedSlots":1,"parked":0,"drift":null,"oldestQueueAgeMs":null,"capacity":20,"availableSlots":19,"blockers":[],"throughputPerMinute":0.0,"throughput":{"windowMs":1,"windowComplete":false,"admissionsStarted":0,"admissionsPerMinute":0.0,"workerStarts":0,"completions":0,"completionsPerMinute":0.0,"completionSuccesses":0,"failures":0,"failuresPerMinute":0.0,"cancellations":0,"leaseExpirations":0,"verifiedShipments":null,"verifiedShipmentsPerMinute":null,"replenishments":0,"replenishmentsPerMinute":0.0,"replenishmentDelaySamples":0,"replenishmentDelayComplete":false,"replenishmentDelayP50Ms":null,"replenishmentDelayAvgMs":null},"runningAuto":10,"runningSolLow":2,"reservedAuto":3,"reservedSolLow":1,"solLowTargetMax":5,"solLowRatioDrift":-2,"solLowAutoRatio":99,"policy":{"globalCap":20,"solLowAutoRatio":99,"generation":1},"intake":{"paused":false,"actor":null,"reason":null,"updatedAtMs":0}}"#;
+        let incomplete = r#"{"configured":true,"scope":"global","observationComplete":false,"actualRunning":null,"ledgerRunning":4,"reservedSlots":1,"parked":0,"drift":null,"oldestQueueAgeMs":null,"capacity":20,"availableSlots":19,"blockers":[],"throughputPerMinute":0.0,"throughput":{"windowMs":1,"windowComplete":false,"admissionsStarted":0,"admissionsPerMinute":0.0,"workerStarts":0,"completions":0,"completionsPerMinute":0.0,"completionSuccesses":0,"failures":0,"failuresPerMinute":0.0,"cancellations":0,"leaseExpirations":0,"verifiedShipments":null,"verifiedShipmentsPerMinute":null,"replenishments":0,"replenishmentsPerMinute":0.0,"replenishmentDelaySamples":0,"replenishmentDelayComplete":false,"replenishmentDelayP50Ms":null,"replenishmentDelayAvgMs":null},"runningAuto":10,"runningSolLow":2,"reservedAuto":3,"reservedSolLow":1,"solLowTargetMax":5,"solLowRatioDrift":-2,"solLowAutoRatio":99,"policy":{"globalCap":20,"solLowAutoRatio":99,"generation":1},"intake":{"paused":false,"actor":null,"reason":null,"updatedAtMs":0}}"#;
         let parsed = serde_json::from_str::<FleetStatus>(incomplete);
-        assert!(parsed.is_ok(), "incomplete observation should remain a valid wire response");
+        assert!(
+            parsed.is_ok(),
+            "incomplete observation should remain a valid wire response"
+        );
         if let Ok(status) = parsed {
             assert!(!status.observation_complete);
             assert_eq!(status.actual_running, None);

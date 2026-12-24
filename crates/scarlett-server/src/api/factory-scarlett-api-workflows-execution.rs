@@ -30,6 +30,7 @@ pub(in crate::units) mod dynamic;
 pub(super) mod events;
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
+const BULK_RESTART_PAGE_SIZE: i64 = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum StartError {
@@ -308,7 +309,7 @@ async fn start_workflow_run(
             return Err(StartError::Finished(status.clone()));
         }
         (_, Some((_, false))) => return Err(StartError::ForeignRun),
-        (_, Some((status, true))) if status != "pending" && !final_stream_status(status) => {
+        (_, Some((status, true))) if status != "pending" => {
             return Err(StartError::StartState(status.clone()));
         }
         _ => {}
@@ -456,7 +457,7 @@ async fn replay_execution(
     }
     prepare_replay(route, run.workflow_id, run.run_id, native, &first, body)
         .map_err(StartError::Replay)?;
-    drop(first);
+    let prior = matches!(route, "time-travel" | "time-travel-stream").then_some(first);
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
     let Some((status, native)) = run_admission(&mut *tx, run.workflow_id, run.run_id, true).await?
@@ -473,17 +474,101 @@ async fn replay_execution(
     let snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id)
         .await?
         .snapshot;
+    if prior.is_some_and(|prior| prior != snapshot) {
+        return Ok(native_json(
+            StatusCode::CONFLICT,
+            json!({
+                "code":"WORKFLOW_TIME_TRAVEL_ALREADY_CLAIMED",
+                "error":"Workflow run changed before time travel could settle; re-read the run and try again"
+            }),
+            headers,
+        ));
+    }
     if snapshot["status"].as_str() != Some(&status) {
         return Err(StartError::Replay(ReplayError::WrongState));
     }
     let plan = prepare_replay(route, run.workflow_id, run.run_id, native, &snapshot, body)
         .map_err(StartError::Replay)?;
     let now = Utc::now();
+    let start = plan.next_step_index();
     let prepared = plan.execute(now.timestamp_millis(), headers);
     persist_replay(&mut tx, run, fence, &snapshot, &prepared.outcome, now).await?;
     release_workflow_checkpoint_in_tx(&mut tx, fence).await?;
     tx.commit().await?;
+    if route == "time-travel-stream" {
+        return Ok(factory_scarlett_api_workflow_stream::respond_suffix(
+            run.workflow_id,
+            run.run_id,
+            &prepared.outcome,
+            start,
+            headers,
+        ));
+    }
     Ok(prepared.wire)
+}
+
+pub(super) async fn bulk_restart_sweep(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+) -> Result<(), sqlx::Error> {
+    let Some(last) = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT max(run_id) FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND status IN ('running','waiting')",
+    )
+    .bind(workflow_id)
+    .fetch_one(pool)
+    .await?
+    else {
+        return Ok(());
+    };
+    let headers = HeaderMap::new();
+    let mut after: Option<String> = None;
+    let mut restarted = 0_usize;
+    let mut skipped = 0_usize;
+    loop {
+        let mut run_ids = sqlx::query_scalar::<_, String>(
+            "SELECT run_id FROM public.scarlett_workflow_runs
+             WHERE workflow_name = $1 AND status IN ('running','waiting')
+               AND ($2::text IS NULL OR run_id > $2) AND run_id <= $3
+             ORDER BY run_id LIMIT $4",
+        )
+        .bind(workflow_id)
+        .bind(after.as_deref())
+        .bind(&last)
+        .bind(BULK_RESTART_PAGE_SIZE)
+        .fetch_all(pool)
+        .await?;
+        let Some(end) = run_ids.last() else {
+            break;
+        };
+        for run_id in &run_ids {
+            let run = MountedRun {
+                pool,
+                workflow_id,
+                workflow,
+                run_id,
+            };
+            match replay_execution(run, "restart", None, &headers).await {
+                Ok(response) if response.status().is_success() => restarted += 1,
+                Ok(_) => skipped += 1,
+                Err(cause) => {
+                    tracing::warn!(%cause, workflow_id, %run_id, "Skipped workflow run during bulk restart");
+                    skipped += 1;
+                }
+            }
+        }
+        if end == &last {
+            break;
+        }
+        after = run_ids.pop();
+    }
+    tracing::info!(
+        workflow_id,
+        restarted,
+        skipped,
+        "Bulk restart sweep finished"
+    );
+    Ok(())
 }
 
 async fn persist_replay(
@@ -526,7 +611,7 @@ pub(super) async fn handle_replay(
         Err(_) => return invalid_body("root", "Invalid input", headers),
     };
     let body = match route {
-        "time-travel" => match time_travel_body(&bytes, is_json, headers) {
+        "time-travel" | "time-travel-stream" => match time_travel_body(&bytes, is_json, headers) {
             Ok(body) => Some(body),
             Err(response) => return response,
         },

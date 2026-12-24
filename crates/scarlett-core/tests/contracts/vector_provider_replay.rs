@@ -34,7 +34,10 @@ fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Er
         match translate(input) {
             Ok(None) => assert!(record.get("ok").is_some_and(undefined), "{line}"),
             Ok(Some(actual)) => {
-                let expected = record.get("corrected").or_else(|| record.get("ok")).ok_or_else(|| io::Error::other(line))?;
+                let expected = record
+                    .get("corrected")
+                    .or_else(|| record.get("ok"))
+                    .ok_or_else(|| io::Error::other(line))?;
                 let parsed;
                 let expected =
                     if let (Wire::JsonInputAndOutput, Some(value)) = (wire, expected.as_str()) {
@@ -197,7 +200,8 @@ fn duckdb_contains_escapes_like_metacharacters_and_accepts_empty_arrays() -> Res
         ("escape", "!", "LIKE '%!!%' ESCAPE '!'"),
     ] {
         let input = json!({(field): {"$contains": needle}});
-        let translated = duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
+        let translated =
+            duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
         let clause = translated
             .get("clause")
             .and_then(Value::as_str)
@@ -206,7 +210,8 @@ fn duckdb_contains_escapes_like_metacharacters_and_accepts_empty_arrays() -> Res
     }
     for operator in ["$contains", "$all"] {
         let input = json!({"items": {(operator): []}});
-        let translated = duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
+        let translated =
+            duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
         let clause = translated
             .get("clause")
             .and_then(Value::as_str)

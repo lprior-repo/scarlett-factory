@@ -3,6 +3,7 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
+use crate::ui::{Actions, Button, Field, Icon, SectionHeader};
 use crate::{
     ErrorNotice,
     api::{self, ApiError},
@@ -95,6 +96,10 @@ struct CatalogModel {
     credential_label: Option<String>,
     #[serde(default)]
     credential_holder: Option<String>,
+    #[serde(default)]
+    chat_supported: Option<bool>,
+    #[serde(default)]
+    chat_support_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -258,13 +263,9 @@ pub(super) fn ModelSettings(project_id: String) -> Element {
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-models",
             h1 { id: "settings-models", "Models" }
-            div { role: "group", "aria-label": "Model defaults",
-                button { r#type: "button", "aria-pressed": !personal(), disabled: pending(),
-                    onclick: move |_| personal.set(false), "Factory defaults"
-                }
-                button { r#type: "button", "aria-pressed": personal(), disabled: pending(),
-                    onclick: move |_| personal.set(true), "Personal defaults"
-                }
+            div { class: "segments", role: "group", "aria-label": "Model defaults",
+                button { class: if !personal() { "action primary" } else { "action" }, r#type: "button", aria_pressed: !personal(), disabled: pending(), onclick: move |_| personal.set(false), "Factory defaults" }
+                button { class: if personal() { "action primary" } else { "action" }, r#type: "button", aria_pressed: personal(), disabled: pending(), onclick: move |_| personal.set(true), "Personal defaults" }
             }
             if personal() {
                 PersonalModels { pending }
@@ -365,12 +366,14 @@ struct ModelRow {
     id: String,
     detail: String,
     available: Option<bool>,
+    chat_warning: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
 struct CatalogRow {
     id: String,
     detail: String,
+    chat_warning: Option<String>,
 }
 
 fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow> {
@@ -391,10 +394,26 @@ fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow
                             .iter()
                             .any(|entry| entry.id == model.model_id)
                     }),
+                    chat_warning: catalog
+                        .and_then(|catalog| {
+                            catalog
+                                .models
+                                .iter()
+                                .find(|entry| entry.id == model.model_id)
+                        })
+                        .filter(|entry| entry.chat_supported == Some(false))
+                        .map(|entry| chat_warning(entry.chat_support_reason.as_deref())),
                 })
                 .collect(),
         })
         .collect()
+}
+
+fn chat_warning(reason: Option<&str>) -> String {
+    format!(
+        "Not supported in chat yet{}",
+        reason.map_or_else(String::new, |reason| format!(": {reason}"))
+    )
 }
 
 fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
@@ -414,6 +433,8 @@ fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
             CatalogRow {
                 id: entry.id.clone(),
                 detail,
+                chat_warning: (entry.chat_supported == Some(false))
+                    .then(|| chat_warning(entry.chat_support_reason.as_deref())),
             }
         })
         .collect()
@@ -514,6 +535,7 @@ fn ModelForm(
 
     rsx! {
         div {
+            class: "model-defaults",
             id: if personal { "personal-defaults" } else { "factory-defaults" },
             if !personal {
                 p { class: "muted", "Model packs and model scope for this factory." }
@@ -522,7 +544,7 @@ fn ModelForm(
                 p { class: "muted", "Organization administrator access is required to change model settings." }
             }
 
-            dl {
+            dl { class: "facts",
                 if !personal {
                     dt { "Model scope" }
                     dd { "{scope_label}" }
@@ -535,11 +557,23 @@ fn ModelForm(
                 }
             }
 
-            h2 { if personal { "Your model packs" } else { "Model packs" } }
-            if !read_only {
-                button { r#type: "button", disabled: pending() || packs_view.len() >= MAX_PACKS,
-                    onclick: move |_| { removing.set(None); editing.set(Some(PackEdit::New)); },
-                    "New pack"
+            SectionHeader { title: if personal { "Your model packs".to_owned() } else { "Model packs".to_owned() },
+                if !read_only {
+                    Button { primary: true, icon: Some(Icon::Add), disabled: pending() || packs_view.len() >= MAX_PACKS,
+                        onclick: move |_| { removing.set(None); editing.set(Some(PackEdit::New)); },
+                        "New pack"
+                    }
+                }
+            }
+            if !read_only && let Some((editor_key, current)) = editor {
+                PackEditor {
+                    key: "{editor_key}",
+                    initial: current,
+                    packs: editor_packs,
+                    model_ids: catalog_view.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
+                    busy: pending(),
+                    on_save: move |pack| submit_pack.call(PackChange::Save(pack)),
+                    on_cancel: move |()| editing.set(None),
                 }
             }
             if packs_view.is_empty() {
@@ -565,11 +599,14 @@ fn ModelForm(
                                 }
                                 strong { "{pack.name}" }
                             }
-                            ul {
+                            ul { class: "model-list",
                                 for model in pack.models.iter() {
                                     li { key: "{model.id}",
                                         code { "{model.id}" }
                                         span { class: "muted", " · {model.detail}" }
+                                        if let Some(warning) = &model.chat_warning {
+                                            span { class: "error", " · {warning}" }
+                                        }
                                         match model.available {
                                             Some(true) => rsx! { span { class: "muted", " · available" } },
                                             Some(false) => rsx! { span { class: "error", " · not available in this scope" } },
@@ -579,31 +616,33 @@ fn ModelForm(
                                 }
                             }
                             if !read_only {
-                                button { r#type: "button", disabled: pending(),
-                                    "aria-label": "Edit {pack.name}",
-                                    onclick: { let id = pack.id.clone(); move |_| {
-                                        removing.set(None);
-                                        editing.set(Some(PackEdit::Existing(id.clone())));
-                                    }},
-                                    "Edit"
-                                }
-                                button { r#type: "button", disabled: pending(),
-                                    "aria-label": "Remove {pack.name}",
-                                    onclick: { let id = pack.id.clone(); move |_| {
-                                        editing.set(None);
-                                        removing.set(Some(id.clone()));
-                                    }},
-                                    "Remove"
+                                Actions {
+                                    button { class: "action", r#type: "button", disabled: pending(),
+                                        aria_label: format!("Edit {}", pack.name),
+                                        onclick: { let id = pack.id.clone(); move |_| {
+                                            removing.set(None);
+                                            editing.set(Some(PackEdit::Existing(id.clone())));
+                                        }},
+                                        "Edit"
+                                    }
+                                    button { class: "action", r#type: "button", disabled: pending(),
+                                        aria_label: format!("Remove {}", pack.name),
+                                        onclick: { let id = pack.id.clone(); move |_| {
+                                            editing.set(None);
+                                            removing.set(Some(id.clone()));
+                                        }},
+                                        "Remove"
+                                    }
                                 }
                                 if removing.read().as_deref() == Some(pack.id.as_str()) {
-                                    section { "aria-label": "Confirm removing {pack.name}",
+                                    section { class: "confirmation", "aria-label": "Confirm removing {pack.name}",
                                         p { "Remove {pack.name}?" }
-                                        button { r#type: "button", disabled: pending(),
-                                            onclick: { let id = pack.id.clone(); move |_| submit_pack.call(PackChange::Remove(id.clone())) },
-                                            "Remove pack"
-                                        }
-                                        button { r#type: "button", disabled: pending(),
-                                            onclick: move |_| removing.set(None), "Cancel"
+                                        Actions {
+                                            Button { primary: true, disabled: pending(),
+                                                onclick: { let id = pack.id.clone(); move |_| submit_pack.call(PackChange::Remove(id.clone())) },
+                                                "Remove pack"
+                                            }
+                                            Button { disabled: pending(), onclick: move |_| removing.set(None), "Cancel" }
                                         }
                                     }
                                 }
@@ -612,65 +651,59 @@ fn ModelForm(
                     }
                 }
                 if !read_only {
-                    button {
-                        r#type: "button",
-                        disabled: pending() || !pack_saveable,
-                        onclick: move |_| submit_pack.call(PackChange::SetDefault(selected_pack())),
-                        "Save default pack"
+                    Actions {
+                        Button { primary: true, disabled: pending() || !pack_saveable,
+                            onclick: move |_| submit_pack.call(PackChange::SetDefault(selected_pack())),
+                            "Save default pack"
+                        }
                     }
-                }
-            }
-            if !read_only && let Some((editor_key, current)) = editor {
-                PackEditor {
-                    key: "{editor_key}",
-                    initial: current,
-                    packs: editor_packs,
-                    model_ids: catalog_view.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
-                    busy: pending(),
-                    on_save: move |pack| submit_pack.call(PackChange::Save(pack)),
-                    on_cancel: move |()| editing.set(None),
                 }
             }
 
             if !personal {
-                h2 { "Model scope" }
-                label { r#for: "settings-model-scope", "Scope" }
-                select {
-                    id: "settings-model-scope",
-                    disabled: read_only || pending(),
-                    value: "{scope_key}",
-                    onchange: move |event| selected_scope.set(ModelScope::parse(&event.value())),
-                    if saved_scope.is_none() {
-                        option { value: "", disabled: true, "Choose a scope" }
+                section { class: "model-scope",
+                    SectionHeader { title: "Model scope".to_owned() }
+                    Field { id: "settings-model-scope".to_owned(), label: "Scope".to_owned(),
+                        select {
+                        id: "settings-model-scope",
+                        disabled: read_only || pending(),
+                        value: "{scope_key}",
+                        onchange: move |event| selected_scope.set(ModelScope::parse(&event.value())),
+                        if saved_scope.is_none() {
+                            option { value: "", disabled: true, "Choose a scope" }
+                        }
+                            for option in SCOPES {
+                                option { key: "{option.key()}", value: "{option.key()}", "{option.label()}" }
+                            }
+                        }
                     }
-                    for option in SCOPES {
-                        option { key: "{option.key()}", value: "{option.key()}", "{option.label()}" }
+                    if !scope_description.is_empty() {
+                        p { class: "muted", "{scope_description}" }
                     }
-                }
-                if !scope_description.is_empty() {
-                    p { class: "muted", "{scope_description}" }
-                }
-                if !read_only {
-                    p { class: "muted", "Changing the model scope requires organization administrator access." }
-                    button {
-                        r#type: "button",
-                        disabled: pending() || !scope_saveable,
-                        onclick: save_scope,
-                        "Save model scope"
+                    if !read_only {
+                        p { class: "muted", "Changing the model scope requires organization administrator access." }
+                        Actions {
+                            Button { primary: true, disabled: pending() || !scope_saveable, onclick: save_scope, "Save model scope" }
+                        }
                     }
                 }
             }
 
             if catalog.is_some() {
-                h2 { "Available models" }
-                if catalog_view.is_empty() {
-                    p { class: "muted", role: "status", "No models are available in this scope." }
-                } else {
-                    ul {
-                        for entry in catalog_view.iter() {
-                            li { key: "{entry.id}",
-                                code { "{entry.id}" }
-                                span { class: "muted", " · {entry.detail}" }
+                section { aria_label: "Available models",
+                    SectionHeader { title: "Available models".to_owned() }
+                    if catalog_view.is_empty() {
+                        p { class: "muted", role: "status", "No models are available in this scope." }
+                    } else {
+                        ul { class: "model-list",
+                            for entry in catalog_view.iter() {
+                                li { key: "{entry.id}",
+                                    code { "{entry.id}" }
+                                    span { class: "muted", " · {entry.detail}" }
+                                    if let Some(warning) = &entry.chat_warning {
+                                        span { class: "error", " · {warning}" }
+                                    }
+                                }
                             }
                         }
                     }

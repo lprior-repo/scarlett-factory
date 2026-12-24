@@ -49,12 +49,14 @@ fn valid_skill_file(value: &Value) -> bool {
     {
         return false;
     }
-    matches!(object.get("type").and_then(Value::as_str), Some("file" | "folder"))
-        && object.get("children").is_none_or(|children| {
-            children
-                .as_array()
-                .is_some_and(|items| items.iter().all(valid_skill_file))
-        })
+    matches!(
+        object.get("type").and_then(Value::as_str),
+        Some("file" | "folder")
+    ) && object.get("children").is_none_or(|children| {
+        children
+            .as_array()
+            .is_some_and(|items| items.iter().all(valid_skill_file))
+    })
 }
 
 fn valid_skill_fields(
@@ -71,25 +73,41 @@ fn valid_skill_fields(
     {
         return false;
     }
-    for field in ["id", "authorId", "name", "description", "instructions", "license"] {
+    for field in [
+        "id",
+        "authorId",
+        "name",
+        "description",
+        "instructions",
+        "license",
+    ] {
         if object.get(field).is_some_and(|value| {
             !value.is_string() && !(nullable_author && field == "authorId" && value.is_null())
         }) {
             return false;
         }
     }
-    if object.get("visibility").is_some_and(|value| {
-        !matches!(value.as_str(), Some("private" | "public"))
-    }) || object.get("source").is_some_and(|value| !valid_skill_source(value))
+    if object
+        .get("visibility")
+        .is_some_and(|value| !matches!(value.as_str(), Some("private" | "public")))
+        || object
+            .get("source")
+            .is_some_and(|value| !valid_skill_source(value))
         || ["references", "scripts", "assets"].iter().any(|field| {
             object.get(*field).is_some_and(|value| {
-                !value.as_array().is_some_and(|items| items.iter().all(Value::is_string))
+                !value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
             })
         })
         || object.get("files").is_some_and(|value| {
-            !value.as_array().is_some_and(|items| items.iter().all(valid_skill_file))
+            !value
+                .as_array()
+                .is_some_and(|items| items.iter().all(valid_skill_file))
         })
-        || object.get("metadata").is_some_and(|value| !value.is_object())
+        || object
+            .get("metadata")
+            .is_some_and(|value| !value.is_object())
     {
         return false;
     }
@@ -133,6 +151,12 @@ fn skill_record(row: sqlx::postgres::PgRow) -> Value {
     );
     parent
 }
+fn skill_write_response(mut skill: Value) -> Value {
+    strip(&mut skill, &["resolvedVersionId", "tree"]);
+    strip_nulls(&mut skill, &["activeVersionId", "authorId", "license"]);
+    skill
+}
+
 async fn create_skill_version<'e>(
     pool: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     id: &str,
@@ -222,23 +246,38 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
     let skills = rows.into_iter().map(skill_record).collect::<Vec<_>>();
     native_json(
         StatusCode::OK,
-        json!({"skills":skills,"total":total,"page":page,"perPage":per_page,"hasMore":(page+1)*per_page<total}),
+        json!({"skills":skills,"total":total,"page":page,"perPage":per_page,"hasMore":page.saturating_add(1).saturating_mul(per_page)<total}),
         headers,
     )
 }
 
 async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let config = match read_body(request, headers).await {
-        Ok(v) if valid_skill_fields(
-            &v,
-            &["name", "description", "instructions"],
-            &[
-                "id", "authorId", "visibility", "name", "description", "instructions",
-                "license", "compatibility", "source", "references", "scripts", "assets",
-                "files", "metadata",
-            ],
-            false,
-        ) => v,
+        Ok(v)
+            if valid_skill_fields(
+                &v,
+                &["name", "description", "instructions"],
+                &[
+                    "id",
+                    "authorId",
+                    "visibility",
+                    "name",
+                    "description",
+                    "instructions",
+                    "license",
+                    "compatibility",
+                    "source",
+                    "references",
+                    "scripts",
+                    "assets",
+                    "files",
+                    "metadata",
+                ],
+                false,
+            ) =>
+        {
+            v
+        }
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -285,7 +324,7 @@ async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> R
         }
     }
     match resolved_skill(pool, &id).await {
-        Ok(Some(v)) => native_json(StatusCode::OK, v, headers),
+        Ok(Some(v)) => native_json(StatusCode::OK, skill_write_response(v), headers),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal Server Error",
@@ -340,15 +379,30 @@ async fn insert_skill(
 
 async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
     let changes = match read_body(request, headers).await {
-        Ok(value) if valid_skill_fields(
-            &value,
-            &[],
-            &[
-                "authorId", "visibility", "name", "description", "instructions", "license",
-                "compatibility", "source", "references", "scripts", "assets", "files", "metadata",
-            ],
-            true,
-        ) => value,
+        Ok(value)
+            if valid_skill_fields(
+                &value,
+                &[],
+                &[
+                    "authorId",
+                    "visibility",
+                    "name",
+                    "description",
+                    "instructions",
+                    "license",
+                    "compatibility",
+                    "source",
+                    "references",
+                    "scripts",
+                    "assets",
+                    "files",
+                    "metadata",
+                ],
+                true,
+            ) =>
+        {
+            value
+        }
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -468,7 +522,9 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
     }
     let changed = fields
         .iter()
-        .filter(|field| changes.get(**field).is_some() && current.get(**field) != config.get(**field))
+        .filter(|field| {
+            changes.get(**field).is_some() && current.get(**field) != config.get(**field)
+        })
         .copied()
         .collect::<Vec<_>>();
     let mut new_version_id = None;
@@ -536,7 +592,7 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
             headers,
         );
     }
-    native_json(StatusCode::OK, updated, headers)
+    native_json(StatusCode::OK, skill_write_response(updated), headers)
 }
 
 async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
@@ -850,7 +906,10 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return err(
                 StatusCode::BAD_REQUEST,
-                format!("skillPath does not exist on the server filesystem: {}", path.display()),
+                format!(
+                    "skillPath does not exist on the server filesystem: {}",
+                    path.display()
+                ),
                 headers,
             );
         }
@@ -1107,11 +1166,27 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
     }
     let published = match resolved_skill(&mut *tx, id).await {
         Ok(Some(value)) => value,
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored skill with id {id} not found"), headers),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored skill with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     if tx.commit().await.is_err() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
     }
     native_json(StatusCode::OK, published, headers)
 }

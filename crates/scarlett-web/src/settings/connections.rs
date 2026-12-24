@@ -232,7 +232,7 @@ fn GithubPatSettings() -> Element {
         section { class: "settings-group", aria_label: "GitHub PAT", "data-connection": "GitHub PAT",
             h2 { "GitHub personal access tokens" }
             p { class: "muted", "Token values are never shown here. Saving replaces the selected token. Removal requires confirmation." }
-            form {
+            form { class: "form-stack",
                 "data-pat-form": "true",
                 onsubmit: move |event| {
                     event.prevent_default();
@@ -288,8 +288,10 @@ fn GithubPatSettings() -> Element {
             if let Some(kind) = confirming() {
                 div { role: "alertdialog", "aria-label": "Confirm token removal", "data-pat-confirm": "{kind.label()}",
                     p { "Remove the stored {kind.label()} GitHub token?" }
-                    button { r#type: "button", disabled: busy(), onclick: move |_| remove.call(kind), "Confirm removal" }
-                    button { r#type: "button", disabled: busy(), onclick: move |_| confirming.set(None), "Cancel" }
+                    crate::ui::Actions {
+                        button { class: "danger", r#type: "button", disabled: busy(), onclick: move |_| remove.call(kind), "Confirm removal" }
+                        button { r#type: "button", disabled: busy(), onclick: move |_| confirming.set(None), "Cancel" }
+                    }
                 }
             }
             if let Some(message) = error() {

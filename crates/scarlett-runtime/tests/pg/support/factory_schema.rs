@@ -51,6 +51,8 @@ CREATE TABLE factory_pending_starts (
     available_at timestamp with time zone NOT NULL,
     lease_owner text,
     lease_expires_at timestamp with time zone,
+    failure_code text,
+    last_error text,
     work_item_generation bigint,
     observed_parent text,
     attempt_ordinal bigint,
@@ -193,10 +195,7 @@ pub async fn drop_factory_schema(pool: PgPool, schema: &str) -> Result<(), Box<d
     Ok(())
 }
 
-pub async fn with_factory_pool<F, Fut>(
-    label: &str,
-    body: F,
-) -> Result<(), Box<dyn Error>>
+pub async fn with_factory_pool<F, Fut>(label: &str, body: F) -> Result<(), Box<dyn Error>>
 where
     F: FnOnce(PgPool, String) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
@@ -230,8 +229,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::validate_disposable_test_url;
-    use std::io;
     use sqlx::PgPool;
+    use std::io;
 
     #[test]
     fn disposable_gate_requires_exact_opt_in_before_url_validation() {
@@ -272,24 +271,18 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
     async fn setup_failure_drops_isolated_schema() {
-        let schema = super::factory_schema_name("setup-failure")
-            .expect("unique setup schema name");
-        let result = super::fresh_factory_pool_with_schema(
-            schema.clone(),
-            "THIS IS NOT SQL",
-        )
-        .await;
+        let schema = super::factory_schema_name("setup-failure").expect("unique setup schema name");
+        let result = super::fresh_factory_pool_with_schema(schema.clone(), "THIS IS NOT SQL").await;
         assert!(result.is_err());
 
         let url = super::disposable_test_url().expect("gate already passed for setup");
         let admin = PgPool::connect(&url).await.expect("admin connection");
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
-        )
-        .bind(schema)
-        .fetch_one(&admin)
-        .await
-        .expect("schema existence query");
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
+                .bind(schema)
+                .fetch_one(&admin)
+                .await
+                .expect("schema existence query");
         admin.close().await;
         assert!(!exists, "failed setup should not leave its isolated schema");
     }
@@ -306,13 +299,12 @@ mod tests {
         let schema = result.expect_err("factory body must fail").to_string();
         let url = super::disposable_test_url().expect("gate already passed for setup");
         let admin = PgPool::connect(&url).await.expect("admin connection");
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
-        )
-        .bind(schema)
-        .fetch_one(&admin)
-        .await
-        .expect("schema existence query");
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
+                .bind(schema)
+                .fetch_one(&admin)
+                .await
+                .expect("schema existence query");
         admin.close().await;
         assert!(!exists, "schema should be dropped after body failure");
     }

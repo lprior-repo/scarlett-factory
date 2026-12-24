@@ -33,9 +33,7 @@ use scarlett_runtime::github::metadata::{Metadata, normalize};
 use scarlett_runtime::github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
-use scarlett_runtime::github::sender::{
-    CollaboratorPermissions, GithubContext,
-};
+use scarlett_runtime::github::sender::{CollaboratorPermissions, GithubContext};
 use scarlett_runtime::gitlab::gitlab_rules::{event_name, route_source_keys, untrusted_arrival};
 use scarlett_runtime::gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
 use scarlett_runtime::gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
@@ -161,19 +159,19 @@ pub(super) async fn github(
         }
         Err(error) => {
             eprintln!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
-            let message = match &error {
-                OrderError::Database(sqlx::Error::Database(database)) => {
-                    database.message().to_owned()
-                }
-                other => other.to_string(),
-            };
-            response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "internal_error", "message": message}),
-                &parts.headers,
-            )
+            github_routing_failed(&parts.headers)
         }
     }
+}
+
+/// The reply leaves this machine and is kept in GitHub's delivery log, so it
+/// names no database detail. The cause is in the server log.
+fn github_routing_failed(headers: &HeaderMap) -> Response {
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "internal_error", "message": "GitHub webhook routing failed"}),
+        headers,
+    )
 }
 
 async fn linked_projects(
@@ -246,13 +244,18 @@ async fn github_ingress(
         return Ok(dispatch(pool, app, parsed).await?);
     };
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await?;
-    let synchronized = github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
+    let synchronized =
+        github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
     let recorded = if synchronized {
         true
     } else {
         record_linked(pool, &linked, &ingest).await?
     };
-    Ok(GithubIngress::Acknowledged(if recorded { ignored } else { true }))
+    Ok(GithubIngress::Acknowledged(if recorded {
+        ignored
+    } else {
+        true
+    }))
 }
 
 async fn dispatch(
@@ -314,12 +317,12 @@ fn linked_ingest(
     })
 }
 
+#[path = "factory-github-delivery.rs"]
+mod github_delivery;
 #[path = "factory-github-issue-intake.rs"]
 mod github_issues;
 #[path = "factory-github-pull-request.rs"]
 mod github_pull_request;
-#[path = "factory-github-delivery.rs"]
-mod github_delivery;
 
 fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {
@@ -627,7 +630,7 @@ struct IntakePlan<'a> {
     org: &'a str,
     project: &'a str,
     decision: Value,
-    proposal: Option<Value>,
+    proposal: Option<(Value, &'static str)>,
     resolution: Resolution,
     evaluator: &'static str,
 }
@@ -664,19 +667,15 @@ async fn gitlab_plan<'a>(
     if site.board != "work" || site.initial != "intake" {
         return Ok(None);
     }
-    let proposal = if site.cold && site.destination == site.initial {
+    let merge_request = decision["source"] == "gitlab-pr";
+    let proposal = if site.destination == site.initial && (site.cold || merge_request) {
         None
-    } else if site.destination == "pr-review" && decision["source"] == "gitlab-pr" {
-        let runner: Option<Value> = sqlx::query_scalar("SELECT b.runner FROM factory_board_phases b JOIN factory_projects p ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
-                WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work' AND b.phase_key='pr-review'
-                AND b.kind='working' AND NOT b.auto_start AND NOT p.auto_run_enabled AND b.runner IS NOT NULL")
-                .bind(org).bind(project).fetch_optional(pool).await?;
-        if runner.as_ref().is_none_or(|runner| {
-            !super::factory_work_item_transition_store::supported_runner(runner)
-        }) {
+    } else if site.destination == "pr-review" && merge_request {
+        let Some(start) = review_start(&mut *pool.acquire().await?, org, project).await? else {
             return Ok(None);
-        }
-        runner
+        };
+        let status = start.status(&decision["metadata"]);
+        Some((start.runner, status))
     } else {
         return Ok(None);
     };
@@ -692,6 +691,44 @@ async fn gitlab_plan<'a>(
             "route-list"
         },
     }))
+}
+
+struct ReviewStart {
+    runner: Value,
+    automatic: bool,
+}
+
+impl ReviewStart {
+    /// Only a review of a trusted author's finished change starts without a
+    /// person's consent.
+    fn status(&self, metadata: &Value) -> &'static str {
+        if self.automatic && metadata["authorTrusted"] == true && metadata["draft"] != true {
+            "pending"
+        } else {
+            "proposed"
+        }
+    }
+}
+
+/// How the work board starts a merge request review; `None` when it has no
+/// review phase with a runner Scarlett supports.
+async fn review_start(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> sqlx::Result<Option<ReviewStart>> {
+    let row: Option<(Value, bool)> = sqlx::query_as(
+        "SELECT b.runner, b.auto_start FROM factory_board_phases b
+         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work'
+           AND b.phase_key='pr-review' AND b.kind='working' AND b.runner IS NOT NULL",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row
+        .filter(|(runner, _)| super::factory_work_item_transition_store::supported_runner(runner))
+        .map(|(runner, automatic)| ReviewStart { runner, automatic }))
 }
 
 async fn gitlab_ignored(
@@ -835,9 +872,16 @@ impl GitlabMessage<'_> {
         else {
             return Ok(false);
         };
-        let response = match authoring::target(item, &mut tx, storage, org, project, branch, role)
-            .await?
+        let mut target =
+            authoring::target(item, &mut tx, storage, org, project, branch, role).await?;
+        // While paused, a live session is treated like an offline one: the
+        // message is queued and the authoring lane delivers it after the pause.
+        if matches!(target, Some(authoring::Target::Active(_)))
+            && storage.dispatch_pause.refresh().await
         {
+            target = Some(authoring::Target::Offline);
+        }
+        let response = match target {
             Some(authoring::Target::Active(active)) => {
                 let Some(content) = active
                     .deliver(&mut tx, board, role, &decision, source_id)
@@ -1003,6 +1047,11 @@ async fn gitlab_intake_requires_original(
     if let Some(name @ ("mergeRequestClosed" | "mergeRequestUpdated" | "mergeRequestMerged")) =
         event_name(event)
     {
+        if name == "mergeRequestUpdated"
+            && origin::updated(storage, feed, &targets, &host, &identity, event).await?
+        {
+            return Ok(false);
+        }
         return attached::apply(
             storage,
             feed,
@@ -1035,13 +1084,6 @@ async fn gitlab_intake_requires_original(
         return Ok(true);
     };
     let arrival = arrival.value();
-    if arrival["source"] == "gitlab-pr"
-        && event.payload["object_attributes"]["description"]
-            .as_str()
-            .is_some_and(|body| body.contains('#'))
-    {
-        return Ok(true);
-    }
     let mut plans = Vec::new();
     for (org, project) in &targets {
         let Some(plan) = gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
@@ -1147,7 +1189,7 @@ async fn apply_intake(
                 initial: &site.initial,
                 destination: &site.destination,
                 arrival,
-                proposal: proposal.as_ref(),
+                proposal: proposal.as_ref().map(|(runner, status)| (runner, *status)),
             },
             now,
         )
@@ -1173,10 +1215,15 @@ mod attached;
 pub(super) mod authoring;
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
+#[path = "factory-gitlab-origin.rs"]
+mod origin;
 pub(crate) use delivery::run as run_notifications;
 #[path = "factory-github-backlog.rs"]
 mod backlog;
 pub(crate) use backlog::run as run_github_backlog;
+#[path = "factory-gitlab-backlog.rs"]
+mod gitlab_backlog;
+pub(crate) use gitlab_backlog::run as run_gitlab_backlog;
 
 fn github_log(metadata: &Metadata) -> String {
     let mut fields = json!({
@@ -1219,11 +1266,28 @@ fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
+#[path = "factory-webhooks-retry-tests.rs"]
+mod retry_tests;
+
+#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
-
     use super::{gitlab_note_decision, owns_gitlab_branch};
+
+    #[tokio::test]
+    async fn github_routing_failure_reply_names_no_database_detail() {
+        let reply = super::github_routing_failed(&axum::http::HeaderMap::new());
+        assert_eq!(
+            reply.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error": "internal_error", "message": "GitHub webhook routing failed"}),
+        );
+    }
 
     #[test]
     fn github_log_matches_installed_webhook_metadata() -> serde_json::Result<()> {
@@ -1240,8 +1304,6 @@ mod tests {
         Ok(())
     }
 
-    
-
     #[test]
     fn gitlab_issue_ownership_excludes_foreign_branches() {
         let issue = scarlett_core::contracts::gitlab_reference::encode_issue_reference(&json!({
@@ -1255,4 +1317,296 @@ mod tests {
         assert!(!owns_gitlab_branch(Some(&key), "gitlab.example", "100"));
     }
 
+    const PROJECT: &str = "c4000000-0000-4000-8000-000000000001";
+    const ITEM: &str = "c4000000-0000-4000-8000-000000000002";
+
+    /// A live session on a card, whose merge request got a comment while dispatch was paused.
+    struct HeldComment {
+        _db: replay_db_rs::ReplayDb,
+        _pause: tempfile::TempDir,
+        pause_file: std::path::PathBuf,
+        storage: super::ProjectReads,
+        live_runs: std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
+    }
+
+    async fn held_comment() -> Result<HeldComment, Box<dyn std::error::Error>> {
+        held_comment_on(std::sync::Arc::default()).await
+    }
+
+    async fn held_comment_on(
+        live_runs: std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
+    ) -> Result<HeldComment, Box<dyn std::error::Error>> {
+        use super::{GitlabMessage, authoring};
+        use scarlett_runtime::session_runtime::SessionSpec;
+
+        const SESSION: &str = "c4000000-0000-4000-8000-000000000003";
+        const IDENTITY: &str = "gitlab:octo/repo:delivery";
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let mut storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
+        let pool = storage.pool.clone();
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, default_model_id, created_at, updated_at)
+             VALUES ($1::uuid, 'local', 'local', 'Paused webhook', 'fixture-model', now(), now())",
+        )
+        .bind(PROJECT)
+        .execute(&pool)
+        .await?;
+        crate::units::factory_intake_registry::seed_new_project(&pool, "local", PROJECT).await?;
+        let mut tx = pool.begin().await?;
+        let (board, role) = authoring::work_board(&mut tx, "local", PROJECT)
+            .await?
+            .ok_or("seeded project has no work board")?;
+        for sql in [
+            format!(
+                "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+                 VALUES ('{ITEM}', 'local', '{PROJECT}', 'Paused work', now(), now())"
+            ),
+            format!(
+                "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                     stage_history, sessions, created_by, created_at, updated_at)
+                 VALUES ('{ITEM}', 'local', '{PROJECT}', '{ITEM}', 'work', '[\"execute\"]', '[]',
+                     jsonb_build_object('{role}', jsonb_build_object('sessionId','{SESSION}','threadId','{SESSION}',
+                         'startedBy','local','branch','work')), 'local', now(), now())"
+            ),
+            format!(
+                "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                     thread_id, resource_id, session_id, branch, status, created_at)
+                 VALUES (gen_random_uuid(), 'local', '{PROJECT}', '{ITEM}', '{role}', '{SESSION}', '{PROJECT}',
+                     '{SESSION}', 'work', 'active', now())"
+            ),
+            format!(
+                "INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id,
+                     org_id, user_id, branch, base_branch, visibility, created_at, updated_at)
+                 VALUES (gen_random_uuid(), '{SESSION}', 'repository', '{PROJECT}', 'local', 'local', 'work',
+                     'main', 'org', now(), now())"
+            ),
+            format!(
+                "INSERT INTO scarlett_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\")
+                 VALUES ('{SESSION}', '{PROJECT}', 'Paused', '{{\"factorySessionId\":\"{SESSION}\"}}', now(), now())"
+            ),
+        ] {
+            sqlx::query(&sql).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        storage.sessions.create_session(SessionSpec {
+            id: SESSION.to_owned(),
+            owner_id: "local".to_owned(),
+            resource_id: PROJECT.to_owned(),
+            resource_explicit: true,
+            org_id: Some("local".to_owned()),
+            thread_id: None,
+            project_id: None,
+            initial_state: serde_json::from_value(json!({"factoryProjectId": PROJECT}))?,
+        })?;
+        let mut tx = pool.begin().await?;
+        let target =
+            authoring::target(ITEM, &mut tx, &storage, "local", PROJECT, "work", &role).await?;
+        assert!(
+            matches!(target, Some(authoring::Target::Active(_))),
+            "the session must be able to answer, or this test proves nothing"
+        );
+        tx.rollback().await?;
+
+        let pause_dir = tempfile::tempdir()?;
+        let pause_file = pause_dir.path().join("pause");
+        std::fs::write(&pause_file, b"")?;
+        storage.dispatch_pause =
+            scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
+        let message = GitlabMessage {
+            org: "local",
+            project: PROJECT,
+            identity: IDENTITY,
+            username: "alice",
+            branch: "work",
+            item: ITEM,
+            revision: 1,
+            role: &role,
+            decision: json!({
+                "type":"sendMessage", "role":role, "priority":"high", "message":"address the comment",
+                "idempotencyKey":format!("{IDENTITY}:address-merge-request-comment")
+            }),
+        };
+        let ignored = message
+            .send(pool.begin().await?, &storage, board, None)
+            .await?;
+        assert!(!ignored);
+        Ok(HeldComment {
+            _db: db,
+            _pause: pause_dir,
+            pause_file,
+            storage,
+            live_runs,
+        })
+    }
+
+    #[tokio::test]
+    async fn paused_webhook_queues_the_message_instead_of_waking_the_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let held = held_comment().await?;
+        let pool = &held.storage.pool;
+        let queued: (String, i32) =
+            sqlx::query_as("SELECT status, attempts FROM factory_deferred_decisions")
+                .fetch_one(pool)
+                .await?;
+        assert_eq!(queued, ("pending".to_owned(), 0));
+        let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages")
+            .fetch_one(pool)
+            .await?;
+        assert_eq!(messages, 0, "the paused message reached the session");
+        Ok(())
+    }
+
+    /// Ends the pause and runs the held comment as the authoring lane does.
+    async fn resume(
+        held: &HeldComment,
+    ) -> Result<
+        Result<(), scarlett_core::contracts::factory_dispatch_settle::AttemptError>,
+        Box<dyn std::error::Error>,
+    > {
+        use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_gitlab_authoring};
+
+        if held.pause_file.exists() {
+            std::fs::remove_file(&held.pause_file)?;
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let claim = LeaseClaim {
+            owner_id: "authoring",
+            now_ms,
+            lease_expires_at_ms: now_ms + 60_000,
+            limit: 1,
+        };
+        let row = claim_gitlab_authoring(&held.storage.pool, claim, "local")
+            .await?
+            .pop()
+            .ok_or("the held comment was not claimable")?;
+        Ok(super::authoring::retry(&held.live_runs, &held.storage, &row).await)
+    }
+
+    /// A follow-up whose card's thread holds a running or parked turn is not
+    /// delivered: it stays queued, then the next pass delivers it exactly once.
+    #[tokio::test]
+    async fn a_follow_up_waits_while_a_turn_blocks_the_thread()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
+
+        let registry = std::sync::Arc::new(
+            scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default(),
+        );
+        let held = held_comment_on(std::sync::Arc::clone(&registry))
+            .await
+            .map_err(|e| format!("fixture: {e}"))?;
+        let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM factory_deferred_decisions")
+            .fetch_one(&held.storage.pool)
+            .await
+            .map_err(|e| format!("attempts: {e}"))?;
+        assert_eq!(attempts, 0, "the pause already released its claim");
+        let reservation = registry.begin_run("c4000000-0000-4000-8000-000000000003", "run-1", true);
+        let outcome = resume(&held).await.map_err(|e| format!("resume: {e}"))?;
+        assert!(
+            matches!(
+                &outcome,
+                Err(AttemptError::Postponed {
+                    available_at_ms: None
+                })
+            ),
+            "a blocked thread must postpone without an attempt: {outcome:?}"
+        );
+        drop(reservation);
+        // Release the claim so the next pass can take it; when that pass runs is
+        // the settle step's own contract.
+        sqlx::query(
+            "UPDATE factory_deferred_decisions SET status='pending', attempts=0,
+                 lease_owner=NULL, lease_expires_at=NULL",
+        )
+        .execute(&held.storage.pool)
+        .await?;
+        assert_eq!(resume(&held).await?, Ok(()));
+        let delivered: Vec<(String,)> =
+            sqlx::query_as("SELECT status FROM scarlett_notifications WHERE kind = 'rule-message'")
+                .fetch_all(&held.storage.pool)
+                .await?;
+        assert_eq!(delivered, [("delivered".to_owned(),)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_held_comment_is_delivered_although_the_card_changed_meanwhile()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let held = held_comment().await?;
+        // What a push to the merge request does to its card.
+        sqlx::query("UPDATE factory_board_items SET revision = revision + 1")
+            .execute(&held.storage.pool)
+            .await?;
+        assert_eq!(resume(&held).await?, Ok(()));
+        let delivered: Vec<(String, String)> = sqlx::query_as(
+            "SELECT status, summary FROM scarlett_notifications WHERE kind = 'rule-message'",
+        )
+        .fetch_all(&held.storage.pool)
+        .await?;
+        assert_eq!(
+            delivered,
+            [("delivered".to_owned(), "address the comment".to_owned())]
+        );
+        Ok(())
+    }
+
+    /// The card was canceled during the pause, so no session may take the comment. It must fail
+    /// where a person sees it, and the person can send it again once the work has restarted.
+    #[tokio::test]
+    async fn a_held_comment_without_a_run_fails_visibly_and_can_be_retried()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
+
+        let held = held_comment().await?;
+        let pool = &held.storage.pool;
+        sqlx::raw_sql(
+            "UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now();
+             UPDATE factory_board_items SET revision = revision + 1",
+        )
+        .execute(pool)
+        .await?;
+        let logged = crate::logging::capture::Capture::default();
+        let outcome = {
+            let (subscriber, _) = crate::logging::subscriber(None, logged.clone());
+            let _logging = tracing::subscriber::set_default(subscriber);
+            resume(&held).await?
+        };
+        let Err(AttemptError::Failed {
+            rule_rejected_settled: true,
+            message,
+            ..
+        }) = &outcome
+        else {
+            return Err(format!("the comment was dropped: {outcome:?}").into());
+        };
+        assert!(message.contains("comment"), "{message}");
+        assert!(logged.text().contains("comment"), "{}", logged.text());
+
+        let id: String = sqlx::query_scalar(
+            "UPDATE factory_deferred_decisions SET status = 'failed',
+                 failure_code = 'session_unavailable', lease_owner = NULL, lease_expires_at = NULL
+             RETURNING id::text",
+        )
+        .fetch_one(pool)
+        .await?;
+        let retried = crate::units::factory_decision_retry::retry(
+            &mut *pool.acquire().await?,
+            "local",
+            "local",
+            PROJECT,
+            &id,
+            false,
+        )
+        .await?;
+        assert!(retried.is_ok(), "a person cannot retry the comment");
+        let status: String = sqlx::query_scalar("SELECT status FROM factory_deferred_decisions")
+            .fetch_one(pool)
+            .await?;
+        assert_eq!(status, "retry");
+        Ok(())
+    }
 }

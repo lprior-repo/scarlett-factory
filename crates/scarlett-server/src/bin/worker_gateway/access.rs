@@ -1,15 +1,15 @@
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
-use http_body_util::BodyExt;
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 
@@ -114,9 +114,15 @@ pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::
 }
 
 fn parse_manifest(bytes: &[u8]) -> anyhow::Result<Vec<ManifestEntry>> {
-    anyhow::ensure!(bytes.len() <= MAX_MANIFEST_BYTES, "manifest exceeds size limit");
+    anyhow::ensure!(
+        bytes.len() <= MAX_MANIFEST_BYTES,
+        "manifest exceeds size limit"
+    );
     let entries: Vec<ManifestEntry> = serde_json::from_slice(bytes)?;
-    anyhow::ensure!(entries.len() <= MAX_MANIFEST_ENTRIES, "manifest has too many entries");
+    anyhow::ensure!(
+        entries.len() <= MAX_MANIFEST_ENTRIES,
+        "manifest has too many entries"
+    );
     let mut workers = HashSet::with_capacity(entries.len());
     let mut certificates = HashSet::with_capacity(entries.len());
     for entry in &entries {
@@ -135,7 +141,9 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<Vec<ManifestEntry>> {
             "manifest worker and certificate identities must be unique"
         );
         anyhow::ensure!(
-            STANDARD.decode(&entry.artifact_binding).is_ok_and(|binding| !binding.is_empty() && binding.len() <= MAX_ARTIFACT_BINDING_BYTES),
+            STANDARD.decode(&entry.artifact_binding).is_ok_and(
+                |binding| !binding.is_empty() && binding.len() <= MAX_ARTIFACT_BINDING_BYTES
+            ),
             "manifest artifact binding is not bounded standard base64"
         );
         if let Some(renewal) = &entry.renewal {
@@ -313,9 +321,10 @@ async fn renew(
     )
     .await
     {
-        Ok(Some(lease_expires_at_ms)) => {
-            Json(RenewalResponse { lease_expires_at_ms }).into_response()
-        }
+        Ok(Some(lease_expires_at_ms)) => Json(RenewalResponse {
+            lease_expires_at_ms,
+        })
+        .into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
@@ -349,7 +358,9 @@ async fn artifact(
     let read = tokio::task::spawn_blocking(move || {
         let store = scarlett_runtime::artifacts::ArtifactStore::open(&artifact_root)?;
         let access = store.authorize_signed_binding(&binding)?;
-        store.get_scoped(&digest_for_read, &access).map(|bytes| (bytes, permit))
+        store
+            .get_scoped(&digest_for_read, &access)
+            .map(|bytes| (bytes, permit))
     })
     .await;
     match read {
@@ -358,17 +369,22 @@ async fn artifact(
             Ok(None) => StatusCode::NOT_FOUND.into_response(),
             Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
-        Ok(Err(error)) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput) => {
+        Ok(Err(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::PermissionDenied
+                    | std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::InvalidInput
+            ) =>
+        {
             StatusCode::NOT_FOUND.into_response()
         }
         Ok(Err(_)) | Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
-fn artifact_response(
-    bytes: Vec<u8>,
-    permit: tokio::sync::OwnedSemaphorePermit,
-) -> Response {
+fn artifact_response(bytes: Vec<u8>, permit: tokio::sync::OwnedSemaphorePermit) -> Response {
     let body = axum::body::Body::from(bytes).map_frame(move |frame| {
         let _permit = &permit;
         frame
@@ -419,18 +435,18 @@ mod tests {
     }
 
     fn test_binding(owner: &str, repo: &str) -> Vec<u8> {
-        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
-            .expect("test key");
+        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("test key");
         let scope = scarlett_runtime::artifacts::access::ArtifactAccessScope::new(owner, repo)
             .expect("test scope");
-        let signature = key.sign(&scarlett_runtime::artifacts::access::signed_scope_payload(&scope));
+        let signature = key.sign(&scarlett_runtime::artifacts::access::signed_scope_payload(
+            &scope,
+        ));
         scarlett_runtime::artifacts::access::encode_signed_binding(&scope, signature.as_ref())
             .expect("test binding")
     }
 
     fn test_store(root: &std::path::Path) -> scarlett_runtime::artifacts::ArtifactStore {
-        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
-            .expect("test key");
+        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("test key");
         scarlett_runtime::artifacts::ArtifactStore::initialize_with_trusted_caller_authority(
             root,
             key.public_key().as_ref(),
@@ -456,7 +472,12 @@ mod tests {
             "not_after_ms": 1_900_000_000_000_i64
         });
         let encoded = serde_json::to_vec(&vec![opted_in]).expect("serialize manifest");
-        assert_eq!(parse_manifest(&encoded).expect("valid renewal manifest").len(), 1);
+        assert_eq!(
+            parse_manifest(&encoded)
+                .expect("valid renewal manifest")
+                .len(),
+            1
+        );
 
         let mut request = serde_json::json!({
             "worker_id": "worker-1",
@@ -483,14 +504,18 @@ mod tests {
             "provider_run_id": "provider run",
             "not_after_ms": 1_900_000_000_000_i64
         });
-        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+        assert!(
+            parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err()
+        );
 
         let mut entry = valid_entry();
         entry["renewal"] = serde_json::json!({
             "provider_run_id": "provider-run-1",
             "not_after_ms": 0
         });
-        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+        assert!(
+            parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err()
+        );
 
         let mut entry = valid_entry();
         entry["renewal"] = serde_json::json!({
@@ -498,7 +523,9 @@ mod tests {
             "not_after_ms": 1_900_000_000_000_i64,
             "unexpected": true
         });
-        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+        assert!(
+            parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err()
+        );
     }
 
     #[test]
@@ -555,16 +582,16 @@ mod tests {
 
         let mut duplicate_worker = valid_entry();
         duplicate_worker["certificate_sha256"] = "c".repeat(64).into();
-        let bytes = serde_json::to_vec(&vec![valid_entry(), duplicate_worker]).expect("serialize manifest");
+        let bytes =
+            serde_json::to_vec(&vec![valid_entry(), duplicate_worker]).expect("serialize manifest");
         assert!(parse_manifest(&bytes).is_err());
     }
 
     #[test]
     fn denies_unknown_certificates_and_unlisted_artifacts() {
-        let entries = parse_manifest(
-            &serde_json::to_vec(&vec![valid_entry()]).expect("serialize manifest"),
-        )
-        .expect("valid manifest");
+        let entries =
+            parse_manifest(&serde_json::to_vec(&vec![valid_entry()]).expect("serialize manifest"))
+                .expect("valid manifest");
         assert!(entry_for(&entries, &"c".repeat(64)).is_none());
         assert!(entry_for(&entries, "A".repeat(64).as_str()).is_none());
         let certificate = "a".repeat(64);
@@ -584,7 +611,10 @@ mod tests {
         let body = response.into_body();
         let collected = body.collect().await.expect("collect payload");
         assert_eq!(collected.to_bytes(), "slow payload");
-        let payload_permit = semaphore.clone().try_acquire_owned().expect("body no longer owns payload");
+        let payload_permit = semaphore
+            .clone()
+            .try_acquire_owned()
+            .expect("body no longer owns payload");
         drop(payload_permit);
     }
 
@@ -594,25 +624,38 @@ mod tests {
         let store = test_store(directory.path());
         let access = test_access(&store, "owner-1", "repo-1");
         let content = b"verified artifact";
-        let digest = store.put_scoped(&access, content).expect("publish scoped artifact");
+        let digest = store
+            .put_scoped(&access, content)
+            .expect("publish scoped artifact");
         assert_eq!(
-            store.get_scoped(&digest, &access).expect("read checked artifact"),
+            store
+                .get_scoped(&digest, &access)
+                .expect("read checked artifact"),
             content.to_vec()
         );
         let above_legacy_gateway_cap = vec![0x5a; 8 * 1024 * 1024 + 1];
-        let large_digest = store.put_scoped(&access, &above_legacy_gateway_cap)
+        let large_digest = store
+            .put_scoped(&access, &above_legacy_gateway_cap)
             .expect("publish artifact within native store cap");
-        let response_payload = store.get_scoped(&large_digest, &access).expect("read artifact within native cap");
+        let response_payload = store
+            .get_scoped(&large_digest, &access)
+            .expect("read artifact within native cap");
         let permit = Arc::new(tokio::sync::Semaphore::new(1))
             .try_acquire_owned()
             .expect("acquire artifact response slot");
         let response = artifact_response(response_payload, permit);
         assert_eq!(response.status(), StatusCode::OK);
-        let response = response.into_body().collect().await.expect("collect artifact response");
+        let response = response
+            .into_body()
+            .collect()
+            .await
+            .expect("collect artifact response");
         assert_eq!(response.to_bytes(), above_legacy_gateway_cap);
 
         let other_access = test_access(&store, "owner-1", "other-repo");
-        let other_digest = store.put_scoped(&other_access, b"other scope").expect("publish other scope");
+        let other_digest = store
+            .put_scoped(&other_access, b"other scope")
+            .expect("publish other scope");
         assert!(store.get_scoped(&other_digest, &access).is_err());
         let other_owner = test_access(&store, "other-owner", "repo-1");
         assert!(store.get_scoped(&digest, &other_owner).is_err());
@@ -623,26 +666,63 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = test_store(directory.path());
         let access = test_access(&store, "owner-1", "repo-1");
-        let digest = store.put_scoped(&access, b"indexed artifact").expect("publish artifact");
-        let index = directory.path().join("indexes").join(&digest[..2]).join(format!("{digest}.rkyv"));
+        let digest = store
+            .put_scoped(&access, b"indexed artifact")
+            .expect("publish artifact");
+        let index = directory
+            .path()
+            .join("indexes")
+            .join(&digest[..2])
+            .join(format!("{digest}.rkyv"));
 
         std::fs::remove_file(&index).expect("remove index");
         assert!(store.get_scoped(&digest, &access).is_err());
-        assert!(directory.path().join("objects").join(&digest[..2]).join(&digest).is_file());
-        store.put_scoped(&access, b"indexed artifact").expect("repair missing index");
-        assert_eq!(store.get_scoped(&digest, &access).expect("read repaired artifact"), b"indexed artifact");
+        assert!(
+            directory
+                .path()
+                .join("objects")
+                .join(&digest[..2])
+                .join(&digest)
+                .is_file()
+        );
+        store
+            .put_scoped(&access, b"indexed artifact")
+            .expect("repair missing index");
+        assert_eq!(
+            store
+                .get_scoped(&digest, &access)
+                .expect("read repaired artifact"),
+            b"indexed artifact"
+        );
 
         std::fs::write(&index, b"corrupt index").expect("corrupt index");
         assert!(store.get_scoped(&digest, &access).is_err());
-        assert!(directory.path().join("objects").join(&digest[..2]).join(&digest).is_file());
+        assert!(
+            directory
+                .path()
+                .join("objects")
+                .join(&digest[..2])
+                .join(&digest)
+                .is_file()
+        );
         let quarantine = directory
             .path()
             .join("quarantine")
             .join("indexes")
             .join(&digest[..2])
             .join(format!("{digest}.rkyv"));
-        assert_eq!(std::fs::read(&quarantine).expect("preserved corrupt index"), b"corrupt index");
-        store.put_scoped(&access, b"indexed artifact").expect("repair corrupt index");
-        assert_eq!(store.get_scoped(&digest, &access).expect("read repaired artifact"), b"indexed artifact");
+        assert_eq!(
+            std::fs::read(&quarantine).expect("preserved corrupt index"),
+            b"corrupt index"
+        );
+        store
+            .put_scoped(&access, b"indexed artifact")
+            .expect("repair corrupt index");
+        assert_eq!(
+            store
+                .get_scoped(&digest, &access)
+                .expect("read repaired artifact"),
+            b"indexed artifact"
+        );
     }
 }

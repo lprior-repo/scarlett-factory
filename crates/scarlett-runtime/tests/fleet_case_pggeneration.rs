@@ -3,9 +3,9 @@ mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, get_reservation, promote, release, renew, reserve, FleetError,
-    FleetReservation, PromotionOutcome, ReservationState, ReserveOutcome, ReserveRequest,
-    TerminalOutcome,
+    FleetError, FleetReservation, PromotionOutcome, ReservationState, ReserveOutcome,
+    ReserveRequest, TerminalOutcome, ensure_fleet_schema_in, get_reservation, promote, release,
+    renew, reserve,
 };
 use sqlx::PgPool;
 use std::error::Error;
@@ -16,11 +16,7 @@ fn policy() -> Result<FleetPolicy, scarlett_core::fleet::FleetError> {
     FleetPolicy::new(8, 99, ResourceBudget::UNLIMITED)
 }
 
-fn request<'a>(
-    reservation_id: &'a str,
-    work_id: &'a str,
-    owner_id: &'a str,
-) -> ReserveRequest<'a> {
+fn request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str) -> ReserveRequest<'a> {
     ReserveRequest {
         reservation_id,
         work_id,
@@ -75,7 +71,11 @@ async fn expired_reservation_generation_fences_delayed_owner_effects() -> TestRe
         let first = match reserve(
             &pool,
             &schema,
-            request("reservation-generation", "work-generation-first", "owner-first"),
+            request(
+                "reservation-generation",
+                "work-generation-first",
+                "owner-first",
+            ),
         )
         .await?
         {

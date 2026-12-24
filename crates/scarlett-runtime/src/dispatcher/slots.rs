@@ -566,3 +566,7 @@ mod tests {
         assert_eq!(ledger.snapshot(), SlotsInUse::default());
     }
 }
+
+#[cfg(test)]
+#[path = "slots_model_tests.rs"]
+mod model_tests;

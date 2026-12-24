@@ -305,33 +305,40 @@ pub(super) async fn handle(
     body: Option<Value>,
     raw_query: Option<&str>,
     local: bool,
-) -> Result<(StatusCode, Value), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, AggregateError> {
     let request = match super::observability_numeric_aggregate::validate(signal, body, raw_query) {
         Ok(request) => request,
-        Err(response) => return Ok(response),
+        Err(response) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                response,
+            ));
+        }
     };
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": super::observability_numeric_aggregate::DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     }
     let admission = match signal {
         Signal::Metric => &super::observability_numeric_aggregate::METRIC_ADMISSION,
         Signal::Feedback => &super::observability_numeric_aggregate::FEEDBACK_ADMISSION,
     };
-    let Ok(_permit) = admission.try_acquire() else {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": signal.busy()}),
-        ));
-    };
-    tokio::time::timeout(
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(
+        admission,
         super::observability_numeric_aggregate::QUERY_DEADLINE,
-        aggregate(pool, signal, &request),
     )
     .await
-    .map_err(|_| signal.deadline())?
+    else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": signal.busy()}),
+        )));
+    };
+    tokio::time::timeout_at(deadline, aggregate(pool, signal, &request))
+        .await
+        .map_err(|_| signal.deadline())?
+        .map(super::observability_analytics::AdmissionReply::Complete)
 }
 
 async fn aggregate(
@@ -431,7 +438,7 @@ async fn fetch(
         .await
         .map_err(|error| signal.db_error(error))?;
     let cur: Option<Value> = row.try_get("cur").map_err(|error| signal.db_error(error))?;
-    let cur = cur.map_or_else(|| json!({}), |value| value);
+    let cur = cur.unwrap_or_else(|| json!({}));
     let value = cur.get("value").and_then(Value::as_f64);
     let payload = match signal {
         Signal::Metric => {
@@ -446,14 +453,19 @@ async fn fetch(
                 let prev: Option<Value> = row
                     .try_get("prev")
                     .map_err(|error| signal.db_error(error))?;
-                let prev = prev.map_or_else(|| json!({}), |value| value);
+                let prev = prev.unwrap_or_else(|| json!({}));
                 let previous_value = prev.get("value").and_then(Value::as_f64);
                 let previous_estimated_cost = prev.get("estimated_cost").and_then(Value::as_f64);
                 payload["previousValue"] = finite_or_null(previous_value);
                 payload["previousEstimatedCost"] = finite_or_null(previous_estimated_cost);
                 payload["changePercent"] = change_percent(value, previous_value);
-                payload["costChangePercent"] =
-                    change_percent(estimated_cost, previous_estimated_cost);
+                let previous_cost_unit = prev.get("cost_unit").and_then(Value::as_str);
+                payload["costChangePercent"] = cost_change_percent(
+                    estimated_cost,
+                    previous_estimated_cost,
+                    cost_unit,
+                    previous_cost_unit,
+                );
             }
             payload
         }
@@ -464,7 +476,7 @@ async fn fetch(
                     .try_get("prev")
                     .map_err(|error| signal.db_error(error))?;
                 let previous_value = prev
-                    .map_or_else(|| json!({}), |value| value)
+                    .unwrap_or_else(|| json!({}))
                     .get("value")
                     .and_then(Value::as_f64);
                 payload["previousValue"] = finite_or_null(previous_value);
@@ -474,4 +486,63 @@ async fn fetch(
         }
     };
     Ok((StatusCode::OK, payload))
+}
+
+fn cost_change_percent(
+    current: Option<f64>,
+    previous: Option<f64>,
+    current_unit: Option<&str>,
+    previous_unit: Option<&str>,
+) -> Value {
+    if matches!((current_unit, previous_unit), (Some(current), Some(previous)) if !current.trim().is_empty() && current == previous)
+    {
+        change_percent(current, previous)
+    } else {
+        Value::Null
+    }
+}
+
+#[cfg(test)]
+mod cost_unit_tests {
+    use super::cost_change_percent;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn only_matching_known_units_are_comparable() {
+        let current = Some(2.0);
+        let previous = Some(1.0);
+        assert_eq!(
+            cost_change_percent(current, previous, Some("USD"), Some("USD")),
+            json!(100.0)
+        );
+        assert_eq!(
+            cost_change_percent(current, previous, Some("EUR"), Some("EUR")),
+            json!(100.0)
+        );
+        for (unit, previous_unit) in [
+            (Some("USD"), Some("EUR")),
+            (Some("USD"), None),
+            (None, Some("USD")),
+            (None, None),
+            (Some(""), Some("")),
+            (Some(" "), Some(" ")),
+        ] {
+            assert_eq!(
+                cost_change_percent(current, previous, unit, previous_unit),
+                Value::Null
+            );
+        }
+        assert_eq!(
+            cost_change_percent(current, Some(0.0), Some("USD"), Some("USD")),
+            Value::Null
+        );
+        assert_eq!(
+            cost_change_percent(None, previous, Some("USD"), Some("USD")),
+            Value::Null
+        );
+        assert_eq!(
+            cost_change_percent(Some(0.0), previous, Some("USD"), Some("USD")),
+            json!(-100.0)
+        );
+    }
 }

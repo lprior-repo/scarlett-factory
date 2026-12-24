@@ -86,18 +86,18 @@ fn heredoc_delimiters<'a>(line: &'a str, quote: &mut Option<u8>) -> Vec<&'a str>
                 b'#' if !word_started => break,
                 b'<' if bytes.get(index + 1) == Some(&b'<') => {
                     if let Some(captures) = HEREDOC_START.captures_at(line, index)
-                        && captures.get(0).is_some_and(|matched| matched.start() == index)
-                    {
-                        if let Some(delimiter) = captures
+                        && captures
+                            .get(0)
+                            .is_some_and(|matched| matched.start() == index)
+                        && let Some(delimiter) = captures
                             .get(1)
                             .or_else(|| captures.get(2))
                             .or_else(|| captures.get(3))
-                        {
-                            delimiters.push(delimiter.as_str());
-                            index = captures.get(0).map_or(index + 2, |m| m.end());
-                            word_started = true;
-                            continue;
-                        }
+                    {
+                        delimiters.push(delimiter.as_str());
+                        index = captures.get(0).map_or(index + 2, |m| m.end());
+                        word_started = true;
+                        continue;
                     }
                     index += 2;
                     word_started = false;
@@ -147,7 +147,8 @@ mod tests {
 
     #[test]
     fn multiple_actual_heredocs_are_skipped_in_order() {
-        let command = "cat <<FIRST <<'SECOND'\ngh pr create\nFIRST\ngh pr create\nSECOND\ngh pr create";
+        let command =
+            "cat <<FIRST <<'SECOND'\ngh pr create\nFIRST\ngh pr create\nSECOND\ngh pr create";
         assert_eq!(
             executable_command(command),
             "cat <<FIRST <<'SECOND'\ngh pr create"

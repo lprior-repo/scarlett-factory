@@ -9,7 +9,6 @@ use scarlett_runtime::observation::observe::observer_datetime::{
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgPool};
-use tokio::sync::Semaphore;
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::factory_js_text::{js_number_string, json_type};
@@ -19,7 +18,7 @@ use super::observability_analytics::{
     json_type_name, millisecond_bucket_expression, root_issue, string_issue,
 };
 use super::observability_feedback_percentiles::{
-    FeedbackFilters, feedback_conditions, validate_feedback_filters,
+    FEEDBACK_MEASURE, FeedbackFilters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, finite_or_null};
 use super::observability_score_filters::{Bind, EXECUTION_SOURCE_PROJECTION};
@@ -38,12 +37,11 @@ const DATE_LABEL_UNAVAILABLE: &str =
 #[derive(Clone)]
 pub(super) struct FeedbackTimeSeriesZone(pub &'static str);
 
-const FEEDBACK_MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308 THEN (payload->>'value')::double precision END";
 const FEEDBACK_SOURCE_PROJECTION: &str = "COALESCE(payload->>'feedbackSource', payload->>'source')";
 
 static LIMITS: super::observability_analytics::TimeSeriesLimits =
     super::observability_analytics::TimeSeriesLimits {
-        admission: Semaphore::const_new(2),
+        admission: &super::observability_analytics::OBSERVABILITY_ADMISSION,
         busy: BUSY_MESSAGE,
         dimensions: GROUP_BY_BUDGET,
         response: RESPONSE_BUDGET,
@@ -99,24 +97,24 @@ pub(super) async fn handle(
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     let projection = project(query, &["feedbackSource", "groupBy"]);
-    if validated.feedback_source.is_none() {
-        if let Some(values) = projection.get("feedbackSource") {
-            match values.as_slice() {
-                [single] => validated.feedback_source = Some(single.clone()),
-                _ => {
-                    validated.source_display = Some(values.join(","));
-                    validated.feedback_source = Some(pg_array_text(values));
-                }
+    if validated.feedback_source.is_none()
+        && let Some(values) = projection.get("feedbackSource")
+    {
+        match values.as_slice() {
+            [single] => validated.feedback_source = Some(single.clone()),
+            _ => {
+                validated.source_display = Some(values.join(","));
+                validated.feedback_source = Some(pg_array_text(values));
             }
         }
     }
-    if validated.group_by.is_empty() {
-        if let Some(values) = projection.get("groupBy") {
-            match values.as_slice() {
-                [single] if single.is_empty() => {}
-                [_] => validated.group_by_string = true,
-                _ => validated.group_by = values.clone(),
-            }
+    if validated.group_by.is_empty()
+        && let Some(values) = projection.get("groupBy")
+    {
+        match values.as_slice() {
+            [single] if single.is_empty() => {}
+            [_] => validated.group_by_string = true,
+            _ => validated.group_by = values.clone(),
         }
     }
 }

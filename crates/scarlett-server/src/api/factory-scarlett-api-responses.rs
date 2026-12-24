@@ -9,7 +9,7 @@ use super::factory_scarlett_api_agent_generate::execute_response_text;
 use super::factory_scarlett_api_auth::{
     BODY_LIMIT, parse_json_body, payload_too_large, received_type, root_object_error,
 };
-use super::factory_scarlett_api_stored_agents::hono_param;
+use super::factory_scarlett_api_stored_agents::{hono_param, models::Selections};
 use super::{ProjectReads, native_json};
 
 pub(super) use super::factory_scarlett_api_agent_generate::{
@@ -20,6 +20,8 @@ pub(super) use super::factory_scarlett_api_agent_generate::{
 mod agent;
 #[path = "factory-scarlett-api-responses/compose.rs"]
 pub(super) mod compose;
+#[path = "factory-scarlett-api-responses/events.rs"]
+mod events;
 #[path = "factory-scarlett-api-responses/record.rs"]
 mod record;
 #[path = "factory-scarlett-api-responses/request.rs"]
@@ -96,20 +98,36 @@ async fn create(request: Request) -> Response {
         );
     };
     let caller = compose::scope(&parts.extensions);
-    let result = execute(&storage.pool, input, caller, headers, parts.uri.query()).await;
+    let selections = parts
+        .extensions
+        .get::<std::sync::Arc<Selections>>()
+        .map(AsRef::as_ref);
+    let stream = input.stream;
+    let result = execute(
+        storage,
+        selections,
+        input,
+        caller,
+        headers,
+        parts.uri.query(),
+    )
+    .await;
     match result {
+        Ok(record) if stream => events::reply(record.public(), headers),
         Ok(record) => native_json(StatusCode::OK, record.public(), headers),
         Err(response) => response,
     }
 }
 
 async fn execute(
-    pool: &sqlx::PgPool,
+    project: &ProjectReads,
+    selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Record, Response> {
+    let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
         storage::history(pool, id, caller, &input)
             .await
@@ -123,13 +141,15 @@ async fn execute(
         .map(|row| row.agent_id.as_str())
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
-    let agent = agent::resolve(pool, agent_id, &input, caller, headers, query).await?;
+    let agent = agent::resolve(pool, selections, agent_id, &input, caller, headers, query).await?;
     storage::check_agent(pool, agent_id, &agent.version, caller)
         .await
         .map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
     let execution = input.execution(history);
     let result = execute_response_text(
+        project,
+        caller,
         &agent.model,
         &execution,
         &agent.config,
@@ -138,14 +158,16 @@ async fn execute(
         headers,
     )
     .await?;
-    let record = Record::new(&input, agent_id, &agent.model, created_at, &result, parent)
-        .ok_or_else(|| {
-            error(
-                StatusCode::BAD_GATEWAY,
-                headers,
-                "Invalid or unsupported text response from model provider",
-            )
-        })?;
+    let record = Record::new(
+        &input,
+        agent_id,
+        &agent.model,
+        &agent.version,
+        created_at,
+        &result,
+        parent,
+    )
+    .ok_or_else(|| invalid_answer(headers))?;
     if input.store {
         storage::save(
             pool,
@@ -160,6 +182,55 @@ async fn execute(
         .map_err(|source| storage_error(headers, &source))?;
     }
     Ok(record)
+}
+
+/// Text messages in the shape the agents accept, or `None` for anything else.
+pub(super) fn input_messages(input: &Value) -> Option<Vec<Value>> {
+    request::messages(Some(input))
+}
+
+/// The model a registered agent answers with when the caller asks for `requested`.
+pub(super) async fn turn_model(
+    pool: &sqlx::PgPool,
+    selections: Option<&Selections>,
+    agent_id: &str,
+    requested: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<String, Response> {
+    agent::registered(pool, selections, agent_id, requested, headers)
+        .await
+        .map(|agent| agent.model)
+}
+
+/// One text answer from a registered agent, without storing a conversation.
+pub(super) async fn text_turn(
+    project: &ProjectReads,
+    agent_id: &str,
+    model: &str,
+    messages: &[Value],
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let agent = agent::registered(&project.pool, None, agent_id, Some(model), headers).await?;
+    let result = execute_response_text(
+        project,
+        compose::LOCAL_SCOPE,
+        &agent.model,
+        &json!({"messages":messages}),
+        &agent.config,
+        agent.tool_policy,
+        None,
+        headers,
+    )
+    .await?;
+    record::answer(&result, &agent.model).ok_or_else(|| invalid_answer(headers))
+}
+
+fn invalid_answer(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::BAD_GATEWAY,
+        headers,
+        "Invalid or unsupported text response from model provider",
+    )
 }
 
 fn message_id() -> String {
@@ -177,6 +248,7 @@ fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
             body_issue(headers, field, "Does not match the previous response")
         }
         storage::Error::AgentChanged
+        | storage::Error::Referenced
         | storage::Error::Lineage(scarlett_runtime::pg::responses_lineage::LineageError::Changed) => {
             error(StatusCode::CONFLICT, headers, source.to_string())
         }

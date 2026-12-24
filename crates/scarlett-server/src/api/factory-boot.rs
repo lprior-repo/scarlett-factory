@@ -42,6 +42,9 @@ pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
     crate::units::factory_router::ensure_github_project_schema(pool)
         .await
         .map_err(boot_error)?;
+    scarlett_runtime::pg::workflow_schema::ensure_state_base_index_in(pool, "public")
+        .await
+        .map_err(boot_error)?;
     crate::units::factory_intake_sources::run_boot_source_migrations(pool).await;
     Ok(())
 }
@@ -90,7 +93,8 @@ mod tests {
     ];
 
     #[tokio::test]
-    async fn startup_catalog_installs_application_schemas() -> Result<(), Box<dyn Error + Send + Sync>> {
+    async fn startup_catalog_installs_application_schemas()
+    -> Result<(), Box<dyn Error + Send + Sync>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = sqlx::PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -108,7 +112,10 @@ mod tests {
         .fetch_all(&pool)
         .await?;
         tables.sort();
-        let mut expected: Vec<String> = CATALOG_TABLES.iter().map(|table| (*table).to_owned()).collect();
+        let mut expected: Vec<String> = CATALOG_TABLES
+            .iter()
+            .map(|table| (*table).to_owned())
+            .collect();
         expected.sort();
         assert_eq!(tables, expected);
 

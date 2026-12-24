@@ -341,7 +341,10 @@ async fn missing_comparison_base_is_not_a_clean_branch() -> TestResult {
     fs::write(checkout.join("proof/text.txt"), "local edit\n")?;
     fs::write(checkout.join("proof/staged.txt"), "staged local file\n")?;
     git(&checkout, &["add", "proof/staged.txt"])?;
-    fs::write(checkout.join("proof/uncommitted.txt"), "untracked local file\n")?;
+    fs::write(
+        checkout.join("proof/uncommitted.txt"),
+        "untracked local file\n",
+    )?;
     let (status, result) = request(
         &router,
         Method::GET,
@@ -357,18 +360,15 @@ async fn missing_comparison_base_is_not_a_clean_branch() -> TestResult {
     assert_eq!(changes.len(), 3, "{changes:?}");
     assert!(change(changes, "proof/committed.txt").is_none());
     assert_eq!(
-        change(changes, "proof/text.txt")
-            .and_then(|entry| entry["status"].as_str()),
+        change(changes, "proof/text.txt").and_then(|entry| entry["status"].as_str()),
         Some("modified")
     );
     assert_eq!(
-        change(changes, "proof/staged.txt")
-            .and_then(|entry| entry["status"].as_str()),
+        change(changes, "proof/staged.txt").and_then(|entry| entry["status"].as_str()),
         Some("added")
     );
     assert_eq!(
-        change(changes, "proof/uncommitted.txt")
-            .and_then(|entry| entry["status"].as_str()),
+        change(changes, "proof/uncommitted.txt").and_then(|entry| entry["status"].as_str()),
         Some("untracked")
     );
     let patches = result["patches"].as_object().ok_or("patches missing")?;

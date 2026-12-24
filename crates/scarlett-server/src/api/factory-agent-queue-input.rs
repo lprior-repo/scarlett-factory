@@ -108,6 +108,10 @@ pub(super) struct ClientMessage {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 pub(super) enum QueuedPayload {
     Signal(ClientSignalMetadata),
     Message(ClientMessage),
@@ -391,10 +395,10 @@ fn parse_idle(value: &Value) -> Result<IdleOptions, (StatusCode, Value)> {
             }
             strip_authored_marks(context);
         }
-        if let Some(versions) = options.get("versions") {
-            if !versions.is_object() {
-                return Err(invalid("ifIdle.streamOptions.versions", "Expected object"));
-            }
+        if let Some(versions) = options.get("versions")
+            && !versions.is_object()
+        {
+            return Err(invalid("ifIdle.streamOptions.versions", "Expected object"));
         }
     }
     Ok(IdleOptions {
@@ -428,14 +432,13 @@ fn parse_signal(value: &Value) -> Result<ClientSignalMetadata, (StatusCode, Valu
             .as_bool()
             .ok_or_else(|| invalid("signal.transient", "Expected boolean"))?,
     };
-    if input_type == SignalType::State {
-        if record
+    if input_type == SignalType::State
+        && record
             .get("mode")
             .filter(|mode| !mode.is_null())
             .is_some_and(|mode| !matches!(mode.as_str(), Some("snapshot" | "delta")))
-        {
-            return Err(invalid("signal.mode", "Invalid enum value"));
-        }
+    {
+        return Err(invalid("signal.mode", "Invalid enum value"));
     }
 
     let tag_name = optional_string_field(record, "tagName", "signal.tagName")?.unwrap_or_else(
@@ -856,12 +859,12 @@ fn strip_authored_marks(value: &mut Value) {
                 record.remove("metadata");
             }
         }
-        if let Some(Value::Object(content)) = record.get_mut("content") {
-            if let Some(Value::Object(metadata)) = content.get_mut("metadata") {
-                strip_metadata_object(metadata);
-                if metadata.is_empty() {
-                    content.remove("metadata");
-                }
+        if let Some(Value::Object(content)) = record.get_mut("content")
+            && let Some(Value::Object(metadata)) = content.get_mut("metadata")
+        {
+            strip_metadata_object(metadata);
+            if metadata.is_empty() {
+                content.remove("metadata");
             }
         }
     }

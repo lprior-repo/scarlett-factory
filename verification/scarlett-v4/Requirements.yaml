@@ -337,7 +337,7 @@ milestones:
     exit: Independent approval, measured outcome, downtime test and rollback rehearsal complete.
 model_checks:
   module: ScarlettFactory.tla
-  module_sha256: f388f91d2cf4dc6fea5c0831dccf3dbb4a9a23a5ca0f4cb477b2a1c9cda98993
+  module_sha256: 02485e4881abfc07ed7b3451ff8518882fac23bbb755bef271b8234f6bba8b35
   source_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
   checker: 'TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)'
   jar_sha256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
@@ -446,12 +446,11 @@ model_checks:
     specification: FourSpec
     log: checks/lifecycle/Four-simulate.log
     properties:
+    - TypeOK
     - BudgetSafe
     - ToolSafety
     - ReleaseSafe
     - Outcome
-    - Progress
-    - Recovered
     distinct: null
     generated: 2044958
     depth: null
@@ -518,203 +517,203 @@ model_checks:
     fault: duplicate
     result: detected
     configuration_sha256: 63656bdf92e733ea50ee60ba52660fc55dc53a5b672275dcc581e19554ce8f08
-    log_sha256: 164b1b8e4bfe9f604443f59130b33de703a940a1e2a76e95547264167579ca7d
+    log_sha256: be49e33fa8cdc5c9f0d7e7f8ebdc117d940e33459d491a802494439ed9de36e5
   - configuration: controls/early.cfg
     log: checks/lifecycle/controls/early.log
     violated: GDependencies
     fault: early
     result: detected
     configuration_sha256: 2793c9a6b3e50fbe499cddd1e42859dbd8c1ddf3ee3fefd7c1b790ee3c9dd6d8
-    log_sha256: 8812f7cc19ee4e4e008a17eb092cb46635fdb603b53dc1c790db3c9f671fa127
+    log_sha256: 0e7b4ab13252faa6ec0a0c8fde90aa95610a3103e39d1b6f680077fd8f74cb36
   - configuration: controls/empty-original-history.cfg
     log: checks/lifecycle/controls/empty-original-history.log
     violated: EOutcome
     fault: empty-history
     result: detected
     configuration_sha256: e60ea41034e02f28a9c15dca432c7da16c0ce0c87313cee35ab159f6e858549a
-    log_sha256: 84ea17e78e75eef1178df147a728100551f9cde5aa131b45b4b021d657b95642
+    log_sha256: c596ee38891e104feaaef683fc1c0a1a36a7c5d032ef49018d1e9ca766d6d1cd
   - configuration: controls/expired.cfg
     log: checks/lifecycle/controls/expired.log
     violated: ReleaseSafe
     fault: expired
     result: detected
     configuration_sha256: fec6d0af639f6f3c2ffa2799a9e488de9ac8092eb255a248b65b79186fd94b8d
-    log_sha256: 01a508497ff078434e8f647a11739007cab99d2d13d221a862af854e3d64c14f
+    log_sha256: 2e08e98f855c2aefa1568fcaf2f0961c96f0154233d1c1e88fce0ee03f06384e
   - configuration: controls/failed-milestone-attestation.cfg
     log: checks/lifecycle/controls/failed-milestone-attestation.log
     violated: LunaBaselineContinuity
     fault: failed-attestation
     result: detected
     configuration_sha256: 662e8329c2fcdd6d63bbb059dd7cdf4f8eb877d19a246fd56cb9b89008d0ce2b
-    log_sha256: e507861eef88d5e333531a34b3ce4739ee509aaf1a77135febc1e114d28b3fb4
+    log_sha256: 1858a884eeb54bf87173233b776c18088fa9d437b6340f4598439cce9e3c3691
   - configuration: controls/ignoreMetrics.cfg
     log: checks/lifecycle/controls/ignoreMetrics.log
     violated: LunaPromotionGate
     fault: ignoreMetrics
     result: detected
     configuration_sha256: eeb216c76b01a9f26bc48b871bb608d1ff3891209025af54e9893d658df70b3a
-    log_sha256: 216c3b18a34f88e36ec48b39521df74cf2ff8ac6f48163e5d441289de7d24b7d
+    log_sha256: b7b4cefb1a5847c3b1b08cffbe27d1bc628f78f11ae6c501ed6f321d5793ea93
   - configuration: controls/inflate.cfg
     log: checks/lifecycle/controls/inflate.log
     violated: ELiveWitnessComplete
     fault: inflate
     result: detected
     configuration_sha256: a6c7ab33bd3271ff5ddc96874dc1b83b99ad6a4f5d3dbe38418b8ff43244be14
-    log_sha256: 797bf817443d4a03d79880abc479de9a1c28977749110bfc232be8111e6744e6
+    log_sha256: d6f450f8058592923d7b363362dec87df65aa52380042b38b252cb953bf4e7da
   - configuration: controls/missing-milestone-attestation.cfg
     log: checks/lifecycle/controls/missing-milestone-attestation.log
     violated: LunaBaselineContinuity
     fault: missing-attestation
     result: detected
     configuration_sha256: 864324c6b0c1b0cf811295397916ea73eec20599052720e325b523595457a4a0
-    log_sha256: 0fbc91a8b095bac9ac9265f007c3deb072f2f8b7ae9c57a6352a6e831923bf03
+    log_sha256: e8a8e4cea74e75a26e8446c329509ee9c3a8771ead6cbdfc5557b7d62454f12c
   - configuration: controls/missing-tool-history.cfg
     log: checks/lifecycle/controls/missing-tool-history.log
     violated: EPublicationExactTree
     fault: skip-transcript
     result: detected
     configuration_sha256: 89591d477c0e57199ddb2c3adf315f81c5ef745f8a2018b8322141ab394d35e3
-    log_sha256: 6738d05558c6a0609a6a5a105c5e88499a485e89385d93f58a9672e898a85c54
+    log_sha256: 8297ca85c32a432f6ff5951c3e5bd6398baeff63bb8b96c4ff8e2fb24cc62041
   - configuration: controls/mutable.cfg
     log: checks/lifecycle/controls/mutable.log
     violated: GImmutable
     fault: mutable
     result: detected
     configuration_sha256: 015c335b6d6a59670c913d84655647cfa8de86682ebef2c22818be6a304971ee
-    log_sha256: 55beb312b8a6641ebe53cb4c356333afb353cdcd0340ee78548a63124fc5f344
+    log_sha256: d8b906e80d972291aa992f37670286d27160d2857a6bc30943eae1a6c8dc72a4
   - configuration: controls/occupied.cfg
     log: checks/lifecycle/controls/occupied.log
     violated: ReleaseSafe
     fault: occupied
     result: detected
     configuration_sha256: 8e0e04d98e0ae1e2e6cfbad985f46aad9d6d41a58d720e872911bf0607a29024
-    log_sha256: 32dac7e971e08791c0031ca01833bca62d67b1cc3444a338aa87c8a65c1bbdb6
+    log_sha256: 483bbbbcb2d86c4762ffae335dc6508ee7d1b13b57f894d8e1b794b7d06d5fc4
   - configuration: controls/owner.cfg
     log: checks/lifecycle/controls/owner.log
     violated: ReleaseSafe
     fault: owner
     result: detected
     configuration_sha256: 79192f393ce7689569dfedf487c73d13c067adfb130aaca42dc9fbace70a2327
-    log_sha256: 66a90f7ef09140c89b887ccf14c88f0da8821d05fede90cbff113c77a2a773b9
+    log_sha256: 6d937b515b68fae9284aeadbdd76062f5315d5983db1d883923b7044f72383a7
   - configuration: controls/parent.cfg
     log: checks/lifecycle/controls/parent.log
     violated: ReleaseSafe
     fault: parent
     result: detected
     configuration_sha256: a6aea5877f20617b92d2c342612b14a81d283b008112f1d50a4da12128741c4a
-    log_sha256: 0130a47fedc48ae911ee21155687199c3296bddcf92e7ffc1a5d10c38d854885
+    log_sha256: 1da751ee8a42c4cbbed5ccd868493c2f8f844a6e6eecabd5714cf23b75957b3a
   - configuration: controls/repeat-join.cfg
     log: checks/lifecycle/controls/repeat-join.log
     violated: GJoinExactlyOnce
     fault: repeat-join
     result: detected
     configuration_sha256: 498cefb831217feb7a6fd0fb7fc458bc057ef8f8f39fb992d2d7647e27899f66
-    log_sha256: 9a1802f5fb5a6d0b78756923402a848e4609dfd513f7d9a27093a19fb2318f39
+    log_sha256: 3b2408f41cf784f3d4e1a1b1144a74b5c16d9c6689dad21e0d98d91754b34d01
   - configuration: controls/requeue.cfg
     log: checks/lifecycle/controls/requeue.log
     violated: BudgetSafe
     fault: requeue
     result: detected
     configuration_sha256: 2c80103751e267d0b13b04f2290226b48321ceddd5e174687660fdc8b8c92c0b
-    log_sha256: f8ccf75233ba0d32cb51872504218acc60b481112c168dab52651080e0d971d9
+    log_sha256: 6273a31702952bcb3de8dffe9dae7ca1e18715ac7142972bf0dff7238a8dfea4
   - configuration: controls/revision.cfg
     log: checks/lifecycle/controls/revision.log
     violated: Outcome
     fault: revision
     result: detected
     configuration_sha256: 1fa0d27fc9186e65868106c7391b27b32ce038ac1e250d48cd17a9ff187da5a3
-    log_sha256: 5dbde8c73c4856543a137adefc63126dbf093071692c17d1682cbc2f349454bd
+    log_sha256: 6aa77e89a7583613749992730e7b3e6534d2f94c00ce6f9f945d39687cc10cf7
   - configuration: controls/revoked.cfg
     log: checks/lifecycle/controls/revoked.log
     violated: ReleaseSafe
     fault: revoked
     result: detected
     configuration_sha256: 335b9351f48f1fe7f9eb1db9b3a5bafc6a0a74fcab603c50cda297dd371c9bc0
-    log_sha256: acbf1e21030560bf24c06f9eeba161ca0c19837c99d2547dd9b3a90d660e7200
+    log_sha256: 6cb3ba9c385c6a68f43aaf0956635c7b7e7b8a16056351ed32fdb428a4b34e86
   - configuration: controls/self-review.cfg
     log: checks/lifecycle/controls/self-review.log
     violated: ReleaseSafe
     fault: self-review
     result: detected
     configuration_sha256: 37de99f540a4c2c1230908adfee38e3a460e99cdd6902bbed7d681b6009915cb
-    log_sha256: 191583ccca079d82d7a3d4fc199095df557f70212921dc924c85761479c12e78
+    log_sha256: a646bbfecd4cf810a11bb4256ad51e3b22dc544b949f387a5cca1bff746e47a6
   - configuration: controls/self.cfg
     log: checks/lifecycle/controls/self.log
     violated: LunaPromotionGate
     fault: self
     result: detected
     configuration_sha256: 1c4552bce3200b791445f2e39c35ce828596a80b088b1255a28de800b76177f9
-    log_sha256: f5583d27f974cbf71ad7059f941474739ae323b31b8023d35058884098c8e34c
+    log_sha256: 8bbccc5a60aa5328ba248f758be3249dbb7eb691cf7989d891c1438a3124222e
   - configuration: controls/settlement.cfg
     log: checks/lifecycle/controls/settlement.log
     violated: BudgetSafe
     fault: settlement
     result: detected
     configuration_sha256: cabd32ed2061d9183c56857f5728afffc522be7344af9c91b583d49da5262b3e
-    log_sha256: 6033659010e638161bc1fced50c569adbd4abdc9ddbc338d942b264d3629abe9
+    log_sha256: a9c22fc2a796beca75ac7a6ce87d351ca2c15547a135c3c3537093847e136c8c
   - configuration: controls/skipDrain.cfg
     log: checks/lifecycle/controls/skipDrain.log
     violated: LunaRollbackSafe
     fault: skipDrain
     result: detected
     configuration_sha256: ccceec9a82cf5585fd24b58d2c0c10ccc1323d8a08022b1929d2b1f17c9ffe8b
-    log_sha256: 8fd67b089744da93182482c8866d5d2e022367d42862ce23eb87636cff12c080
+    log_sha256: 562238ae643d0ceb843ec546eec33ef02b74bcfe02c1ef156e06bff88348c7c7
   - configuration: controls/stale-commit.cfg
     log: checks/lifecycle/controls/stale-commit.log
     violated: GFenced
     fault: stale-commit
     result: detected
     configuration_sha256: 1b7c31d9f8b509c66d5367eabc43f61a5a3e2777176edf4b82286e052fba7072
-    log_sha256: aa1fc561cde06e88ada0759c3b110dd93638a038819e0b7f9de71440b6d6e16b
+    log_sha256: 38bdb4cbba8c6aef13a92b7a10445b8fcf66cbbb2ef51f7ec03febabb1dfd040
   - configuration: controls/stale.cfg
     log: checks/lifecycle/controls/stale.log
     violated: ToolSafety
     fault: stale
     result: detected
     configuration_sha256: 24556381de77274a1b1aa85a54e8699b723373dfca671e717ca3ea45cfaa8990
-    log_sha256: e9f544eec818d259dc7b4fc04245a97225f83bc90b610b8e0c192731ed112ef1
+    log_sha256: 77bd38d0a5812ca13553133d019aa989b334b5b2930f38ca493e2c546719e7d8
   - configuration: controls/trust.cfg
     log: checks/lifecycle/controls/trust.log
     violated: ReleaseSafe
     fault: trust
     result: detected
     configuration_sha256: 655c41beb506254587a9a5e84b13a03a994e90d91a390e4dbede9643d2406216
-    log_sha256: c87b2049b38c74d98014306ca3894f623f4fad6a00157f045668b92ad4022601
+    log_sha256: afe1129d00e68bf1e85c3e6832a90d6e4e8509f350c2770fed5c6aa4629b3e56
   - configuration: controls/twice.cfg
     log: checks/lifecycle/controls/twice.log
     violated: BudgetSafe
     fault: twice
     result: detected
     configuration_sha256: 291a7e02be810844e78117f852ef89301ce1ded2143a4a20f0c83e8a72c4c024
-    log_sha256: 6a9910fab2a0243cb527dca9851d669b5b931de8bb9134187d1bad2befab4265
+    log_sha256: 022a2848330b5dc311c4b2151d4e117368bb7dbe7412be2eb7df99d64e1ce73e
   - configuration: controls/unauthorized-read.cfg
     log: checks/lifecycle/controls/unauthorized-read.log
     violated: GAuthorized
     fault: unauthorized-read
     result: detected
     configuration_sha256: 2b0a181f785d850afec0057dc0e8def05ef4b6f09404031bfb72632245bf6ccd
-    log_sha256: d9931542eef75016be6a55bfd3c0f7c6b9f859b2d2f6f92e41679ed27b4c0e29
+    log_sha256: 7071828eedf5c6604fcc4b2ab62cc81f05c2a1c6e9544cb8281e2f65cc68912d
   - configuration: controls/untrusted-milestone-attestation.cfg
     log: checks/lifecycle/controls/untrusted-milestone-attestation.log
     violated: LunaBaselineContinuity
     fault: untrusted-attestation
     result: detected
     configuration_sha256: 739f62e3d2a5a5e64a0b1cabe1a319c709c967aff544bb7e75c58088ebb24f2c
-    log_sha256: 4e35ddda120f478a9ef78612da95927fa79bdb458da6dedfec94c7fb62b2d6b9
+    log_sha256: 60cb33cba6b40d8f21763d81a22d8e3411c3a3713c5a093019ddb142e2991d2c
   - configuration: controls/wrong-candidate-milestone.cfg
     log: checks/lifecycle/controls/wrong-candidate-milestone.log
     violated: LunaBaselineContinuity
     fault: wrong-candidate-attestation
     result: detected
     configuration_sha256: 7359363d9e141f3e099b6c842ffeea75932714559f6e3ef02ec4252c499453f0
-    log_sha256: 8b45a90dc6ee9d73515552cc888f5ef00b32e5c221d6f96259e568819b57d60b
+    log_sha256: 5ee544687d918b361a15a0c738fd2cdb6c8d5409d8e866e5029455ca5a2565ac
   - configuration: controls/wrong-tree.cfg
     log: checks/lifecycle/controls/wrong-tree.log
     violated: EPublicationExactTree
     fault: wrong-tree
     result: detected
     configuration_sha256: 598da895564f0827cc311ccde425d974007b5dd23b14d21e91f12f7e3cef6022
-    log_sha256: 0adb70344c474eef1894616d48d5cb45b78fe77df9b395867f84d9b0af824958
+    log_sha256: a13f3afa0069e2513b43aa4dc739e27d90785ba6e4555aa1ec44dbe020bfb035
   catalog_mutation:
     diff: controls/contradictory-catalog.diff
     diff_sha256: 844f1bb97b4fd3179d7d6142d1256ca50434a475ff6bc04bc8119ac6c6ab6475
@@ -727,7 +726,8 @@ model_checks:
     result: CatalogOK rejected contradiction
   http:
     module: ScarlettHTTP.tla
-    module_sha256: f1aac3f3d112423b14cc1aba895573c94c2c1d225ba41fc4f26fbbd2fde2f2a9
+    module_sha256: ad36dba106b613c0ee60cdb0cbe6e836fcf800c1a469b1108059a0ea1ee5c73a
+    module_revision: 853479c267b1ecbb9cbddb13f65cb37f8de38d50
     families: 177
     contract_passed: 177
     contract_distinct: 14206

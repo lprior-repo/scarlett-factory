@@ -13,8 +13,10 @@ use std::path::PathBuf;
 
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
-const REGISTRY_SNAPSHOT: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-providers.snapshot.json"));
-
+const REGISTRY_SNAPSHOT: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/factory-scarlett-api-providers.snapshot.json"
+));
 
 enum ProviderBodyParseError {
     Empty,
@@ -70,6 +72,8 @@ impl ProviderRegistryConfig {
 
 #[path = "factory-scarlett-api-providers-authorize.rs"]
 mod authorize;
+#[path = "factory-scarlett-api-provider-catalog-wire.rs"]
+mod catalog_wire;
 #[path = "factory-scarlett-api-providers-composio.rs"]
 mod composio;
 #[path = "factory-scarlett-api-providers-connection-status.rs"]
@@ -497,7 +501,14 @@ struct ToolsIndex {
 
 fn radix_tools_index(raw: &str) -> Option<u64> {
     let value = raw.trim();
-    for (prefix, radix) in [("0x", 16_u64), ("0X", 16), ("0b", 2), ("0B", 2), ("0o", 8), ("0O", 8)] {
+    for (prefix, radix) in [
+        ("0x", 16_u64),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ] {
         if let Some(digits) = value.strip_prefix(prefix) {
             if digits.is_empty() {
                 return None;
@@ -520,7 +531,10 @@ fn tools_index_value(field: &str, raw: Option<&str>) -> Result<ToolsIndex, Value
         });
     };
     let trimmed = raw.trim();
-    let exact = trimmed.parse::<u64>().ok().or_else(|| radix_tools_index(trimmed));
+    let exact = trimmed
+        .parse::<u64>()
+        .ok()
+        .or_else(|| radix_tools_index(trimmed));
     let Some(number) = exact
         .map(|value| value as f64)
         .or_else(|| query_number_value(raw))
@@ -529,12 +543,18 @@ fn tools_index_value(field: &str, raw: Option<&str>) -> Result<ToolsIndex, Value
         return Err(numeric_query_issue(field, raw));
     };
     if number.fract() != 0.0 {
-        return Err(field_issue(field, "Invalid input: expected int, received number"));
+        return Err(field_issue(
+            field,
+            "Invalid input: expected int, received number",
+        ));
     }
     if number <= 0.0 {
         return Err(field_issue(field, "Too small: expected number to be >0"));
     }
-    Ok(ToolsIndex { numeric: number, exact })
+    Ok(ToolsIndex {
+        numeric: number,
+        exact,
+    })
 }
 
 fn parse_tools_query(request: &Request) -> Result<ToolsQuery, Vec<Value>> {
@@ -555,15 +575,15 @@ fn parse_tools_query(request: &Request) -> Result<ToolsQuery, Vec<Value>> {
     let (page, per_page) = match (page, per_page) {
         (Ok(page), Ok(per_page)) => (page, per_page),
         (page, per_page) => {
-            let issues = [page.err(), per_page.err()]
-                .into_iter()
-                .flatten()
-                .collect();
+            let issues = [page.err(), per_page.err()].into_iter().flatten().collect();
             return Err(issues);
         }
     };
     Ok(ToolsQuery {
-        apply: toolkit.is_some() || search.is_some() || raw_page.is_some() || raw_per_page.is_some(),
+        apply: toolkit.is_some()
+            || search.is_some()
+            || raw_page.is_some()
+            || raw_per_page.is_some(),
         toolkit,
         search: search.map(|needle| needle.to_lowercase()),
         page,
@@ -587,7 +607,11 @@ fn tools_index_for_slice(index: ToolsIndex, page: bool) -> usize {
             .saturating_sub(if page { 1 } else { 0 })
             .min(usize::MAX as u64) as usize
     } else {
-        let value = if page { index.numeric - 1.0 } else { index.numeric };
+        let value = if page {
+            index.numeric - 1.0
+        } else {
+            index.numeric
+        };
         value as usize
     }
 }
@@ -600,9 +624,10 @@ fn catalog_tools(mut value: Value, query: &ToolsQuery) -> Value {
         return value;
     };
     items.retain(|item| {
-        let toolkit_matches = query.toolkit.as_deref().is_none_or(|requested| {
-            item.get("toolkit").and_then(Value::as_str) == Some(requested)
-        });
+        let toolkit_matches = query
+            .toolkit
+            .as_deref()
+            .is_none_or(|requested| item.get("toolkit").and_then(Value::as_str) == Some(requested));
         let search_matches = query.search.as_deref().is_none_or(|needle| {
             item.get("name")
                 .and_then(Value::as_str)
@@ -709,28 +734,36 @@ async fn provider_read(
                 .unwrap_or("");
             if tail.is_empty() {
                 let is_processor = key == "processorProviders";
-                let list = providers
-                    .values()
-                    .filter(|provider| {
-                        provider.get("enabled").and_then(Value::as_bool) != Some(false)
-                    })
-                    .map(|provider| {
-                        provider_projection(
-                            provider,
-                            if is_processor {
-                                &["availablePhases"]
-                            } else {
-                                &["displayName", "capabilities"]
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                return native_json(StatusCode::OK, json!({"providers": list}), headers);
+                if is_processor {
+                    let list = providers
+                        .values()
+                        .filter(|provider| {
+                            provider.get("enabled").and_then(Value::as_bool) != Some(false)
+                        })
+                        .map(|provider| provider_projection(provider, &["availablePhases"]))
+                        .collect::<Vec<_>>();
+                    return native_json(StatusCode::OK, json!({"providers": list}), headers);
+                }
+                return match catalog_wire::providers(&registry) {
+                    Ok(body) => native_json(StatusCode::OK, body, headers),
+                    Err(()) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid provider registry",
+                        headers,
+                    ),
+                };
             }
             let Some(rest) = tail.strip_prefix('/') else {
                 return error(StatusCode::NOT_FOUND, "Not found", headers);
             };
-            let (id, route) = rest.split_once('/').unwrap_or((rest, ""));
+            let (raw_id, route) = rest.split_once('/').unwrap_or((rest, ""));
+            let decoded_id;
+            let id = if key == "toolProviders" {
+                decoded_id = super::hono_decode_component(raw_id);
+                decoded_id.as_ref()
+            } else {
+                raw_id
+            };
             let Some(provider) = providers.get(id) else {
                 return error(StatusCode::NOT_FOUND, "Provider not found", headers);
             };
@@ -790,16 +823,40 @@ async fn provider_read(
             } else {
                 (route, "")
             };
-            if route == "tools" {
-                let value = provider.get("tools").cloned();
-                return match (value, tools_query.as_ref()) {
-                    (Some(value), Some(query)) => {
-                        native_json(StatusCode::OK, catalog_tools(value, query), headers)
-                    }
-                    (Some(value), None) => native_json(StatusCode::OK, value, headers),
-                    (None, _) => error(
+            if route == "tools" || route == "toolkits" {
+                let field = if route == "tools" {
+                    "tools"
+                } else {
+                    "toolkits"
+                };
+                let Some(value) = provider.get(field) else {
+                    return error(
                         StatusCode::NOT_FOUND,
                         "Provider resource not found",
+                        headers,
+                    );
+                };
+                let normalized = if route == "tools" {
+                    catalog_wire::tools(value)
+                } else {
+                    catalog_wire::toolkits(value)
+                };
+                return match normalized {
+                    Ok(value) => {
+                        let value = if route == "tools" {
+                            if let Some(query) = tools_query.as_ref() {
+                                catalog_tools(value, query)
+                            } else {
+                                value
+                            }
+                        } else {
+                            value
+                        };
+                        native_json(StatusCode::OK, value, headers)
+                    }
+                    Err(()) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid provider registry",
                         headers,
                     ),
                 };
@@ -839,7 +896,7 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
             .cloned()
             .ok_or_else(|| serde_json::Error::io(std::io::Error::other("missing provider error")))
     }) {
-        Ok(body) => native_json(StatusCode::INTERNAL_SERVER_ERROR, body, headers),
+        Ok(body) => native_json(StatusCode::SERVICE_UNAVAILABLE, body, headers),
         Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Unable to load Scarlett API registry",
@@ -1153,8 +1210,135 @@ pub(super) async fn handle(
 #[cfg(test)]
 mod configured_registry_tests {
     use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Method, Request},
+    };
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use std::sync::Arc;
+    use tower::ServiceExt;
 
-    
+    fn mounted(url: &str, config: ProviderRegistryConfig) -> axum::Router {
+        let storage =
+            super::super::factory_scarlett_api_agent_controller::test_support::storage_at(url);
+        let runtime = super::super::DispatchRuntime::new(
+            storage.pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        super::super::factory_router::router_with_provider_registry(
+            storage,
+            Arc::default(),
+            Arc::new(tokio::sync::Notify::new()),
+            super::super::Original::Disabled,
+            runtime,
+            config,
+        )
+    }
 
-    
+    async fn get(router: axum::Router, path: &str, origin: Option<&str>) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header("host", "localhost");
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        let response = router
+            .oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1_048_576).await.unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap();
+        (status, body)
+    }
+
+    #[test]
+    fn configured_registry_rejects_malformed_maps_and_mismatched_ids() {
+        let malformed = json!({"processorProviders": [], "toolProviders": {}});
+        assert!(validate_registry(malformed).is_err());
+        let mut sample: Value = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/provider-registry-test-fixture.json"
+        )))
+        .expect("valid provider fixture");
+        assert!(validate_registry(sample.clone()).is_ok());
+        sample["toolProviders"]["sample-tools"]["info"]["id"] = json!("other");
+        assert!(validate_registry(sample).is_err());
+    }
+
+    #[tokio::test]
+    async fn mounted_tool_provider_reads_distinguish_disabled_from_fixture_readiness() {
+        for path in [
+            "/api/tool-providers",
+            "/api/tool-providers/sample-tools/health",
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+        ] {
+            assert!(super::super::factory_route_registry::is_registered(
+                &Method::GET,
+                path
+            ));
+        }
+
+        let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+            .await
+            .expect("start isolated PostgreSQL");
+        let url = db.url();
+        let fixture_dir = tempfile::tempdir().expect("create provider registry directory");
+        let registry_path = fixture_dir.path().join("provider-registry.json");
+        tokio::fs::write(
+            &registry_path,
+            include_str!(concat!(
+                env!("OUT_DIR"),
+                "/provider-registry-test-fixture.json"
+            )),
+        )
+        .await
+        .expect("write provider registry fixture");
+
+        let unconfigured = mounted(&url, ProviderRegistryConfig::default());
+        let (status, body) = get(
+            unconfigured,
+            "/api/tool-providers/sample-tools/health",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, json!({"error":"Editor is not configured"}));
+
+        let configured = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+        let (status, body) = get(configured.clone(), "/api/tool-providers", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["providers"][0]["id"], "sample-tools");
+        assert_eq!(
+            body["providers"][0]["capabilities"],
+            json!({"multipleConnectionsPerToolkit":false,"batchConnectionStatus":false,"reauthorizeReusesConnectionId":false})
+        );
+        let (status, body) = get(
+            configured.clone(),
+            "/api/tool-providers/sample-tools/health",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok":true}));
+        let (status, body) = get(
+            configured.clone(),
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"status":"complete"}));
+
+        let (status, body) = get(
+            configured.clone(),
+            "/api/tool-providers/sample-tools/health",
+            Some("https://foreign.example"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, json!({"error":"unauthorized"}));
+        db.stop().await.expect("stop isolated PostgreSQL");
+    }
 }

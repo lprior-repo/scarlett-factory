@@ -95,8 +95,16 @@ impl Capped<'_> {
     }
 
     fn json<T: serde::Serialize>(&mut self, value: &T) -> Result<(), DbFailure> {
-        serde_json::to_writer(self, value).map_err(|error| {
+        let mut buffered = io::BufWriter::with_capacity(8192, &mut *self);
+        serde_json::to_writer(&mut buffered, value).map_err(|error| {
             if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+                DbFailure::Resource
+            } else {
+                DbFailure::Other(error.to_string())
+            }
+        })?;
+        buffered.flush().map_err(|error| {
+            if error.kind() == io::ErrorKind::FileTooLarge {
                 DbFailure::Resource
             } else {
                 DbFailure::Other(error.to_string())

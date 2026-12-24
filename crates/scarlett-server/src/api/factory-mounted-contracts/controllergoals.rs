@@ -24,7 +24,11 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         Some(json!({})),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_missing_objective}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{invalid_missing_objective}"
+    );
     assert_eq!(invalid_missing_objective["error"], "Invalid request body");
     assert_eq!(invalid_missing_objective["issues"][0]["field"], "objective");
 
@@ -113,7 +117,7 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         &router,
         Method::POST,
         &goal_path,
-        Some(json!({"objective":"Ship the release notes","judgeModelId":"openai/fixture-goal-judge","maxRuns":4})),
+        Some(json!({"objective":"Ship the release notes","judgeModelId":"openai/fixture-goal-judge","maxRuns":4.0})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
@@ -176,10 +180,15 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         Some(json!({"status":"paused","bogus":1})),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected_update_extra_field}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{rejected_update_extra_field}"
+    );
     assert_eq!(rejected_update_extra_field["error"], "Invalid request body");
     assert_eq!(rejected_update_extra_field["issues"][0]["field"], "bogus");
-    let (status, after_rejected_extra_update) = send(&router, Method::GET, &goal_path, None).await?;
+    let (status, after_rejected_extra_update) =
+        send(&router, Method::GET, &goal_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{after_rejected_extra_update}");
     assert_eq!(after_rejected_extra_update["goal"]["status"], "active");
     assert_eq!(after_rejected_extra_update["goal"]["maxRuns"], 4);
@@ -232,7 +241,10 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
     assert_eq!(paused["goal"]["id"], goal_id);
     assert_eq!(paused["goal"]["objective"], "Ship the release notes");
     assert_eq!(paused["goal"]["status"], "paused");
-    assert_eq!(paused["goal"]["judgeModelId"], "openai/updated-fixture-judge");
+    assert_eq!(
+        paused["goal"]["judgeModelId"],
+        "openai/updated-fixture-judge"
+    );
     assert_eq!(paused["goal"]["maxRuns"], 9);
 
     sqlx::query(
@@ -259,7 +271,10 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
     .bind(thread_id)
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(persisted_after_optional_projection, persisted_before_optional_projection);
+    assert_eq!(
+        persisted_after_optional_projection,
+        persisted_before_optional_projection
+    );
 
     let (status, deleted) = send(&router, Method::DELETE, &goal_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");

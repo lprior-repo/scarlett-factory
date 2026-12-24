@@ -103,9 +103,7 @@ pub(crate) fn evaluate_condition_parts(
         Some("greater_than_or_equal") => {
             actual_number(actual, expected, |left, right| left >= right)
         }
-        Some("less_than_or_equal") => {
-            actual_number(actual, expected, |left, right| left <= right)
-        }
+        Some("less_than_or_equal") => actual_number(actual, expected, |left, right| left <= right),
         _ => false,
     }
 }
@@ -119,9 +117,7 @@ fn actual_number(
 }
 
 pub(crate) fn actual_of<'a>(facts: &'a Map<String, Value>, field: &str) -> &'a Value {
-    facts
-        .get(current_field(field))
-        .unwrap_or(&Value::Null)
+    facts.get(current_field(field)).unwrap_or(&Value::Null)
 }
 
 pub(crate) fn aggregate_rule_matches(
@@ -171,12 +167,18 @@ pub(crate) fn explain_rule_group_with_absent_conditions(
     absent_conditions_are_empty: bool,
 ) -> Explanation {
     let Some(group) = group.filter(|group| !group.is_null()) else {
-        return Explanation { matched: true, failed: Vec::new() };
+        return Explanation {
+            matched: true,
+            failed: Vec::new(),
+        };
     };
     let Some(members) = group.get("conditions").and_then(Value::as_array) else {
         let matched = absent_conditions_are_empty
             && group.get("operator").and_then(Value::as_str) == Some("AND");
-        return Explanation { matched, failed: Vec::new() };
+        return Explanation {
+            matched,
+            failed: Vec::new(),
+        };
     };
     let mut results = Vec::with_capacity(members.len());
     for member in members {
@@ -206,7 +208,9 @@ pub(crate) fn explain_rule_group_with_absent_conditions(
     }
     let (matched, failed) = aggregate_rule_results(
         group.get("operator").and_then(Value::as_str) == Some("AND"),
-        results.into_iter().map(|result| (result.matched, result.failed)),
+        results
+            .into_iter()
+            .map(|result| (result.matched, result.failed)),
     );
     Explanation { matched, failed }
 }

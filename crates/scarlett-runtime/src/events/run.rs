@@ -1,6 +1,13 @@
 use chrono::{DateTime, Utc};
 use scarlett_core::failure::FailureClass;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
+
+use crate::pg::factory_open_runs::FactoryOpenRun;
+
+/// The largest value `scarlett.event.cost_usd`, a `numeric(14, 6)`, can hold.
+const MAX_COST_USD: f64 = 99_999_999.999_999;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EventError {
@@ -10,6 +17,8 @@ pub enum EventError {
     FailureWithoutError,
     #[error("usage must not be negative")]
     NegativeUsage,
+    #[error("cost is too large for the event store")]
+    UnstorableCost,
     #[error("conflicting audit identity for {0}")]
     AuditConflict(String),
     #[error("invalid completion receipt for {0}")]
@@ -88,9 +97,75 @@ impl RunEnd<'_> {
             {
                 Err(EventError::NegativeUsage)
             }
+            Some(usage) if usage.cost_usd.is_some_and(|cost| cost > MAX_COST_USD) => {
+                Err(EventError::UnstorableCost)
+            }
             _ => Ok(()),
         }
     }
+}
+
+pub async fn record_run_history(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: &FactoryOpenRun,
+    at_ms: i64,
+    end: Option<(&str, serde_json::Value)>,
+) -> Result<(), EventError> {
+    let mut target = json!({"type": "work_item", "id": run.work_item_id});
+    if let Some(name) = run
+        .work_item_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
+        target["name"] = json!(name);
+    }
+    let mut metadata = json!({
+        "kickoffId": run.kickoff_id, "bindingId": run.binding_id, "role": run.role,
+        "startedBy": run.started_by, "sessionId": run.session_id, "threadId": run.thread_id,
+        "branch": run.branch,
+    });
+    let agent;
+    let (action, actor, actor_type) = match end {
+        Some((reason, usage)) => {
+            metadata["reason"] = json!(reason);
+            if let Some(started_at) = run.started_at {
+                metadata["startedAt"] = json!(started_at);
+            }
+            metadata["usage"] = usage;
+            agent = format!("agent:{}", run.thread_id);
+            ("factory.run.ended", agent.as_str(), "agent")
+        }
+        None if run.started_by == "factory-rule-dispatcher" => {
+            ("factory.run.started", run.started_by.as_str(), "system")
+        }
+        None => ("factory.run.started", run.started_by.as_str(), "user"),
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"scarlett.factory.run-history\0");
+    hash.update(action);
+    hash.update(run.kickoff_id.as_bytes());
+    let digest = hash.finalize();
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest[..16]);
+    let id = uuid::Builder::from_custom_bytes(id).into_uuid().to_string();
+    sqlx::query(
+        "INSERT INTO audit_events
+         (id, org_id, factory_project_id, actor_id, actor_type, action, targets, metadata, context, occurred_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, '{}'::jsonb, $9)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(&run.org_id)
+    .bind(&run.factory_project_id)
+    .bind(actor)
+    .bind(actor_type)
+    .bind(action)
+    .bind(json!([target]))
+    .bind(metadata)
+    .bind(timestamp(at_ms)?)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 pub fn start_key(run_id: &str) -> String {
@@ -99,6 +174,10 @@ pub fn start_key(run_id: &str) -> String {
 
 pub fn end_key(run_id: &str) -> String {
     format!("run:{run_id}:end")
+}
+
+pub fn publish_key(run_id: &str) -> String {
+    format!("run:{run_id}:publish")
 }
 
 fn timestamp(at_ms: i64) -> Result<DateTime<Utc>, EventError> {
@@ -158,6 +237,45 @@ async fn record_run_start_on<'e>(
     Ok(done.rows_affected() == 1)
 }
 
+/// What a run pushed after the independent verifier accepted its tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Publish<'a> {
+    pub kind: &'a str,
+    pub repository: &'a str,
+    pub branch: &'a str,
+    pub commit: &'a str,
+    pub tree: &'a str,
+}
+
+pub async fn record_publish(
+    pool: &PgPool,
+    run: &Run<'_>,
+    at_ms: i64,
+    publish: &Publish<'_>,
+) -> Result<bool, EventError> {
+    let done = sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, \
+         work_item_id, run_id, role, attempt, detail) \
+         VALUES ($1, 'publish', $2, $3, $4, $5, $6, $7, $8, $9) \
+         ON CONFLICT (idem_key) DO NOTHING",
+    )
+    .bind(publish_key(run.run_id))
+    .bind(timestamp(at_ms)?)
+    .bind(run.org_id)
+    .bind(run.factory_project_id)
+    .bind(run.work_item_id)
+    .bind(run.run_id)
+    .bind(run.role)
+    .bind(run.attempt)
+    .bind(json!({
+        "kind": publish.kind, "repository": publish.repository, "branch": publish.branch,
+        "commit": publish.commit, "tree": publish.tree,
+    }))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 pub async fn record_run_end(
     pool: &PgPool,
     run: &Run<'_>,
@@ -174,8 +292,18 @@ async fn record_run_end_on<'e>(
     end: &RunEnd<'_>,
 ) -> Result<bool, EventError> {
     end.check()?;
+    insert_run_end(executor, run, at_ms, end.outcome.code(), Some(end)).await
+}
+
+async fn insert_run_end<'e>(
+    executor: impl PgExecutor<'e>,
+    run: &Run<'_>,
+    at_ms: i64,
+    outcome: &str,
+    end: Option<&RunEnd<'_>>,
+) -> Result<bool, EventError> {
     let at = timestamp(at_ms)?;
-    let failure: Option<&'static str> = end.failure.map(FailureClass::code);
+    let usage = end.and_then(|end| end.usage);
     let done = sqlx::query(INSERT_SQL)
         .bind(end_key(run.run_id))
         .bind("run_end")
@@ -186,14 +314,28 @@ async fn record_run_end_on<'e>(
         .bind(run.run_id)
         .bind(run.role)
         .bind(run.attempt)
-        .bind(Some(end.outcome.code()))
-        .bind(failure)
-        .bind(end.model)
-        .bind(end.usage.and_then(|usage| usage.tokens))
-        .bind(end.usage.and_then(|usage| usage.cost_usd))
+        .bind(Some(outcome))
+        .bind(end.and_then(|end| end.failure).map(FailureClass::code))
+        .bind(end.and_then(|end| end.model))
+        .bind(usage.and_then(|usage| usage.tokens))
+        .bind(usage.and_then(|usage| usage.cost_usd))
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Ends a run whose provider call may or may not have happened. It is not a
+/// `RunOutcome`, so no receipt or run row can claim it.
+pub async fn audit_unknown_run_end(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: &Run<'_>,
+    at_ms: i64,
+) -> Result<(), EventError> {
+    if insert_run_end(&mut **transaction, run, at_ms, "unknown", None).await? {
+        Ok(())
+    } else {
+        Err(EventError::AuditConflict(run.run_id.to_owned()))
+    }
 }
 
 pub async fn audit_run_end(

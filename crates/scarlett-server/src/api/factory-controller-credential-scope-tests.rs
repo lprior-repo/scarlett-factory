@@ -7,17 +7,17 @@ use std::{
     time::Duration,
 };
 
-use scarlett_runtime::turn::approval_park::ApprovalHub;
 use axum::{Json, Router, routing::post};
+use scarlett_runtime::turn::approval_park::ApprovalHub;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
 
-use super::fixture_runtime;
-use super::super::{ProjectReads, TurnDisposition};
 use super::super::super::{
     lifecycle::{Session, ensure_thread},
     test_support::storage_at,
 };
+use super::super::{ProjectReads, TurnDisposition};
+use super::fixture_runtime;
 
 const PROJECT: &str = "b9100000-0000-4000-8000-000000000001";
 const CONNECTION: &str = "b9100000-0000-4000-8000-000000000002";
@@ -54,7 +54,10 @@ async fn provider_server() -> TestResult<ProviderServer> {
             let seen = Arc::clone(&seen);
             async move {
                 seen.fetch_add(1, Ordering::SeqCst);
-                ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], STREAM)
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    STREAM,
+                )
             }
         }),
     );
@@ -104,7 +107,9 @@ async fn scoped_storage(provider_url: &str) -> TestResult<(replay_db_rs::ReplayD
         .execute(&storage.pool)
         .await?;
     let user_key = storage.sandbox_env_key.encrypt(&API_KEY)?;
-    let factory_key = storage.sandbox_env_key.encrypt(&"factory-scope-private-key")?;
+    let factory_key = storage
+        .sandbox_env_key
+        .encrypt(&"factory-scope-private-key")?;
     for (table, id, owner, key) in [
         (
             "user_custom_providers",
@@ -120,8 +125,12 @@ async fn scoped_storage(provider_url: &str) -> TestResult<(replay_db_rs::ReplayD
         ),
     ] {
         let query = match table {
-            "user_custom_providers" => "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,$3,'scope-fixture-provider','Scope fixture',$4,$5,'bearer','[\"alpha\"]'::jsonb,now(),now())",
-            _ => "INSERT INTO custom_providers (id,org_id,created_by,provider_id,name,url,api_key,auth_scheme,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,'scope-fixture-provider','Scope fixture',$3,$4,'bearer','[\"alpha\"]'::jsonb,now(),now())",
+            "user_custom_providers" => {
+                "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,$3,'scope-fixture-provider','Scope fixture',$4,$5,'bearer','[\"alpha\"]'::jsonb,now(),now())"
+            }
+            _ => {
+                "INSERT INTO custom_providers (id,org_id,created_by,provider_id,name,url,api_key,auth_scheme,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,'scope-fixture-provider','Scope fixture',$3,$4,'bearer','[\"alpha\"]'::jsonb,now(),now())"
+            }
         };
         if table == "user_custom_providers" {
             let owner = owner.expect("personal provider fixture has an owner");
@@ -167,7 +176,10 @@ async fn scope_change_before_send(revoke_user_credential: bool) -> TestResult {
         .ready_for_session(&registry, &storage, SESSION)
         .await
         .map_err(|error| std::io::Error::other(format!("readiness failed: {error:?}")))?;
-    assert!(ready, "the fixture must have an authorized user-scoped provider before revocation");
+    assert!(
+        ready,
+        "the fixture must have an authorized user-scoped provider before revocation"
+    );
     let turn = runtime
         .start(
             &registry,
@@ -221,6 +233,7 @@ async fn changed_model_scope_is_reauthorized_before_loopback_provider_effect() -
 }
 
 #[tokio::test]
-async fn revoked_scoped_provider_credential_is_denied_before_loopback_provider_effect() -> TestResult {
+async fn revoked_scoped_provider_credential_is_denied_before_loopback_provider_effect() -> TestResult
+{
     scope_change_before_send(true).await
 }

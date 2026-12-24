@@ -1,5 +1,115 @@
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod admission_tests {
+    use super::wait_for_admission;
+    use std::time::Duration;
+    use tokio::sync::Semaphore;
+
+    #[tokio::test]
+    async fn queued_request_enters_after_capacity_is_released() {
+        let semaphore = Semaphore::new(1);
+        let held = semaphore.acquire().await;
+        let waiting = wait_for_admission(&semaphore, Duration::from_secs(1));
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        drop(held);
+        assert!(waiting.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn request_deadline_bounds_admission_wait() {
+        let semaphore = Semaphore::new(1);
+        let held = semaphore.acquire().await;
+        let waiting = wait_for_admission(&semaphore, Duration::from_millis(10));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), waiting)
+                .await
+                .is_ok_and(|result| result.is_err())
+        );
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn cancelling_waiter_drops_its_queue_entry() {
+        let semaphore = Semaphore::new(1);
+        let held = semaphore.acquire().await;
+        {
+            let waiting = wait_for_admission(&semaphore, Duration::from_secs(1));
+            tokio::pin!(waiting);
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+        }
+        drop(held);
+        assert!(semaphore.try_acquire().is_ok());
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn assert_queued_admission_busy(
+    router: &axum::Router,
+    path: &str,
+    body: &'static str,
+    expected: serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use tower::ServiceExt as _;
+
+    let request = Request::post(path)
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))?;
+    let permits = OBSERVABILITY_ADMISSION
+        .acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32)
+        .await?;
+    tokio::time::pause();
+    let response = router.clone().oneshot(request);
+    tokio::pin!(response);
+    assert!(futures_util::poll!(&mut response).is_pending());
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    let response = response.await;
+    tokio::time::resume();
+    drop(permits);
+    let response = response?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        Some("1")
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+    assert_eq!(payload, expected);
+    Ok(())
+}
+
+pub(super) enum AdmissionReply<T> {
+    Complete(T),
+    Busy(T),
+}
+
+pub(super) const OBSERVABILITY_ADMISSION_LIMIT: usize = 2;
+pub(super) const OBSERVABILITY_ADMISSION_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(10);
+pub(super) static OBSERVABILITY_ADMISSION: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(OBSERVABILITY_ADMISSION_LIMIT);
+
+pub(super) async fn wait_for_admission(
+    semaphore: &tokio::sync::Semaphore,
+    request_deadline: std::time::Duration,
+) -> Result<(tokio::sync::SemaphorePermit<'_>, tokio::time::Instant), ()> {
+    let deadline = tokio::time::Instant::now() + OBSERVABILITY_ADMISSION_WAIT.min(request_deadline);
+    let permit = tokio::time::timeout_at(deadline, semaphore.acquire())
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+    Ok((permit, deadline))
+}
+
 use super::observability_numeric_aggregate::finite_or_null;
 pub(super) use super::observability_score_filters::{
     ENTITY_TYPE_ISSUE, ENTITY_TYPES, FILTER_VALIDATION_KEYS, PUSH_EQ_KEYS, UNION_ISSUE,
@@ -266,10 +376,13 @@ pub(super) const TYPED_METRIC_COLUMNS: [&str; 33] = [
 pub(super) fn max_buckets(percentiles: usize) -> usize {
     MAX_PERCENTILE_POINTS / percentiles.max(1)
 }
+/// A bucket's start time and its value for each requested percentile.
+pub(super) type PercentileBucket = (String, Vec<Option<f64>>);
+
 pub(super) fn percentile_buckets<E>(
     rows: &[sqlx::postgres::PgRow],
     mut map_error: impl FnMut(sqlx::Error) -> E,
-) -> Result<Vec<(String, Vec<Option<f64>>)>, E> {
+) -> Result<Vec<PercentileBucket>, E> {
     use chrono::{DateTime, Utc};
     use sqlx::Row;
 
@@ -281,6 +394,7 @@ pub(super) fn percentile_buckets<E>(
     }
     Ok(buckets)
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_breakdown_groups<E>(
     rows: &[sqlx::postgres::PgRow],
     resolved: &[String],
@@ -443,6 +557,7 @@ pub(super) fn grouped_timeseries_query<'a>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn grouped_query<'a>(
     table: &str,
     bucket: &str,
@@ -537,7 +652,7 @@ use super::observability_numeric_aggregate::{
 use axum::http::StatusCode;
 
 pub(super) struct TimeSeriesLimits {
-    pub admission: tokio::sync::Semaphore,
+    pub admission: &'static tokio::sync::Semaphore,
     pub busy: &'static str,
     pub dimensions: &'static str,
     pub response: &'static str,
@@ -568,11 +683,11 @@ impl TimeSeriesLimits {
         if dimensions.len() > MAX_GROUP_BY_KEYS {
             return reject(StatusCode::SERVICE_UNAVAILABLE, self.dimensions);
         }
-        let Ok(_permit) = self.admission.try_acquire() else {
-            return reject(StatusCode::SERVICE_UNAVAILABLE, self.busy);
-        };
+        let (_permit, deadline) = wait_for_admission(self.admission, QUERY_DEADLINE)
+            .await
+            .map_err(|_| AggregateError::AdmissionBusy(self.busy))?;
         let query = self.read_only(pool, async |conn| fetch(conn, &dimensions).await);
-        let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, query)
+        let (status, payload) = tokio::time::timeout_at(deadline, query)
             .await
             .map_err(|_| AggregateError::Deadline("timeseries"))??;
         let encoded = encode(&payload);

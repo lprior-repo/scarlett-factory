@@ -1,15 +1,12 @@
 #[path = "pg/support/factory_schema.rs"]
 mod factory_schema;
 
-use scarlett_core::fleet::{
-    BlockReason, FleetPolicy, ModelTier, ResourceBudget, ResourceCharge,
-};
+use scarlett_core::fleet::{BlockReason, FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, get_reservation, recover_expired, release, reserve,
     FleetReservation, ReservationFence, ReservationState, ReserveOutcome, ReserveRequest,
-    TerminalOutcome,
+    TerminalOutcome, ensure_fleet_schema_in, get_reservation, recover_expired, release, reserve,
 };
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{error::Error, time::Duration};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -62,13 +59,7 @@ fn claim_with_charge<'a>(
     resources: ResourceCharge,
     lease_ms: i64,
 ) -> ReserveRequest<'a> {
-    claim_with_owner(
-        reservation_id,
-        work_id,
-        reservation_id,
-        resources,
-        lease_ms,
-    )
+    claim_with_owner(reservation_id, work_id, reservation_id, resources, lease_ms)
 }
 
 fn claim_with_owner<'a>(
@@ -140,8 +131,8 @@ fn reservation(outcome: ReserveOutcome) -> FleetReservation {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn independent_pg_pools_serialize_joint_resource_admission_and_release_expired_and_cancelled_charges(
-) -> TestResult {
+async fn independent_pg_pools_serialize_joint_resource_admission_and_release_expired_and_cancelled_charges()
+-> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetcapacity").await?;
     let pool_b = match independent_pool(&schema).await {
         Ok(pool) => pool,

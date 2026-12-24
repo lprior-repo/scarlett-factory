@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 
 use rig_core::providers::anthropic::{
     streaming::{MessagesDecoder, MessagesEvent},
@@ -7,14 +7,17 @@ use rig_core::providers::anthropic::{
 use rig_core::wire::{Decoder, WireEvent, WireFrame};
 use serde_json::Value;
 
-use crate::turn::{complete_text::anthropic_content, FactoryError};
+use crate::turn::{FactoryError, complete_text::anthropic_content};
 
 pub fn classify(data: String) -> WireEvent<MessagesEvent> {
-    static DECODER: LazyLock<MessagesDecoder> =
-        LazyLock::new(|| MessagesDecoder::new(Quirks::anthropic()));
-    DECODER.classify(WireFrame::Text(data))
+    MessagesDecoder::new(Quirks::anthropic()).classify(WireFrame::Text(data))
 }
 
+/// Reassembles a Messages stream into a final message value.
+///
+/// Tracks content blocks, text/thinking/signature deltas, tool input JSON,
+/// and usage counters. Enforces fail-closed validation on tool input JSON
+/// (unlike rig-core's MessagesDocument which silently leaves `{}` on invalid JSON).
 #[derive(Default)]
 pub struct Message {
     message: Value,
@@ -37,10 +40,13 @@ impl Message {
             Some("message_start") if self.message.is_null() && event["message"].is_object() => {
                 self.message = event["message"].take();
                 if let Some(content) = self.message["content"].as_array() {
+                    // Deltas write into a block by key, which panics on
+                    // anything but an object, so keep only objects.
                     self.blocks.extend(
                         content
                             .iter()
                             .enumerate()
+                            .filter(|(_, block)| block.is_object())
                             .map(|(index, block)| (index, block.clone())),
                     );
                 }
@@ -55,7 +61,7 @@ impl Message {
                 let index = block_index(&event);
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
-                    Some("text_delta") => {
+                    Some("text_delta") | None => {
                         if let Some(text) = delta["text"].as_str().filter(|text| !text.is_empty()) {
                             let block = self
                                 .blocks
@@ -103,11 +109,10 @@ impl Message {
                 }
             }
             Some("message_delta") if self.message.is_object() => {
-                if let Some(delta) = event.get_mut("delta").and_then(Value::as_object_mut) {
-                    for key in ["stop_reason", "stop_sequence"] {
-                        if let Some(value) = delta.remove(key) {
-                            self.message[key] = value;
-                        }
+                let mut delta = event.get_mut("delta").and_then(Value::as_object_mut);
+                for key in ["stop_reason", "stop_sequence"] {
+                    if let Some(value) = delta.as_deref_mut().and_then(|delta| delta.remove(key)) {
+                        self.message[key] = value;
                     }
                 }
                 if let Some(update) = event.get_mut("usage").and_then(Value::as_object_mut) {
@@ -121,6 +126,7 @@ impl Message {
                 }
             }
             Some("message_stop") if self.message.is_object() => {
+                // Fail-closed validation: validate all accumulated tool input JSON.
                 for (index, partial) in std::mem::take(&mut self.tool_json) {
                     let input = serde_json::from_str(&partial).map_err(|error| {
                         FactoryError::new(format!("invalid Anthropic tool input JSON: {error}"))
@@ -129,9 +135,10 @@ impl Message {
                         block["input"] = input;
                     }
                 }
-                if !self.blocks.is_empty() {
-                    self.message["content"] = Value::Array(self.blocks.values().cloned().collect());
-                }
+                self.message["content"] = Value::Array(self.blocks.values().cloned().collect());
+                self.message
+                    .as_object_mut()
+                    .map(|message| message.entry("stop_sequence").or_insert(Value::Null));
                 let text = anthropic_content(&self.message);
                 return Ok(Some((self.message.take(), text)));
             }

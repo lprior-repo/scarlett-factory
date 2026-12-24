@@ -24,8 +24,8 @@ async fn seed_history(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
 
-    for index in 0..130 {
-        let (role, content) = if index == 2 {
+    for index in 0..514 {
+        let (role, content) = if index == 64 {
             (
                 "assistant",
                 json!({"format": 2, "parts": [{
@@ -71,7 +71,8 @@ async fn seed_history(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange() -> Result<(), Box<dyn Error>> {
+async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange()
+-> Result<(), Box<dyn Error>> {
     support::with_scratch_database(DDL, |pool| async move {
         seed_history(&pool).await?;
         let scope = TurnScope {
@@ -80,20 +81,26 @@ async fn prompt_history_sql_caps_rows_and_drops_a_cutoff_tool_exchange() -> Resu
         };
 
         let prompt_history = load_prompt_history(&pool, scope).await?;
-        assert_eq!(prompt_history.rows().len(), 128);
-        assert_eq!(prompt_history.rows()[0]["id"], "history-002");
-        assert_eq!(prompt_history.rows()[127]["id"], "history-129");
+        // Two rows over the limit drop a whole step of 64, so the window starts where it
+        // started before and where it will start for the next 62 rows.
+        assert_eq!(prompt_history.rows().len(), 450);
+        assert_eq!(prompt_history.rows()[0]["id"], "history-064");
+        assert_eq!(prompt_history.rows()[449]["id"], "history-513");
 
         let prompt = prompt_history.prompt_messages()?;
-        assert_eq!(prompt.len(), 127);
-        assert_eq!(prompt[0], json!({"role": "user", "content": "row-003"}));
+        assert_eq!(prompt.len(), 449);
+        assert_eq!(prompt[0], json!({"role": "user", "content": "row-065"}));
         assert!(prompt.iter().all(|message| message["role"] == "user"));
         assert!(!prompt.iter().any(is_tool_message));
-        assert!(!prompt.iter().any(|message| message.get("tool_calls").is_some()));
+        assert!(
+            !prompt
+                .iter()
+                .any(|message| message.get("tool_calls").is_some())
+        );
 
         let full_history = load_thread_history(&pool, scope).await?;
-        assert_eq!(full_history.rows().len(), 130);
-        assert_eq!(full_history.rows()[2]["id"], "history-002");
+        assert_eq!(full_history.rows().len(), 514);
+        assert_eq!(full_history.rows()[64]["id"], "history-064");
         Ok(())
     })
     .await

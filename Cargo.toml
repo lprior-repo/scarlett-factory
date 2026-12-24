@@ -5,8 +5,12 @@ members = [
     "crates/scarlett-runtime",
     "crates/scarlett-server",
     "crates/scarlett-web",
+    "crates/replay-db-rs",
+    "crates/scarlett-types",
+    "crates/ai-deals-core",
+    "crates/scarlett-router",
 ]
-exclude = ["rust", "verification", "crates/scarlett-web/proofs"]
+exclude = ["verification", "crates/scarlett-web/proofs"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,11 +22,25 @@ publish = false
 unsafe_code = "forbid"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(flux)'] }
 
+[workspace.dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
+
 [profile.dev]
 debug = 0
 
 [profile.test]
 debug = 0
+
+# The two large crates dominate the release build. Light optimization keeps a
+# rebuild near a minute; dependencies stay fully optimized.
+[profile.release]
+lto = "off"
+
+[profile.release.package.scarlett-server]
+opt-level = 1
+
+[profile.release.package.scarlett-runtime]
+opt-level = 1
 
 [profile.release.package.scarlett-web]
 opt-level = "s"

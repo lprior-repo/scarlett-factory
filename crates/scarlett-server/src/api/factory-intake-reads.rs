@@ -174,17 +174,28 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
                 None => Err("GitLab is not configured".to_owned()),
             },
             "linear" => {
-                let ids = source_ids.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                let ids = source_ids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
                 within_budget(
                     integration,
                     linear::list_items(storage, ids, cursor.map(str::to_owned)),
                 )
                 .await
                 .and_then(|page| {
-                    let items = page.get("items").and_then(Value::as_array).ok_or_else(|| {
-                        "Linear returned an invalid items page".to_owned()
-                    })?.iter().filter_map(|item| item.as_object().cloned()).collect();
-                    let next_cursor = page.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
+                    let items = page
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| "Linear returned an invalid items page".to_owned())?
+                        .iter()
+                        .filter_map(|item| item.as_object().cloned())
+                        .collect();
+                    let next_cursor = page
+                        .get("nextCursor")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     Ok(Page { items, next_cursor })
                 })
             }

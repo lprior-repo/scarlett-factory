@@ -54,7 +54,7 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     db.apply("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'local', 'Attention fixture', now(), now());").await?;
     db.apply(include_str!(
-        "../../../../rust/parity/sql/attention-receipts-fixtures.sql"
+        "../../../../verification/legacy-rust/parity/sql/attention-receipts-fixtures.sql"
     ))
     .await?;
     let router = crate::units::test_app(storage.clone());
@@ -84,7 +84,10 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
             .all(|status| *status == StatusCode::NOT_FOUND),
         "unsupported read-all methods unexpectedly reached the handler: {read_all_statuses:?}"
     );
-    assert_eq!(receipts_after, receipts_before, "unsupported read-all methods changed persisted receipts");
+    assert_eq!(
+        receipts_after, receipts_before,
+        "unsupported read-all methods changed persisted receipts"
+    );
     let before: Value = sqlx::query_scalar(
         "SELECT to_jsonb(r) FROM factory_attention_receipts r \
          WHERE org_id = 'local' AND factory_project_id = $1 AND user_id = 'local' \
@@ -96,8 +99,13 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
     .await?;
     for action in ["archive", "read", "restore"] {
         for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
-            let response_status = status(&router, method.clone(), &format!("/{route}/{action}")).await?;
-            assert_eq!(response_status, StatusCode::NOT_FOUND, "{method} {route}/{action}");
+            let response_status =
+                status(&router, method.clone(), &format!("/{route}/{action}")).await?;
+            assert_eq!(
+                response_status,
+                StatusCode::NOT_FOUND,
+                "{method} {route}/{action}"
+            );
         }
     }
     let after: Value = sqlx::query_scalar(
@@ -109,7 +117,10 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
     .bind(SOURCE)
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(after, before, "unsupported methods changed persisted receipt");
+    assert_eq!(
+        after, before,
+        "unsupported methods changed persisted receipt"
+    );
 
     let (status, archived) = action(&router, &format!("{route}/archive")).await?;
     assert_eq!(status, StatusCode::OK, "{archived}");

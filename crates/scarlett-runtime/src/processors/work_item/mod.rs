@@ -2,6 +2,7 @@ pub mod branch;
 pub mod fields;
 pub mod render;
 pub mod review;
+pub mod review_source;
 pub mod source;
 
 use std::collections::HashMap;

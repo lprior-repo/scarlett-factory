@@ -23,8 +23,7 @@ fn load() -> Result<Value, Box<dyn Error>> {
     Ok(crate::fixture_yaml::read(path)?)
 }
 
-fn str_field
-<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value
         .get(key)
         .and_then(Value::as_str)

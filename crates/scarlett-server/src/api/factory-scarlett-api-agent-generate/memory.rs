@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -10,6 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::super::factory_agent_lifecycle_runtime::Claim;
 use super::super::factory_request_auth::RequestAuth;
 use super::super::native_json;
 use super::completion::{invalid_request, provider_headers};
@@ -50,6 +53,7 @@ pub(super) struct Call<'a> {
     pub(super) model_id: &'a str,
     pub(super) instructions: &'a [&'a str],
     pub(super) stream: bool,
+    pub(super) read_only: bool,
 }
 
 pub(super) enum Memory {
@@ -72,11 +76,25 @@ pub(super) struct Run {
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
+    read_only: bool,
+    owns_thread: bool,
 }
 
 impl Run {
     pub(super) fn thread_scope(&self) -> (&str, &str) {
         (&self.resource, &self.thread)
+    }
+
+    pub(super) fn has_active_observations(&self) -> bool {
+        self.active_observations
+    }
+
+    pub(super) fn task_thread(&self) -> Option<&str> {
+        self.owns_thread.then_some(&self.thread)
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.read_only
     }
 
     pub(super) fn append_follow_ups(
@@ -126,6 +144,38 @@ struct TaskStep {
     created_at: i64,
 }
 
+pub(super) fn semantic_recall_requested(memory: &Value) -> bool {
+    memory
+        .get("config")
+        .and_then(|config| config.pointer("/options/semanticRecall"))
+        .or_else(|| {
+            memory
+                .get("options")
+                .and_then(|options| options.get("semanticRecall"))
+        })
+        .is_some_and(|value| value == true || value.is_object())
+}
+
+pub(super) fn read_only_requested(request: &Value, config: &Value) -> bool {
+    fn configured(memory: &Value) -> Option<&Value> {
+        memory
+            .get("readOnly")
+            .or_else(|| memory.pointer("/config/options/readOnly"))
+            .or_else(|| memory.pointer("/options/readOnly"))
+    }
+    configured(request)
+        .or_else(|| configured(config))
+        .is_some_and(|value| value == true)
+}
+
+pub(super) fn semantic_recall_error(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"Semantic recall is on for this agent but no embedder is configured; turn off memory.config.options.semanticRecall to use it."}),
+        headers,
+    )
+}
+
 pub(super) async fn prepare(
     pool: &PgPool,
     auth: &RequestAuth,
@@ -135,6 +185,9 @@ pub(super) async fn prepare(
     turns: &[Turn<'_>],
     headers: &HeaderMap,
 ) -> Result<Option<Memory>, Response> {
+    if input.get("memory").is_some_and(semantic_recall_requested) {
+        return Err(semantic_recall_error(headers));
+    }
     let Some(memory) = input.get("memory").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -174,7 +227,8 @@ pub(super) async fn prepare(
         Some(_) => return Err(invalid_request(headers, "memory.thread", "Invalid input")),
     };
     let single_user_turn = matches!(turns, [turn] if turn.role == "user");
-    if call.agent_id != "code-agent"
+    if !call.read_only
+        && call.agent_id != "code-agent"
         && (call.stream || (matches!(call.provider, WireKind::Anthropic) && single_user_turn))
     {
         return Ok(Some(Memory::Ephemeral {
@@ -186,6 +240,18 @@ pub(super) async fn prepare(
         return Err(storage_failure(headers));
     };
     let exists = stored_thread.is_some();
+    if call.read_only
+        && !exists
+        && thread_owned_by_another_resource(pool, thread, resource)
+            .await
+            .map_err(|_| storage_failure(headers))?
+    {
+        return Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            headers,
+        ));
+    }
     let mut history = if !exists {
         Vec::new()
     } else if call.agent_id == "code-agent" {
@@ -214,7 +280,8 @@ pub(super) async fn prepare(
     let Some(wire) = memory_wire(call, &history, turns, &context) else {
         return Ok(None);
     };
-    if call.agent_id == "code-agent"
+    if !call.read_only
+        && call.agent_id == "code-agent"
         && estimate_history(
             pool,
             thread,
@@ -227,7 +294,7 @@ pub(super) async fn prepare(
     {
         return Err(storage_failure(headers));
     }
-    if !exists {
+    if !exists && !call.read_only {
         match scarlett_memory::ensure_thread(pool, thread, resource).await {
             Ok(true) => {}
             Ok(false) => {
@@ -240,7 +307,7 @@ pub(super) async fn prepare(
             Err(_) => return Err(storage_failure(headers)),
         }
     }
-    let observer_config = if call.agent_id == "code-agent" && call.stream {
+    let observer_config = if !call.read_only && call.agent_id == "code-agent" && call.stream {
         observer::scoped_config(pool, auth, resource)
             .await
             .map_err(|_| storage_failure(headers))?
@@ -294,8 +361,24 @@ pub(super) async fn prepare(
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
             incoming,
+            read_only: call.read_only,
+            owns_thread: exists || !call.read_only,
         }),
     }))
+}
+
+async fn thread_owned_by_another_resource(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1 AND "resourceId" IS DISTINCT FROM $2)"#,
+    )
+    .bind(thread)
+    .bind(resource)
+    .fetch_one(pool)
+    .await
 }
 
 async fn estimate_history(
@@ -339,13 +422,17 @@ async fn estimate_history(
         }
     }
     if !changes.is_empty() {
-        sqlx::query(r#"UPDATE scarlett_messages m SET content = c.replacement
+        sqlx::query(
+            r#"UPDATE scarlett_messages m SET content = c.replacement
             FROM jsonb_to_recordset($3) AS c(id text, original jsonb, replacement text)
-            WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id AND m.content::jsonb = c.original"#)
-            .bind(thread)
-            .bind(resource)
-            .bind(Value::Array(changes))
-            .execute(pool).await?;
+            WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id
+              AND public.scarlett_message_content(m.content) = c.original"#,
+        )
+        .bind(thread)
+        .bind(resource)
+        .bind(Value::Array(changes))
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }
@@ -358,9 +445,11 @@ fn memory_wire(
 ) -> Option<WireRequest> {
     let active = !context.is_empty();
     let mut instructions = call.instructions.to_vec();
+    let mut static_instruction_count = instructions.len();
     if call.agent_id == "code-agent" {
         instructions.push(super::super::factory_scarlett_task_state::INPUT_NOTICE);
         instructions.push(if active { ACTIVE_RECALL } else { RECALL });
+        static_instruction_count = instructions.len();
         instructions.extend(context.iter().map(String::as_str));
     }
     match call.provider {
@@ -385,6 +474,17 @@ fn memory_wire(
                 None,
             )
             .ok()?;
+            if active
+                && static_instruction_count > 0
+                && static_instruction_count < instructions.len()
+                && let Some(system_blocks) =
+                    wire.body.get_mut("system").and_then(Value::as_array_mut)
+                && let Some(last_static) = system_blocks.get_mut(static_instruction_count - 1)
+                && last_static.is_object()
+                && last_static.get("cache_control").is_none()
+            {
+                last_static["cache_control"] = json!({"type": "ephemeral"});
+            }
             if active || !history.is_empty() {
                 let mut messages = anthropic_history(history)?;
                 if active {
@@ -466,7 +566,7 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                 }
             }
         } else if matches!(role, "user" | "assistant") {
-            messages.push(json!({"role":role,"content":[{"type":"text","text":content["content"].as_str()?}]}));
+            messages.push(json!({"role":role,"content":[{"type":"text","text":stored_message_text(content)?}]}));
         } else {
             return None;
         }
@@ -490,7 +590,7 @@ fn openai_input(
     for message in history {
         let content = &message["content"];
         match message["role"].as_str()? {
-            "user" => input.push(openai_user(content["content"].as_str()?)),
+            "user" => input.push(openai_user(&stored_message_text(content)?)),
             "signal" => {
                 let signal = signal_value(content)?;
                 let text =
@@ -531,6 +631,28 @@ fn openai_input(
         });
     }
     Some(input)
+}
+
+fn stored_message_text(content: &Value) -> Option<Cow<'_, str>> {
+    if let Some(text) = content.as_str().or_else(|| content["content"].as_str()) {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut parts = content["parts"].as_array()?.iter().filter_map(|part| {
+        (part["type"] == "text")
+            .then(|| part["text"].as_str())
+            .flatten()
+    });
+    let first = parts.next()?;
+    let Some(second) = parts.next() else {
+        return Some(Cow::Borrowed(first));
+    };
+    let mut text = String::with_capacity(first.len() + second.len());
+    text.push_str(first);
+    text.push_str(second);
+    for part in parts {
+        text.push_str(part);
+    }
+    Some(Cow::Owned(text))
 }
 
 fn openai_user(text: &str) -> Value {
@@ -732,6 +854,18 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: AssistantMessage<'_>,
     ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
+        if self.read_only {
+            let mut messages = self.history.clone();
+            messages.push(json!({
+                "id": assistant.id,
+                "role": "assistant",
+                "content": assistant.content,
+                "createdAt": assistant.created_at,
+                "resourceId": self.resource,
+                "threadId": self.thread,
+            }));
+            return Ok(messages);
+        }
         self.save(pool, user_at, Some(assistant)).await?;
         last_messages(pool, &self.thread, &self.resource).await
     }
@@ -758,6 +892,9 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: Option<AssistantMessage<'_>>,
     ) -> Result<(), scarlett_memory::MemoryError> {
+        if self.read_only {
+            return Ok(());
+        }
         let merge = assistant.is_some()
             && self
                 .inputs
@@ -1040,11 +1177,76 @@ impl Run {
     }
 }
 
+pub(super) async fn network_context(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    history_limit: i64,
+) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
+    if thread_owned_by_another_resource(pool, thread, resource).await? {
+        return Err(scarlett_memory::MemoryError::ThreadNotFound(
+            thread.to_owned(),
+        ));
+    }
+    if history_limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut rows =
+        scarlett_memory::list_messages(pool, thread, resource, 0, history_limit, Order::Desc)
+            .await?;
+    rows.reverse();
+    Ok(rows)
+}
+
+pub(super) async fn append_network(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    role: &str,
+    text: &str,
+    ensure_thread: bool,
+) -> Result<(), scarlett_memory::MemoryError> {
+    if ensure_thread && !scarlett_memory::ensure_thread(pool, thread, resource).await? {
+        return Err(scarlett_memory::MemoryError::ThreadNotFound(
+            thread.to_owned(),
+        ));
+    }
+    let mut tx = pool.begin().await?;
+    append_network_in(&mut tx, thread, resource, role, text).await?;
+    Ok(tx.commit().await?)
+}
+
+pub(super) async fn append_network_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    thread: &str,
+    resource: &str,
+    role: &str,
+    text: &str,
+) -> Result<(), scarlett_memory::MemoryError> {
+    let id = Uuid::new_v4().to_string();
+    let content = json!({"format":2,"parts":[{"type":"text","text":text}]}).to_string();
+    scarlett_memory::append_turn_in(
+        tx,
+        &[NewMessage {
+            id: &id,
+            thread_id: thread,
+            resource_id: resource,
+            role,
+            content: &content,
+            created_at: None,
+        }],
+        None,
+    )
+    .await
+}
+
+pub(super) use observer::Error as StreamStartError;
+
 pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
     started_at: DateTime<Utc>,
-    observation: observer::Prepared,
+    observation: Option<observer::Prepared>,
 }
 
 impl StreamTurn {
@@ -1059,9 +1261,14 @@ impl StreamTurn {
         call: &Call<'_>,
         turns: &[Turn<'_>],
         wire: &mut WireRequest,
+        claim: &mut Claim<'_>,
     ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
-        let observation = observer::prepare(pool, &mut run, started_at, http, wire).await?;
+        let observation = if run.read_only {
+            None
+        } else {
+            Some(observer::prepare(pool, &mut run, started_at, http, wire, claim).await?)
+        };
         if !run.observation_parts.is_empty() {
             run.observed_inputs = run.inputs.len();
             let stored = scarlett_memory::get_thread(pool, &run.thread, &run.resource).await?;
@@ -1084,12 +1291,28 @@ impl StreamTurn {
         self.run.observation_parts.clone()
     }
 
+    pub(super) fn thread_scope(&self) -> (&str, &str) {
+        self.run.thread_scope()
+    }
+
+    pub(super) fn has_active_observations(&self) -> bool {
+        self.run.has_active_observations()
+    }
+
     pub(super) fn started_at(&self) -> DateTime<Utc> {
         self.started_at
     }
 
-    pub(super) fn task_scope(&self) -> (&PgPool, &str) {
-        (&self.pool, &self.run.thread)
+    pub(super) fn task_scope(&self) -> Option<(&PgPool, &str)> {
+        self.run.task_thread().map(|thread| (&self.pool, thread))
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.run.read_only()
+    }
+
+    pub(super) fn has_recorded_tools(&self) -> bool {
+        !self.run.task_steps.is_empty()
     }
 
     pub(super) fn boundary(&self) -> Vec<Value> {
@@ -1106,8 +1329,8 @@ impl StreamTurn {
         &self.run.history
     }
 
-    pub(super) fn observation(&mut self) -> &mut observer::Prepared {
-        &mut self.observation
+    pub(super) fn observation_mut(&mut self) -> Option<&mut observer::Prepared> {
+        self.observation.as_mut()
     }
 
     pub(super) fn record_tools(
@@ -1137,7 +1360,13 @@ impl StreamTurn {
 
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
         let (history, input) = self.run.stream_messages(self.started_at);
-        (history, input, self.observation.status.take())
+        (
+            history,
+            input,
+            self.observation
+                .as_mut()
+                .and_then(|observation| observation.status.take()),
+        )
     }
     pub(super) async fn save(
         &self,
@@ -1147,7 +1376,9 @@ impl StreamTurn {
             .run
             .save_stream(&self.pool, self.started_at, outcome)
             .await?;
-        self.observation.commit(&self.pool).await?;
+        if let Some(observation) = &self.observation {
+            observation.commit(&self.pool).await?;
+        }
         Ok(StreamFinish {
             run: &self.run,
             assistant,
@@ -1345,6 +1576,7 @@ fn text_parts(parts: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn complete(
     pool: &PgPool,
     run: Run,
@@ -1472,7 +1704,8 @@ async fn last_messages(
     resource: &str,
 ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
     let mut messages =
-        scarlett_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc).await?;
+        scarlett_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc)
+            .await?;
     messages.reverse();
     Ok(messages)
 }
@@ -1624,6 +1857,8 @@ mod ordered_tool_tests {
             estimated: false,
             task_steps: vec![step],
             incoming: None,
+            read_only: false,
+            owns_thread: true,
         }
     }
 
@@ -1760,6 +1995,52 @@ mod ordered_tool_tests {
     }
 
     #[tokio::test]
+    async fn history_estimates_persist_alongside_legacy_plain_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = sqlx::PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for thread in ["target", "foreign"] {
+            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, thread, "resource").await?;
+        }
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_messages
+                 (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+               VALUES ('structured', 'target', $1, 'assistant', 'v2', now(), now(), 'resource'),
+                      ('same-raw', 'target', 'legacy plain text', 'assistant', 'v2', now(), now(), 'resource'),
+                      ('foreign-raw', 'foreign', 'other thread plain text', 'assistant', 'v2', now(), now(), 'resource')"#,
+        )
+        .bind(json!({"format":2,"parts":[{"type":"text","text":"Estimate this transcript."}]}).to_string())
+        .execute(&pool)
+        .await?;
+
+        let mut history = super::last_messages(&pool, "target", "resource").await?;
+        assert_eq!(history.len(), 2);
+        super::estimate_history(&pool, "target", "resource", &mut history, None).await?;
+
+        let stored = super::last_messages(&pool, "target", "resource").await?;
+        let structured = stored
+            .iter()
+            .find(|row| row["id"] == "structured")
+            .ok_or("missing structured message")?;
+        assert!(
+            structured["content"]["parts"][0]["providerMetadata"]["scarlett"]["tokenEstimate"]["tokens"]
+                .as_u64()
+                .is_some_and(|tokens| tokens > 0)
+        );
+        let legacy = stored
+            .iter()
+            .find(|row| row["id"] == "same-raw")
+            .ok_or("missing same-thread message")?;
+        assert_eq!(legacy["content"], "legacy plain text");
+        let foreign = super::last_messages(&pool, "foreign", "resource").await?;
+        assert_eq!(foreign[0]["content"], "other thread plain text");
+        pool.close().await;
+        db.stop().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn multi_tool_parts_survive_postgres_restart_and_reload()
     -> Result<(), Box<dyn std::error::Error>> {
         let tools = replay_db_rs::ToolPaths::from_path()?;
@@ -1774,7 +2055,8 @@ mod ordered_tool_tests {
         database.apply(&schema[start..end]).await?;
         let pool = sqlx::PgPool::connect(&database.url()).await?;
         assert!(
-            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, "thread", "resource").await?
+            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, "thread", "resource")
+                .await?
         );
         let run = run(TaskStep {
             id: "message".into(),
@@ -1841,5 +2123,36 @@ mod ordered_tool_tests {
         pool.close().await;
         database.stop().await?;
         Ok(())
+    }
+
+    #[test]
+    fn memory_wire_keeps_static_instructions_first_with_breakpoint_before_dynamic_recall() {
+        let call = super::Call {
+            agent_id: "code-agent",
+            provider: WireKind::Anthropic,
+            model_id: "claude-sonnet-4-5",
+            instructions: &["Static system prompt."],
+            stream: false,
+            read_only: false,
+        };
+        let turns = [super::Turn::from_text("user", "Continue the task.")];
+        let context = vec![
+            "<observations>Observed fact.</observations>".to_owned(),
+            "<current-task>Working on tests.</current-task>".to_owned(),
+        ];
+        let wire = super::memory_wire(&call, &[], &turns, &context).expect("memory wire");
+        let system = wire.body["system"].as_array().expect("system blocks");
+        assert_eq!(system.len(), 5);
+        assert_eq!(system[0]["text"], "Static system prompt.");
+        assert_eq!(
+            system[1]["text"],
+            super::super::super::factory_scarlett_task_state::INPUT_NOTICE
+        );
+        assert_eq!(system[2]["text"], super::ACTIVE_RECALL);
+        assert_eq!(system[2]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(system[3]["text"], context[0]);
+        assert!(system[3].get("cache_control").is_none());
+        assert_eq!(system[4]["text"], context[1]);
+        assert!(system[4].get("cache_control").is_none());
     }
 }

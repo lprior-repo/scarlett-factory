@@ -92,16 +92,16 @@ fn preview_of_json(payload: &Value) -> Option<String> {
         Value::String(text) => truncate_preview(text),
         Value::Object(map) => {
             for key in ["text", "message"] {
-                if let Some(text) = map.get(key).and_then(Value::as_str) {
-                    if !text.trim().is_empty() {
-                        return truncate_preview(text);
-                    }
+                if let Some(text) = map.get(key).and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    return truncate_preview(text);
                 }
             }
-            if let Some(messages) = map.get("messages").and_then(Value::as_array) {
-                if let Some(text) = last_message_text(messages) {
-                    return truncate_preview(&text);
-                }
+            if let Some(messages) = map.get("messages").and_then(Value::as_array)
+                && let Some(text) = last_message_text(messages)
+            {
+                return truncate_preview(&text);
             }
             truncate_preview(&serde_json::to_string(payload).unwrap_or_default())
         }

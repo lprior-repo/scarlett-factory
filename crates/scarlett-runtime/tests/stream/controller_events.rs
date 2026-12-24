@@ -3,7 +3,6 @@ mod common;
 
 use common::{TestResult, ensure_eq, load_fixture};
 use scarlett_runtime::stream::event::{ControllerEvent, StreamError, decode, may_change_run};
-use scarlett_runtime::stream::sse::{SseDecodeError, SseDecoder};
 use scarlett_runtime::stream::transcript::{RunTranscript, Terminal};
 use serde_json::{Value, json};
 
@@ -11,23 +10,8 @@ fn s(text: &str) -> String {
     text.to_owned()
 }
 
-fn sse_error(error: SseDecodeError) -> StreamError {
-    StreamError::Malformed(error.to_string())
-}
-
 fn stream(records: &[Value]) -> Result<Vec<ControllerEvent>, StreamError> {
-    let mut decoder = SseDecoder::new();
-    let mut events = Vec::new();
-    for record in records {
-        let payloads = decoder.push(format!("data: {record}\n\n").as_bytes());
-        for payload in payloads {
-            events.push(decode(&payload.map_err(sse_error)?)?);
-        }
-    }
-    for payload in decoder.finish() {
-        events.push(decode(&payload.map_err(sse_error)?)?);
-    }
-    Ok(events)
+    records.iter().map(decode).collect()
 }
 
 #[test]
@@ -238,14 +222,6 @@ fn malformed_and_unknown_events_decode_without_breaking_the_stream() -> TestResu
             denied: false,
         }),
     )
-}
-
-#[test]
-fn malformed_sse_data_is_reported_and_later_frames_are_still_decoded() -> TestResult {
-    let mut decoder = SseDecoder::new();
-    let events = decoder.push(b"data: nope\n\ndata: {\"type\":\"agent_start\"}\n\n");
-    assert!(matches!(events.first(), Some(Err(SseDecodeError::InvalidJson(reason))) if !reason.is_empty()));
-    ensure_eq("later valid event", &events[1], &Ok(json!({"type": "agent_start"})))
 }
 
 #[test]

@@ -208,7 +208,7 @@ pub(super) async fn handle(
         StatusCode::CREATED,
         headers,
         |headers| internal("project not found after board create", headers),
-        |error, headers| internal(error, headers),
+        internal,
     )
 }
 

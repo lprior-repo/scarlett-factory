@@ -189,7 +189,7 @@ async fn write_messages(
             let saved = sqlx::query(
                 r#"UPDATE public.scarlett_messages SET content=$4
                    WHERE id=$1 AND thread_id=$2 AND "resourceId"=$3
-                     AND role='assistant' AND content::jsonb=$5"#,
+                     AND role='assistant' AND public.scarlett_message_content(content)=$5"#,
             )
             .bind(message.id)
             .bind(message.thread_id)
@@ -244,7 +244,7 @@ pub async fn count_messages(
     .map_err(Into::into)
 }
 
-const SCOPED_MESSAGES: &str = r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM scarlett_messages WHERE thread_id = $1 AND "resourceId" = $2"#;
+const SCOPED_MESSAGES: &str = r#"SELECT json_build_object('id', id, 'content', content, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM scarlett_messages WHERE thread_id = $1 AND "resourceId" = $2"#;
 
 pub async fn list_messages(
     pool: &PgPool,
@@ -296,6 +296,11 @@ pub async fn unobserved_messages(
 
 fn project_messages(mut messages: Vec<Value>) -> Vec<Value> {
     for message in &mut messages {
+        if let Some(content) = message.get_mut("content")
+            && let Value::String(raw) = std::mem::replace(content, Value::Null)
+        {
+            *content = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+        }
         if matches!(message["type"].as_str(), None | Some("v2"))
             && let Some(message) = message.as_object_mut()
         {

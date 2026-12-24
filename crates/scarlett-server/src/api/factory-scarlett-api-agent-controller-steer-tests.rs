@@ -344,5 +344,3 @@ struct ReplayReceipt {
 struct Receipts {
     requests: Vec<ReplayReceipt>,
 }
-
-

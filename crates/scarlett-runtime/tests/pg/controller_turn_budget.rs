@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use scarlett_runtime::pg::controller_turn_budget::{
     MAX_LOGICAL_TURN_ID_BYTES, TurnBudget, TurnBudgetError, ensure_schema, reserve_turn_request,
@@ -15,7 +15,7 @@ use sqlx::{
     raw_sql,
 };
 
-const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
+const DDL: &str = crate::support::MEMORY_THREADS_SCHEMA;
 
 const THREAD_ID: &str = "budget-thread";
 const RESOURCE_ID: &str = "local";
@@ -163,15 +163,23 @@ impl scarlett_runtime::turn::controller_chat::AsyncChatProvider for ApprovalResu
         &'a self,
         body: &'a serde_json::Value,
         _cancel: &'a scarlett_runtime::turn::controller_chat::CancelFlag,
-    ) -> scarlett_runtime::turn::controller_chat::TurnFuture<'a, Result<
-        scarlett_runtime::turn::controller_chat::AsyncChatReply,
-        scarlett_runtime::turn::FactoryError,
-    >> {
+    ) -> scarlett_runtime::turn::controller_chat::TurnFuture<
+        'a,
+        Result<
+            scarlett_runtime::turn::controller_chat::AsyncChatReply,
+            scarlett_runtime::turn::FactoryError,
+        >,
+    > {
         Box::pin(async move {
             self.request_tokens
                 .lock()
                 .expect("request token capture lock")
-                .push(serde_json::to_vec(body).expect("serialize provider request").len().div_ceil(3));
+                .push(
+                    serde_json::to_vec(body)
+                        .expect("serialize provider request")
+                        .len()
+                        .div_ceil(3),
+                );
             let call = self.calls.fetch_add(1, Ordering::SeqCst);
             let chunk = if call == 0 || call == 2 {
                 serde_json::json!({"choices": [{"delta": {"content": "initial response"}}]})
@@ -187,7 +195,8 @@ impl scarlett_runtime::turn::controller_chat::AsyncChatProvider for ApprovalResu
                     }]}}]
                 })
             };
-            let stream = futures::stream::iter([Ok::<_, scarlett_runtime::turn::FactoryError>(chunk)]);
+            let stream =
+                futures::stream::iter([Ok::<_, scarlett_runtime::turn::FactoryError>(chunk)]);
             Ok(scarlett_runtime::turn::controller_chat::AsyncChatReply::Stream(Box::pin(stream)))
         })
     }
@@ -203,7 +212,10 @@ impl scarlett_runtime::turn::controller_turn::AsyncApprovalGate for ApprovalResu
         _call_id: &'a str,
         _name: &'a str,
         _args: &'a serde_json::Value,
-    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<(), scarlett_runtime::turn::FactoryError>> {
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<
+        'a,
+        Result<(), scarlett_runtime::turn::FactoryError>,
+    > {
         Box::pin(async { Ok(()) })
     }
 
@@ -212,10 +224,13 @@ impl scarlett_runtime::turn::controller_turn::AsyncApprovalGate for ApprovalResu
         _call_id: &'a str,
         _name: &'a str,
         _args: &'a serde_json::Value,
-    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<
-        scarlett_runtime::turn::controller_turn::ApprovalDecision,
-        scarlett_runtime::turn::FactoryError,
-    >> {
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<
+        'a,
+        Result<
+            scarlett_runtime::turn::controller_turn::ApprovalDecision,
+            scarlett_runtime::turn::FactoryError,
+        >,
+    > {
         Box::pin(async move {
             self.decisions += 1;
             Ok(scarlett_runtime::turn::controller_turn::ApprovalDecision::Approved)
@@ -232,7 +247,10 @@ impl scarlett_runtime::turn::controller_turn::AsyncToolRunner for ApprovalResume
         &'a mut self,
         _name: &'a str,
         args: &'a serde_json::Value,
-    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<serde_json::Value, scarlett_runtime::turn::FactoryError>> {
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<
+        'a,
+        Result<serde_json::Value, scarlett_runtime::turn::FactoryError>,
+    > {
         Box::pin(async move {
             self.runs += 1;
             Ok(serde_json::json!({"echoed": args["text"]}))
@@ -264,7 +282,10 @@ impl scarlett_runtime::turn::controller_turn::AsyncEventSink for ApprovalResumeE
     fn emit<'a>(
         &'a mut self,
         _event: serde_json::Value,
-    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<(), scarlett_runtime::turn::FactoryError>> {
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<
+        'a,
+        Result<(), scarlett_runtime::turn::FactoryError>,
+    > {
         Box::pin(async { Ok(()) })
     }
 }
@@ -276,8 +297,13 @@ async fn run_approved_budget_turn(
     max_steps: usize,
     user_text: &str,
     request_tokens: Arc<Mutex<Vec<usize>>>,
+    yolo: bool,
 ) -> Result<
-    (scarlett_runtime::turn::controller_turn::TurnCompletion, usize, usize),
+    (
+        scarlett_runtime::turn::controller_turn::TurnCompletion,
+        usize,
+        usize,
+    ),
     scarlett_runtime::turn::FactoryError,
 > {
     use scarlett_runtime::turn::controller_turn::{
@@ -285,7 +311,10 @@ async fn run_approved_budget_turn(
     };
     use scarlett_runtime::turn_pg::{scope::TurnStoreScope, sink::PgTurnRowSink};
 
-    let provider = ApprovalResumeProvider { calls, request_tokens };
+    let provider = ApprovalResumeProvider {
+        calls,
+        request_tokens,
+    };
     let mut ids = ApprovalResumeIds(TURN_ID_SEQ.fetch_add(100, Ordering::Relaxed));
     let clock = ApprovalResumeClock;
     let history = scarlett_runtime::turn_pg::history::load_thread_history(&pool, SCOPE)
@@ -298,10 +327,7 @@ async fn run_approved_budget_turn(
         "function": {"name": "echo", "parameters": {"type": "object"}}
     });
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut sink = PgTurnRowSink::new(
-        pool,
-        TurnStoreScope::new(THREAD_ID, RESOURCE_ID),
-    );
+    let mut sink = PgTurnRowSink::new(pool, TurnStoreScope::new(THREAD_ID, RESOURCE_ID));
     let mut events = ApprovalResumeEvents;
     let config = TurnConfig {
         model: "test-model".to_owned(),
@@ -312,7 +338,7 @@ async fn run_approved_budget_turn(
         resource_id: RESOURCE_ID.to_owned(),
         tools: vec![tool],
         max_steps,
-        yolo: false,
+        yolo,
     };
     let deps = AsyncTurnDeps {
         provider: &provider,
@@ -383,6 +409,7 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             1,
             "hi",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(first_completion.terminal, TurnTerminalReason::Complete);
@@ -400,7 +427,12 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
         );
         assert_eq!(
             stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
-            Some((initial_rounds, initial_tokens, after_first.remaining_rounds, after_first.remaining_tokens)),
+            Some((
+                initial_rounds,
+                initial_tokens,
+                after_first.remaining_rounds,
+                after_first.remaining_tokens
+            )),
             "the first process has spent one real request before the controller resumes"
         );
 
@@ -411,11 +443,15 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             5,
             "resume",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(approvals, 1, "the emitted tool call was approved");
-        assert_eq!(tool_runs, 1, "the approved tool ran before the exhausted follow-up");
+        assert_eq!(
+            tool_runs, 1,
+            "the approved tool ran before the exhausted follow-up"
+        );
         assert_eq!(completion.terminal, TurnTerminalReason::BudgetExhausted);
         let second_debit = {
             let captured_tokens = request_tokens.lock().expect("request token capture lock");
@@ -428,7 +464,12 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
         );
         assert_eq!(
             stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
-            Some((initial_rounds, initial_tokens, after_approval.remaining_rounds, after_approval.remaining_tokens)),
+            Some((
+                initial_rounds,
+                initial_tokens,
+                after_approval.remaining_rounds,
+                after_approval.remaining_tokens
+            )),
             "the approved request debits the actual durable counters"
         );
         assert_eq!(after_approval.remaining_rounds == 0, case == "rounds");
@@ -441,17 +482,163 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             5,
             "resume again",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(resumed.terminal, TurnTerminalReason::BudgetExhausted);
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "resume must not call the provider");
-        assert_eq!(resumed_approvals, 0, "no unbudgeted tool call reaches approval");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "resume must not call the provider"
+        );
+        assert_eq!(
+            resumed_approvals, 0,
+            "no unbudgeted tool call reaches approval"
+        );
         assert_eq!(resumed_tools, 0, "no unbudgeted tool call executes");
         assert_eq!(
             stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
-            Some((initial_rounds, initial_tokens, after_approval.remaining_rounds, after_approval.remaining_tokens)),
+            Some((
+                initial_rounds,
+                initial_tokens,
+                after_approval.remaining_rounds,
+                after_approval.remaining_tokens
+            )),
             "a reconstructed controller cannot replenish an exhausted durable budget"
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "subprocess fixture for exhausted_budget_survives_process_restart_in_both_approval_modes"]
+async fn run_budget_restart_process() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::turn::controller_turn::TurnTerminalReason;
+
+    let Ok(database) = std::env::var("SCARLETT_BUDGET_RESTART_DB") else {
+        return Ok(());
+    };
+    assert!(
+        database.starts_with("turn_budget_")
+            && database
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
+    let admin = PgConnectOptions::from_str(&admin_url()?)?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(admin.database(&database))
+        .await?;
+    let mode = std::env::var("SCARLETT_BUDGET_RESTART_MODE")?;
+    let stage = std::env::var("SCARLETT_BUDGET_RESTART_STAGE")?;
+    let bypass = match mode.as_str() {
+        "approval" => false,
+        "bypass" => true,
+        _ => return Err("unexpected approval mode".into()),
+    };
+    let first = match stage.as_str() {
+        "spend" => true,
+        "restart" => false,
+        _ => return Err("unexpected subprocess stage".into()),
+    };
+    let before = stored(&pool, THREAD_ID, RESOURCE_ID, &mode)
+        .await?
+        .ok_or("missing budget")?;
+    let calls = Arc::new(AtomicUsize::new(1));
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let (completion, approvals, tools) = run_approved_budget_turn(
+        pool.clone(),
+        Arc::clone(&calls),
+        &mode,
+        5,
+        "Continue",
+        Arc::clone(&sizes),
+        bypass,
+    )
+    .await?;
+    assert_eq!(completion.terminal, TurnTerminalReason::BudgetExhausted);
+    assert_eq!(calls.load(Ordering::SeqCst), if first { 2 } else { 1 });
+    assert_eq!(tools, usize::from(first));
+    assert_eq!(approvals, usize::from(first && !bypass));
+    let after = stored(&pool, THREAD_ID, RESOURCE_ID, &mode)
+        .await?
+        .ok_or("missing final budget")?;
+    if first {
+        let sizes = sizes.lock().expect("captured request sizes");
+        let [tokens] = sizes.as_slice() else {
+            return Err("expected one inference request".into());
+        };
+        assert_eq!(before, (1, 100_000, 1, 100_000));
+        assert_eq!(after, (1, 100_000, 0, 100_000 - i64::try_from(*tokens)?));
+    } else {
+        assert_eq!(before.2, 0);
+        assert_eq!(after, before);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local SCARLETT_PG_TEST_URL"]
+async fn exhausted_budget_survives_process_restart_in_both_approval_modes()
+-> Result<(), Box<dyn Error>> {
+    for mode in ["approval", "bypass"] {
+        let pool = fresh_pool().await?;
+        seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_controller_turn_budgets
+             (thread_id, resource_id, logical_turn_id, initial_rounds, initial_tokens,
+              remaining_rounds, remaining_tokens) VALUES ($1, $2, $3, 1, 100000, 1, 100000)",
+        )
+        .bind(THREAD_ID)
+        .bind(RESOURCE_ID)
+        .bind(mode)
+        .execute(&pool)
+        .await?;
+        let database: String = sqlx::query_scalar("SELECT current_database()")
+            .fetch_one(&pool)
+            .await?;
+        let mut after_spend = None;
+        for stage in ["spend", "restart"] {
+            let mut command = tokio::process::Command::new(std::env::current_exe()?);
+            command
+                .args([
+                    "--exact",
+                    "controller_turn_budget::run_budget_restart_process",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("SCARLETT_BUDGET_RESTART_DB", &database)
+                .env("SCARLETT_BUDGET_RESTART_MODE", mode)
+                .env("SCARLETT_BUDGET_RESTART_STAGE", stage)
+                .kill_on_drop(true);
+            let output =
+                tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await??;
+            assert!(
+                output.status.success(),
+                "{mode}/{stage} subprocess failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let counters = stored(&pool, THREAD_ID, RESOURCE_ID, mode)
+                .await?
+                .ok_or("missing persisted budget")?;
+            assert_eq!(
+                counters.2, 0,
+                "{mode}/{stage}: subprocess did not exhaust the round"
+            );
+            if let Some(previous) = after_spend {
+                assert_eq!(
+                    counters, previous,
+                    "{mode}: restart replenished or debited exhausted counters"
+                );
+            }
+            after_spend = Some(counters);
+        }
+        pool.close().await;
+        let admin = PgPool::connect(&admin_url()?).await?;
+        sqlx::query(&format!("DROP DATABASE \"{database}\""))
+            .execute(&admin)
+            .await?;
     }
     Ok(())
 }
@@ -670,10 +857,12 @@ async fn stale_run_fence_is_refused_before_anything_is_opened_or_debited()
         Some(budget(2, 90))
     );
 
-    sqlx::query(r#"UPDATE public.scarlett_memory_run_fences SET generation = 6 WHERE "runId" = $1"#)
-        .bind("run-1")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_memory_run_fences SET generation = 6 WHERE "runId" = $1"#,
+    )
+    .bind("run-1")
+    .execute(&pool)
+    .await?;
     let rejected =
         reserve_turn_request(&pool, SCOPE, "turn-1", budget(3, 100), 10, Some(current)).await;
     assert!(

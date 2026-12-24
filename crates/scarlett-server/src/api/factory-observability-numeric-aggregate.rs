@@ -23,7 +23,8 @@ pub(super) const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId'
 pub(super) const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const MEASURE_GATE_FEEDBACK: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const COST_SUM_EXPRESSION: &str = "SUM((payload->>'estimatedCost')::double precision) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')";
-pub(super) const COST_UNIT_EXPRESSION: &str = "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL)=1 THEN MIN(payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) ELSE NULL END";
+// Match Rust str::trim's Unicode White_Space set; PostgreSQL btrim defaults to spaces.
+pub(super) const COST_UNIT_EXPRESSION: &str = r"CASE WHEN COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') = COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number' AND jsonb_typeof(payload->'costUnit')='string' AND length(btrim(payload->>'costUnit', U&'\0009\000a\000b\000c\000d\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'))>0) AND COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')=1 THEN MIN(payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') ELSE NULL END";
 
 const AGGREGATIONS: [&str; 7] = [
     "sum",
@@ -124,9 +125,12 @@ const DISTINCT_COLUMN_REFINE_ISSUE: &str =
     "distinctColumn is required when aggregation is 'count_distinct'";
 const UNION_ISSUE: &str = "Invalid input";
 
-pub(super) static METRIC_ADMISSION: Semaphore = Semaphore::const_new(2);
-pub(super) static FEEDBACK_ADMISSION: Semaphore = Semaphore::const_new(2);
+pub(super) static METRIC_ADMISSION: &Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
+pub(super) static FEEDBACK_ADMISSION: &Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
+#[derive(Debug)]
 pub(super) enum Bind {
     Text(String),
     TextArray(Vec<String>),
@@ -159,6 +163,8 @@ pub(super) enum AggregateError {
     #[error("{0} aggregate deadline elapsed")]
     Deadline(&'static str),
     #[error("{0}")]
+    AdmissionBusy(&'static str),
+    #[error("{0}")]
     Readiness(String),
 }
 
@@ -171,6 +177,7 @@ impl AggregateError {
             | Self::TimestampSyntax(_)
             | Self::LabelKeyCollision(_)
             | Self::PinnedStorage(_)
+            | Self::AdmissionBusy(_)
             | Self::Readiness(_) => self.to_string(),
             Self::MissingDimension | Self::Database { .. } | Self::Deadline(_) => {
                 "Observability aggregate failed".to_owned()
@@ -235,7 +242,7 @@ impl PeriodSource {
     pub(super) fn named(&self) -> Option<&'static str> {
         match self {
             Self::Body(period) => Some(*period),
-            Self::QueryStr(text) => static_member(&COMPARE_PERIODS, &text),
+            Self::QueryStr(text) => static_member(&COMPARE_PERIODS, text),
             Self::QueryArr => None,
         }
     }
@@ -977,8 +984,16 @@ pub(super) fn finite_or_null(value: Option<f64>) -> Value {
 
 pub(super) fn change_percent(current: Option<f64>, previous: Option<f64>) -> Value {
     match (current, previous) {
-        (Some(current), Some(previous)) if previous != 0.0 => {
-            finite_or_null(Some((current - previous) / previous.abs() * 100.0))
+        (Some(current), Some(previous))
+            if previous != 0.0 && current.is_finite() && previous.is_finite() =>
+        {
+            let delta = current - previous;
+            let ratio = if delta.is_finite() {
+                delta / previous.abs()
+            } else {
+                current / previous.abs() - previous / previous.abs()
+            };
+            finite_or_null(Some(ratio * 100.0))
         }
         _ => Value::Null,
     }
@@ -991,4 +1006,45 @@ pub(super) fn shift(start_ms: i64, end_ms: i64, period: Option<&str>) -> (i64, i
         _ => end_ms - start_ms,
     };
     (start_ms - offset, end_ms - offset)
+}
+
+#[cfg(test)]
+mod change_percent_tests {
+    use super::change_percent;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn avoids_intermediate_overflow_for_representable_changes() {
+        assert_eq!(
+            change_percent(Some(f64::MAX), Some(-f64::MAX)),
+            json!(200.0)
+        );
+        assert_eq!(
+            change_percent(Some(-f64::MAX), Some(f64::MAX)),
+            json!(-200.0)
+        );
+    }
+
+    #[test]
+    fn keeps_undefined_and_unrepresentable_changes_null() {
+        assert_eq!(change_percent(None, Some(1.0)), Value::Null);
+        assert_eq!(change_percent(Some(1.0), None), Value::Null);
+        assert_eq!(change_percent(Some(1.0), Some(0.0)), Value::Null);
+        assert_eq!(change_percent(Some(f64::INFINITY), Some(1.0)), Value::Null);
+        assert_eq!(change_percent(Some(1.0), Some(f64::NAN)), Value::Null);
+        assert_eq!(change_percent(Some(f64::MAX), Some(1.0)), Value::Null);
+    }
+
+    #[test]
+    fn preserves_ordinary_and_near_equal_changes() {
+        assert_eq!(change_percent(Some(110.0), Some(100.0)), json!(10.0));
+        assert_eq!(change_percent(Some(-90.0), Some(-100.0)), json!(10.0));
+        assert_eq!(change_percent(Some(0.0), Some(100.0)), json!(-100.0));
+        assert_eq!(change_percent(Some(1.0), Some(1.0)), json!(0.0));
+        let near = f64::from_bits(f64::MAX.to_bits() - 1);
+        assert_eq!(
+            change_percent(Some(f64::MAX), Some(near)),
+            json!((f64::MAX - near) / near.abs() * 100.0)
+        );
+    }
 }

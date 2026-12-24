@@ -114,6 +114,80 @@ async fn create_entries(
     Ok(())
 }
 
+const STATE_BASE_INDEX: &str = "scarlett_workflow_run_entries_state_base_idx";
+/// The index's columns and predicate as `pg_get_indexdef` prints them.
+const STATE_BASE_COLUMNS: &str = "btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text)";
+
+/// Detects and repairs the `scarlett_workflow_run_entries_state_base_idx`
+/// definition in `schema`, taking the same advisory lock as
+/// [`initialize_workflow_schema_in`] so concurrent boots cannot race. Safe to
+/// call on every boot: a correct index is left untouched, and a database without
+/// the entries table has nothing to repair.
+pub async fn ensure_state_base_index_in(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
+    if !valid_schema_name(schema) {
+        return Err(sqlx::Error::Protocol("invalid schema identifier".into()));
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('scarlett_workflow_schema'), hashtext($1))")
+        .bind(schema)
+        .execute(&mut *tx)
+        .await?;
+    let entries = format!("\"{schema}\".\"{ENTRIES}\"");
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(&entries)
+        .fetch_one(&mut *tx)
+        .await?;
+    if exists {
+        ensure_state_base_index(&mut tx, schema, &entries).await?;
+    }
+    tx.commit().await
+}
+
+/// An older build created this index over the whole `payload` column; replace that
+/// definition with the targeted partial index. Detection goes through
+/// `pg_get_indexdef`. Callers serialise concurrent boots: within
+/// `initialize_workflow_schema_in` and `ensure_state_base_index_in` the schema's
+/// advisory transaction lock is held across the drop and recreate.
+async fn ensure_state_base_index(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &str,
+    entries: &str,
+) -> Result<(), sqlx::Error> {
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i \
+         JOIN pg_class c ON i.indexrelid = c.oid \
+         JOIN pg_namespace n ON c.relnamespace = n.oid \
+         WHERE c.relname = $1 AND n.nspname = $2",
+    )
+    .bind(STATE_BASE_INDEX)
+    .bind(schema)
+    .fetch_optional(&mut **tx)
+    .await?;
+    // Compare the whole definition: a unique or wider index must be replaced too.
+    let correct = existing.as_deref().is_some_and(|definition| {
+        definition.starts_with("CREATE INDEX ")
+            && definition
+                .split_once(" USING ")
+                .is_some_and(|(_, columns)| columns == STATE_BASE_COLUMNS)
+    });
+    if correct {
+        return Ok(());
+    }
+    if existing.is_some() {
+        sqlx::query(&format!(
+            "DROP INDEX IF EXISTS \"{schema}\".{STATE_BASE_INDEX}"
+        ))
+        .execute(&mut **tx)
+        .await?;
+    }
+    sqlx::query(&format!(
+        "CREATE INDEX IF NOT EXISTS \"{STATE_BASE_INDEX}\" ON {entries} ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base'"
+    ))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 async fn create_default_indexes(
     tx: &mut Transaction<'_, Postgres>,
     schema: &str,
@@ -151,11 +225,7 @@ async fn create_default_indexes(
         .execute(&mut **tx)
         .await?;
     }
-    sqlx::query(&format!(
-        "CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_state_base_idx ON {entries} ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base'"
-    ))
-    .execute(&mut **tx)
-    .await?;
+    ensure_state_base_index(tx, schema, entries).await?;
     let snapshot_jsonb: bool = sqlx::query_scalar(
         "SELECT data_type = 'jsonb' FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'snapshot'",
     )

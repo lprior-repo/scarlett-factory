@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use super::factory_intake_init::{run_serializable, selection_enabled, selection_source_ids, unsupported};
+use super::factory_intake_init::{
+    run_serializable, selection_enabled, selection_source_ids, unsupported,
+};
 
 const SEED_GITHUB_MIGRATION: &str = "seed_github_issue_sources_from_linked_repositories";
 const SELECT_VANTA_MIGRATION: &str = "select_vanta_vulnerabilities_where_sync_was_on";

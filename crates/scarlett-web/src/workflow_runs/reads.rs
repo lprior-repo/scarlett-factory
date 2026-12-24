@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::api::{ApiError, encode, get};
 
 pub(super) const PAGE_SIZE: u32 = 50;
-const WORKFLOWS: &str = "/api/workflows";
+pub(super) const WORKFLOWS: &str = "/api/workflows";
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(try_from = "String")]
@@ -140,7 +140,7 @@ fn present_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Val
     Value::deserialize(deserializer).map(Some)
 }
 
-fn detail_path(workflow_id: &WorkflowSegment, run_id: &WorkflowSegment) -> String {
+pub(super) fn detail_path(workflow_id: &WorkflowSegment, run_id: &WorkflowSegment) -> String {
     format!("{}/{run_id}", runs_path(workflow_id))
 }
 

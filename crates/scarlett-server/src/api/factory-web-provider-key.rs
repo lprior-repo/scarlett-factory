@@ -13,6 +13,7 @@ use sqlx::{PgPool, types::Json};
 use super::{
     CustomProviders, ProjectReads, factory_health,
     factory_model_credential_reads::list_initialized_credentials,
+    factory_model_credential_write::{Tenant, remove_credential_in},
     factory_model_projection::{CredentialScope, get_auth_provider_id},
     factory_request_gate,
     factory_sandbox_env_input::SecretKey,
@@ -173,8 +174,8 @@ fn parse_key(text: &str) -> Result<KeyBody, Refusal> {
     };
     match &value {
         Value::Null => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "internal_error", "message": NULL_BODY_MESSAGE}),
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_request", "message": NULL_BODY_MESSAGE}),
         )),
         Value::Object(fields) => match fields.get("key").and_then(Value::as_str) {
             Some(key) if !key.trim().is_empty() => Ok(KeyBody {
@@ -249,16 +250,13 @@ async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result
         .await
         .map_err(|_| "credential storage write failed")?;
     let user = (scope == CredentialScope::User).then_some(LOCAL);
-    sqlx::query(
-        "DELETE FROM model_provider_credentials \
-         WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $3",
-    )
-    .bind(LOCAL)
-    .bind(get_auth_provider_id(provider))
-    .bind(user)
-    .execute(&mut *tx)
-    .await
-    .map_err(|_| "credential storage write failed")?;
+    let tenant = Tenant {
+        org_id: LOCAL,
+        user_id: user,
+    };
+    remove_credential_in(&mut tx, tenant, provider)
+        .await
+        .map_err(|_| "credential storage write failed")?;
     match scope {
         CredentialScope::User => {
             sqlx::query(
@@ -320,7 +318,6 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -328,18 +325,12 @@ mod tests {
     };
     use serde_json::Value;
 
-    
-
     fn refusal(text: &str) -> (u16, Value) {
         match parse_key(text) {
             Ok(_) => panic!("accepted a refused body"),
             Err((status, body)) => (status.as_u16(), body),
         }
     }
-
-    
-
-    
 
     #[test]
     fn key_is_trimmed_and_unknown_scope_falls_back_to_user() {

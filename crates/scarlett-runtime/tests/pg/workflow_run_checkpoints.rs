@@ -79,11 +79,13 @@ async fn remove_run(pool: &PgPool, workflow_name: &str, run_id: &str) -> Result<
     .bind(run_id)
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
-        .bind(workflow_name)
-        .bind(run_id)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_name)
+    .bind(run_id)
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(run_id)
         .execute(pool)

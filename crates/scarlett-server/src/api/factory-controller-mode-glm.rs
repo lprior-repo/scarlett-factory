@@ -132,7 +132,9 @@ async fn persist_mode(
     let Some(prior) = prior else {
         return Err(sqlx::Error::RowNotFound);
     };
-    let metadata: Value = prior.try_get("metadata")?;
+    let metadata: Value = prior
+        .try_get::<Option<Value>, _>("metadata")?
+        .unwrap_or(Value::Null);
     let previous = match metadata.get("currentModeId").and_then(Value::as_str) {
         Some(mode) => mode.to_owned(),
         None => "build".to_owned(),
@@ -181,12 +183,6 @@ mod tests {
 
     use super::{acknowledgement, mode_event};
 
-    
-
-    
-
-    
-
     async fn response(
         registry: &Arc<super::super::Registry>,
         live_runs: &Arc<LiveRunRegistry>,
@@ -217,10 +213,4 @@ mod tests {
         )
         .await
     }
-
-    
-
-    
-
-    
 }

@@ -28,6 +28,8 @@ const MODEL: &str = "openai/gpt-4o-mini";
 const MODEL_NAME: &str = "gpt-4o-mini";
 const KEY: &str = "queue-mounted-provider-key";
 const WAIT: Duration = Duration::from_secs(10);
+const SIGNAL_PATH: &str = "/api/agents/code-agent/signals";
+const MODEL_PATH: &str = "/api/agents/code-agent/generate";
 
 #[path = "factory-agent-mail-mounted-tests.rs"]
 mod mail;
@@ -136,6 +138,10 @@ impl Loopback {
         &self.base
     }
 
+    pub(super) fn empty_base(&self) -> String {
+        self.base.replace("/v1", "/empty/v1")
+    }
+
     pub(super) fn key(&self) -> &'static str {
         KEY
     }
@@ -159,6 +165,7 @@ impl Loopback {
         let app = Router::new()
             .route("/v1/responses", post(responses))
             .route("/v1/chat/completions", post(chat_completions))
+            .route("/empty/v1/chat/completions", post(empty_completion))
             .with_state(state);
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -198,6 +205,29 @@ impl Loopback {
             .send(())
             .map_err(|_| std::io::Error::other("first provider response receiver closed").into())
     }
+}
+
+async fn empty_completion(
+    State(state): State<Arc<ProviderState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    state
+        .requests
+        .lock()
+        .expect("provider capture lock")
+        .push(body);
+    let event = json!({
+        "id": "chatcmpl-empty",
+        "object": "chat.completion.chunk",
+        "model": MODEL,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}
+    });
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        format!("data: {event}\n\ndata: [DONE]\n\n"),
+    )
+        .into_response()
 }
 
 async fn chat_completions(
@@ -296,4 +326,259 @@ async fn responses(
     } else {
         Json(response).into_response()
     }
+}
+
+fn idle_options() -> Value {
+    json!({
+        "behavior":"wake",
+        "streamOptions":{"model":MODEL,"activeTools":[]}
+    })
+}
+
+fn contains_provider_text(request: &Value, text: &str) -> bool {
+    request["input"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item.pointer("/content/0/text")
+                .and_then(Value::as_str)
+                .is_some_and(|content| content.contains(text))
+        })
+    })
+}
+
+#[tokio::test]
+async fn mounted_queue_message_wakes_an_idle_memory_thread() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "queue-mounted-idle-message";
+    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+    let message = "Wake this idle thread with the mounted queued message.";
+
+    let (status, response) = send(
+        &router,
+        SIGNAL_PATH,
+        json!({
+            "resourceId":RESOURCE,
+            "threadId":thread,
+            "signal":{"type":"user","contents":message},
+            "ifIdle":idle_options()
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["accepted"], true, "{response}");
+    assert!(
+        response["runId"]
+            .as_str()
+            .is_some_and(|run_id| !run_id.is_empty()),
+        "{response}"
+    );
+
+    let request = provider.next_request().await?;
+    assert_eq!(request["model"], MODEL_NAME, "{request}");
+    assert!(contains_provider_text(&request, message), "{request}");
+    assert_eq!(provider.requests().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_message_holds_active_run_until_follow_up_is_released() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "queue-mounted-active-message";
+    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(true).await?;
+    let router = provider.router(fixture.router.clone());
+    let first_run = "queue-mounted-active-first-run";
+    let first_message = "Initial active turn held by the provider barrier.";
+    let discarded_message = "This active-discard signal must not reach the model.";
+    let queued_message = "Queued follow-up must wait for the first response.";
+    let first_request = send_task(
+        &router,
+        MODEL_PATH,
+        json!({
+            "runId":first_run,
+            "messages":[{"role":"user","content":first_message}],
+            "model":MODEL,
+            "activeTools":[],
+            "memory":{"resource":RESOURCE,"thread":thread}
+        }),
+    );
+    let held_request = provider.next_request().await?;
+    assert!(
+        contains_provider_text(&held_request, first_message),
+        "{held_request}"
+    );
+    assert_eq!(provider.requests().len(), 1);
+
+    let (discard_status, discarded_receipt) = send(
+        &router,
+        SIGNAL_PATH,
+        json!({
+            "resourceId":RESOURCE,
+            "threadId":thread,
+            "signal":{"type":"user","contents":discarded_message},
+            "ifActive":{"behavior":"discard"}
+        }),
+    )
+    .await?;
+    assert_eq!(discard_status, StatusCode::OK, "{discarded_receipt}");
+    assert_eq!(discarded_receipt["accepted"], true, "{discarded_receipt}");
+
+    let (status, queued) = tokio::time::timeout(
+        WAIT,
+        send(
+            &router,
+            SIGNAL_PATH,
+            json!({
+                "resourceId":RESOURCE,
+                "threadId":thread,
+                "signal":{"type":"user","contents":queued_message},
+                "ifIdle":idle_options()
+            }),
+        ),
+    )
+    .await??;
+    assert_eq!(status, StatusCode::OK, "{queued}");
+    assert_eq!(queued["accepted"], true, "{queued}");
+    assert_eq!(queued["runId"], first_run, "{queued}");
+    assert_ne!(queued["signal"]["id"], discarded_receipt["signal"]["id"]);
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), provider.request_rx.recv())
+            .await
+            .is_err(),
+        "a second model request started while the first provider response was held"
+    );
+    provider.release_first()?;
+    let follow_up_request = provider.next_request().await?;
+    let (first_status, first_response) = first_request.join().await?;
+    assert_eq!(first_status, StatusCode::OK, "{first_response}");
+
+    assert_eq!(provider.requests().len(), 2);
+    assert_eq!(
+        follow_up_request["model"], MODEL_NAME,
+        "{follow_up_request}"
+    );
+    assert!(
+        contains_provider_text(&follow_up_request, queued_message),
+        "{follow_up_request}"
+    );
+    assert!(
+        !contains_provider_text(&follow_up_request, discarded_message),
+        "{follow_up_request}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_signal_preserves_typed_fields_and_model_visible_content() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "queue-mounted-idle-signal";
+    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+    let contents = "Triage the mounted work item.";
+    let metadata = json!({"source":"mounted-queue-test","ticket":"CARD-42"});
+    let signal = json!({
+        "type":"reactive",
+        "tagName":"skill",
+        "attributes":{"name":"factory-triage","delivery":"queued"},
+        "contents":contents,
+        "metadata":metadata
+    });
+
+    let (status, response) = send(
+        &router,
+        SIGNAL_PATH,
+        json!({
+            "resourceId":RESOURCE,
+            "threadId":thread,
+            "signal":signal,
+            "ifIdle":idle_options()
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["accepted"], true, "{response}");
+    assert_eq!(response["signal"]["type"], "reactive", "{response}");
+    assert_eq!(response["signal"]["tagName"], "skill", "{response}");
+    assert_eq!(response["signal"]["contents"], contents, "{response}");
+    assert_eq!(
+        response["signal"]["attributes"], signal["attributes"],
+        "{response}"
+    );
+    assert_eq!(response["signal"]["metadata"], metadata, "{response}");
+
+    let request = provider.next_request().await?;
+    assert_eq!(request["model"], MODEL_NAME, "{request}");
+    assert!(
+        contains_provider_text(
+            &request,
+            "<skill delivery=\"queued\" name=\"factory-triage\">Triage the mounted work item.</skill>"
+        ),
+        "{request}"
+    );
+    assert_eq!(provider.requests().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_rejects_foreign_thread_resource_and_invalid_target() -> TestResult {
+    let fixture = fixture().await?;
+    seed_thread(
+        &fixture.pool,
+        "queue-mounted-foreign-thread",
+        "other-resource",
+    )
+    .await?;
+    let provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+
+    let (status, body) = send(
+        &router,
+        SIGNAL_PATH,
+        json!({
+            "resourceId":RESOURCE,
+            "threadId":"queue-mounted-foreign-thread",
+            "signal":{"type":"user","contents":"Do not route into a foreign thread."},
+            "ifIdle":idle_options()
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(provider.requests().is_empty());
+
+    let (status, body) = send(
+        &router,
+        SIGNAL_PATH,
+        json!({
+            "resourceId":RESOURCE,
+            "signal":{"type":"user","contents":"A thread target is required."}
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(provider.requests().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_rejects_a_missing_agent() -> TestResult {
+    let fixture = fixture().await?;
+    let provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+    let (status, body) = send(
+        &router,
+        "/api/agents/queue-mounted-missing-agent/signals",
+        json!({
+            "resourceId":RESOURCE,
+            "threadId":"queue-mounted-missing-agent-thread",
+            "signal":{"type":"user","contents":"Unknown agents must not execute queued work."},
+            "ifIdle":idle_options()
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(provider.requests().is_empty());
+    Ok(())
 }

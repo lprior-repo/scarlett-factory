@@ -25,15 +25,22 @@ impl Worker {
             Arc<crate::units::factory_scarlett_api_datasets::managed::ManagedBeforeSettlement>,
         >,
     ) -> Self {
+        let mut project =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                "postgres://localhost/unused",
+            );
+        project.pool = pool.clone();
         let runtime =
-            crate::units::factory_scarlett_api_datasets::managed::ManagedDatasetRuntime::new();
+            crate::units::factory_scarlett_api_datasets::managed::ManagedDatasetRuntime::new(
+                project,
+            );
         let (stop, shutdown) = watch::channel(false);
         let task = match hook {
             Some(hook) => tokio::spawn(
                 crate::units::factory_scarlett_api_datasets::managed::MANAGED_BEFORE_SETTLEMENT
-                    .scope(hook, runtime.run(pool.clone(), shutdown)),
+                    .scope(hook, runtime.run(shutdown)),
             ),
-            None => tokio::spawn(runtime.run(pool.clone(), shutdown)),
+            None => tokio::spawn(runtime.run(shutdown)),
         };
         Self {
             stop,
@@ -153,8 +160,6 @@ fn managed_body() -> Value {
         "targetId":TARGET_ID
     })
 }
-
-
 
 #[tokio::test]
 async fn pending_managed_job_blocks_deleting_its_pinned_current_revision() -> TestResult {
@@ -382,5 +387,196 @@ async fn expired_managed_claim_is_reclaimed_after_runtime_restart() -> TestResul
     assert_eq!(rows[0]["output"]["stepNumber"], 19);
 
     restarted_worker.stop().await?;
+    Ok(())
+}
+
+type SeenRequests = Arc<std::sync::Mutex<Vec<Value>>>;
+
+/// A saved "Router" provider whose model fails on the word "fail" and answers
+/// everything else.
+async fn agent_fixture(
+    db: &ReplayDb,
+) -> TestResult<(Router, PgPool, SeenRequests, JoinHandle<()>)> {
+    let (router, pool) = setup(db).await?;
+    let seen = SeenRequests::default();
+    let captured = Arc::clone(&seen);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+            let fails = body["messages"].to_string().contains("fail");
+            if let Ok(mut seen) = captured.lock() {
+                seen.push(body);
+            }
+            if fails {
+                return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({})));
+            }
+            (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "id":"c1","object":"chat.completion","model":"fixture-model",
+                    "choices":[{"index":0,"message":{"role":"assistant","content":"hello back"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":2,"completion_tokens":4,"total_tokens":6}
+                })),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    crate::units::factory_custom_provider_readiness::ensure_schema(&pool).await?;
+    let key = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        "postgres://localhost/unused",
+    )
+    .sandbox_env_key
+    .encrypt(&"fixture key")?;
+    sqlx::query(
+        "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, created_at, updated_at) \
+         VALUES ('00000000-0000-4000-8000-0000000000c1', 'local', 'local', 'local', 'router', 'Router', $1, $2, 'bearer', NULL, $3::jsonb, now(), now())",
+    )
+    .bind(base)
+    .bind(key)
+    .bind(json!(["fixture-model"]))
+    .execute(&pool)
+    .await?;
+    Ok((router, pool, seen, server))
+}
+
+fn agent_body() -> Value {
+    json!({
+        "id":"managed","start":true,"targetType":"agent","targetId":"code-agent",
+        "agentModel":{"provider":"router","modelId":"fixture-model"}
+    })
+}
+
+#[tokio::test]
+async fn agent_experiment_answers_each_item_and_records_failures() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool, seen, server) = agent_fixture(&db).await?;
+    let good = add_item(
+        &router,
+        json!({"messages":[{"role":"user","content":"Say hello"}]}),
+    )
+    .await?;
+    let bad = add_item(&router, json!("please fail")).await?;
+    let mut body = agent_body();
+    body["maxRetries"] = json!(1);
+    let (status, admitted) = create_managed(&router, body).await?;
+    assert_eq!(status, StatusCode::OK, "{admitted}");
+    assert_eq!(admitted["totalItems"], 2);
+
+    let worker = Worker::start(&pool);
+    wait_for_settlement(&pool, "managed", 2).await?;
+    worker.stop().await?;
+    server.abort();
+
+    let settled = experiment(&router).await?;
+    assert_eq!(settled["status"], "completed", "{settled}");
+    assert_eq!(settled["targetType"], "agent");
+    assert_eq!(settled["targetId"], "code-agent");
+    assert_eq!(settled["succeededCount"], 1);
+    assert_eq!(settled["failedCount"], 1);
+    let listed = results(&router).await?;
+    let row = |item: &str| {
+        listed["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["itemId"] == item)
+            .cloned()
+            .ok_or_else(|| format!("no result for {item}: {listed}"))
+    };
+    let answered = row(&good)?;
+    assert_eq!(answered["output"]["text"], "hello back", "{answered}");
+    assert_eq!(answered["output"]["model"], "router/fixture-model");
+    assert_eq!(answered["output"]["usage"]["total_tokens"], 6);
+    assert_eq!(answered["error"], Value::Null);
+    assert_eq!(answered["retryCount"], 0);
+    let failed = row(&bad)?;
+    assert_eq!(failed["output"], Value::Null, "{failed}");
+    assert_eq!(
+        failed["error"]["message"],
+        "Model provider returned HTTP 503"
+    );
+    assert_eq!(failed["retryCount"], 1);
+    let seen = seen.lock().map_err(|_| "request lock poisoned")?;
+    assert_eq!(seen.len(), 3, "one answer, one failure and its retry");
+    assert!(seen.iter().all(|body| body["model"] == "fixture-model"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_experiment_refuses_what_it_cannot_run_without_saving_anything() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool, seen, server) = agent_fixture(&db).await?;
+    add_item(&router, json!("fine")).await?;
+    let with = |field: &str, value: Value| {
+        let mut body = agent_body();
+        body[field] = value;
+        body
+    };
+    let mut no_model = agent_body();
+    no_model
+        .as_object_mut()
+        .ok_or("body is not an object")?
+        .remove("agentModel");
+    for (expected, body) in [
+        (StatusCode::BAD_REQUEST, no_model),
+        (StatusCode::BAD_REQUEST, with("itemTimeout", json!(0))),
+        (StatusCode::BAD_REQUEST, with("maxRetries", json!(11))),
+        (StatusCode::BAD_REQUEST, with("maxConcurrency", json!(-1))),
+        (StatusCode::BAD_REQUEST, with("agentVersion", json!("v9"))),
+        (StatusCode::NOT_FOUND, with("targetId", json!("ghost"))),
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            with("targetId", json!("workflow-builder")),
+        ),
+    ] {
+        let (status, answer) = create_managed(&router, body.clone()).await?;
+        assert_eq!(status, expected, "{body}: {answer}");
+    }
+    add_item(&router, json!({"question":"no text here"})).await?;
+    let (status, answer) = create_managed(&router, agent_body()).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    server.abort();
+    let saved: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM scarlett_experiments)+(SELECT count(*) FROM scarlett_dataset_run_jobs)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(saved, 0);
+    assert!(seen.lock().map_err(|_| "request lock poisoned")?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stopping_the_server_hands_an_agent_item_back() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = setup(&db).await?;
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&pool).await?;
+    sqlx::query(
+        "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, auth_scheme, models, created_at, updated_at) \
+         VALUES ('00000000-0000-4000-8000-0000000000c1', 'local', 'local', 'local', 'router', 'Router', $1, 'bearer', $2::jsonb, now(), now())",
+    )
+    .bind(format!("http://{}/v1", silent.local_addr()?))
+    .bind(json!(["fixture-model"]))
+    .execute(&pool)
+    .await?;
+    add_item(&router, json!("hello")).await?;
+    let (status, admitted) = create_managed(&router, agent_body()).await?;
+    assert_eq!(status, StatusCode::OK, "{admitted}");
+    let worker = Worker::start(&pool);
+    // The model has been called and never answers.
+    let _connection = timeout(WAIT, silent.accept()).await??;
+    worker.stop().await?;
+    let job: (String, Option<String>) = sqlx::query_as(
+        r#"SELECT status,"claimToken" FROM scarlett_dataset_run_jobs WHERE "experimentId"='managed'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(job, ("pending".to_owned(), None));
+    assert_eq!(experiment(&router).await?["status"], "running");
     Ok(())
 }

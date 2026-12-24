@@ -6,17 +6,6 @@ pub enum RoundControl<T> {
 }
 
 /// One concrete state machine step in a bounded round driver.
-pub(crate) trait LocalRoundDriver {
-    type Output;
-    type Error;
-
-    async fn before_round(&mut self, _index: usize) -> Result<(), Self::Error> {
-        Ok(())
-    }
-
-    async fn round(&mut self, index: usize) -> Result<RoundControl<Self::Output>, Self::Error>;
-}
-
 pub trait RoundDriver: Send {
     type Output: Send;
     type Error: Send;
@@ -33,6 +22,7 @@ pub trait RoundDriver: Send {
         index: usize,
     ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> + Send;
 }
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum DriveOutcome<T> {
     Stopped(T),
@@ -41,19 +31,6 @@ pub enum DriveOutcome<T> {
 
 /// Runs one state machine for at most `max_rounds` transitions.
 pub async fn drive<R: RoundDriver>(
-    state: &mut R,
-    max_rounds: usize,
-) -> Result<DriveOutcome<R::Output>, R::Error> {
-    for index in 0..max_rounds {
-        state.before_round(index).await?;
-        if let RoundControl::Break(value) = state.round(index).await? {
-            return Ok(DriveOutcome::Stopped(value));
-        }
-    }
-    Ok(DriveOutcome::LimitReached)
-}
-
-pub(crate) async fn drive_local<R: LocalRoundDriver>(
     state: &mut R,
     max_rounds: usize,
 ) -> Result<DriveOutcome<R::Output>, R::Error> {
@@ -90,10 +67,7 @@ mod tests {
             }
         }
 
-        async fn round(
-            &mut self,
-            index: usize,
-        ) -> Result<RoundControl<Self::Output>, Self::Error> {
+        async fn round(&mut self, index: usize) -> Result<RoundControl<Self::Output>, Self::Error> {
             self.rounds.push(index);
             Ok(if index >= self.continue_rounds {
                 RoundControl::Break(index)

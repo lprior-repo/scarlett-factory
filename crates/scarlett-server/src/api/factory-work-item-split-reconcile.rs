@@ -2,7 +2,6 @@ use serde_json::Value;
 use sqlx::PgConnection;
 
 use super::super::factory_work_item_create_source::IDENTITY_CONSTRAINT;
-use super::super::factory_work_item_split_migration::source_identity;
 use super::{
     SplitCard, insert_board_item, insert_source, insert_work_item, split_legacy_work_item,
 };
@@ -133,15 +132,19 @@ async fn accounted_for(
 
 fn valid_legacy_source(source: &Value) -> bool {
     source.is_null()
-        || (source_identity(source).is_some_and(|(source_type, integration, external)| {
-            [source_type, integration, external]
-                .into_iter()
-                .all(|value| !value.trim().is_empty())
-        }) && ["workspaceId", "url"].into_iter().all(|key| {
-            source
-                .get(key)
-                .is_none_or(|value| value.is_null() || value.is_string())
-        }))
+        || (["type", "integrationId", "externalId"]
+            .into_iter()
+            .all(|key| {
+                source
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+            })
+            && ["workspaceId", "url"].into_iter().all(|key| {
+                source
+                    .get(key)
+                    .is_none_or(|value| value.is_null() || value.is_string())
+            }))
 }
 
 pub(super) async fn lock_card(
@@ -151,7 +154,7 @@ pub(super) async fn lock_card(
     project: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO factory_work_item_split_locks (id, org_id, factory_project_id)
+        "INSERT INTO factory_work_item_split_locks (id, org_id, factory_project_id) 
          VALUES ($1::uuid, $2, $3) ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)

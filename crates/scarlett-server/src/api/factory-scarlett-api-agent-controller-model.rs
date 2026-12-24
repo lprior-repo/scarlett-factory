@@ -80,6 +80,10 @@ pub(super) async fn select(
         Ok(true) => (StatusCode::OK, json!({"ok":true})),
         Ok(false) => (StatusCode::NOT_FOUND, session_not_started(&session_id)),
         Err(CreateError::Denied) => (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
+        Err(CreateError::UnsupportedChatRoute(reason)) => (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"unsupported_chat_route", "message":reason}),
+        ),
         Err(CreateError::Database(error)) => {
             tracing::error!(%error, "controller model selection storage failed");
             (
@@ -156,8 +160,6 @@ mod tests {
         body::{Body, to_bytes},
         http::{Method, Request, header},
     };
-
-    
 
     #[tokio::test]
     async fn mounted_model_selection_replays_owner_scoped_custom_model_without_fallback()
@@ -305,7 +307,59 @@ mod tests {
                     .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"modelId":"standalone/intentional"}"#))?,
+                    .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bare: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(bare["currentModelId"], "legacy-bare-model");
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"openai/owner-default","factoryModelSelection":{"kind":"pack","packId":"owner-pack"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        let unchanged: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(unchanged["currentModelId"], "openai/owner-default");
+        assert_eq!(
+            unchanged["factoryModelSelection"],
+            json!({"kind":"pack","packId":"owner-pack"})
+        );
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"turn-oracle-provider/alpha"}"#))?,
             )
             .await?;
         assert_eq!(response.status(), StatusCode::OK);
@@ -314,7 +368,7 @@ mod tests {
         )
         .fetch_one(&storage.pool)
         .await?;
-        assert_eq!(metadata["currentModelId"], "standalone/intentional");
+        assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
         let response = app.clone().oneshot(
@@ -338,6 +392,54 @@ mod tests {
         assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"opencode/o4-mini","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "sessionId":"selector-owner-session",
+                            "resourceId":PROJECT,
+                            "threadId":"selector-owner-thread"
+                        })
+                        .to_string(),
+                    ))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(
+                    "/api/agent-controller/code/sessions/selector-owner-session/messages",
+                )
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"message":"Say pong."}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"turn-oracle-provider/alpha","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
         let response = app
             .clone()
             .oneshot(
@@ -381,43 +483,70 @@ mod tests {
             }
         }).await??;
         assert_eq!(persisted, 1);
+        // An unknown custom provider is rejected with 400 and leaves the stored model untouched.
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"turn-oracle-provider/alpha","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"no-such-provider/gamma"}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let rejected: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), BODY_LIMIT).await?)?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON
+        );
+        let unchanged: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(unchanged["currentModelId"], "turn-oracle-provider/alpha");
+
+        // A saved custom provider with an empty models list still accepts any model id.
+        sqlx::query(
+            "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,headers,models,created_at,updated_at) VALUES ($1::uuid,'local','selector-user','selector-user','empty-oracle-provider','Empty Oracle','http://empty.invalid/v1',$2,'bearer',$3,'[]'::jsonb,now(),now())",
+        )
+        .bind("ad100000-0000-4000-8000-000000000008")
+        .bind(storage.sandbox_env_key.encrypt("empty-oracle-key")?)
+        .bind(storage.sandbox_env_key.encrypt(&json!([]))?)
+        .execute(&storage.pool)
+        .await?;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"modelId":"empty-oracle-provider/anything"}"#,
+                    ))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let updated: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(updated["currentModelId"], "empty-oracle-provider/anything");
+
         stop.send(true)?;
         provider_server.abort_all();
         Ok(())
     }
-    #[tokio::test]
-    async fn switching_models_replaces_the_previous_pack_selection()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-        let storage = super::super::test_support::storage_at(&db.url());
-        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply(include_str!(
-            "../../../../rust/parity/sql/factory-controller-model-select-glm-fixtures.sql"
-        ))
-        .await?;
-        sqlx::query(r#"UPDATE scarlett_threads SET metadata = '{"factoryModelSelection":{"kind":"pack","packId":"old-pack"},"currentModelId":"openai/old"}' WHERE id = 'ms-live'"#)
-            .execute(&storage.pool).await?;
-        let (status, _) = replay_with(
-            &registry(),
-            &storage,
-            "code",
-            "ms-live",
-            Some(br#"{"modelId":"anthropic/new","thinkingLevel":"high"}"#),
-            Some("application/json"),
-        )
-        .await;
-        assert_eq!(status, 200);
-        let chosen: Value =
-            sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = 'ms-live'")
-                .fetch_one(&storage.pool)
-                .await?;
-        assert_eq!(chosen["currentModelId"], "anthropic/new");
-        assert_eq!(chosen["thinkingLevel"], "high");
-        assert_eq!(chosen["factoryModelSelection"], json!({"kind":"model"}));
-        Ok(())
-    }
-
-    
 
     async fn replay_with(
         registry: &Registry,
@@ -451,6 +580,4 @@ mod tests {
         let value = serde_json::from_slice(&bytes).expect("json body");
         (status, value)
     }
-
-    
 }

@@ -254,9 +254,16 @@ fn radix_value(digits: &str, radix: u32) -> f64 {
 }
 
 fn decimal_value(text: &str) -> f64 {
-    let body = text.strip_prefix('+').or_else(|| text.strip_prefix('-')).unwrap_or(text);
+    let body = text
+        .strip_prefix('+')
+        .or_else(|| text.strip_prefix('-'))
+        .unwrap_or(text);
     if body == "Infinity" {
-        return if text.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY };
+        return if text.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
     }
     if !is_decimal_literal(body) {
         return f64::NAN;
@@ -271,9 +278,13 @@ fn is_decimal_literal(body: &str) -> bool {
     };
     let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
-    let mantissa_ok = (!int_part.is_empty() || !frac_part.is_empty()) && digits(int_part) && digits(frac_part);
+    let mantissa_ok =
+        (!int_part.is_empty() || !frac_part.is_empty()) && digits(int_part) && digits(frac_part);
     let exponent_ok = exponent.is_none_or(|exponent| {
-        let digits = exponent.strip_prefix('+').or_else(|| exponent.strip_prefix('-')).unwrap_or(exponent);
+        let digits = exponent
+            .strip_prefix('+')
+            .or_else(|| exponent.strip_prefix('-'))
+            .unwrap_or(exponent);
         !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
     });
     mantissa_ok && exponent_ok
@@ -295,7 +306,9 @@ pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
         if !(u16::from(b'0')..=u16::from(b'9')).contains(&unit) {
             return None;
         }
-        index = index.checked_mul(10)?.checked_add(u32::from(unit - u16::from(b'0')))?;
+        index = index
+            .checked_mul(10)?
+            .checked_add(u32::from(unit - u16::from(b'0')))?;
     }
     (index != u32::MAX).then_some(index)
 }

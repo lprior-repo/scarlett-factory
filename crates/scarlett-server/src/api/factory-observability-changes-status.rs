@@ -420,22 +420,23 @@ async fn classify_locked(
         .fetch_one(&mut *connection)
         .await
         .map_err(|error| probe_error(error, spec, "catalog check"))?;
-    if catalog.removed && catalog.valid_removed {
-        if let Some(oid) = catalog.outbox_oid {
-            let default_is_false: bool = sqlx::query_scalar(
-                "SELECT EXISTS (
+    if catalog.removed
+        && catalog.valid_removed
+        && let Some(oid) = catalog.outbox_oid
+    {
+        let default_is_false: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
                     SELECT 1 FROM pg_attrdef d
                     JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
                     WHERE d.adrelid::bigint = $1 AND a.attname = 'removed' AND NOT a.attisdropped
                       AND pg_get_expr(d.adbin, d.adrelid) = 'false'
                  )",
-            )
-            .bind(i64::from(oid))
-            .fetch_one(&mut *connection)
-            .await
-            .map_err(|error| probe_error(error, spec, "catalog check"))?;
-            catalog.valid_removed = default_is_false;
-        }
+        )
+        .bind(i64::from(oid))
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| probe_error(error, spec, "catalog check"))?;
+        catalog.valid_removed = default_is_false;
     }
     let state = if let Some(state) = before_versions(&catalog, spec)? {
         state
@@ -546,7 +547,7 @@ async fn install_tx(
         .await
         .map_err(|error| probe_error(error, spec, "feed advisory lock"))?;
 
-    let (initial_state, initial_catalog) = read_probe(&mut **tx, feed, spec).await?;
+    let (initial_state, initial_catalog) = read_probe(tx, feed, spec).await?;
     if initial_state == State::Ready {
         return Ok(());
     }
@@ -558,29 +559,22 @@ async fn install_tx(
             spec.base, spec.kind
         ))
     })?;
-    lock_relation(
-        &mut **tx,
-        spec,
-        base_oid,
-        "ACCESS EXCLUSIVE",
-        "base relation lock",
-    )
-    .await?;
+    lock_relation(tx, spec, base_oid, "ACCESS EXCLUSIVE", "base relation lock").await?;
     let outbox_mode = if initial_state == State::Legacy {
         "ACCESS EXCLUSIVE"
     } else {
         "ACCESS SHARE"
     };
-    ensure_identity(&mut **tx, spec, plan).await?;
+    ensure_identity(tx, spec, plan).await?;
     if let Some(oid) = plan.outbox_oid {
-        lock_relation(&mut **tx, spec, oid, outbox_mode, "outbox lock").await?;
+        lock_relation(tx, spec, oid, outbox_mode, "outbox lock").await?;
     }
     if let Some(oid) = plan.ledger_oid {
-        lock_relation(&mut **tx, spec, oid, "ACCESS EXCLUSIVE", "ledger lock").await?;
+        lock_relation(tx, spec, oid, "ACCESS EXCLUSIVE", "ledger lock").await?;
     }
 
-    ensure_identity(&mut **tx, spec, plan).await?;
-    let (state, catalog) = classify_locked(&mut **tx, feed, spec).await?;
+    ensure_identity(tx, spec, plan).await?;
+    let (state, catalog) = classify_locked(tx, feed, spec).await?;
     if catalog.presence() != plan {
         return Err(identity_error(spec));
     }
@@ -590,7 +584,7 @@ async fn install_tx(
         "AccessShareLock"
     };
     verify_plan_locks(
-        &mut **tx,
+        tx,
         spec,
         &plan,
         "AccessExclusiveLock",

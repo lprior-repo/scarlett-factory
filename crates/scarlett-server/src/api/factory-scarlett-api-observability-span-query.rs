@@ -156,8 +156,7 @@ fn validate_request(body: &Value) -> Result<SpanQueryRequest, Vec<Issue>> {
                     let value = number.as_f64().unwrap_or(f64::NAN);
                     if !value.is_finite()
                         || value.fract() != 0.0
-                        || value < LIMIT_MIN
-                        || value > LIMIT_MAX
+                        || !(LIMIT_MIN..=LIMIT_MAX).contains(&value)
                     {
                         issues.push(Issue::generic(&["page".to_owned(), "limit".to_owned()]));
                         return Err(issues);

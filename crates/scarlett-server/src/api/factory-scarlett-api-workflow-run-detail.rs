@@ -7,7 +7,7 @@ use axum::{
 use scarlett_runtime::js_date::{instant_from_local_wall_time, to_iso_string};
 use scarlett_runtime::pg::workflow_snapshot_compat::{
     WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime,
-    read_v2_workflow_run_detail,
+    read_v2_workflow_run_detail, read_v2_workflow_run_detail_with_header_owner,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -80,6 +80,34 @@ pub(in super::super) fn decode_segment(segment: &str) -> Cow<'_, str> {
     }
 }
 
+pub(in super::super) async fn read_template(
+    pool: &PgPool,
+    workflow: &str,
+    run: &str,
+    owner: &str,
+    fields: Fields,
+    error: &str,
+    headers: &HeaderMap,
+) -> Response {
+    match read_v2_workflow_run_detail_with_header_owner(
+        pool,
+        workflow,
+        run,
+        super::super::factory_scarlett_api_builder::TEMPLATE_OWNER,
+        owner,
+    )
+    .await
+    {
+        Ok(Some(row)) => native_json(StatusCode::OK, project(workflow, run, row, fields), headers),
+        Ok(None) => super::error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+        Err(WorkflowRunDetailError::Budget) => super::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Workflow run detail exceeds the read budget",
+            headers,
+        ),
+        Err(_) => super::error(StatusCode::INTERNAL_SERVER_ERROR, error, headers),
+    }
+}
 pub(in super::super) async fn read(
     pool: &PgPool,
     workflow: &str,

@@ -115,8 +115,8 @@ impl<'a> FleetJobConfig<'a> {
     fn verify_identity(&self, actual: ProviderIdentity) -> Result<(), FleetIdentityError> {
         if actual != *self.identity {
             return Err(FleetIdentityError::IdentityMismatch {
-                expected: self.identity.clone(),
-                actual,
+                expected: Box::new(self.identity.clone()),
+                actual: Box::new(actual),
             });
         }
         Ok(())
@@ -143,7 +143,10 @@ impl FleetReceiptIdentity {
 impl ProviderIdentity {
     fn to_value(&self) -> Value {
         let mut value = serde_json::Map::new();
-        value.insert(PROVIDER_KEY.to_owned(), Value::String(self.provider.clone()));
+        value.insert(
+            PROVIDER_KEY.to_owned(),
+            Value::String(self.provider.clone()),
+        );
         value.insert(MODEL_KEY.to_owned(), Value::String(self.model.clone()));
         if let Some(effort) = &self.effort {
             value.insert(EFFORT_KEY.to_owned(), Value::String(effort.clone()));
@@ -170,8 +173,8 @@ pub enum FleetIdentityError {
     },
     #[error("runtime or receipt identity differs from the trusted job configuration")]
     IdentityMismatch {
-        expected: ProviderIdentity,
-        actual: ProviderIdentity,
+        expected: Box<ProviderIdentity>,
+        actual: Box<ProviderIdentity>,
     },
 }
 
@@ -191,11 +194,7 @@ mod tests {
         FleetIdentityError, FleetJobConfig, FleetReceiptIdentity, ModelTier, ProviderIdentity,
     };
 
-    fn supported_identity(
-        provider: &str,
-        model: &str,
-        effort: Option<&str>,
-    ) -> ProviderIdentity {
+    fn supported_identity(provider: &str, model: &str, effort: Option<&str>) -> ProviderIdentity {
         match ProviderIdentity::new(provider, model, effort.map(str::to_owned)) {
             Ok(identity) => identity,
             Err(error) => panic!("supported test route rejected: {error}"),
@@ -304,10 +303,7 @@ mod tests {
             "effort": "low"
         });
         assert_eq!(config.verify_receipt(&exact), Ok(()));
-        assert_eq!(
-            config.expected_receipt_identity(),
-            exact
-        );
+        assert_eq!(config.expected_receipt_identity(), exact);
         assert_eq!(
             FleetReceiptIdentity::parse(&json!({
                 "provider": "openai-codex",

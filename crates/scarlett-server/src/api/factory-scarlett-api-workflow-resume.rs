@@ -20,7 +20,7 @@ impl ReplayRoute {
         match route {
             "resume" => Some(Self::Resume),
             "restart" => Some(Self::Restart),
-            "time-travel" => Some(Self::TimeTravel),
+            "time-travel" | "time-travel-stream" => Some(Self::TimeTravel),
             _ => None,
         }
     }

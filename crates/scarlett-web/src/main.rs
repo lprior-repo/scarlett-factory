@@ -8,15 +8,20 @@ mod board_run_queue;
 mod board_settings;
 mod card_metadata;
 mod card_page;
+mod card_review;
+mod card_run_approval;
 mod card_timeline;
 mod command_palette;
 mod create_board;
+mod daily;
+mod datasets;
 mod dates;
 mod factory_switcher;
 mod feed;
 mod fleet;
 mod flow_count;
 mod flow_snapshot;
+mod goals;
 mod intake;
 mod intake_history;
 mod intake_test;
@@ -27,6 +32,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod rule_decisions;
+mod schedules;
 mod sessions;
 mod settings;
 mod stored_agents;
@@ -40,7 +46,8 @@ use std::str::FromStr;
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
 use new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
-use workflow_runs::{WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
+use ui::{Icon, NavItem};
+use workflow_runs::{WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
@@ -105,10 +112,11 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
-    #[route("/factories/:project_id/rules?:group")]
+    #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
         group: Option<String>,
+        fragment: String,
     },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
@@ -144,6 +152,13 @@ enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/datasets?:dataset_id")]
+    Datasets {
+        project_id: String,
+        dataset_id: Option<String>,
+    },
+    #[route("/factories/:project_id/schedules")]
+    Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
     #[route("/factories/:project_id/settings")]
@@ -188,11 +203,12 @@ enum Route {
     SettingsEnvironment { project_id: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
-    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
+    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
     WorkspaceSession {
         project_id: String,
         workspace_id: String,
         thread_id: String,
+        sessionId: Option<String>,
     },
     #[route("/factories/:project_id/user/threads/:thread_id")]
     UserSession {
@@ -213,8 +229,11 @@ enum Route {
         #[allow(non_snake_case)]
         returnTo: Option<String>,
     },
-    #[route("/threads/:thread_id")]
-    ChannelThread { thread_id: String },
+    #[route("/threads/:thread_id?:sessionId")]
+    ChannelThread {
+        thread_id: String,
+        sessionId: Option<String>,
+    },
     #[route("/factories/:project_id/new")]
     NewSession { project_id: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -240,6 +259,8 @@ enum Route {
     StoredAgents {},
     #[route("/workflows")]
     Workflows {},
+    #[route("/workflows/:workflow_id")]
+    WorkflowDefinition { workflow_id: WorkflowSegment },
     #[route("/workflows/:workflow_id/runs?:page")]
     WorkflowRuns {
         workflow_id: WorkflowSegment,
@@ -275,13 +296,15 @@ fn App() -> Element {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Palette(Signal<bool>);
+
 #[component]
 fn AppShell() -> Element {
     let is_open = use_signal(|| false);
+    use_context_provider(|| Palette(is_open));
 
-    use_effect(move || {
-        command_palette::register_shortcuts(is_open);
-    });
+    command_palette::use_shortcuts(is_open);
 
     rsx! {
         Outlet::<Route> {}
@@ -434,7 +457,7 @@ fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
                             state.set(None);
                         }
                     }
-                    button { r#type: "submit", "Continue" }
+                    ui::Button { primary: true, submit: true, "Continue" }
                     if let Some(route) = cancel_route.clone() {
                         button { r#type: "button", onclick: move |_| {
                             if let Some(external) = navigator.replace(route.clone()) {
@@ -463,7 +486,7 @@ fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
                                 }
                             }
                         },
-                        button { r#type: "submit", disabled: busy(), "Create factory" }
+                        ui::Button { primary: true, submit: true, disabled: busy(), "Create factory" }
                         button { r#type: "button", disabled: busy(), onclick: move |_| {
                             state.set(None);
                             step.set(0);
@@ -619,6 +642,19 @@ fn Attention(project_id: String) -> Element {
 }
 
 #[component]
+fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
+    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+fn Schedules(project_id: String) -> Element {
+    let child =
+        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
 fn Knowledge(project_id: String) -> Element {
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let child = match &*features.read() {
@@ -626,7 +662,7 @@ fn Knowledge(project_id: String) -> Element {
             rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
         }
         Some(Ok(_)) => {
-            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not enabled for this deployment." } } }
+            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading Factory features…" } },
@@ -635,15 +671,14 @@ fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
-fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
-    let child =
-        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group } };
+fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) -> Element {
+    let child = rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 fn Activity(project_id: String) -> Element {
-    rsx! { FactoryHome { project_id } }
+    rsx! { Redirect { to: Route::FactoryHome { project_id } } }
 }
 
 #[component]
@@ -826,7 +861,7 @@ fn FirstFactoryConnections() -> Element {
 }
 
 #[component]
-fn ChannelThread(thread_id: String) -> Element {
+fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Element {
     let projects = use_resource(api::projects);
     match &*projects.read() {
         Some(Ok(list)) => match list.first() {
@@ -834,6 +869,7 @@ fn ChannelThread(thread_id: String) -> Element {
                 project_id: project.id.clone(),
                 workspace_id: "channel".into(),
                 thread_id,
+                sessionId,
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
@@ -848,8 +884,13 @@ fn Settings(project_id: String, section: String) -> Element {
 }
 
 #[component]
-fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}", project_id: project_id.clone(), workspace_id: Some(workspace_id), thread_id } };
+fn WorkspaceSession(
+    project_id: String,
+    workspace_id: String,
+    thread_id: String,
+    sessionId: Option<String>,
+) -> Element {
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -896,10 +937,13 @@ fn intake_focus(
 
 #[component]
 fn Sidebar(active: String) -> Element {
+    let mut menu_open = use_signal(|| false);
+    let Palette(mut palette) = use_context();
     let route = use_route::<Route>();
     let attention_selected = matches!(route, Route::Attention { .. });
     let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
     let audit_selected = matches!(route, Route::Audit { .. });
+    let schedules_selected = matches!(route, Route::Schedules { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -908,45 +952,67 @@ fn Sidebar(active: String) -> Element {
     };
     let knowledge_enabled = matches!(&*features.read(), Some(Ok(features)) if features.knowledge);
     rsx! {
-        aside { class: "sidebar",
-            Link { to: Route::Home {}, class: "brand", "Scarlett" }
-            h2 { "{project.name}" }
-            factory_switcher::FactorySwitcher { project_id: project.id.clone(), project_name: project.name.clone() }
-            nav { aria_label: "Workspace", class: "workspace-nav",
-                if let Some(work) = catalog.boards.iter().find(|board| board.id == "work") {
-                    Link { to: board_route(&project.id, &work.id, None),
-                        aria_current: if active == "work" && !attention_selected && !metrics_selected { "page" } else { "false" }, "Work" }
+        aside { class: "sidebar", "data-expanded": menu_open().to_string(),
+            div { class: "brand-row",
+                Link { to: Route::Home {}, class: "brand",
+                    img { src: asset!("/assets/favicon.svg"), alt: "", width: "28", height: "28" }
+                    "Scarlett"
                 }
-                Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
-                Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Operations" }
-                Link { to: Route::Audit { project_id: project.id.clone() }, aria_current: if audit_selected { "page" } else { "false" }, "Audit" }
-                Link { to: Route::Fleet { project_id: project.id.clone() }, aria_current: if matches!(route, Route::Fleet { .. }) { "page" } else { "false" }, "Fleet" }
+                button { class: "menu-toggle", aria_expanded: menu_open(), aria_controls: "factory-navigation",
+                    onclick: move |_| menu_open.toggle(),
+                    {Icon::Menu.draw()}
+                    "Menu"
+                }
             }
-            nav { aria_label: "Boards",
-                p { class: "nav-caption", "Boards" }
-                if catalog.work_needs_repair() {
-                    Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }, "Repair Work" }
+            div { id: "factory-navigation",
+                factory_switcher::FactorySwitcher { project_id: project.id.clone(), project_name: project.name.clone() }
+                button { class: "command-launcher", onclick: move |_| palette.set(true),
+                    {Icon::Search.draw()} "Commands" kbd { "Ctrl K" }
                 }
-                for board in catalog.boards.iter().filter(|board| board.id != "work") {
-                    Link { key: "{board.id}", to: board_route(&project.id, &board.id, None), class: "board-link",
-                        aria_current: if board.id == active { "page" } else { "false" },
-                        "{board.name.as_deref().unwrap_or(&board.title)}" }
+                nav { aria_label: "Workspace", class: "workspace-nav",
+                    if let Some(work) = catalog.boards.iter().find(|board| board.id == "work") {
+                        NavItem { to: board_route(&project.id, &work.id, None), icon: Icon::Work, label: "Work",
+                            active: active == "work" && matches!(route, Route::Work { .. } | Route::CustomBoard { .. }) }
+                    }
+                    NavItem { to: Route::Attention { project_id: project.id.clone() }, active: attention_selected, icon: Icon::Attention, label: "Needs Attention" }
+                    NavItem { to: Route::Metrics { project_id: project.id.clone() }, active: metrics_selected, icon: Icon::Operations, label: "Operations" }
+                    NavItem { to: Route::Audit { project_id: project.id.clone() }, active: audit_selected, icon: Icon::Audit, label: "Audit" }
+                    NavItem { to: Route::Schedules { project_id: project.id.clone() }, active: schedules_selected, icon: Icon::Calendar, label: "Schedules" }
+                    NavItem { to: Route::Fleet { project_id: project.id.clone() }, active: matches!(route, Route::Fleet { .. }), icon: Icon::Fleet, label: "Fleet" }
                 }
-                Link { to: Route::CreateBoard { project_id: project.id.clone() }, "New board" }
+                nav { aria_label: "Boards",
+                    p { class: "nav-caption", "Boards" }
+                    if catalog.work_needs_repair() {
+                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }, icon: Icon::Sliders, label: "Repair Work" }
+                    }
+                    for board in catalog.boards.iter().filter(|board| board.id != "work") {
+                        NavItem { key: "{board.id}", to: board_route(&project.id, &board.id, None), class: "board-link",
+                            active: board.id == active && matches!(route, Route::CustomBoard { .. }),
+                            icon: Icon::Work, label: board.name.as_ref().unwrap_or(&board.title).clone() }
+                    }
+                    NavItem { to: Route::CreateBoard { project_id: project.id.clone() }, active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
+                }
+                nav { aria_label: "Factory",
+                    p { class: "nav-caption", "Factory" }
+                    if !active.is_empty() {
+                        NavItem { to: intake_route(&project.id, &active), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }
+                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None },
+                            active: matches!(route, Route::BoardSettings { .. } | Route::WorkConfig { .. } | Route::WorkConfigPhase { .. } | Route::BoardConfig { .. } | Route::BoardConfigPhase { .. }),
+                            icon: Icon::Sliders, label: "Board settings" }
+                    }
+                    if knowledge_enabled {
+                        NavItem { to: Route::Knowledge { project_id: project.id.clone() }, active: matches!(route, Route::Knowledge { .. }), icon: Icon::Book, label: "Knowledge" }
+                    }
+                    NavItem { to: Route::Datasets { project_id: project.id.clone(), dataset_id: None }, active: matches!(route, Route::Datasets { .. }), icon: Icon::Data, label: "Datasets" }
+                    NavItem { to: Route::Workflows {}, icon: Icon::Workflow, label: "Workflows" }
+                    NavItem { to: Route::StoredAgents {}, icon: Icon::Agent, label: "Stored agents" }
+                    NavItem { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, active: matches!(route, Route::Settings { .. }), icon: Icon::Settings, label: "Settings" }
+                }
+                details { class: "recent-sessions",
+                    summary { {Icon::Sessions.draw()} "Sessions" }
+                    sessions::SessionSidebar { project_id: project.id.clone() }
+                }
             }
-            nav { aria_label: "Factory",
-                if !active.is_empty() {
-                    Link { to: intake_route(&project.id, &active), "Routing" }
-                    Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }, "Board settings" }
-                }
-                if knowledge_enabled {
-                    Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
-                }
-                Link { to: Route::Workflows {}, "Workflow runs" }
-                Link { to: Route::StoredAgents {}, "Stored agents" }
-                Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
-            }
-            sessions::SessionSidebar { project_id: project.id.clone() }
         }
     }
 }
@@ -954,6 +1020,10 @@ fn Sidebar(active: String) -> Element {
 #[component]
 fn ErrorNotice(message: String) -> Element {
     rsx! { p { class: "error", role: "alert", "{message}" } }
+}
+
+fn parse_workflow_input(input: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(input).map_err(|error| format!("Invalid JSON input: {error}"))
 }
 
 fn form_text(event: &FormEvent, name: &str) -> Option<String> {
@@ -1058,7 +1128,15 @@ mod tests {
         ));
         assert!(matches!(
             route("/threads/abc"),
-            Route::ChannelThread { thread_id } if thread_id == "abc"
+            Route::ChannelThread { thread_id, sessionId: None } if thread_id == "abc"
+        ));
+        assert!(matches!(
+            route("/threads/abc?sessionId=session-1"),
+            Route::ChannelThread { thread_id, sessionId } if thread_id == "abc" && sessionId.as_deref() == Some("session-1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws/threads/thread?sessionId=session-1"),
+            Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
         for page in ["activity", "metrics", "audit"] {

@@ -2,12 +2,12 @@
 mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
+use scarlett_runtime::fleet_turn_lease::work_scoped_owner_id;
 use scarlett_runtime::fleet_workspace::{
     WorkspaceError, WorkspaceRoot, WorkspaceScope, WorkspaceScopes,
 };
-use scarlett_runtime::fleet_turn_lease::work_scoped_owner_id;
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, release, reserve, ReserveOutcome, ReserveRequest, TerminalOutcome,
+    ReserveOutcome, ReserveRequest, TerminalOutcome, ensure_fleet_schema_in, release, reserve,
 };
 use std::error::Error;
 use tempfile::TempDir;
@@ -43,8 +43,8 @@ fn request<'a>(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn distinct_projects_share_workspace_fence_without_blocking_unrelated_work_and_release_allows_reuse(
-) -> TestResult {
+async fn distinct_projects_share_workspace_fence_without_blocking_unrelated_work_and_release_allows_reuse()
+-> TestResult {
     let shared_workspace = TempDir::new()?;
     let unrelated_workspace = TempDir::new()?;
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetownership").await?;

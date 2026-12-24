@@ -238,7 +238,7 @@ async fn read(
 }
 
 fn is_read_budget_error(error: &SuspendedWorkflowReadError) -> bool {
-    let is_cancelled = match error {
+    match error {
         SuspendedWorkflowReadError::Database(sqlx::Error::Database(error)) => {
             error.code().as_deref() == Some("57014")
         }
@@ -260,8 +260,7 @@ fn is_read_budget_error(error: &SuspendedWorkflowReadError) -> bool {
             WorkflowStateReadError::Budget,
         )) => true,
         _ => false,
-    };
-    is_cancelled
+    }
 }
 
 async fn read_snapshot(

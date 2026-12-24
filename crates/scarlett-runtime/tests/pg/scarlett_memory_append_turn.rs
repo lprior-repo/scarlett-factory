@@ -11,65 +11,104 @@ use serde_json::json;
 #[ignore = "needs the disposable PostgreSQL lab"]
 async fn append_turn_preserves_history_and_rejects_stale_writes()
 -> Result<(), Box<dyn std::error::Error>> {
-    support::with_scratch_database(
-        include_str!("fixtures/memory_threads_ddl.sql"),
-        |pool| async move {
-            for thread in ["one", "two"] {
-                assert!(ensure_thread(&pool, thread, "local").await?);
-            }
-            let original = NewMessage {
-                id: "prior",
-                thread_id: "one",
-                resource_id: "local",
-                role: "assistant",
-                content: r#"{"text":"first"}"#,
-                created_at: Some("2026-12-01T12:00:00Z"),
-            };
-            append_turn(&pool, &[original], None).await?;
-            let read = || list_messages(&pool, "one", "local", 0, 10, Order::Asc);
-            let prior = read().await?.remove(0);
-            let continuation = NewMessage {
-                content: r#"{"text":"first and second"}"#,
-                ..original
-            };
-            append_turn(&pool, &[continuation], Some(&prior)).await?;
-            let saved = read().await?;
-            assert_eq!(saved[0]["content"], json!({"text":"first and second"}));
-            assert_eq!(saved[0]["createdAt"], prior["createdAt"]);
+    support::with_scratch_database(support::MEMORY_THREADS_SCHEMA, |pool| async move {
+        sqlx::raw_sql(concat!(
+            include_str!("fixtures/om_lifecycle/schema.sql"),
+            "\nRESET search_path;",
+        ))
+        .execute(&pool)
+        .await?;
+        for thread in ["one", "two"] {
+            assert!(ensure_thread(&pool, thread, "local").await?);
+        }
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_messages
+                   (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+                   VALUES ('legacy', 'one', 'old plain text', 'assistant', 'v2',
+                           '2026-12-01T11:00:00', '2026-12-01T11:00:00Z', 'local')"#,
+        )
+        .execute(&pool)
+        .await?;
+        let legacy_messages = list_messages(&pool, "one", "local", 0, 10, Order::Asc).await?;
+        assert_eq!(legacy_messages.len(), 1);
+        let legacy = legacy_messages[0].clone();
+        assert_eq!(legacy["content"], "old plain text");
+        let unobserved =
+            scarlett_runtime::pg::scarlett_memory::unobserved_messages(&pool, "one", "local")
+                .await?;
+        assert_eq!(unobserved[0]["content"], "old plain text");
+        let repaired = NewMessage {
+            id: "legacy",
+            thread_id: "one",
+            resource_id: "local",
+            role: "assistant",
+            content: r#"{"text":"repaired"}"#,
+            created_at: None,
+        };
+        append_turn(&pool, &[repaired], Some(&legacy)).await?;
+        let repaired_messages = list_messages(&pool, "one", "local", 0, 10, Order::Asc).await?;
+        assert_eq!(repaired_messages.len(), 1);
+        assert_eq!(repaired_messages[0]["content"], json!({"text":"repaired"}));
+        assert_eq!(
+            repaired_messages[0]["createdAt"],
+            "2026-12-01T11:00:00.000Z"
+        );
+        sqlx::query("DELETE FROM public.scarlett_messages WHERE id='legacy'")
+            .execute(&pool)
+            .await?;
 
-            let input = NewMessage {
-                id: "new",
-                role: "user",
-                ..original
-            };
-            for (collision, expected) in [
-                (original, None),
-                (original, Some(&prior)),
-                (
-                    NewMessage {
-                        role: "user",
-                        ..original
-                    },
-                    Some(&saved[0]),
-                ),
-                (
-                    NewMessage {
-                        thread_id: "two",
-                        ..original
-                    },
-                    None,
-                ),
-                (input, None),
-            ] {
-                let result = append_turn(&pool, &[input, collision], expected).await;
-                assert!(matches!(result, Err(MemoryError::MessageScope)));
-                assert_eq!(read().await?, saved);
-            }
-            save_messages(&pool, &[original]).await?;
-            assert_eq!(read().await?, [prior]);
-            Ok(())
-        },
-    )
+        let original = NewMessage {
+            id: "prior",
+            thread_id: "one",
+            resource_id: "local",
+            role: "assistant",
+            content: r#"{"text":"first"}"#,
+            created_at: Some("2026-12-01T12:00:00Z"),
+        };
+        append_turn(&pool, &[original], None).await?;
+        let read = || list_messages(&pool, "one", "local", 0, 10, Order::Asc);
+        let prior = read().await?.remove(0);
+        let continuation = NewMessage {
+            content: r#"{"text":"first and second"}"#,
+            ..original
+        };
+        append_turn(&pool, &[continuation], Some(&prior)).await?;
+        let saved = read().await?;
+        assert_eq!(saved[0]["content"], json!({"text":"first and second"}));
+        assert_eq!(saved[0]["createdAt"], prior["createdAt"]);
+
+        let input = NewMessage {
+            id: "new",
+            role: "user",
+            ..original
+        };
+        for (collision, expected) in [
+            (original, None),
+            (original, Some(&prior)),
+            (
+                NewMessage {
+                    role: "user",
+                    ..original
+                },
+                Some(&saved[0]),
+            ),
+            (
+                NewMessage {
+                    thread_id: "two",
+                    ..original
+                },
+                None,
+            ),
+            (input, None),
+        ] {
+            let result = append_turn(&pool, &[input, collision], expected).await;
+            assert!(matches!(result, Err(MemoryError::MessageScope)));
+            assert_eq!(read().await?, saved);
+        }
+        save_messages(&pool, &[original]).await?;
+        assert_eq!(read().await?, [prior]);
+        Ok(())
+    })
     .await
 }
 
@@ -78,7 +117,7 @@ async fn append_turn_preserves_history_and_rejects_stale_writes()
 async fn local_dst_fallback_does_not_invert_new_message_order()
 -> Result<(), Box<dyn std::error::Error>> {
     support::with_scratch_database(
-        include_str!("fixtures/memory_threads_ddl.sql"),
+        support::MEMORY_THREADS_SCHEMA,
         |pool| async move {
             assert!(ensure_thread(&pool, "dst", "local").await?);
             let mut writer = pool.begin().await?;

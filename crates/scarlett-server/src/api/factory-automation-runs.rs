@@ -104,15 +104,17 @@ async fn prepare(
             work_item_id: card_row.work_item_id,
         });
     };
+    if !matches!(role, "work" | "review") {
+        return Ok(Prepared::InvalidRole);
+    }
     let seated = if card_row.board == "work" {
         if !work_board_ready(&mut connection, LOCAL, project).await? {
             return Ok(Prepared::Unavailable);
         }
-        matches!(role, "triage" | "plan" | "work" | "review")
-            || work_roles(&mut connection, LOCAL, project)
-                .await?
-                .values()
-                .any(|context| context == role)
+        work_roles(&mut connection, LOCAL, project)
+            .await?
+            .values()
+            .any(|context| context == role)
     } else {
         stored_contexts(&mut connection, project, &card_row.board)
             .await?
@@ -265,7 +267,9 @@ pub(super) async fn handle(
         Ok(Enqueue::Committed) => Reply::queued(false),
         Ok(Enqueue::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Enqueue::Stale) => Reply::rejected("stale", Some("stale")),
-        Ok(Enqueue::Replayed(result)) => replay_reply(&result, &id, input.revision, &identity, &decision),
+        Ok(Enqueue::Replayed(result)) => {
+            replay_reply(&result, &id, input.revision, &identity, &decision)
+        }
         Err(failure) => return internal(failure, &parts.headers),
     };
     reply
@@ -280,7 +284,11 @@ pub(super) async fn handle(
         .await
 }
 
-async fn prior_result(pool: &PgPool, project: &str, identity: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn prior_result(
+    pool: &PgPool,
+    project: &str,
+    identity: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT result FROM factory_rule_ingress \
          WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3",

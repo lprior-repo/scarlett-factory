@@ -585,7 +585,7 @@ async fn invalid_processor_and_unknown_workflow_fail_distinguishably_without_fak
 }
 
 #[tokio::test]
-async fn agent_targets_with_thread_bindings_record_failed_triggers_and_keep_the_schedule()
+async fn legacy_agent_manual_runs_are_rejected_without_persisting_triggers()
 -> Result<(), Box<dyn std::error::Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
@@ -613,7 +613,8 @@ async fn agent_targets_with_thread_bindings_record_failed_triggers_and_keep_the_
             None,
         )
         .await?;
-        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{run}");
+        assert_eq!(run["error"], expected);
         let (status, triggers) = request(
             &router,
             Method::GET,
@@ -622,14 +623,19 @@ async fn agent_targets_with_thread_bindings_record_failed_triggers_and_keep_the_
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{triggers}");
-        let trigger = &triggers["triggers"][0];
-        assert_eq!(trigger["outcome"], "failed", "{trigger}");
-        assert_eq!(trigger["runId"], Value::Null, "{trigger}");
-        assert_eq!(trigger["error"], expected, "{trigger}");
+        assert_eq!(triggers["triggers"], json!([]));
         let (status, schedule) =
             request(&router, Method::GET, &format!("/api/schedules/{id}"), None).await?;
         assert_eq!(status, StatusCode::OK, "{schedule}");
         assert_eq!(schedule["status"], "active");
+        assert_eq!(schedule["nextFireAt"], 4102444800000i64);
+        let persisted_triggers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_schedule_triggers WHERE schedule_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(persisted_triggers, 0);
     }
     let saved: (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM public.scarlett_workflow_runs), (SELECT count(*) FROM public.scarlett_workflow_run_entries)",

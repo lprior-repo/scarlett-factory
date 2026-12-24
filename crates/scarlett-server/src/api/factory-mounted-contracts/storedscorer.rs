@@ -3,6 +3,44 @@ use super::*;
 const SCORER_ID: &str = "mounted-stored-scorer";
 
 #[tokio::test]
+async fn stored_scorer_create_rolls_back_parent_when_initial_version_fails() -> TestResult<()> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    sqlx::query(
+        "ALTER TABLE scarlett_scorer_definition_versions ADD CONSTRAINT mounted_reject_scorer_version CHECK (name <> 'Reject scorer')",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, response) = send(
+        &router,
+        Method::POST,
+        "/api/stored/scorers",
+        Some(json!({
+            "id": "rollback-scorer",
+            "name": "Reject scorer",
+            "type": "llm-judge",
+            "instructions": "Score the answer",
+            "scoreRange": {"min": 0, "max": 1}
+        })),
+    )
+    .await?;
+    assert_eq!(response["error"], "Internal Server Error");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
+    let parents: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_scorer_definitions WHERE id='rollback-scorer'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE \"scorerDefinitionId\"='rollback-scorer'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!((parents, versions), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list() -> TestResult<()>
 {
     let fx = fixture().await?;

@@ -5,8 +5,8 @@
     reason = "test helpers fail loudly on malformed fixtures"
 )]
 
-use scarlett_runtime::slack::signature::{SignatureRefusal, verify_request, verify_slack_request};
 use hmac::{Hmac, KeyInit, Mac};
+use scarlett_runtime::slack::signature::{SignatureRefusal, verify_request, verify_slack_request};
 use serde_json::Value;
 use sha2_modern::Sha256;
 
@@ -94,17 +94,29 @@ fn invalid_timestamps_and_empty_secret_are_refused() {
         );
     }
     assert!(!verify_slack_request(
-        "", timestamp, body, &signature, 1_700_000_000.0
+        "",
+        timestamp,
+        body,
+        &signature,
+        1_700_000_000.0
     ));
     assert_eq!(
         verify_request("", Some(timestamp), body, Some(&signature), 1_700_000_000.0),
         Err(SignatureRefusal::Invalid)
     );
     assert!(!verify_slack_request(
-        "secret", timestamp, body, &signature, f64::NAN
+        "secret",
+        timestamp,
+        body,
+        &signature,
+        f64::NAN
     ));
     assert!(!verify_slack_request(
-        "secret", timestamp, body, &signature, f64::INFINITY
+        "secret",
+        timestamp,
+        body,
+        &signature,
+        f64::INFINITY
     ));
 }
 
@@ -114,10 +126,18 @@ fn slack_timestamp_skew_boundary_is_inclusive() {
     let body = "payload";
     let signature = slack_signature("secret", timestamp, body);
     assert!(verify_slack_request(
-        "secret", timestamp, body, &signature, 1_700_000_300.0
+        "secret",
+        timestamp,
+        body,
+        &signature,
+        1_700_000_300.0
     ));
     assert!(!verify_slack_request(
-        "secret", timestamp, body, &signature, 1_700_000_301.0
+        "secret",
+        timestamp,
+        body,
+        &signature,
+        1_700_000_301.0
     ));
 }
 

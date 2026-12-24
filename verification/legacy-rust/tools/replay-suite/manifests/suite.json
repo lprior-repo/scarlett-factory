@@ -1,0 +1,4846 @@
+{
+  "schema_version": 1,
+  "source_commit": "f085a442ba512161a64347b117058d2a8f4edb5a",
+  "retired_replay_scripts": 130,
+  "retired_fixture_scripts": 2,
+  "retired_total": 132,
+  "cases": [
+    {
+      "id": "agent-controller-discovery",
+      "retired_script": "rust/parity/replay-agent-controller-discovery.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for agent-controller-discovery",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "factory-mastra-api-agent-controller-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-agent-controller-reach-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "agent-skills-method",
+      "retired_script": "rust/parity/replay-agent-skills-method.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for agent-skills-method",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4155
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-agent-skills-method",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "api-root",
+      "retired_script": "rust/parity/replay-api-root.sh",
+      "kind": "http_recorder",
+      "summary": "Compare the deployer dev root document served at GET /api against the original.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4171
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "api-root-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-api-root",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "attention-read-all",
+      "retired_script": "rust/parity/replay-attention-read-all.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for attention-read-all",
+      "cli_args": [
+        "OUTDIR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        44313
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "request-windows.jsonl"
+      ],
+      "sql_files": [
+        "attention-receipts-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/attention-read-all.sql",
+      "env_vars": {
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "attention-receipts",
+      "retired_script": "rust/parity/replay-attention-receipts.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for attention-receipts",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        44313
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "attention-receipts-inputs.jsonl",
+        "normalized.jsonl",
+        "stable-inputs.jsonl"
+      ],
+      "sql_files": [
+        "attention-receipts-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/attention-receipts.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "automation-runs-legacy",
+      "retired_script": "rust/parity/replay-automation-runs-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "%s legacy work-item automation-run responses served through startup split normalization, native-only with Node off PATH.",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4130
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "automation-runs-legacy-replay-inputs.jsonl"
+      ],
+      "sql_files": [
+        "sql/automation-run-legacy-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-automation-runs-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "automation-runs",
+      "retired_script": "rust/parity/replay-automation-runs.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for automation-runs",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43891
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "automation-run-inputs.jsonl",
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/automation-runs.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "automation-ingress-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-create-review-key",
+      "retired_script": "rust/parity/replay-board-create-review-key.sh",
+      "kind": "http_recorder",
+      "summary": "review-key board create: original refusal and durable state match; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-create-review-key.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-create-split-dry-run",
+      "retired_script": "rust/parity/replay-board-create-split-dry-run.sh",
+      "kind": "http_recorder",
+      "summary": "split dry-run board create: original and native agree under dry-run; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-create-split-dry-run.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-create-unprepared",
+      "retired_script": "rust/parity/replay-board-create-unprepared.sh",
+      "kind": "http_recorder",
+      "summary": "unprepared board create: original and native agree with a failed Work seed; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-create-unprepared.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-create",
+      "retired_script": "rust/parity/replay-board-create.sh",
+      "kind": "http_recorder",
+      "summary": "board creation: exact HTTP and PostgreSQL, cold seed, duplicate race and late rollback; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4133
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl",
+        "rows.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-create.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-delete-legacy",
+      "retired_script": "rust/parity/replay-board-delete-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for board-delete-legacy",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "board-delete-legacy.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-delete-legacy.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-delete-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-delete",
+      "retired_script": "rust/parity/replay-board-delete.sh",
+      "kind": "http_recorder",
+      "summary": "board delete refusals, cascade, explicit and derived order, cold stale seed, concurrent delete, audit and rollback, pending split; successful Rust deletions ran without Node",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "board-delete-inputs.jsonl"
+      ],
+      "sql_files": [
+        "board-delete-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-delete.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-paths",
+      "retired_script": "rust/parity/replay-board-paths.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for board-paths",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "board-path-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-isolated-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-phases-legacy",
+      "retired_script": "rust/parity/replay-board-phases-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "%s exact legacy board-phases responses, native-only with Node off PATH. %s",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "board-phases-legacy-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "board-phases-legacy-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-phases",
+      "retired_script": "rust/parity/replay-board-phases.sh",
+      "kind": "http_recorder",
+      "summary": "%s exact board phase recordings, zero fallback with Node off PATH. %s",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "all-inputs.jsonl",
+        "board-phases-inputs.jsonl",
+        "dynamic-inputs.jsonl"
+      ],
+      "sql_files": [
+        "board-phases-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "board-phases-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-reads",
+      "retired_script": "rust/parity/replay-board-reads.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for board-reads",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "board-reads-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-reads.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-replace-split-dry-run",
+      "retired_script": "rust/parity/replay-board-replace-split-dry-run.sh",
+      "kind": "http_recorder",
+      "summary": "split dry-run board replace: original and native agree under dry-run; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-replace-split-dry-run.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-replace",
+      "retired_script": "rust/parity/replay-board-replace.sh",
+      "kind": "http_recorder",
+      "summary": "ordinary board edit: exact HTTP and PostgreSQL, equivalent no-op, occupancy ordering, concurrent edit and late rollback.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4133
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-replace.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-reset-methods",
+      "retired_script": "rust/parity/replay-board-reset-methods.sh",
+      "kind": "http_recorder",
+      "summary": "board reset methods: original and native agree under dry-run; native ran without Node",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-reset-methods.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "board-reset",
+      "retired_script": "rust/parity/replay-board-reset.sh",
+      "kind": "http_recorder",
+      "summary": "Work reset exact live HTTP and database parity, cold seed, equal resets, original board identity and audit target, occupied phases and late rollback; 6 stable Rust Anything recordings, native PATH=/nonexistent. Replay directory: %s",
+      "cli_args": [
+        "<installed-original-lab>",
+        "<rust-anything>",
+        "<native-candidate>"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4133
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "board-reset-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/board-reset.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "build-history",
+      "retired_script": "rust/parity/replay-build-history.sh",
+      "kind": "http_recorder",
+      "summary": "all local build routes replayed without modifying build metadata.",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "build-history-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "config-health",
+      "retired_script": "rust/parity/replay-config-health.sh",
+      "kind": "http_recorder",
+      "summary": "config features and health probes matched the shipped original without fallback.",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-approval",
+      "retired_script": "rust/parity/replay-controller-approval.sh",
+      "kind": "cargo_test",
+      "summary": "Replay parity verification for controller-approval",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": null,
+        "bin": "dev",
+        "test_filter": "pending_decisions_match_the_recorded_original",
+        "ignored": false,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-mode",
+      "retired_script": "rust/parity/replay-controller-mode.sh",
+      "kind": "test_binary",
+      "summary": "Replay parity verification for controller-mode",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": "dev",
+        "test_filter": "captured_mode_routes_match_recorded_receipts",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-model-select",
+      "retired_script": "rust/parity/replay-controller-model-select.sh",
+      "kind": "test_binary",
+      "summary": "Replay parity verification for controller-model-select",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": "dev",
+        "test_filter": "model_select",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-om-overview",
+      "retired_script": "rust/parity/replay-controller-om-overview.sh",
+      "kind": "test_binary",
+      "summary": "Replay parity verification for controller-om-overview",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "schema.sql",
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": "dev",
+        "test_filter": "om_overview",
+        "ignored": true,
+        "expected_pass_count": 2
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-steer",
+      "retired_script": "rust/parity/replay-controller-steer.sh",
+      "kind": "cargo_test",
+      "summary": "Replay parity verification for controller-steer",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": null,
+        "test_filter": "replay_captured_steer_receipts",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-thread-create",
+      "retired_script": "rust/parity/replay-controller-thread-create.sh",
+      "kind": "cargo_test",
+      "summary": "Replay parity verification for controller-thread-create",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "whole-schema-boards.sql",
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql",
+        "whole-schema-work-items.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": null,
+        "test_filter": "replay_captured_thread_create_receipts",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-thread-delete",
+      "retired_script": "rust/parity/replay-controller-thread-delete.sh",
+      "kind": "test_binary",
+      "summary": "Replay parity verification for controller-thread-delete",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": "dev",
+        "test_filter": "thread_delete",
+        "ignored": true,
+        "expected_pass_count": 3
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "controller-thread-rename",
+      "retired_script": "rust/parity/replay-controller-thread-rename.sh",
+      "kind": "cargo_test",
+      "summary": "Replay parity verification for controller-thread-rename",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "whole-schema-intake-integrations.sql",
+        "whole-schema-mastra.sql",
+        "whole-schema-projects-runs.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": "dev",
+        "bin": null,
+        "test_filter": "replay_captured_thread_rename_receipts",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "custom-provider-mutations",
+      "retired_script": "rust/parity/replay-custom-provider-mutations.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for custom-provider-mutations",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4153
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "2.jsonl",
+        "hosted.jsonl",
+        "undecodable.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-provider-mutations",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "custom-provider-settings",
+      "retired_script": "rust/parity/replay-custom-provider-settings.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for custom-provider-settings",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4153
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/custom-provider-settings.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-provider-settings",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "default-model-catalog",
+      "retired_script": "rust/parity/replay-default-model-catalog.sh",
+      "kind": "http_recorder",
+      "summary": "%s catalog, %s/%s exact native responses without the cold switch or fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4152,
+        4153
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "model-catalog-inputs.jsonl",
+        "model-inputs.jsonl",
+        "profile-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-model-catalog",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "disabled-integrations",
+      "retired_script": "rust/parity/replay-disabled-integrations.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for disabled-integrations",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "disabled-integration-status-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "environment-patch",
+      "retired_script": "rust/parity/replay-environment-patch.sh",
+      "kind": "http_recorder",
+      "summary": "environment PATCH refusals, stateful PATCH/GET effects, and rollback matched the shipped original.",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4129,
+        4131
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "environment-inputs.jsonl",
+        "environment-patch-inputs.jsonl",
+        "http-inputs.jsonl"
+      ],
+      "sql_files": [
+        "project-storage-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/environment-patch.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-attention-bulk",
+      "retired_script": "rust/parity/replay-factory-attention-bulk.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-attention-bulk",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        44313
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "attention-receipts-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-attention-bulk.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-attention-list",
+      "retired_script": "rust/parity/replay-factory-attention-list.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-attention-list",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "attention-get-edge-inputs.jsonl",
+        "attention-get-local-inputs.jsonl",
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-audit-read",
+      "retired_script": "rust/parity/replay-factory-audit-read.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-audit-read",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "audit-read-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-audit-read-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-decision-actions",
+      "retired_script": "rust/parity/replay-factory-decision-actions.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-decision-actions",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "decision-action-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-decision-actions.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-decision-dismiss",
+      "retired_script": "rust/parity/replay-factory-decision-dismiss.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-decision-dismiss",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43717
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "decision-dismiss-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-decision-dismiss.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-decision-list",
+      "retired_script": "rust/parity/replay-factory-decision-list.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-decision-list",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-decision-list-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-decision-list-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-catalog-reads",
+      "retired_script": "rust/parity/replay-factory-intake-catalog-reads.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-intake-catalog-reads",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-intake-catalog-reads-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-catalog-reads-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "oracle-local-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-dry-run",
+      "retired_script": "rust/parity/replay-factory-intake-dry-run.sh",
+      "kind": "http_recorder",
+      "summary": "%s: matching bootstrap, with no draft, card, decision, or audit writes",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "cold.jsonl",
+        "forced.jsonl",
+        "inputs.jsonl",
+        "legacy-bootstrap-inputs.jsonl",
+        "legacy-inputs.jsonl",
+        "native-assertions.jsonl",
+        "native-route-list-assertions.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql",
+        "factory-intake-reroute-fixtures.sql"
+      ],
+      "fixture_bundles": [
+        "factory-intake-dry-run-fixtures",
+        "factory-intake-test-fixtures"
+      ],
+      "inline_sql_file": "sql/factory-intake-dry-run.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-history",
+      "retired_script": "rust/parity/replay-factory-intake-history.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-intake-history",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-intake-history-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-history-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-order-legacy",
+      "retired_script": "rust/parity/replay-factory-intake-order-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "legacy dry-run intake order read, write, reroute preview and apply with idempotent second apply: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "factory-intake-order-legacy-reroute-apply.jsonl"
+      ],
+      "sql_files": [
+        "whole-schema-mastra.sql",
+        "whole-schema-boards.sql",
+        "whole-schema-projects-runs.sql",
+        "whole-schema-work-items.sql",
+        "whole-schema-intake-integrations.sql",
+        "factory-intake-order-legacy-seed.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "MASTRA_FACTORY_WORK_ITEM_SPLIT": "dry-run"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-order-write",
+      "retired_script": "rust/parity/replay-factory-intake-order-write.sh",
+      "kind": "http_recorder",
+      "summary": "local intake order writes: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-intake-order-write-inputs.jsonl",
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-order-write.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-order",
+      "retired_script": "rust/parity/replay-factory-intake-order.sh",
+      "kind": "http_recorder",
+      "summary": "%s: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR",
+        "--intake|--catalog"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-board-catalog-inputs.jsonl",
+        "factory-intake-order-held-out.jsonl",
+        "factory-intake-order-inputs.jsonl",
+        "factory-intake-route-list-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql",
+        "factory-intake-route-list-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-order.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-reroute",
+      "retired_script": "rust/parity/replay-factory-intake-reroute.sh",
+      "kind": "http_recorder",
+      "summary": "%s: 7 native previews, matching bootstrap and unchanged cards and audit",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4089
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "applied.jsonl",
+        "apply.jsonl",
+        "preview.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql",
+        "factory-intake-reroute-apply-fixtures.sql",
+        "factory-intake-reroute-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-reroute.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-again-canonical-jira",
+      "retired_script": "rust/parity/replay-factory-intake-route-again-canonical-jira.sh",
+      "kind": "http_direct",
+      "summary": "canonical Jira fill-only refresh, initial-stage and parked-stage Route Again, repeated no-missing refresh, resolved 409, and matching original/native snapshots: %s",
+      "cli_args": [
+        "<Mastra",
+        "lab>",
+        "<native",
+        "binary>"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43933
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql",
+        "factory-intake-route-again-canonical-jira-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-again-canonical-jira.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-again-live-rules",
+      "retired_script": "rust/parity/replay-factory-intake-route-again-live-rules.sh",
+      "kind": "delegate",
+      "summary": "Replay parity verification for factory-intake-route-again-live-rules",
+      "cli_args": [
+        "LAB",
+        "NATIVE_CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": "record-factory-intake-route-again-live-rules.sh",
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-again",
+      "retired_script": "rust/parity/replay-factory-intake-route-again.sh",
+      "kind": "http_recorder",
+      "summary": "10 refusal-only Route again cases, exact evaluator rejection, and unchanged decision/card/action/audit state; zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "NATIVE_CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43929
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql",
+        "factory-intake-reroute-fixtures.sql",
+        "factory-intake-route-again-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-again.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-create",
+      "retired_script": "rust/parity/replay-factory-intake-route-create.sh",
+      "kind": "http_recorder",
+      "summary": "intake rule creation refusals: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-create.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-delete",
+      "retired_script": "rust/parity/replay-factory-intake-route-delete.sh",
+      "kind": "http_recorder",
+      "summary": "intake rule delete refusals: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-delete.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-edit",
+      "retired_script": "rust/parity/replay-factory-intake-route-edit.sh",
+      "kind": "http_recorder",
+      "summary": "intake rule edit %s: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "forced.jsonl",
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-edit.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-intake-route-reorder",
+      "retired_script": "rust/parity/replay-factory-intake-route-reorder.sh",
+      "kind": "http_recorder",
+      "summary": "intake rule reorder: %s HTTP cases, zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-intake-order-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-intake-route-reorder.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-legacy-reroute",
+      "retired_script": "rust/parity/replay-factory-legacy-reroute.sh",
+      "kind": "cargo_test",
+      "summary": "legacy reroute writes: every recorded case replayed through apply_move",
+      "cli_args": [
+        "LAB",
+        "OUT"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "TZ": "UTC"
+      },
+      "cargo_test": {
+        "manifest_path": "rust/app/Cargo.toml",
+        "package": null,
+        "bin": "dev",
+        "test_filter": "replays_recorded_legacy_reroutes",
+        "ignored": true,
+        "expected_pass_count": 1
+      },
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-metrics-boards",
+      "retired_script": "rust/parity/replay-factory-metrics-boards.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-metrics-boards",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-metrics-boards-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-metrics-boards-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-metrics-overview",
+      "retired_script": "rust/parity/replay-factory-metrics-overview.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-metrics-overview",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-metrics-overview-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-metrics-overview-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-provider-checks",
+      "retired_script": "rust/parity/replay-factory-provider-checks.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-provider-checks",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "RUST_ANYTHING",
+        "PROVIDER_FIXTURE",
+        "NATIVE_FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4152,
+        43932
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "name-requests.jsonl",
+        "native-requests.jsonl",
+        "original-requests.jsonl",
+        "provider-check-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-run-queue",
+      "retired_script": "rust/parity/replay-factory-run-queue.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-run-queue",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-run-queue-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-run-queue.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-sandbox-envs",
+      "retired_script": "rust/parity/replay-factory-sandbox-envs.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-sandbox-envs",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43815
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl",
+        "mode.audit.jsonl",
+        "native.audit.jsonl",
+        "original.audit.jsonl",
+        "sandbox-env-read-inputs.jsonl",
+        "sandbox-env-refusal-inputs.jsonl"
+      ],
+      "sql_files": [
+        "project-storage-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-sandbox-envs.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-skill-catalog",
+      "retired_script": "rust/parity/replay-factory-skill-catalog.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-skill-catalog",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-skill-catalog-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-skill-writes",
+      "retired_script": "rust/parity/replay-factory-skill-writes.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-skill-writes",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43741
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "factory-skill-write-refusal-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-skill-writes.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-source-control-session-create",
+      "retired_script": "rust/parity/replay-factory-source-control-session-create.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-source-control-session-create",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4158
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 180,
+      "input_files": [
+        "generated.jsonl",
+        "inputs-both.jsonl",
+        "inputs-github.jsonl",
+        "ordered.jsonl"
+      ],
+      "sql_files": [
+        "project-storage-fixtures.sql",
+        "source-control-sessions-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-source-control-session-create.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-source-control",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-source-control",
+      "retired_script": "rust/parity/replay-factory-source-control.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-source-control",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4157
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "inputs-both.jsonl",
+        "inputs-github.jsonl"
+      ],
+      "sql_files": [
+        "project-storage-fixtures.sql",
+        "source-control-sessions-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-source-control",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-stored-board-decisions",
+      "retired_script": "rust/parity/replay-factory-stored-board-decisions.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for factory-stored-board-decisions",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-stored-board-decisions-inputs.jsonl"
+      ],
+      "sql_files": [
+        "factory-stored-board-decisions-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-stored-board-decisions.sql",
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-tool-run",
+      "retired_script": "rust/parity/replay-factory-tool-run.sh",
+      "kind": "delegate",
+      "summary": "Replay parity verification for factory-tool-run",
+      "cli_args": [
+        "SHIPPED_APP",
+        "RUST_APP_BINARY}"
+      ],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-tool-follow-up.jsonl",
+        "factory-tool-run-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": "run-factory-mastra-api-agent-generate-http-oracle.sh",
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-webhook-ingress",
+      "retired_script": "rust/parity/replay-factory-webhook-ingress.sh",
+      "kind": "delegate",
+      "summary": "Replay parity verification for factory-webhook-ingress",
+      "cli_args": [
+        "LAB",
+        "NATIVE_CANDIDATE"
+      ],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": "run-factory-webhook-ingress-comparison.sh",
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-create",
+      "retired_script": "rust/parity/replay-factory-work-item-create.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-work-item-create",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43893
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "refusals.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-create.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "work-item-creation-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-delete",
+      "retired_script": "rust/parity/replay-factory-work-item-delete.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for factory-work-item-delete",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43764
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-delete.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-legacy-delete",
+      "retired_script": "rust/parity/replay-factory-work-item-legacy-delete.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-work-item-legacy-delete",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127,
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "case.jsonl",
+        "work-item-legacy-delete-input.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-legacy-delete.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-delete-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-list-legacy-cache",
+      "retired_script": "rust/parity/replay-factory-work-item-list-legacy-cache.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-work-item-list-legacy-cache",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "list-legacy-cache.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-list-legacy-cache.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-list-cache-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-patch",
+      "retired_script": "rust/parity/replay-factory-work-item-patch.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-work-item-patch",
+      "cli_args": [
+        "<lab-repo>",
+        "<native-rust-anything-bin>",
+        "<candidate-bin>",
+        "<factory-feed-checks-bin>"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43763
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "factory-work-item-patch-refusals.jsonl"
+      ],
+      "sql_files": [
+        "factory-work-item-patch-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-patch.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-source",
+      "retired_script": "rust/parity/replay-factory-work-item-source.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for factory-work-item-source",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43897
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-source.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "source-card-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-starters-legacy",
+      "retired_script": "rust/parity/replay-factory-work-item-starters-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "%s exact legacy starter responses, native-only with Node off PATH. %s",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "work-item-starters-replay-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "work-item-starters-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-starters",
+      "retired_script": "rust/parity/replay-factory-work-item-starters.sh",
+      "kind": "http_recorder",
+      "summary": "%s exact starter responses, native-only with Node off PATH. %s",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "work-item-starters-replay-inputs.jsonl"
+      ],
+      "sql_files": [
+        "sql/work-item-starters-board-delta.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "work-item-starters-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-transition-legacy",
+      "retired_script": "rust/parity/replay-factory-work-item-transition-legacy.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for factory-work-item-transition-legacy",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/factory-work-item-transition-legacy.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-transition-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "factory-work-item-working-pr-legacy",
+      "retired_script": "rust/parity/replay-factory-work-item-working-pr-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for factory-work-item-working-pr-legacy",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "work-item-legacy-working-pr-input.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-working-pr-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "github-pat",
+      "retired_script": "rust/parity/replay-github-pat.sh",
+      "kind": "http_direct",
+      "summary": "%s",
+      "cli_args": [
+        "ORIGINAL_RECORDING_ROOT",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4203
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "seed.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "github-pat-native-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-issue-read",
+      "retired_script": "rust/parity/replay-gitlab-issue-read.sh",
+      "kind": "http_recorder",
+      "summary": "%s original GitLab issue-read cases and the store-error oracle matched the native candidate with no bridge fallback. %s",
+      "cli_args": [
+        "ORIGINAL_RECORDING",
+        "GITLAB_ISSUE_FIXTURE",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        4132,
+        43973
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "fixture.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-merge-request-read",
+      "retired_script": "rust/parity/replay-gitlab-merge-request-read.sh",
+      "kind": "http_recorder",
+      "summary": "%s original GitLab merge-request-read cases and the store-error oracle matched the native candidate with no bridge fallback. %s",
+      "cli_args": [
+        "ORIGINAL_RECORDING",
+        "GITLAB_MERGE_REQUEST_FIXTURE",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128,
+        4132,
+        43935
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "fixture.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-project-identities-cold",
+      "retired_script": "rust/parity/replay-gitlab-project-identities-cold.sh",
+      "kind": "http_direct",
+      "summary": "GitLab project list on a cold schema creates the intake schema before reconcile; original/native response and schema match; Node absent for native. %s",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "NATIVE_BINARY",
+        "GITLAB_PROJECTS_FIXTURE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128,
+        43935
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "gitlab-projects.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "gitlab-project-identity-cold-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-project-identities",
+      "retired_script": "rust/parity/replay-gitlab-project-identities.sh",
+      "kind": "http_direct",
+      "summary": "GitLab project identity rename, duplicate collapse, conflict no-write, exact org audit and original/native parity; Node absent for native. %s",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "NATIVE_BINARY",
+        "GITLAB_PROJECTS_FIXTURE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128,
+        43935
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "gitlab-projects.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/gitlab-project-identities.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "gitlab-project-identity-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-projects",
+      "retired_script": "rust/parity/replay-gitlab-projects.sh",
+      "kind": "http_recorder",
+      "summary": "%s status=%s content-type=application/json outbound_requests=%s fallback=0",
+      "cli_args": [
+        "ORIGINAL_RECORDING_ROOT",
+        "GITLAB_PROJECTS_FIXTURE",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128,
+        43935
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "fixture.jsonl",
+        "name-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "gitlab-projects-native-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-status",
+      "retired_script": "rust/parity/replay-gitlab-status.sh",
+      "kind": "http_recorder",
+      "summary": "%s status=%s content-type=application/json request=1 fallback=0",
+      "cli_args": [
+        "ORIGINAL_RECORDING_ROOT",
+        "GITLAB_STATUS_FIXTURE",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4128,
+        43933
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "fixture.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "gitlab-status-native-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-subscriptions",
+      "retired_script": "rust/parity/replay-gitlab-subscriptions.sh",
+      "kind": "http_recorder",
+      "summary": "%s original GitLab subscriptions recordings and the store-error oracle matched the native candidate with no bridge fallback. %s",
+      "cli_args": [
+        "ORIGINAL_PROOF_DIR",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        4132,
+        43973
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/gitlab-subscriptions.sql",
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "gitlab-unregistered",
+      "retired_script": "rust/parity/replay-gitlab-unregistered.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for gitlab-unregistered",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43933
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "gitlab-fixture.jsonl",
+        "gitlab-token-mismatch-inputs.jsonl",
+        "gitlab-unregistered-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "incident-vanta-audit-routes",
+      "retired_script": "rust/parity/replay-incident-vanta-audit-routes.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for incident-vanta-audit-routes",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4204
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "incident-vanta-audit-routes-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "integration-readiness-origin",
+      "retired_script": "rust/parity/replay-integration-readiness-origin.sh",
+      "kind": "http_direct",
+      "summary": "%s original GitHub status CORS/auth responses matched exactly.",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE",
+        "RECORDING_JSON"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4206
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "native.jsonl",
+        "original.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "integration-readiness-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "integration-readiness",
+      "retired_script": "rust/parity/replay-integration-readiness.sh",
+      "kind": "http_recorder",
+      "summary": "%s status=%s fallback=0",
+      "cli_args": [
+        "ORIGINAL_RECORDING_ROOT",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4206
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "integration-tables.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "integration-readiness-native-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "jira-platform-status",
+      "retired_script": "rust/parity/replay-jira-platform-status.sh",
+      "kind": "http_recorder",
+      "summary": "%s request=1 fallback=0",
+      "cli_args": [
+        "ORIGINAL_RECORDING_ROOT",
+        "JIRA_PLATFORM_CONNECT_FIXTURE",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4208,
+        44208
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "fixture.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "jira-platform-status-native-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "jira-routes",
+      "retired_script": "rust/parity/replay-jira-routes.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for jira-routes",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "jira-routes-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "manual-run-delegates",
+      "retired_script": "rust/parity/replay-manual-run-delegates.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for manual-run-delegates",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        43905
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/manual-run-delegates.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "manual-run-preflight-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "manual-run-preflight",
+      "retired_script": "rust/parity/replay-manual-run-preflight.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for manual-run-preflight",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        43905
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 30,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/manual-run-preflight.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "manual-run-preflight-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "manual-run-start",
+      "retired_script": "rust/parity/replay-manual-run-start.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for manual-run-start",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        43906
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "db-state.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/manual-run-start.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "manual-run-start-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "mcp-metadata",
+      "retired_script": "rust/parity/replay-mcp-metadata.sh",
+      "kind": "http_recorder",
+      "summary": "MCP metadata and feature flag (%s), %s/%s exact native responses with zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4162
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "mcp-metadata-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-mcp-metadata",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "oauth-poll",
+      "retired_script": "rust/parity/replay-oauth-poll.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for oauth-poll",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "RECORDER",
+        "NATIVE_CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4154
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "1.raw.jsonl",
+        "side.jsonl",
+        "upstream-native.jsonl",
+        "upstream-original.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-oauth-poll",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "oauth-start",
+      "retired_script": "rust/parity/replay-oauth-start.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for oauth-start",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "RUST_ANYTHING",
+        "NATIVE_CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4154
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl",
+        "side.jsonl",
+        "side.raw.jsonl",
+        "upstream-native.jsonl",
+        "upstream-original.jsonl",
+        "upstream.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-oauth-start",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "platform-connect-tools",
+      "retired_script": "rust/parity/replay-platform-connect-tools.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for platform-connect-tools",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4207,
+        44207
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "platform-connect-fixture.jsonl",
+        "platform-connect-tools-configured-inputs.jsonl",
+        "platform-connect-tools-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "project-create",
+      "retired_script": "rust/parity/replay-project-create.sh",
+      "kind": "http_recorder",
+      "summary": "exact project creation refusals without fallback; original and Rust project reads, Work and intake state, lock rollback, and board seed failure matched.",
+      "cli_args": [
+        "LAB_DIR",
+        "RECORDER",
+        "CANDIDATE_BINARY"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4133
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "refusals.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/project-create.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "project-delete",
+      "retired_script": "rust/parity/replay-project-delete.sh",
+      "kind": "http_recorder",
+      "summary": "exact project deletion replay and PostgreSQL effects, including late project rollback after link cleanup.",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4129
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "project-delete-inputs.jsonl",
+        "scenario.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/project-delete.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "provider-capability-source",
+      "retired_script": "rust/parity/replay-provider-capability-source.sh",
+      "kind": "node_eval",
+      "summary": "Replay parity verification for provider-capability-source",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "provider-capability-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "provider-keys",
+      "retired_script": "rust/parity/replay-provider-keys.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for provider-keys",
+      "cli_args": [
+        "ORIGINAL_LAB",
+        "OUTPUT_DIRECTORY",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4154
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-provider-keys",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "raw-socket-http1",
+      "retired_script": "rust/parity/replay-raw-socket-http1.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for raw-socket-http1",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        44315
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "resting-transitions",
+      "retired_script": "rust/parity/replay-resting-transitions.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for resting-transitions",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43896
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "refusals.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/resting-transitions.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "resting-transition-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-active-run",
+      "retired_script": "rust/parity/replay-session-active-run.sh",
+      "kind": "http_direct",
+      "summary": "a visibility change during a held run is refused with the same 409 body by the original and native candidate; session unchanged; run released.",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        4137,
+        4138
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "kind.provider.jsonl"
+      ],
+      "sql_files": [
+        "fixture-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "oracle-local-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-activity-null-ref",
+      "retired_script": "rust/parity/replay-session-activity-null-ref.sh",
+      "kind": "session_null_ref",
+      "summary": "Replay parity verification for session-activity-null-ref",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": "branch"
+    },
+    {
+      "id": "session-activity-pr-null-ref",
+      "retired_script": "rust/parity/replay-session-activity-pr-null-ref.sh",
+      "kind": "session_null_ref",
+      "summary": "Replay parity verification for session-activity-pr-null-ref",
+      "cli_args": [],
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {},
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": "startedBy"
+    },
+    {
+      "id": "session-activity-shapes",
+      "retired_script": "rust/parity/replay-session-activity-shapes.sh",
+      "kind": "http_recorder",
+      "summary": "%s session-activity shapes replay native-only exactly, %s HTTP cases each.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "session-activity-shapes-inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-rows-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-activity-shapes-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-activity",
+      "retired_script": "rust/parity/replay-session-activity.sh",
+      "kind": "http_recorder",
+      "summary": "original expectation, exact response/ETag, conditional 304, and %s native-only HTTP replay case.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127,
+        4128
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "session-activity-inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-rows-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-activity-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-model-turn",
+      "retired_script": "rust/parity/replay-session-model-turn.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for session-model-turn",
+      "cli_args": [],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127,
+        4131
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "wire.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "oracle-local-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-mutations",
+      "retired_script": "rust/parity/replay-session-mutations.sh",
+      "kind": "http_recorder",
+      "summary": "exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; a non-loopback DELETE, with or without the state-secret bearer, is refused with the original body by both); a loopback DELETE of a session with a sandbox id returns 200 and the same row and board-reference effects natively; owner transfers, thread-less and threaded, match the original responses, owner rows, audit events, and the threaded session signal message; visibility changes move the session threads between the project and the owner with the original responses and thread/message resources, leaving peer-owned and unstamped decoys in place. Replay directory: %s",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4137,
+        4138
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl",
+        "thread-move-inputs.jsonl",
+        "transfer-inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-mutation-fixtures.sql",
+        "session-rows-fixtures.sql",
+        "session-thread-move-fixtures.sql",
+        "session-title-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/session-mutations.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-mutations-private",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-repository",
+      "retired_script": "rust/parity/replay-session-repository.sh",
+      "kind": "http_recorder",
+      "summary": "exact original and native session repository responses, with no fallback.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127,
+        4131
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": null,
+      "input_files": [
+        "profile.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-rows",
+      "retired_script": "rust/parity/replay-session-rows.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for session-rows",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "session-rows-inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-rows-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-sandbox-start",
+      "retired_script": "rust/parity/replay-session-sandbox-start.sh",
+      "kind": "http_recorder",
+      "summary": "exact original/native-only sandbox start answers and state effects (no delegation).",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4137
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-mutation-fixtures.sql",
+        "session-rows-fixtures.sql",
+        "session-title-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/session-sandbox-start.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-sandbox-start-private",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-sandbox",
+      "retired_script": "rust/parity/replay-session-sandbox.sh",
+      "kind": "http_recorder",
+      "summary": "exact original/native-only sandbox recreate answers for local, private, foreign-org, missing, wrong-method, and malformed-path requests (no delegation, state unchanged).",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4137
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-mutation-fixtures.sql",
+        "session-rows-fixtures.sql",
+        "session-title-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/session-sandbox.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-sandbox-private",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "session-title",
+      "retired_script": "rust/parity/replay-session-title.sh",
+      "kind": "http_recorder",
+      "summary": "%s generated titles, ownership, unavailable conversations, personal credentials and exact provider requests",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR",
+        "--generated"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4131,
+        4137
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl",
+        "kind.jsonl",
+        "session-title-generated-inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-rows-fixtures.sql",
+        "session-title-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/session-title.sql",
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "session-title-private-oracle",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "slack-connect-routes",
+      "retired_script": "rust/parity/replay-slack-connect-routes.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for slack-connect-routes",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "slack-connect-routes-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "slack-inbound",
+      "retired_script": "rust/parity/replay-slack-inbound.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for slack-inbound",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "slack-inbound-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "split-metadata-astral",
+      "retired_script": "rust/parity/replay-split-metadata-astral.sh",
+      "kind": "http_direct",
+      "summary": "split metadata responses and database state matched the original without fallback. %s",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43763
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/split-metadata-astral.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "split-pending-window",
+      "retired_script": "rust/parity/replay-split-pending-window.sh",
+      "kind": "http_direct",
+      "summary": "split pending window responses and database state matched the original without fallback.",
+      "cli_args": [
+        "LAB",
+        "RECORDER",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43762
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/split-pending-window.sql",
+      "env_vars": {
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "user-session-detail",
+      "retired_script": "rust/parity/replay-user-session-detail.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for user-session-detail",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4137
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 120,
+      "input_files": [
+        "inputs.jsonl"
+      ],
+      "sql_files": [
+        "session-mutation-fixtures.sql",
+        "session-rows-fixtures.sql",
+        "session-title-fixtures.sql",
+        "user-session-detail-fixtures.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "user-session-detail-private",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "web-custom-providers-native-only",
+      "retired_script": "rust/parity/replay-web-custom-providers-native-only.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for web-custom-providers-native-only",
+      "cli_args": [
+        "NATIVE_BINARY"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43932
+      ],
+      "profiles": [],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "capture-web-custom-providers.jsonl",
+        "native-requests.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "native-fixture-replay",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "web-not-found",
+      "retired_script": "rust/parity/replay-web-not-found.sh",
+      "kind": "http_recorder",
+      "summary": "web catch-all (%s unmatched-path cases), %s/%s exact native responses with zero fallback",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4171
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "web-not-found-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "scarlett-web-not-found",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_OFFLINE": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "whole-schema",
+      "retired_script": "rust/parity/replay-whole-schema.sh",
+      "kind": "http_direct",
+      "summary": "Replay parity verification for whole-schema",
+      "cli_args": [
+        "SHIPPED_APP}"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": false,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4127,
+        55439
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [],
+      "sql_files": [
+        "LAB/fresh-normalized.sql",
+        "LAB/fresh-schema.sql",
+        "LAB/original-normalized.sql",
+        "LAB/original-schema.sql"
+      ],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "oracle-local-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "work-item-malformed",
+      "retired_script": "rust/parity/replay-work-item-malformed.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for work-item-malformed",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING_RECORDER",
+        "CANDIDATE_DEV"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl",
+        "work-item-malformed-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "work-item-scopes",
+      "retired_script": "rust/parity/replay-work-item-scopes.sh",
+      "kind": "http_recorder",
+      "summary": "Replay parity verification for work-item-scopes",
+      "cli_args": [
+        "LAB",
+        "NATIVE_RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "inputs.jsonl",
+        "work-item-activity-inputs.jsonl",
+        "work-item-cursor-inputs.jsonl",
+        "work-item-filter-options-inputs.jsonl",
+        "work-item-legacy-review-inputs.jsonl",
+        "work-item-read-inputs.jsonl",
+        "work-item-scopes-inputs.jsonl",
+        "work-item-sessions-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "work-item-starters-legacy",
+      "retired_script": "rust/parity/replay-work-item-starters-legacy.sh",
+      "kind": "http_recorder",
+      "summary": "%s legacy dry-run starter responses, native-only with Node off PATH.",
+      "cli_args": [
+        "LAB",
+        "CANDIDATE"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        4129
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": "GET /health",
+      "ready_timeout_secs": 60,
+      "input_files": [
+        "work-item-starters-legacy-replay-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": null,
+      "env_vars": {
+        "FACTORY_STATE_SECRET": "legacy-starters-parity-only",
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MASTRA_TELEMETRY_DISABLED": "1",
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    },
+    {
+      "id": "working-pull-request",
+      "retired_script": "rust/parity/replay-working-pull-request.sh",
+      "kind": "http_recorder",
+      "summary": "exact working PR refusals without fallback; success, no-op, concurrent revisions and retired Review cards matched the original in PostgreSQL.",
+      "cli_args": [
+        "LAB",
+        "RUST_ANYTHING",
+        "FRONT_DOOR"
+      ],
+      "requires_disposable_db": true,
+      "requires_loopback_only": true,
+      "db_name": "scarlett_rust_parity",
+      "pg_port": 54339,
+      "ports": [
+        43761
+      ],
+      "profiles": [
+        "dev"
+      ],
+      "ready_probe": null,
+      "ready_timeout_secs": null,
+      "input_files": [
+        "working-pull-request-inputs.jsonl"
+      ],
+      "sql_files": [],
+      "fixture_bundles": [],
+      "inline_sql_file": "sql/working-pull-request.sql",
+      "env_vars": {
+        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
+        "TZ": "UTC"
+      },
+      "cargo_test": null,
+      "delegate_target": null,
+      "session_null_ref_field": null
+    }
+  ]
+}

@@ -11,6 +11,8 @@ const REPOSITORY_ID: &str = "9901";
 const INSTALLATION_ID: &str = "7101";
 const SOURCE_KEY: &str = "github:9901:issue:731";
 const DELIVERY_ID: &str = "native-ghdelivery-issue-opened-731";
+const MERGED_DELIVERY_ID: &str = "native-ghdelivery-pr-merged-731";
+const MERGED_SESSION: &str = "native-ghdelivery-pr-merged-session";
 
 async fn github_router(fx: &Fixture) -> TestResult<Router> {
     crate::units::factory_intake_init::ensure_schema(&fx.pool)
@@ -284,6 +286,106 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
 }
 
 #[tokio::test]
+async fn merged_pull_request_delivery_tolerates_legacy_plaintext_and_deduplicates_replay()
+-> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    let target_key = scarlett_core::contracts::github_subscription_keys::change_request_target_key(
+        INSTALLATION_ID,
+        REPOSITORY_ID,
+        "731",
+    );
+    sqlx::query(
+        "INSERT INTO source_control_sessions \
+         (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at) \
+         VALUES ('7b500000-0000-4000-8000-000000000001', $1, $2, $3, 'local', 'local', 'feature/731', 'main', 'PR 731 session', 'private', now(), now())",
+    )
+    .bind(MERGED_SESSION)
+    .bind(PROJECT_REPOSITORY)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, 'local', 'PR 731 thread', '{}'::jsonb, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(MERGED_SESSION)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO integration_subscriptions \
+         (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at) \
+         VALUES ('7b600000-0000-4000-8000-000000000001', 'github', 'local', $1, $2, 'local', $2, 'open', $3::jsonb, now(), now())",
+    )
+    .bind(target_key)
+    .bind(MERGED_SESSION)
+    .bind(json!({
+        "installationExternalId": INSTALLATION_ID,
+        "projectRepositoryId": PROJECT_REPOSITORY,
+        "repositoryExternalId": REPOSITORY_ID,
+        "repositorySlug": "octo/repo",
+        "changeRequestId": "731",
+        "ownerId": "local",
+        "source": "factory-pr-create"
+    }).to_string())
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ('7b700000-0000-4000-8000-000000000001', $1, 'legacy assistant plaintext', 'assistant', 'text', now() AT TIME ZONE 'UTC', now(), 'local')"#,
+    )
+    .bind(MERGED_SESSION)
+    .execute(&fx.pool)
+    .await?;
+
+    let body = serde_json::to_vec(&json!({
+        "action":"closed",
+        "installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":731,"merged":true,"draft":false}
+    }))?;
+    for attempt in 1..=2 {
+        let (status, reply) = deliver_event(
+            &router,
+            "pull_request",
+            MERGED_DELIVERY_ID,
+            &body,
+            signature(&body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
+        assert_eq!(reply["ok"], true);
+        let subscription_status: String = sqlx::query_scalar(
+            "SELECT status FROM integration_subscriptions WHERE id='7b600000-0000-4000-8000-000000000001'",
+        )
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(subscription_status, "merged", "attempt {attempt}: {reply}");
+        assert_eq!(reply["ignored"], true, "attempt {attempt}: {reply}");
+    }
+    let legacy: String = sqlx::query_scalar(
+        "SELECT content FROM scarlett_messages WHERE id='7b700000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(legacy, "legacy assistant plaintext");
+    let announcements: Vec<String> = sqlx::query_scalar(
+        r#"SELECT content FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"='local' AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$2"#,
+    )
+    .bind(MERGED_SESSION)
+    .bind(MERGED_DELIVERY_ID)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(announcements.len(), 1);
+    let announcement: Value = serde_json::from_str(&announcements[0])?;
+    assert_eq!(announcement["content"], "Pull request #731 was merged.");
+    assert_eq!(announcement["metadata"]["deliveryId"], MERGED_DELIVERY_ID);
+    assert_eq!(announcement["metadata"]["kind"], "pull-request-merged");
+    Ok(())
+}
+
+#[tokio::test]
 async fn unmatched_github_issue_waits_for_routing_and_an_unbound_repository_is_ignored()
 -> TestResult {
     let fx = fixture().await?;
@@ -310,6 +412,136 @@ async fn unmatched_github_issue_waits_for_routing_and_an_unbound_repository_is_i
     assert_eq!(reply["ignored"], true);
     let rows:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id=$1),(SELECT count(*) FROM factory_work_items WHERE factory_project_id=$1)").bind(PROJECT).fetch_one(&fx.pool).await?;
     assert_eq!(rows, (1, 0));
+    Ok(())
+}
+
+async fn insert_card(fx: &Fixture, work_id: &str, board_id: &str, open_number: u64) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at) \
+         VALUES ($1::uuid,'local',$2,'Card',1,now(),now())",
+    )
+    .bind(work_id)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at) \
+         VALUES ($1::uuid,'local',$2,$3,'work','[\"intake\"]'::jsonb,'[]'::jsonb,'{}'::jsonb,$4::jsonb,1,'local',now(),now(),now())",
+    )
+    .bind(board_id)
+    .bind(PROJECT)
+    .bind(work_id)
+    .bind(json!({"openPullRequestNumber":open_number}).to_string())
+    .execute(&fx.pool)
+    .await?;
+    Ok(())
+}
+
+async fn insert_attached_source(
+    fx: &Fixture,
+    work_id: &str,
+    source_id: &str,
+    number: u64,
+    state: &str,
+    merged: bool,
+) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,url,key,state,labels,author,metadata,role,revision,created_at,updated_at) \
+         VALUES ($1::uuid,'local',$2,$3,'github','github','pull-request',$4,$4,$5,$6,$7,'[]'::jsonb,'alice',$8::jsonb,'attached',1,now(),now())",
+    )
+    .bind(source_id)
+    .bind(PROJECT)
+    .bind(work_id)
+    .bind(format!("pull-request:github:9901:pull-request:{number}"))
+    .bind(format!("https://github.com/octo/repo/pull/{number}"))
+    .bind(format!("#{number}"))
+    .bind(state)
+    .bind(json!({"githubRepositoryId":9901,"githubPullRequestNumber":number,"state":state,"merged":merged,"draft":false}).to_string())
+    .execute(&fx.pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn replaced_pull_request_close_updates_card_only_for_its_own_pull_request() -> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    insert_card(
+        &fx,
+        "7b200000-0000-4000-8000-000000000001",
+        "7b300000-0000-4000-8000-000000000001",
+        815,
+    )
+    .await?;
+    insert_attached_source(
+        &fx,
+        "7b200000-0000-4000-8000-000000000001",
+        "7b400000-0000-4000-8000-000000000001",
+        812,
+        "closed",
+        false,
+    )
+    .await?;
+    insert_attached_source(
+        &fx,
+        "7b200000-0000-4000-8000-000000000001",
+        "7b400000-0000-4000-8000-000000000002",
+        815,
+        "open",
+        false,
+    )
+    .await?;
+    let merged = serde_json::to_vec(&json!({
+        "action":"closed","installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":815,"merged":true,"draft":false}
+    }))?;
+    let (status, body) = deliver_event(
+        &router,
+        "pull_request",
+        "merge-815",
+        &merged,
+        signature(&merged),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let new_source: (String, Value) = sqlx::query_as(
+        "SELECT state,metadata FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000002'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(new_source.0, "merged");
+    assert_eq!(new_source.1["merged"], true);
+    let old_source: (String, Value, i32) = sqlx::query_as(
+        "SELECT state,metadata,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(old_source.0, "closed");
+    assert_eq!(old_source.1["merged"], false);
+    assert_eq!(old_source.2, 1);
+    let closed_old = serde_json::to_vec(&json!({
+        "action":"closed","installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":812,"merged":false,"draft":false}
+    }))?;
+    let (status, body) = deliver_event(
+        &router,
+        "pull_request",
+        "close-812",
+        &closed_old,
+        signature(&closed_old),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let new_after_old_close: (String, i32) = sqlx::query_as(
+        "SELECT state,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000002'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(new_after_old_close, ("merged".to_owned(), 2));
     Ok(())
 }
 
@@ -429,5 +661,86 @@ async fn github_pull_request_own_card_closes_replays_and_reopens() -> TestResult
         "SELECT state,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
     ).fetch_one(&fx.pool).await?;
     assert_eq!(persisted, ("open".to_owned(), 3));
+    Ok(())
+}
+
+async fn insert_origin_card(
+    fx: &Fixture,
+    work_id: &str,
+    board_id: &str,
+    sources: &[(&str, &str)],
+) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at) \
+         VALUES ($1::uuid,'local',$2,'Card',1,now(),now())",
+    )
+    .bind(work_id)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at) \
+         VALUES ($1::uuid,'local',$2,$3,'work','[\"intake\"]'::jsonb,'[]'::jsonb,'{}'::jsonb,'{}'::jsonb,1,'local',now(),now(),now())",
+    )
+    .bind(board_id)
+    .bind(PROJECT)
+    .bind(work_id)
+    .execute(&fx.pool)
+    .await?;
+    for (source_id, external_id) in sources {
+        sqlx::query(
+            "INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,url,key,state,labels,author,metadata,role,revision,created_at,updated_at) \
+             VALUES ($1::uuid,'local',$2,$3,'github','github','pull-request',$4,$4,'https://github.com/octo/repo/pull/812','#812','open','[]'::jsonb,'alice',$5::jsonb,'origin',1,now(),now())",
+        )
+        .bind(source_id)
+        .bind(PROJECT)
+        .bind(work_id)
+        .bind(external_id)
+        .bind(json!({"githubRepositoryId":9901,"githubPullRequestNumber":812,"state":"open","merged":false,"draft":false}).to_string())
+        .execute(&fx.pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pull_request_close_updates_every_source_spelling_on_a_card() -> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    insert_origin_card(
+        &fx,
+        "7b200000-0000-4000-8000-000000000001",
+        "7b300000-0000-4000-8000-000000000001",
+        &[
+            (
+                "7b400000-0000-4000-8000-000000000001",
+                "pull-request:github:9901:pull-request:812",
+            ),
+            ("7b400000-0000-4000-8000-000000000002", "github-pr:812"),
+        ],
+    )
+    .await?;
+    let body = serde_json::to_vec(&json!({
+        "action":"closed","installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":812,"merged":true,"draft":false}
+    }))?;
+    let (status, reply) = deliver_event(
+        &router,
+        "pull_request",
+        "close-shared-812",
+        &body,
+        signature(&body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
+    let states: Vec<String> = sqlx::query_scalar(
+        "SELECT state FROM factory_work_item_sources WHERE factory_project_id=$1 ORDER BY id",
+    )
+    .bind(PROJECT)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(states, vec!["merged".to_owned(), "merged".to_owned()]);
     Ok(())
 }

@@ -11,7 +11,8 @@ use crate::turn::FactoryError;
 
 pub type CancelFlag = Arc<AtomicBool>;
 pub type TurnFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-pub type ChatChunkStream = Pin<Box<dyn Stream<Item = Result<Value, FactoryError>> + Send + 'static>>;
+pub type ChatChunkStream =
+    Pin<Box<dyn Stream<Item = Result<Value, FactoryError>> + Send + 'static>>;
 
 pub enum AsyncChatReply {
     Stream(ChatChunkStream),
@@ -72,7 +73,17 @@ pub struct ChunkDelta {
 
 pub fn usage_report(chunk: &Value) -> Option<&Value> {
     let usage = chunk.get("usage").filter(|usage| usage.is_object())?;
-    let choices = chunk.get("choices").and_then(Value::as_array)?;
+    let choices = chunk.get("choices").and_then(Value::as_array);
+
+    // Handle absent or empty choices (standard OpenAI usage-only tail chunks)
+    match choices {
+        None => return Some(usage),
+        Some(choices) if choices.is_empty() => return Some(usage),
+        _ => {}
+    }
+
+    // Single choice: apply quiet-choice check
+    let choices = choices?;
     let [choice] = choices.as_slice() else {
         return None;
     };
@@ -145,7 +156,7 @@ mod tests {
             "choices": [],
             "usage": usage,
         });
-        assert_eq!(usage_report(&tail), None);
+        assert_eq!(usage_report(&tail), Some(&usage));
         assert_eq!(
             parse_chunk(&tail).expect("a choiceless tail chunk must not fail the stream"),
             ChunkDelta::default()
@@ -155,5 +166,50 @@ mod tests {
             parse_chunk(&bare).expect("a chunk without choices must not fail the stream"),
             ChunkDelta::default()
         );
+    }
+
+    #[test]
+    fn usage_report_handles_all_choice_patterns() {
+        let usage = json!({"total_tokens": 42});
+
+        // Absent choices -> Some(usage)
+        let no_choices = json!({"usage": usage});
+        assert_eq!(usage_report(&no_choices), Some(&usage));
+
+        // Empty choices -> Some(usage)
+        let empty_choices = json!({"choices": [], "usage": usage});
+        assert_eq!(usage_report(&empty_choices), Some(&usage));
+
+        // Quiet single-choice (empty delta, no finish_reason) -> Some(usage)
+        let quiet_choice = json!({
+            "choices": [{"delta": {}, "finish_reason": null}],
+            "usage": usage,
+        });
+        assert_eq!(usage_report(&quiet_choice), Some(&usage));
+
+        // Single choice with delta.content -> None
+        let with_content = json!({
+            "choices": [{"delta": {"content": "hi"}}],
+            "usage": usage,
+        });
+        assert_eq!(usage_report(&with_content), None);
+
+        // Single choice with finish_reason -> None
+        let with_finish = json!({
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+            "usage": usage,
+        });
+        assert_eq!(usage_report(&with_finish), None);
+
+        // Multiple choices -> None
+        let multi_choice = json!({
+            "choices": [{"delta": {}}, {"delta": {}}],
+            "usage": usage,
+        });
+        assert_eq!(usage_report(&multi_choice), None);
+
+        // No usage -> None
+        let no_usage = json!({"choices": []});
+        assert_eq!(usage_report(&no_usage), None);
     }
 }

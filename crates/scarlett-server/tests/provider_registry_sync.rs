@@ -84,12 +84,12 @@ async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Err
 
 fn fixture_upstreams_body() -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>> {
     Ok((
-        serde_json::to_vec::<serde_json::Value>(
-            &fixture_yaml::read(fixtures().join("models-dev-api.yaml"))?,
-        )?,
-        serde_json::to_vec::<serde_json::Value>(
-            &fixture_yaml::read(fixtures().join("netlify-providers.yaml"))?,
-        )?,
+        serde_json::to_vec::<serde_json::Value>(&fixture_yaml::read(
+            fixtures().join("models-dev-api.yaml"),
+        )?)?,
+        serde_json::to_vec::<serde_json::Value>(&fixture_yaml::read(
+            fixtures().join("netlify-providers.yaml"),
+        )?)?,
     ))
 }
 
@@ -150,9 +150,8 @@ fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
     assert_eq!(actual_names, recorded_names);
     for name in &recorded_names {
         let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(name))?)?;
-        let expected: serde_json::Value = fixture_yaml::read(
-            recorded.join(Path::new(name).with_extension("yaml")),
-        )?;
+        let expected: serde_json::Value =
+            fixture_yaml::read(recorded.join(Path::new(name).with_extension("yaml")))?;
         assert_eq!(
             serde_json::to_string(&actual)?,
             serde_json::to_string(&expected)?,
@@ -262,9 +261,8 @@ async fn stalled_gateway_exhausts_its_budget_without_replacing_the_registry() ->
 #[tokio::test]
 async fn failing_gateway_is_retried_then_the_next_gateway_is_requested() -> TestResult {
     const TOLERANCE_MS: i64 = 250;
-    let recorded: serde_json::Value = fixture_yaml::read(
-        fixtures().join("expected/gateway-request-timing.yaml"),
-    )?;
+    let recorded: serde_json::Value =
+        fixture_yaml::read(fixtures().join("expected/gateway-request-timing.yaml"))?;
     let recorded = recorded["requests"].as_array().ok_or("requests array")?;
     let (_, netlify_body) = fixture_upstreams_body()?;
     let log = Arc::new(Mutex::new(Vec::new()));

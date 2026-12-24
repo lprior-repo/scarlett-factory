@@ -33,8 +33,6 @@ CREATE TABLE public.scarlett_threads (
 "#;
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-
-
 fn slots(list: &Value) -> Result<Vec<ExtractorSlot<'_>>, Box<dyn Error>> {
     list.as_array()
         .ok_or("extractors")?
@@ -94,8 +92,6 @@ fn thread_of(case: &Value) -> Thread {
         updated_at_ms: 0,
     }
 }
-
-
 
 async fn with_database<F, Fut>(body: F) -> TestResult
 where

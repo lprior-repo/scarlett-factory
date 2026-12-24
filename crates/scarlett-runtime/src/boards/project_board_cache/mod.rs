@@ -1,10 +1,10 @@
 mod cache;
+#[cfg(test)]
+mod cache_tests;
 mod compile;
 mod flight;
 #[cfg(test)]
 mod flight_tests;
-#[cfg(test)]
-mod cache_tests;
 mod ports;
 mod seeding;
 mod types;

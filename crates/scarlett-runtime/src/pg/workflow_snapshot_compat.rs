@@ -10,6 +10,7 @@ pub use detail::{
     MAX_WORKFLOW_RUN_DETAIL_BYTES, WorkflowRunDetailError, WorkflowRunDetailRow,
     WorkflowRunDetailTime, read_v2_workflow_run_detail, read_v2_workflow_run_detail_in_tx,
     read_v2_workflow_run_detail_scoped, read_v2_workflow_run_detail_scoped_in_tx,
+    read_v2_workflow_run_detail_with_header_owner,
 };
 
 #[derive(Debug, Error)]

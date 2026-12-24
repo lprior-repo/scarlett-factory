@@ -23,6 +23,7 @@ pub(super) mod agent;
 mod provider;
 
 const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
+const MAX_SETTINGS_BODY_BYTES: usize = 65_536;
 pub(super) const VOICE_REQUESTS_PER_MINUTE: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const LOCAL: &str = "local";
@@ -489,7 +490,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
     let (factory_id, body) = if method == Method::GET {
         (query_factory_id(&request), None)
     } else {
-        let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+        let bytes = match axum::body::to_bytes(request.into_body(), MAX_SETTINGS_BODY_BYTES).await {
             Ok(bytes) => bytes,
             Err(_) => return bad_voice_body(&headers),
         };
@@ -709,12 +710,14 @@ pub(super) async fn reserve_persistent_rate_limit(
         .execute(&mut *transaction)
         .await
         .map_err(|_| PersistentReserveError::Storage)?;
-    let slot_count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2")
-        .bind(&scope.org_id)
-        .bind(&scope.user_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|_| PersistentReserveError::Storage)?;
+    let slot_count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(&scope.org_id)
+    .bind(&scope.user_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|_| PersistentReserveError::Storage)?;
     if slot_count == 0 {
         sqlx::query(
             "WITH recent AS (
@@ -804,11 +807,13 @@ async fn voice_slot_retry_after(
 impl RateReservation {
     fn commit(mut self) {
         let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key) {
-            if let Some(hit) = entries.iter_mut().find(|hit| hit.reservation == Some(self.id)) {
-                hit.at = Instant::now();
-                hit.reservation = None;
-            }
+        if let Some(entries) = hits.get_mut(&self.key)
+            && let Some(hit) = entries
+                .iter_mut()
+                .find(|hit| hit.reservation == Some(self.id))
+        {
+            hit.at = Instant::now();
+            hit.reservation = None;
         }
         self.committed = true;
     }
@@ -890,7 +895,9 @@ fn reserve_rate_limit(key: &str) -> Result<RateReservation, u64> {
 
 fn rate_limit(key: &str, take: bool) -> Option<u64> {
     if take {
-        return reserve_rate_limit(key).map(|reservation| reservation.commit()).err();
+        return reserve_rate_limit(key)
+            .map(|reservation| reservation.commit())
+            .err();
     }
     rate_available(key)
 }
@@ -985,7 +992,8 @@ async fn live_session(
     let Some(realtime_model) = selection.entry.realtime_model else {
         return native_json(StatusCode::OK, json!({"mode":"batch"}), &headers);
     };
-    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await {
+    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await
+    {
         Ok(reservation) => reservation,
         Err(PersistentReserveError::Limited(retry_after)) => {
             return cors(rate_limited_response(retry_after), &headers);

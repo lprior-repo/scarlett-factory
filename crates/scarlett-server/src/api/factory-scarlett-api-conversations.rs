@@ -190,10 +190,11 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
         }
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
-    if let Some(context_resource) = context_resource(&request) {
-        if !thread.resource_id.is_empty() && thread.resource_id != context_resource {
-            return ownership_denied(&headers);
-        }
+    if let Some(context_resource) = context_resource(&request)
+        && !thread.resource_id.is_empty()
+        && thread.resource_id != context_resource
+    {
+        return ownership_denied(&headers);
     }
     let body = thread_json(&thread, true);
     native_json(
@@ -285,10 +286,11 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
             &headers,
         );
     };
-    if let Some(context_resource) = caller {
-        if !resource_id.is_empty() && resource_id != context_resource {
-            return ownership_denied(&headers);
-        }
+    if let Some(context_resource) = caller
+        && !resource_id.is_empty()
+        && resource_id != context_resource
+    {
+        return ownership_denied(&headers);
     }
     let collator = match id_collator() {
         Ok(collator) => collator,
@@ -373,13 +375,13 @@ fn body_issues(object: &serde_json::Map<String, Value>) -> Vec<Value> {
             push_string_issue(&mut issues, field, value);
         }
     }
-    if let Some(value) = object.get("metadata") {
-        if !value.is_object() {
-            issues.push(json!({
+    if let Some(value) = object.get("metadata")
+        && !value.is_object()
+    {
+        issues.push(json!({
                 "field": "metadata",
                 "message": format!("Invalid input: expected record, received {}", received_type(Some(value)))
             }));
-        }
     }
     issues
 }
@@ -458,33 +460,31 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
             };
             let call_id = invocation_call_id(&message.id, index, invocation);
             let tool_name = invocation.get("toolName").and_then(js_str_value);
-            if message.role == "assistant" {
-                if let Some(name) = tool_name.filter(|name| !name.is_empty()) {
-                    if !emitted_calls.contains(&call_id) {
-                        items.push(json!({
-                            "id": call_id,
-                            "type": "function_call",
-                            "call_id": call_id,
-                            "name": name,
-                            "arguments": stringify_tool_arguments(invocation.get("args")),
-                            "status": "completed",
-                        }));
-                        emitted_calls.insert(call_id.clone());
-                    }
-                }
+            if message.role == "assistant"
+                && let Some(name) = tool_name.filter(|name| !name.is_empty())
+                && !emitted_calls.contains(&call_id)
+            {
+                items.push(json!({
+                    "id": call_id,
+                    "type": "function_call",
+                    "call_id": call_id,
+                    "name": name,
+                    "arguments": stringify_tool_arguments(invocation.get("args")),
+                    "status": "completed",
+                }));
+                emitted_calls.insert(call_id.clone());
             }
-            if let Some(result) = invocation.get("result") {
-                if !emitted_results.contains(&call_id)
-                    && (message.role == "tool" || !tool_result_call_ids.contains(&call_id))
-                {
-                    items.push(json!({
-                        "id": format!("{call_id}:output"),
-                        "type": "function_call_output",
-                        "call_id": call_id,
-                        "output": stringify_tool_payload(result),
-                    }));
-                    emitted_results.insert(call_id.clone());
-                }
+            if let Some(result) = invocation.get("result")
+                && !emitted_results.contains(&call_id)
+                && (message.role == "tool" || !tool_result_call_ids.contains(&call_id))
+            {
+                items.push(json!({
+                    "id": format!("{call_id}:output"),
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": stringify_tool_payload(result),
+                }));
+                emitted_results.insert(call_id.clone());
             }
         }
         let text = joined_text(&parts);

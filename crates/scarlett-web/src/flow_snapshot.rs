@@ -16,6 +16,7 @@ struct Export {
 #[derive(Deserialize)]
 struct Report {
     window: Window,
+    runs: Runs,
     boards: Vec<Board>,
     unknown_board_cards: u32,
     unknown_phase_stays: u32,
@@ -28,6 +29,17 @@ struct Window {
 }
 
 #[derive(Deserialize)]
+struct Runs {
+    started: u32,
+    complete: u32,
+    error: u32,
+    interrupted: u32,
+    unknown: u32,
+    running: u32,
+    success_rate: Option<f64>,
+}
+
+#[derive(Deserialize)]
 struct Board {
     board: String,
     completed: u32,
@@ -36,6 +48,7 @@ struct Board {
     flow_time_p85_ms: Option<u64>,
     flow_time_count: u32,
     efficiency: Option<f64>,
+    efficiency_count: u32,
     phases: Vec<Phase>,
     constraint: Option<String>,
 }
@@ -71,6 +84,22 @@ fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
+fn coherent_runs(runs: &Runs) -> bool {
+    let finished = [runs.complete, runs.error, runs.interrupted, runs.unknown]
+        .into_iter()
+        .try_fold(0u32, u32::checked_add);
+    finished.is_some_and(|finished| {
+        finished.checked_add(runs.running) == Some(runs.started)
+            && match runs.success_rate {
+                Some(rate) => {
+                    finished > 0
+                        && (rate - f64::from(runs.complete) / f64::from(finished)).abs() < 1e-9
+                }
+                None => finished == 0,
+            }
+    })
+}
+
 fn coherent_board_metrics(board: &Board) -> bool {
     if board.phases.len() > MAX_PHASES || board.completed_by_kind.len() > MAX_PHASES {
         return false;
@@ -85,6 +114,11 @@ fn coherent_board_metrics(board: &Board) -> bool {
     if super::flow_count::checked_kind_total(board.completed_by_kind.values().copied())
         != Some(board.completed)
         || board.flow_time_count > board.completed
+        || board.efficiency_count > board.flow_time_count
+        || match board.efficiency {
+            Some(e) => board.efficiency_count == 0 || !(0.0..=1.0).contains(&e),
+            None => board.efficiency_count != 0,
+        }
     {
         return false;
     }
@@ -93,15 +127,8 @@ fn coherent_board_metrics(board: &Board) -> bool {
         board.flow_time_p50_ms,
         board.flow_time_p85_ms,
     ) {
-        (0, None, None) => board.efficiency.is_none(),
-        (count @ 1.., Some(p50), Some(p85)) => {
-            p50 <= p85
-                && (count > 1 || p50 == p85)
-                && match board.efficiency {
-                    Some(e) => (count > 1 || p85 > 0) && (0.0..=1.0).contains(&e),
-                    None => p85 == 0,
-                }
-        }
+        (0, None, None) => true,
+        (count @ 1.., Some(p50), Some(p85)) => p50 <= p85 && (count > 1 || p50 == p85),
         _ => false,
     }
 }
@@ -111,7 +138,7 @@ fn read_export(text: &str) -> Result<Export, &'static str> {
         return Err("Choose a flow report no larger than 512 KB.");
     }
     let export: Export =
-        serde_json::from_str(text).map_err(|_| "This file is not a Scarlett flow report.")?;
+        serde_json::from_str(text).map_err(|_| "This file is not a current Scarlett flow report. Export it again if it came from an older version.")?;
     let report = &export.report;
     if report.window.since_ms > report.window.until_ms
         || [report.window.since_ms, report.window.until_ms]
@@ -120,6 +147,9 @@ fn read_export(text: &str) -> Result<Export, &'static str> {
         || report.boards.len() > MAX_BOARDS
     {
         return Err("The report window or board count is out of range.");
+    }
+    if !coherent_runs(&report.runs) {
+        return Err("The report contains inconsistent run counts.");
     }
     let mut boards = BTreeSet::new();
     for board in &report.boards {
@@ -239,11 +269,13 @@ pub(super) fn FlowSnapshot() -> Element {
     rsx! {
         section { class: "flow-snapshot", aria_labelledby: "flow-snapshot-heading",
             h2 { id: "flow-snapshot-heading", "Flow report" }
-            p { class: "muted", "Open a Scarlett flow JSON export. The file stays in this tab; it is not uploaded or associated with this factory." }
+            p { id: "flow-export-help", class: "muted", "Open a Scarlett flow JSON export. The file stays in this tab; it is not uploaded or associated with this factory." }
             div { class: "flow-snapshot-controls",
                 label { r#for: "flow-export", "Flow report JSON" }
                 input {
                     id: "flow-export", r#type: "file", accept: ".json,application/json",
+                    aria_describedby: if matches!(&*current, ImportState::Failed(_)) { "flow-export-help flow-export-error" } else { "flow-export-help" },
+                    "aria-invalid": if matches!(&*current, ImportState::Failed(_)) { "true" } else { "false" },
                     disabled: matches!(&*current, ImportState::Reading),
                     onchange: move |event: FormEvent| async move {
                         let file = event.files().into_iter().next();
@@ -257,7 +289,7 @@ pub(super) fn FlowSnapshot() -> Element {
             }
             match &*current {
                 ImportState::Reading => rsx! { p { role: "status", "Reading report…" } },
-                ImportState::Failed(message) => rsx! { p { role: "alert", class: "error", "{message}" } },
+                ImportState::Failed(message) => rsx! { p { id: "flow-export-error", role: "alert", class: "error", "{message}" } },
                 ImportState::Loaded(value) => render_export(value),
                 ImportState::Empty => rsx! { p { class: "muted", "No snapshot loaded. Delivery metrics above are still available." } },
             }
@@ -276,6 +308,7 @@ fn render_export(value: &Export) -> Element {
                 "Excluded: {report.unknown_board_cards} cards on unknown boards, {report.unknown_phase_stays} unknown phase records, {value.malformed.len()} malformed cards."
             }
         }
+        {render_runs(&report.runs)}
         if report.boards.is_empty() {
             p { class: "muted", "This snapshot has no boards." }
         }
@@ -285,13 +318,30 @@ fn render_export(value: &Export) -> Element {
     }
 }
 
+fn render_runs(runs: &Runs) -> Element {
+    let success = runs
+        .success_rate
+        .map_or_else(|| "Not measured".into(), scarlett_core::flow::percent);
+    rsx! {
+        dl { class: "metrics-tiles",
+            div { dt { "Run success" } dd { "{success}" } }
+            div { dt { "Runs started" } dd { "{runs.started}" } }
+            div { dt { "Complete" } dd { "{runs.complete}" } }
+            div { dt { "Error" } dd { "{runs.error}" } }
+            div { dt { "Interrupted" } dd { "{runs.interrupted}" } }
+            div { dt { "Unknown" } dd { "{runs.unknown}" } }
+            div { dt { "Still running" } dd { "{runs.running}" } }
+        }
+        p { class: "muted", "Runs that started in the report window. Run success is complete runs over every run that is no longer running, including runs with an unknown outcome." }
+    }
+}
+
 fn render_board(board: &Board) -> Element {
     let p50 = optional_duration(board.flow_time_p50_ms);
     let p85 = optional_duration(board.flow_time_p85_ms);
-    let efficiency = board.efficiency.map_or_else(
-        || "Not measured".into(),
-        |value| format!("{:.0}% upper bound", value * 100.0),
-    );
+    let efficiency = board
+        .efficiency
+        .map_or_else(|| "Not measured".into(), scarlett_core::flow::percent);
     let constraint = board.constraint.as_deref().unwrap_or("Not measured");
     rsx! {
         article { key: "{board.board}", class: "flow-board",
@@ -302,7 +352,7 @@ fn render_board(board: &Board) -> Element {
                 div { dt { "Flow time p85" } dd { "{p85}" } }
                 div { dt { "Flow efficiency" } dd { "{efficiency}" } }
             }
-            p { class: "muted", "{board.flow_time_count} samples, measured from first working phase to the report’s selected terminal phase. Working-stage time is an upper bound, not measured agent-active time." }
+            p { class: "muted", "{board.flow_time_count} samples, measured from first working phase to the report’s selected terminal phase. Flow efficiency is the share of that time covered by recorded runs, for the {board.efficiency_count} samples whose runs all have a known end." }
             p { strong { "Longest in-flow dwell: " } "{constraint}" }
             table { class: "overview-table",
                 caption { "Load and dwell by phase" }
@@ -341,10 +391,6 @@ fn render_board(board: &Board) -> Element {
 mod tests {
     use super::*;
 
-    
-
-    
-
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
         assert_eq!(duration(0), "0s");
@@ -356,15 +402,23 @@ mod tests {
         assert_eq!(duration(90_000_000), "1d 1h");
     }
 
-    
-
-    
-
-    
-
-    
-
-    
+    #[test]
+    fn run_counts_must_add_up_and_match_the_success_rate() {
+        let runs = |started, unknown, running, success_rate| Runs {
+            started,
+            complete: 1,
+            error: 1,
+            interrupted: 0,
+            unknown,
+            running,
+            success_rate,
+        };
+        assert!(coherent_runs(&runs(5, 2, 1, Some(0.25))));
+        assert!(!coherent_runs(&runs(4, 2, 1, Some(0.25))));
+        assert!(!coherent_runs(&runs(5, 2, 1, Some(0.5))));
+        assert!(!coherent_runs(&runs(5, 2, 1, None)));
+        assert!(!coherent_runs(&runs(1, u32::MAX, 0, Some(0.25))));
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Step {
@@ -405,10 +459,4 @@ mod tests {
             _ => (false, seen),
         }
     }
-
-    
-
-    
-
-    
 }

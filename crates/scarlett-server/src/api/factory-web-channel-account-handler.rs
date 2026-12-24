@@ -299,6 +299,8 @@ impl TokenEndpoint for SlackTokens {
             tokio::runtime::Handle::current().block_on(async {
                 let response = rig_reqwest::reqwest::Client::builder()
                     .timeout(Duration::from_millis(timeout_ms))
+                    // The form holds the client secret; never send it on.
+                    .redirect(rig_reqwest::reqwest::redirect::Policy::none())
                     .build()
                     .map_err(store_error)?
                     .post(url)
@@ -314,6 +316,28 @@ impl TokenEndpoint for SlackTokens {
                 let ok = response.status().is_success();
                 let json = response.json::<Value>().await.ok();
                 Ok(TokenHttpResponse { ok, json })
+            })
+        })
+    }
+
+    fn get_json(&self, url: &str, timeout_ms: u64) -> Result<Option<Value>, StoreError> {
+        if url != "https://slack.com/openid/connect/keys" {
+            return Ok(None);
+        }
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let response = rig_reqwest::reqwest::Client::builder()
+                    .timeout(Duration::from_millis(timeout_ms))
+                    .build()
+                    .map_err(store_error)?
+                    .get(url)
+                    .send()
+                    .await
+                    .map_err(store_error)?;
+                if !response.status().is_success() {
+                    return Ok(None);
+                }
+                Ok(response.json::<Value>().await.ok())
             })
         })
     }
@@ -402,4 +426,53 @@ fn row_account(row: &sqlx::postgres::PgRow) -> Result<AccountLink, StoreError> {
 }
 fn store_error(error: impl std::fmt::Display) -> StoreError {
     StoreError(error.to_string())
+}
+
+#[cfg(test)]
+mod slack_token_redirect_tests {
+    use super::*;
+    use axum::http::{StatusCode, header::LOCATION};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_client_secret_is_not_sent_on_to_a_redirect_target() -> std::io::Result<()> {
+        for status in [
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+        ] {
+            let bodies = Arc::new(Mutex::new(Vec::<(&str, String)>::new()));
+            let (token, elsewhere) = (Arc::clone(&bodies), Arc::clone(&bodies));
+            let app = axum::Router::new()
+                .route(
+                    "/token",
+                    axum::routing::post(move |body: String| async move {
+                        token.lock().unwrap().push(("token", body));
+                        (status, [(LOCATION, "/elsewhere")])
+                    }),
+                )
+                .route(
+                    "/elsewhere",
+                    axum::routing::post(move |body: String| async move {
+                        elsewhere.lock().unwrap().push(("elsewhere", body));
+                        r#"{"ok":true}"#
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let url = format!("http://{}/token", listener.local_addr()?);
+            let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+            let response = SlackTokens
+                .post_form(&url, &[("client_secret", "secret")], 5_000)
+                .map_err(|error| std::io::Error::other(error.0))?;
+            server.abort();
+
+            assert!(!response.ok, "{status} must not count as a token");
+            assert_eq!(
+                *bodies.lock().unwrap(),
+                [("token", "client_secret=secret".to_owned())],
+                "{status}"
+            );
+        }
+        Ok(())
+    }
 }

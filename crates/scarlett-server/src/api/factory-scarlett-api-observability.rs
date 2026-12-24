@@ -8,6 +8,29 @@ use serde_json::{Value, json};
 
 use super::{Original, native_json, observability_numeric_aggregate::Signal};
 
+fn admission_retry_after(response: &mut Response) {
+    response.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        axum::http::HeaderValue::from_static("1"),
+    );
+}
+
+fn observability_json(
+    status: StatusCode,
+    body: Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    native_json(status, body, headers)
+}
+
+fn observability_response(
+    status: StatusCode,
+    body: String,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    super::native_raw_json(status, body, headers)
+}
+
 #[path = "factory-observability-media.rs"]
 pub(super) mod media;
 #[path = "factory-observability-mutations.rs"]
@@ -94,10 +117,22 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => {
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
                     let mut body = String::new();
                     scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
-                    super::native_raw_json(status, body, &headers)
+                    let mut response = observability_response(status, body, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
                 }
                 Err(error) => {
                     tracing::warn!(%error, kind = signal.kind(), "Numeric observability aggregate failed");
@@ -122,10 +157,22 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => {
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
                     let mut body = String::new();
                     scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
-                    super::native_raw_json(status, body, &headers)
+                    let mut response = observability_response(status, body, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
                 }
                 Err(error) => aggregate_failure(&headers, error, "Score aggregate failed"),
             };
@@ -143,7 +190,21 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, body)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = observability_response(status, body, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(error) => aggregate_failure(&headers, error, "Score percentiles failed"),
             };
         }
@@ -159,7 +220,21 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, body)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = observability_response(status, body, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(error) => aggregate_failure(&headers, error, "Metric percentiles failed"),
             };
         }
@@ -187,7 +262,7 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Ok((status, body)) => observability_response(status, body, &headers),
                 Err(error) => timeseries_failure(&headers, error, "Feedback time series failed"),
             };
         }
@@ -215,7 +290,7 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Ok((status, body)) => observability_response(status, body, &headers),
                 Err(error) => timeseries_failure(&headers, error, "Score time series failed"),
             };
         }
@@ -232,7 +307,12 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok(Reply::Json(status, payload)) => native_json(status, payload, &headers),
+                Ok(Reply::Json(status, payload)) => observability_json(status, payload, &headers),
+                Ok(Reply::AdmissionBusy(status, payload)) => {
+                    let mut response = native_json(status, payload, &headers);
+                    admission_retry_after(&mut response);
+                    response
+                }
                 Ok(Reply::Encoded(payload)) => {
                     super::native_raw_json(StatusCode::OK, payload, &headers)
                 }
@@ -253,7 +333,8 @@ pub(super) async fn handle(
             let parsed_media = match media::parse(&headers, body).await {
                 Ok(parsed_media) => parsed_media,
                 Err(reason) => {
-                    tracing::warn!(%reason, "Trace discovery body rejected");
+                    // The reason quotes the request body; it goes to the caller only.
+                    tracing::warn!("Trace discovery body rejected");
                     return native_json(
                         StatusCode::BAD_REQUEST,
                         json!({"error": "Invalid request body", "issues": [{"field": "body", "message": reason}]}),
@@ -269,7 +350,21 @@ pub(super) async fn handle(
             )
             .await;
             return match outcome {
-                Ok((status, payload)) => native_json(status, payload, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = observability_json(status, payload, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(message) => {
                     tracing::warn!(%message, "Trace discovery failed");
                     native_json(
@@ -293,7 +388,21 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = super::native_raw_json(status, payload, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(error) => aggregate_failure(&headers, error, "Score breakdown failed"),
             };
         }
@@ -309,7 +418,21 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = super::native_raw_json(status, payload, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(error) => aggregate_failure(&headers, error, "Feedback breakdown failed"),
             };
         }
@@ -325,21 +448,65 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Ok(outcome) => {
+                    let (busy, (status, body)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = observability_response(status, body, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
                 Err(error) => aggregate_failure(&headers, error, "Feedback percentiles failed"),
             };
         }
-        if matches!(
-            path.as_str(),
-            "/api/observability/metrics/breakdown" | "/api/observability/metrics/timeseries"
-        ) {
+        if path == "/api/observability/metrics/breakdown" {
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
                 Err(error) => return media::bad_request(&headers, error),
             };
             let zone = std::env::var_os("TZ");
             let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
-            let (outcome, failure) = if path.ends_with("/timeseries") {
+            return match super::observability_metric_breakdown::handle(
+                &storage.pool,
+                parsed,
+                local,
+                zone,
+            )
+            .await
+            {
+                Ok(outcome) => {
+                    let (busy, (status, payload)) = match outcome {
+                        super::observability_analytics::AdmissionReply::Complete(response) => {
+                            (false, response)
+                        }
+                        super::observability_analytics::AdmissionReply::Busy(response) => {
+                            (true, response)
+                        }
+                    };
+                    let mut response = super::native_raw_json(status, payload, &headers);
+                    if busy {
+                        admission_retry_after(&mut response);
+                    }
+                    response
+                }
+                Err(error) => timeseries_failure(&headers, error, "Metric breakdown failed"),
+            };
+        }
+        if path == "/api/observability/metrics/timeseries" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            let zone = std::env::var_os("TZ");
+            let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            let outcome = {
                 let query = super::observability_metric_timeseries::handle(
                     &storage.pool,
                     parts.uri.query(),
@@ -348,13 +515,13 @@ pub(super) async fn handle(
                     zone,
                 );
                 #[cfg(test)]
-                let outcome = if parts
+                if parts
                     .extensions
                     .get::<MetricTimeSeriesDeadlineForTest>()
                     .is_some()
                 {
                     match tokio::time::timeout(std::time::Duration::ZERO, query).await {
-                        Ok(result) => result.map(|(status, body)| (status, body.into_bytes())),
+                        Ok(result) => result,
                         Err(_) => Err(
                             super::observability_numeric_aggregate::AggregateError::Deadline(
                                 "timeseries",
@@ -362,30 +529,16 @@ pub(super) async fn handle(
                         ),
                     }
                 } else {
-                    query
-                        .await
-                        .map(|(status, body)| (status, body.into_bytes()))
-                };
+                    query.await
+                }
                 #[cfg(not(test))]
-                let outcome = query
-                    .await
-                    .map(|(status, body)| (status, body.into_bytes()));
-                (outcome, "Metric time series failed")
-            } else {
-                (
-                    super::observability_metric_breakdown::handle(
-                        &storage.pool,
-                        parsed,
-                        local,
-                        zone,
-                    )
-                    .await,
-                    "Metric breakdown failed",
-                )
+                {
+                    query.await
+                }
             };
             return match outcome {
-                Ok((status, body)) => super::native_raw_json(status, body, &headers),
-                Err(error) => timeseries_failure(&headers, error, failure),
+                Ok((status, body)) => observability_response(status, body, &headers),
+                Err(error) => timeseries_failure(&headers, error, "Metric time series failed"),
             };
         }
         let parsed = match media::parse(&headers, body).await {
@@ -404,7 +557,21 @@ pub(super) async fn handle(
             _ => return not_found(),
         };
         return match outcome {
-            Ok((status, payload)) => native_json(status, payload, &headers),
+            Ok(outcome) => {
+                let (busy, (status, payload)) = match outcome {
+                    super::observability_analytics::AdmissionReply::Complete(response) => {
+                        (false, response)
+                    }
+                    super::observability_analytics::AdmissionReply::Busy(response) => {
+                        (true, response)
+                    }
+                };
+                let mut response = observability_json(status, payload, &headers);
+                if busy {
+                    admission_retry_after(&mut response);
+                }
+                response
+            }
             Err(error) => {
                 tracing::warn!(%error, "{failure}");
                 native_json(
@@ -459,7 +626,21 @@ pub(super) async fn handle(
         return match super::observability_discovery::read_metric(pool, &path, request.uri().query())
             .await
         {
-            Ok((status, body)) => native_json(status, body, headers),
+            Ok(outcome) => {
+                let (busy, (status, body)) = match outcome {
+                    super::observability_analytics::AdmissionReply::Complete(response) => {
+                        (false, response)
+                    }
+                    super::observability_analytics::AdmissionReply::Busy(response) => {
+                        (true, response)
+                    }
+                };
+                let mut response = observability_json(status, body, headers);
+                if busy {
+                    admission_retry_after(&mut response);
+                }
+                response
+            }
             Err(error) => {
                 tracing::warn!(%error, "Metric discovery failed");
                 native_json(
@@ -571,13 +752,21 @@ fn timeseries_failure(
     use super::observability_numeric_aggregate::AggregateError;
 
     tracing::warn!(%error, "{failure}");
+    let busy = matches!(error, AggregateError::AdmissionBusy(_));
     let (status, message) = match error {
+        AggregateError::AdmissionBusy(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
+        }
         AggregateError::Database { .. } => (StatusCode::INTERNAL_SERVER_ERROR, failure.to_owned()),
         AggregateError::Readiness(_) => (StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
         AggregateError::Deadline(_) => (StatusCode::SERVICE_UNAVAILABLE, failure.to_owned()),
         error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    native_json(status, json!({"error": message}), headers)
+    let mut response = native_json(status, json!({"error": message}), headers);
+    if busy {
+        admission_retry_after(&mut response);
+    }
+    response
 }
 
 async fn completed_trace_query(
@@ -593,7 +782,12 @@ async fn completed_trace_query(
     };
     use super::observability_trace_query::{Reply, handle};
     match handle(pool, parsed, local, auth).await {
-        Ok(Reply::Json(status, body)) => native_json(status, body, headers),
+        Ok(Reply::Json(status, body)) => observability_json(status, body, headers),
+        Ok(Reply::AdmissionBusy(status, body)) => {
+            let mut response = native_json(status, body, headers);
+            admission_retry_after(&mut response);
+            response
+        }
         Ok(Reply::Encoded(body)) => super::native_raw_json(StatusCode::OK, body, headers),
         Err(error) => {
             tracing::warn!(%error, "Completed trace query failed");
@@ -798,7 +992,7 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod query_validation_tests {
-    use super::{validate_pagination_and_filters, StatusCode};
+    use super::{StatusCode, validate_pagination_and_filters};
 
     #[test]
     fn mode_must_be_a_supported_value_for_every_occurrence() {

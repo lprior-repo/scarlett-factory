@@ -34,6 +34,7 @@ fn report(history: Vec<Stay>) -> Result<serde_json::Value, serde_json::Error> {
     let report = compute_flow(
         &[board],
         &[card],
+        &[],
         Window {
             since_ms: 0,
             until_ms: 10,
@@ -110,12 +111,13 @@ fn distinguishes_an_unclosed_stay_from_an_explicit_close_at_the_numeric_limit() 
         first_load(compute_flow(
             std::slice::from_ref(&board),
             &[card(None)],
+            &[],
             window
         )),
         Some(1)
     );
     assert_eq!(
-        first_load(compute_flow(&[board], &[card(Some(i64::MAX))], window)),
+        first_load(compute_flow(&[board], &[card(Some(i64::MAX))], &[], window)),
         Some(0)
     );
 }

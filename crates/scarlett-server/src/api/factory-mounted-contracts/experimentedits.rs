@@ -195,7 +195,10 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
-    assert_eq!(absent["error"], "Experiment result not found: missing-result");
+    assert_eq!(
+        absent["error"],
+        "Experiment result not found: missing-result"
+    );
 
     let foreign_experiment = "foreign-experiment-results";
     seed_dataset(&fx.pool, "mounted-experiment-results-foreign").await?;
@@ -222,13 +225,19 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
-    assert_eq!(foreign["error"], "Experiment result not found: foreign-result");
+    assert_eq!(
+        foreign["error"],
+        "Experiment result not found: foreign-result"
+    );
     let persisted_foreign: (Option<String>, Option<String>, Option<Value>) = sqlx::query_as(
         "SELECT status,comment,output FROM scarlett_experiment_results WHERE id='foreign-result'",
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(persisted_foreign, (None, None, Some(json!({"answer":"secret"}))));
+    assert_eq!(
+        persisted_foreign,
+        (None, None, Some(json!({"answer":"secret"})))
+    );
 
     sqlx::query(
         r#"UPDATE scarlett_experiment_results SET "organizationId"='foreign-org'

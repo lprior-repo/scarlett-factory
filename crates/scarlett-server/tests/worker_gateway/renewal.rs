@@ -9,22 +9,44 @@ pub(super) fn curl_post_json(
 ) -> TestResult<CurlResponse> {
     let output = tempfile::NamedTempFile::new()?;
     let mut command = Command::new("curl");
-    command.args(["--silent", "--show-error", "--noproxy", "*", "--http1.1", "--max-time", "5", "--cacert"]);
+    command.args([
+        "--silent",
+        "--show-error",
+        "--noproxy",
+        "*",
+        "--http1.1",
+        "--max-time",
+        "5",
+        "--cacert",
+    ]);
     command.arg(ca);
     if let Some((cert, key)) = identity {
         command.arg("--cert").arg(cert).arg("--key").arg(key);
     }
     let mut child = command
-        .args(["--request", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"])
-        .arg("--output").arg(output.path())
-        .arg("--write-out").arg("%{http_code}\\n%{content_type}")
+        .args([
+            "--request",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+        ])
+        .arg("--output")
+        .arg(output.path())
+        .arg("--write-out")
+        .arg("%{http_code}\\n%{content_type}")
         .arg(format!("{base}{route}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
     use std::io::Write;
-    child.stdin.take().ok_or_else(|| io::Error::other("curl stdin was not piped"))?.write_all(body)?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("curl stdin was not piped"))?
+        .write_all(body)?;
     let result = child.wait_with_output()?;
     let response_metadata = String::from_utf8_lossy(&result.stdout);
     let (status, content_type) = response_metadata
@@ -72,7 +94,10 @@ pub(super) fn run_worker_renew(
 }
 
 pub(super) fn assert_renewal_refused(output: Output) {
-    assert!(!output.status.success(), "worker-renew unexpectedly succeeded");
+    assert!(
+        !output.status.success(),
+        "worker-renew unexpectedly succeeded"
+    );
 }
 
 pub(super) struct RenewalContext {
@@ -104,9 +129,10 @@ pub(super) async fn exercise(
     .bind(reservation_id)
     .fetch_one(&database.pool)
     .await?;
-    let now_ms: i64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
-        .fetch_one(&database.pool)
-        .await?;
+    let now_ms: i64 =
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&database.pool)
+            .await?;
     let shortened_expiry = now_ms + 10_000;
     assert!(shortened_expiry < original_expiry);
     sqlx::query("UPDATE public.scarlett_fleet_reservations SET lease_expires_at_ms = $2 WHERE reservation_id = $1")
@@ -121,27 +147,34 @@ pub(super) async fn exercise(
         "not_after_ms": renewal_deadline,
     });
     let renewal_manifest = serde_json::to_vec(&renewal_manifest)?;
-    let renewal_gateway = Gateway::start(database_url, &renewal_manifest, artifact_root, files).await?;
+    let renewal_gateway =
+        Gateway::start(database_url, &renewal_manifest, artifact_root, files).await?;
     let renewal_identity = Some((files.worker_cert.as_path(), files.worker_key.as_path()));
     let malformed_requests = [
         (serde_json::json!({}), "422"),
-        (serde_json::json!({
-            "worker_id": worker_id,
-            "work_id": work_id,
-            "repo_id": repo_id,
-            "reservation_id": reservation_id,
-            "generation": "not-an-integer",
-            "provider_run_id": "provider-run-gateway",
-        }), "422"),
-        (serde_json::json!({
-            "worker_id": worker_id,
-            "work_id": work_id,
-            "repo_id": repo_id,
-            "reservation_id": reservation_id,
-            "generation": generation,
-            "provider_run_id": "provider-run-gateway",
-            "unexpected": true,
-        }), "422"),
+        (
+            serde_json::json!({
+                "worker_id": worker_id,
+                "work_id": work_id,
+                "repo_id": repo_id,
+                "reservation_id": reservation_id,
+                "generation": "not-an-integer",
+                "provider_run_id": "provider-run-gateway",
+            }),
+            "422",
+        ),
+        (
+            serde_json::json!({
+                "worker_id": worker_id,
+                "work_id": work_id,
+                "repo_id": repo_id,
+                "reservation_id": reservation_id,
+                "generation": generation,
+                "provider_run_id": "provider-run-gateway",
+                "unexpected": true,
+            }),
+            "422",
+        ),
     ];
     for (malformed, expected_status) in malformed_requests {
         let response = curl_post_json(
@@ -188,10 +221,20 @@ pub(super) async fn exercise(
         generation,
         "provider-run-gateway",
     )?;
-    assert!(cli_renewal.status.success(), "worker-renew failed: {}", String::from_utf8_lossy(&cli_renewal.stderr));
+    assert!(
+        cli_renewal.status.success(),
+        "worker-renew failed: {}",
+        String::from_utf8_lossy(&cli_renewal.stderr)
+    );
     let cli_renewal_json: Value = serde_json::from_slice(&cli_renewal.stdout)?;
-    assert_eq!(cli_renewal_json.as_object().map(|fields| fields.len()), Some(1));
-    assert_eq!(cli_renewal_json["lease_expires_at_ms"].as_i64(), Some(renewal_deadline));
+    assert_eq!(
+        cli_renewal_json.as_object().map(|fields| fields.len()),
+        Some(1)
+    );
+    assert_eq!(
+        cli_renewal_json["lease_expires_at_ms"].as_i64(),
+        Some(renewal_deadline)
+    );
     let cli_persisted_expiry: i64 = sqlx::query_scalar(
         "SELECT lease_expires_at_ms FROM public.scarlett_fleet_reservations WHERE reservation_id = $1",
     )
@@ -219,12 +262,18 @@ pub(super) async fn exercise(
         renewal_identity,
         &valid_request,
     )?;
-    assert!(wire_success.success, "renewal HTTP request failed before an HTTP response");
+    assert!(
+        wire_success.success,
+        "renewal HTTP request failed before an HTTP response"
+    );
     assert_eq!(wire_success.status, "200");
     assert!(wire_success.content_type.starts_with("application/json"));
     let wire_success: Value = serde_json::from_slice(&wire_success.body)?;
     assert_eq!(wire_success.as_object().map(|fields| fields.len()), Some(1));
-    assert_eq!(wire_success["lease_expires_at_ms"].as_i64(), Some(renewal_deadline));
+    assert_eq!(
+        wire_success["lease_expires_at_ms"].as_i64(),
+        Some(renewal_deadline)
+    );
     let wire_persisted_expiry: i64 = sqlx::query_scalar(
         "SELECT lease_expires_at_ms FROM public.scarlett_fleet_reservations WHERE reservation_id = $1",
     )
@@ -232,7 +281,11 @@ pub(super) async fn exercise(
     .fetch_one(&database.pool)
     .await?;
     assert_eq!(wire_persisted_expiry, renewal_deadline);
-    assert!(wire_success["lease_expires_at_ms"].as_i64().is_some_and(|expiry| expiry <= renewal_deadline));
+    assert!(
+        wire_success["lease_expires_at_ms"]
+            .as_i64()
+            .is_some_and(|expiry| expiry <= renewal_deadline)
+    );
 
     let renewed = run_worker_renew(
         &renewal_gateway,
@@ -246,10 +299,17 @@ pub(super) async fn exercise(
         generation,
         "provider-run-gateway",
     )?;
-    assert!(renewed.status.success(), "worker-renew failed: {}", String::from_utf8_lossy(&renewed.stderr));
+    assert!(
+        renewed.status.success(),
+        "worker-renew failed: {}",
+        String::from_utf8_lossy(&renewed.stderr)
+    );
     let renewed_json: Value = serde_json::from_slice(&renewed.stdout)?;
     assert_eq!(renewed_json.as_object().map(|fields| fields.len()), Some(1));
-    assert_eq!(renewed_json["lease_expires_at_ms"].as_i64(), Some(renewal_deadline));
+    assert_eq!(
+        renewed_json["lease_expires_at_ms"].as_i64(),
+        Some(renewal_deadline)
+    );
     let persisted_expiry: i64 = sqlx::query_scalar(
         "SELECT lease_expires_at_ms FROM public.scarlett_fleet_reservations WHERE reservation_id = $1",
     )
@@ -265,7 +325,8 @@ pub(super) async fn exercise(
         "not_after_ms": shorter_deadline,
     });
     let shorter_manifest = serde_json::to_vec(&shorter_manifest)?;
-    let shorter_gateway = Gateway::start(database_url, &shorter_manifest, artifact_root, files).await?;
+    let shorter_gateway =
+        Gateway::start(database_url, &shorter_manifest, artifact_root, files).await?;
     let refused_shorter = run_worker_renew(
         &shorter_gateway,
         files,
@@ -296,9 +357,10 @@ pub(super) async fn exercise(
     });
     let long_manifest = serde_json::to_vec(&long_manifest)?;
     let long_gateway = Gateway::start(database_url, &long_manifest, artifact_root, files).await?;
-    let current_db_now_ms: i64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
-        .fetch_one(&database.pool)
-        .await?;
+    let current_db_now_ms: i64 =
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&database.pool)
+            .await?;
     let long_expiry = current_db_now_ms + 40_000;
     assert!(long_expiry > current_db_now_ms + default_lease_ms);
     assert!(long_expiry < long_deadline);
@@ -319,9 +381,16 @@ pub(super) async fn exercise(
         generation,
         "provider-run-gateway",
     )?;
-    assert!(not_shortened.status.success(), "worker-renew rejected a live expiry within delegated authority: {}", String::from_utf8_lossy(&not_shortened.stderr));
+    assert!(
+        not_shortened.status.success(),
+        "worker-renew rejected a live expiry within delegated authority: {}",
+        String::from_utf8_lossy(&not_shortened.stderr)
+    );
     let not_shortened_json: Value = serde_json::from_slice(&not_shortened.stdout)?;
-    assert_eq!(not_shortened_json["lease_expires_at_ms"].as_i64(), Some(long_expiry));
+    assert_eq!(
+        not_shortened_json["lease_expires_at_ms"].as_i64(),
+        Some(long_expiry)
+    );
     let unchanged_long_expiry: i64 = sqlx::query_scalar(
         "SELECT lease_expires_at_ms FROM public.scarlett_fleet_reservations WHERE reservation_id = $1",
     )
@@ -335,15 +404,45 @@ pub(super) async fn exercise(
         .execute(&database.pool)
         .await?;
 
-    for (cert, key, requested_worker, requested_work, requested_repo, requested_reservation, requested_generation, provider_run_id) in [
+    for (
+        cert,
+        key,
+        requested_worker,
+        requested_work,
+        requested_repo,
+        requested_reservation,
+        requested_generation,
+        provider_run_id,
+    ) in [
         (
-            files.unlisted_cert.as_path(), files.unlisted_key.as_path(), worker_id, work_id, repo_id, reservation_id, generation, "provider-run-gateway",
+            files.unlisted_cert.as_path(),
+            files.unlisted_key.as_path(),
+            worker_id,
+            work_id,
+            repo_id,
+            reservation_id,
+            generation,
+            "provider-run-gateway",
         ),
         (
-            files.worker_cert.as_path(), files.worker_key.as_path(), worker_id, work_id, repo_id, reservation_id, generation + 1, "provider-run-gateway",
+            files.worker_cert.as_path(),
+            files.worker_key.as_path(),
+            worker_id,
+            work_id,
+            repo_id,
+            reservation_id,
+            generation + 1,
+            "provider-run-gateway",
         ),
         (
-            files.worker_cert.as_path(), files.worker_key.as_path(), worker_id, work_id, repo_id, reservation_id, generation, "wrong-provider-run",
+            files.worker_cert.as_path(),
+            files.worker_key.as_path(),
+            worker_id,
+            work_id,
+            repo_id,
+            reservation_id,
+            generation,
+            "wrong-provider-run",
         ),
     ] {
         let rejected_request = serde_json::to_vec(&serde_json::json!({

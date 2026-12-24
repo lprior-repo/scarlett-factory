@@ -1,14 +1,17 @@
-use scarlett_core::flow::{Board, Card, Phase, PhaseKind, Stay};
+use chrono::{DateTime, Utc};
+use scarlett_core::flow::{Board, Card, Phase, PhaseKind, Run, RunEnd, RunOutcome, Stay};
 use serde::Deserialize;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Row};
-use std::str::FromStr;
 use std::time::Duration;
+
+use crate::pg::native_database::connect_options;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub boards: Vec<Board>,
     pub cards: Vec<Card>,
+    pub runs: Vec<Run>,
     pub malformed: Vec<String>,
 }
 
@@ -31,6 +34,16 @@ FROM factory_board_items b \
 WHERE b.org_id = $1 AND b.factory_project_id = $2 \
   AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = b.id) \
 ORDER BY b.id";
+
+// A run event stores the card id in work_item_id. Runs closed without an end
+// event still have the time they were closed, until their row is cleaned up.
+const RUNS_SQL: &str = "SELECT COALESCE(s.work_item_id, '') AS card_id, s.at AS started_at, \
+  e.at AS ended_at, e.outcome, o.closed_at, o.kickoff_id IS NOT NULL AS tracked \
+FROM scarlett.event s \
+LEFT JOIN scarlett.event e ON e.run_id = s.run_id AND e.kind = 'run_end' \
+LEFT JOIN factory_open_runs o ON o.kickoff_id = s.run_id \
+WHERE s.kind = 'run_start' AND s.org_id = $1 AND s.factory_project_id = $2 \
+ORDER BY s.id";
 
 #[derive(Deserialize)]
 struct RawStay {
@@ -61,7 +74,7 @@ pub fn work_board() -> Board {
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
-    let options = PgConnectOptions::from_str(database_url).map_err(|_| StoreError::InvalidUrl)?;
+    let options = connect_options(database_url).map_err(|_| StoreError::InvalidUrl)?;
     let after_scheme = database_url
         .split_once("://")
         .map_or(database_url, |(_, rest)| rest);
@@ -112,6 +125,48 @@ fn parse_history(value: serde_json::Value) -> Option<Vec<Stay>> {
                 entered_ms: millis(&s.entered_at)?,
                 stage: s.stage,
                 exited_ms,
+            })
+        })
+        .collect()
+}
+
+fn run_outcome(text: &str) -> RunOutcome {
+    match text {
+        "complete" => RunOutcome::Complete,
+        "error" => RunOutcome::Error,
+        "interrupted" => RunOutcome::Interrupted,
+        _ => RunOutcome::Unknown,
+    }
+}
+
+async fn load_runs(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Vec<Run>, sqlx::Error> {
+    let rows = sqlx::query(RUNS_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_all(pool)
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let started_at: DateTime<Utc> = row.try_get("started_at")?;
+            let ended_at: Option<DateTime<Utc>> = row.try_get("ended_at")?;
+            let outcome: Option<&str> = row.try_get("outcome")?;
+            let closed_at: Option<i64> = row.try_get("closed_at")?;
+            let end = match (ended_at, closed_at) {
+                (Some(at), _) => RunEnd::At {
+                    ended_ms: at.timestamp_millis(),
+                    outcome: outcome.map_or(RunOutcome::Unknown, run_outcome),
+                },
+                (None, Some(closed_ms)) => RunEnd::At {
+                    ended_ms: closed_ms,
+                    outcome: RunOutcome::Unknown,
+                },
+                (None, None) if row.try_get("tracked")? => RunEnd::Open,
+                (None, None) => RunEnd::Lost,
+            };
+            Ok(Run {
+                card_id: row.try_get("card_id")?,
+                started_ms: started_at.timestamp_millis(),
+                end,
             })
         })
         .collect()
@@ -171,9 +226,13 @@ pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loade
             None => malformed.push(id),
         }
     }
+    let runs = load_runs(pool, org_id, project_id)
+        .await
+        .map_err(query_error)?;
     Ok(Loaded {
         boards,
         cards,
+        runs,
         malformed,
     })
 }

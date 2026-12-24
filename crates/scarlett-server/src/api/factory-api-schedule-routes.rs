@@ -24,7 +24,10 @@ pub(super) fn router() -> Router<Original> {
             "/api/background-tasks/{*background_task_path}",
             any(factory_scarlett_api_schedules::handle),
         )
-        .route("/api/schedules", any(factory_scarlett_api_schedules::handle))
+        .route(
+            "/api/schedules",
+            any(factory_scarlett_api_schedules::handle),
+        )
         .route(
             "/api/schedules/{*schedule_path}",
             any(factory_scarlett_api_schedules::handle),

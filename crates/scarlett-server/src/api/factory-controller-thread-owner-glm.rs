@@ -112,7 +112,10 @@ async fn transfer(
     if thread_resource.as_deref() != Some(resource.as_str()) {
         return Err(TransferError::ThreadNotFound);
     }
-    let metadata: Value = row.try_get("metadata").map_err(TransferError::Storage)?;
+    let metadata: Value = row
+        .try_get::<Option<Value>, _>("metadata")
+        .map_err(TransferError::Storage)?
+        .unwrap_or(Value::Null);
     if metadata.get("ownerId").and_then(Value::as_str) == Some("local") {
         tx.commit().await.map_err(TransferError::Storage)?;
         return Ok(());
@@ -136,14 +139,11 @@ mod tests {
     use std::time::Duration;
 
     use super::super::BODY_LIMIT;
-    use super::super::test_support::{ensure_schema, registry, storage};
+    use super::super::test_support::{registry, storage, storage_at};
     use super::*;
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, Method, Request};
-
-    
-
-    
+    use replay_db_rs::{ReplayDb, ToolPaths};
 
     async fn replay(
         controller_id: &str,
@@ -176,12 +176,21 @@ mod tests {
         (status, value)
     }
 
-    
-
     #[tokio::test]
     async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {
-        ensure_schema().await;
-        let toctou_storage = storage();
+        let _db = ReplayDb::start(ToolPaths::from_path().expect("tool paths"))
+            .await
+            .expect("isolated controller database");
+        let toctou_storage = storage_at(&_db.url());
+        crate::fresh_schema::ensure_public_schema(
+            &mut *toctou_storage
+                .pool
+                .acquire()
+                .await
+                .expect("controller schema connection"),
+        )
+        .await
+        .expect("controller schema");
         let pool = &toctou_storage.pool;
         sqlx::query(
             r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
@@ -199,7 +208,7 @@ mod tests {
         .await
         .expect("resource moved");
         let handler_registry = registry();
-        let handler_storage = storage();
+        let handler_storage = storage_at(&_db.url());
         let handler = tokio::spawn(async move {
             let mut headers = HeaderMap::new();
             headers.insert(

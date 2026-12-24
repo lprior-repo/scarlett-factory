@@ -13,8 +13,6 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::timeout};
 
-const LISTING_SNAPSHOT: &str = "{}";
-
 use crate::units::{
     DispatchRuntime, Feed, Original, factory_scarlett_api_agent_controller::test_support, router,
 };
@@ -77,6 +75,21 @@ fn parse_events(body: &str) -> Result<Vec<Value>, serde_json::Error> {
         .filter(|line| *line != "[DONE]")
         .map(serde_json::from_str)
         .collect()
+}
+
+fn assert_listing(name: &str, result: &Value) {
+    match name {
+        "list-available-tools" => {
+            let tools = result["tools"].as_array().expect("tools are listed");
+            assert!(tools.iter().any(|tool| {
+                tool["id"] == "list-available-agents"
+                    && tool["description"].is_string()
+                    && tool["inputSchema"].is_object()
+            }));
+        }
+        "list-available-classifiers" => assert_eq!(result, &json!({"classifiers": []})),
+        _ => panic!("unsupported listing tool {name}"),
+    }
 }
 
 async fn child() -> TestResult {
@@ -236,7 +249,6 @@ async fn child() -> TestResult {
         3
     );
     assert!(events.iter().any(|event| event["type"] == "finish"));
-    let snapshot: Value = serde_json::from_str(LISTING_SNAPSHOT)?;
     for name in ["list-available-tools", "list-available-classifiers"] {
         let listed = json!({
             "messages":[{"role":"user","content":"List this catalog."}],
@@ -259,7 +271,7 @@ async fn child() -> TestResult {
             .find(|event| event["type"] == "tool-result")
             .map(|event| &event["payload"]["result"])
             .unwrap();
-        assert_eq!(result, &snapshot[name]);
+        assert_listing(name, result);
         assert!(events.iter().any(|event| event["type"] == "finish"));
     }
     server.abort();
@@ -268,8 +280,7 @@ async fn child() -> TestResult {
 }
 
 async fn openai_child() -> TestResult {
-    let storage =
-        test_support::storage_at("postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity");
+    let storage = test_support::storage_at(&std::env::var("SCARLETT_LISTING_DB")?);
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
     let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown);
     let app = router(
@@ -424,7 +435,6 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
         assert_eq!(requests[index]["tools"][0]["name"], name);
         assert_eq!(requests[index]["tool_choice"], json!({"type":"auto"}));
     }
-    let snapshot: Value = serde_json::from_str(LISTING_SNAPSHOT)?;
     for (index, name) in [
         (12, "list-available-tools"),
         (14, "list-available-classifiers"),
@@ -436,9 +446,9 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
             .flat_map(|message| message["content"].as_array().into_iter().flatten())
             .find(|part| part["type"] == "tool_result" && part["tool_use_id"] == "toolu_1")
             .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(result["content"].as_str().unwrap())?,
-            snapshot[name]
+        assert_listing(
+            name,
+            &serde_json::from_str::<Value>(result["content"].as_str().unwrap())?,
         );
     }
     let messages = requests[7]["messages"].as_array().unwrap();
@@ -530,6 +540,8 @@ async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
         "{}::openai_listing_front_door_preserves_multi_tool_order",
         module_path!().split_once("::").unwrap().1
     );
+    let fx = crate::units::observability_traces::delta_tests::fixture().await?;
+    let database_url = fx.url.clone();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = Command::new(executable)
             .arg("--exact")
@@ -538,6 +550,7 @@ async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
             .env_clear()
             .env("SCARLETT_ANTHROPIC_LISTING_CHILD", "yes")
             .env("SCARLETT_OPENAI_LISTING_CHILD", "yes")
+            .env("SCARLETT_LISTING_DB", database_url)
             .env("OPENAI_BASE_URL", format!("http://{addr}/v1"))
             .env("OPENAI_API_KEY", "synthetic")
             .stdout(Stdio::piped())

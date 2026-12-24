@@ -4,13 +4,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
+use scarlett_runtime::providers::RigChatProvider;
+use scarlett_runtime::turn::controller_chat::{ChatProvider, ChatReply};
 use scarlett_runtime::turn::provider::{Provider, WireRequest};
 use scarlett_runtime::turn::rig_http::RigProvider;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
-
-
 
 struct Received {
     head: String,
@@ -83,8 +83,6 @@ fn header_map(headers: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error
     Ok(map)
 }
 
-
-
 #[test]
 fn error_status_comes_back_as_the_reply() -> TestResult {
     let error_body = json!({"type": "error", "error": {"type": "overloaded_error"}});
@@ -98,6 +96,53 @@ fn error_status_comes_back_as_the_reply() -> TestResult {
     server.join().map_err(|_| "stub panicked")??;
     assert_eq!(reply.status, 500);
     assert_eq!(reply.body, error_body);
+    Ok(())
+}
+
+/// A provider that answers with a redirect to `target`, another origin.
+fn redirecting_to(target: &TcpListener) -> Result<(String, Server), Box<dyn Error>> {
+    target.set_nonblocking(true)?;
+    let location = format!("Location: http://{}/leak\r\n", target.local_addr()?);
+    serve_once("307 Temporary Redirect", location.leak(), "{}".to_owned())
+}
+
+fn assert_untouched(target: &TcpListener) {
+    let reached = target.accept().map(|_| ()).map_err(|error| error.kind());
+    assert_eq!(reached, Err(std::io::ErrorKind::WouldBlock));
+}
+
+#[test]
+fn redirect_to_another_origin_never_gets_the_key() -> TestResult {
+    let target = TcpListener::bind("127.0.0.1:0")?;
+    let (base, server) = redirecting_to(&target)?;
+    let reply = RigProvider::new(base)?.send(&WireRequest {
+        path: "/v1/messages".to_owned(),
+        headers: BTreeMap::from([("x-api-key".to_owned(), "secret".to_owned())]),
+        body: json!({"model": "m"}),
+    })?;
+    let received = server.join().map_err(|_| "stub panicked")??;
+    assert!(received.head.contains("x-api-key: secret"));
+    assert_eq!(reply.status, 307);
+    assert_untouched(&target);
+    Ok(())
+}
+
+#[test]
+fn chat_redirect_to_another_origin_fails_without_a_second_request() -> TestResult {
+    let target = TcpListener::bind("127.0.0.1:0")?;
+    let (base, server) = redirecting_to(&target)?;
+    let reply = RigChatProvider::new(&format!("{base}/v1"), "secret")?.stream(
+        &json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": true}),
+        &std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let failed = match reply {
+        Err(_) => true,
+        Ok(ChatReply::Status { status, .. }) => status == 307,
+        Ok(ChatReply::Stream(chunks)) => chunks.collect::<Result<Vec<_>, _>>().is_err(),
+    };
+    server.join().map_err(|_| "stub panicked")??;
+    assert!(failed);
+    assert_untouched(&target);
     Ok(())
 }
 

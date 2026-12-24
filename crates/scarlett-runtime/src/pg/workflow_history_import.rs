@@ -23,6 +23,10 @@ const OWNERS: &str = "public.scarlett_workflow_run_owners";
 const MAX_IMPORTED_ENTRIES: usize = 16_384;
 const MAX_IMPORT_PAGE: u32 = 32;
 const RETIRED_V1: &str = "public.scarlett_workflow_v1_retired";
+pub const NATIVE_AGENT_STREAM: &str = "native-agent-stream";
+pub const NATIVE_AGENT_APPROVAL: &str = "native-agent-generate-approval";
+const LIVE_SNAPSHOT_WORKFLOWS: &[&str] = &[NATIVE_AGENT_STREAM, NATIVE_AGENT_APPROVAL];
+const LEGACY_SOURCE_PREDICATE: &str = "NOT COALESCE(s.workflow_name = ANY($1), false)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowHistoryImportPage {
@@ -128,6 +132,9 @@ pub async fn import_workflow_history_v1(
 ) -> Result<WorkflowHistoryImportOutcome, WorkflowHistoryImportError> {
     if !valid_schema_name(schema) {
         return Err(WorkflowHistoryImportError::InvalidSchema);
+    }
+    if LIVE_SNAPSHOT_WORKFLOWS.contains(&workflow_name) {
+        return Ok(WorkflowHistoryImportOutcome::NoLegacySnapshot);
     }
     let mut tx = pool.begin().await?;
     configure_import_transaction(&mut tx).await?;
@@ -254,6 +261,26 @@ async fn source_table_exists(tx: &mut Transaction<'_, Postgres>) -> Result<bool,
         .await
 }
 
+pub async fn workflow_history_v1_source_is_empty(
+    pool: &PgPool,
+) -> Result<bool, WorkflowHistoryImportError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_snapshot') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(true);
+    }
+    let query = format!(
+        "SELECT NOT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot s \
+         WHERE {LEGACY_SOURCE_PREDICATE})"
+    );
+    Ok(sqlx::query_scalar(&query)
+        .bind(LIVE_SNAPSHOT_WORKFLOWS)
+        .fetch_one(pool)
+        .await?)
+}
+
 async fn ensure_supported_source_columns(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<(), WorkflowHistoryImportError> {
@@ -277,17 +304,19 @@ async fn source_v1_keys(
     tx: &mut Transaction<'_, Postgres>,
     limit: u32,
 ) -> Result<Vec<(Option<String>, Option<String>, bool)>, sqlx::Error> {
-    sqlx::query_as(
+    let query = format!(
         "SELECT s.workflow_name, s.run_id, EXISTS (SELECT 1 FROM public.scarlett_workflow_v1_retired r \
              WHERE r.source_schema = 'public' \
                AND r.workflow_name IS NOT DISTINCT FROM s.workflow_name \
                AND r.run_id IS NOT DISTINCT FROM s.run_id AND r.source_retired) \
-         FROM public.scarlett_workflow_snapshot s \
-         ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $1",
-    )
-    .bind(i64::from(limit))
-    .fetch_all(&mut **tx)
-    .await
+         FROM public.scarlett_workflow_snapshot s WHERE {LEGACY_SOURCE_PREDICATE} \
+         ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $2"
+    );
+    sqlx::query_as(&query)
+        .bind(LIVE_SNAPSHOT_WORKFLOWS)
+        .bind(i64::from(limit))
+        .fetch_all(&mut **tx)
+        .await
 }
 
 async fn source_key_row_count(
@@ -321,6 +350,7 @@ async fn lock_and_count_legacy_rows(
     Ok(i64::try_from(rows.len()).unwrap_or(i64::MAX))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn retain_legacy_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     table: &str,
@@ -440,16 +470,16 @@ async fn import_one_in_transaction(
         legacy.created_at_zoned,
     )
     .await?;
-    if retire_source {
-        if let Some(native_run) = &native {
-            if native_run.legacy_wins && !is_terminal_status(&native_run.status) {
-                return Err(WorkflowHistoryImportError::NonTerminalStatus {
-                    workflow_name: workflow_name.to_owned(),
-                    run_id: run_id.to_owned(),
-                    status: native_run.status.clone(),
-                });
-            }
-        }
+    if retire_source
+        && let Some(native_run) = &native
+        && native_run.legacy_wins
+        && !is_terminal_status(&native_run.status)
+    {
+        return Err(WorkflowHistoryImportError::NonTerminalStatus {
+            workflow_name: workflow_name.to_owned(),
+            run_id: run_id.to_owned(),
+            status: native_run.status.clone(),
+        });
     }
     if let Some(native) = &native {
         if !native.legacy_wins {
@@ -513,7 +543,7 @@ async fn read_legacy_snapshot(
     workflow_name: &str,
     run_id: &str,
 ) -> Result<Option<LegacySnapshot>, WorkflowHistoryImportError> {
-    let columns: (
+    type SnapshotColumns = (
         bool,
         Option<bool>,
         Option<bool>,
@@ -525,7 +555,8 @@ async fn read_legacy_snapshot(
         Option<String>,
         Option<String>,
         Option<String>,
-    ) = sqlx::query_as(
+    );
+    let columns: SnapshotColumns = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 \
          AND table_name = 'scarlett_workflow_snapshot'), \
          bool_or(column_name = 'snapshot'), \
@@ -768,7 +799,7 @@ async fn has_state_base_refs(
     workflow_name: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar(&format!(
+    sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM {ENTRIES} WHERE kind = 'state-base' \
          AND ((payload ->> 'workflowName' = $1 AND payload ->> 'runId' = $2) \
            OR (workflow_name = $1 AND run_id = $2)))"
@@ -776,7 +807,7 @@ async fn has_state_base_refs(
     .bind(workflow_name)
     .bind(run_id)
     .fetch_one(&mut **tx)
-    .await?)
+    .await
 }
 
 async fn archive_native(
@@ -831,16 +862,16 @@ async fn archive_native(
     archive.ok_or(WorkflowHistoryImportError::ReadBudget)
 }
 
+/// The run header, its journal entries and the state columns to write.
+type EncodedHistory = (
+    Map<String, Value>,
+    Value,
+    Option<scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite>,
+);
+
 fn encode_legacy_history(
     legacy: &LegacySnapshot,
-) -> Result<
-    (
-        Map<String, Value>,
-        Value,
-        Option<scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite>,
-    ),
-    WorkflowHistoryImportError,
-> {
+) -> Result<EncodedHistory, WorkflowHistoryImportError> {
     let snapshot = legacy
         .snapshot
         .as_object()
@@ -913,6 +944,7 @@ fn encode_legacy_history(
     Ok((header, entries, state_write))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn persist_import(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,

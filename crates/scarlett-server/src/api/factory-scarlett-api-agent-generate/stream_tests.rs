@@ -250,8 +250,6 @@ async fn mistral_releases_chat_text_before_finish() -> TestResult {
     .await
 }
 
-
-
 #[tokio::test]
 async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
     let (upstream, release, _server) = gated_provider(OPENAI_DELTA, "", false).await?;
@@ -452,8 +450,17 @@ async fn reserved_child() -> TestResult {
         assert_eq!(status, StatusCode::CONFLICT, "{path}");
         assert_eq!(serde_json::from_str::<Value>(&text)?, refused, "{path}");
     }
-    for path in ["/api/agents/workflow-builder/generate/vnext", "/api/agents/workflow-builder/stream/vnext"] {
-        let (status, _) = reserved_post(&client, &base, path, &memory_body("scarlett-queue:hp").to_string()).await?;
+    for path in [
+        "/api/agents/workflow-builder/generate/vnext",
+        "/api/agents/workflow-builder/stream/vnext",
+    ] {
+        let (status, _) = reserved_post(
+            &client,
+            &base,
+            path,
+            &memory_body("scarlett-queue:hp").to_string(),
+        )
+        .await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for escaped in [

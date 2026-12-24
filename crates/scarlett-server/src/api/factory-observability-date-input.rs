@@ -49,10 +49,7 @@ fn join_array(items: &[Value]) -> Result<String, &'static str> {
     let mut out = String::new();
     let mut stack: Vec<(&[Value], usize)> = Vec::with_capacity(JOIN_DEPTH_LIMIT + 1);
     stack.push((items, 0));
-    loop {
-        let Some(&(slice, index)) = stack.last() else {
-            break;
-        };
+    while let Some(&(slice, index)) = stack.last() {
         let Some(item) = slice.get(index) else {
             stack.pop();
             continue;

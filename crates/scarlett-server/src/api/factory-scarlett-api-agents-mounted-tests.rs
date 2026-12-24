@@ -17,9 +17,8 @@ struct Fixture {
 
 async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-        &db.url(),
-    );
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     sqlx::raw_sql(
         r#"INSERT INTO scarlett_agents
@@ -43,8 +42,8 @@ async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     )
     .execute(&storage.pool)
     .await?;
-    let options = PgConnectOptions::from_str(&db.url())?
-        .options([("default_transaction_read_only", "on")]);
+    let options =
+        PgConnectOptions::from_str(&db.url())?.options([("default_transaction_read_only", "on")]);
     storage.pool = PgPoolOptions::new()
         .max_connections(2)
         .connect_with(options)
@@ -76,7 +75,10 @@ async fn send(
     Ok((status, body))
 }
 
-async fn get(router: &Router, uri: &str) -> Result<(StatusCode, Value), Box<dyn Error + Send + Sync>> {
+async fn get(
+    router: &Router,
+    uri: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error + Send + Sync>> {
     send(router, Method::GET, uri, None).await
 }
 
@@ -99,16 +101,9 @@ async fn agent_reads_never_initialize_schema() -> Result<(), Box<dyn Error + Sen
         json!("mounted-read-only-agent")
     );
 
-    let (status, body) = get(
-        &fixture.router,
-        "/api/agents/mounted-read-only-agent",
-    )
-    .await?;
+    let (status, body) = get(&fixture.router, "/api/agents/mounted-read-only-agent").await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["resolvedVersionId"],
-        json!("mounted-read-only-version")
-    );
+    assert_eq!(body["activeVersionId"], json!("mounted-read-only-version"));
 
     let (status, body) = get(
         &fixture.router,

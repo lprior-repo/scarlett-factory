@@ -54,9 +54,25 @@ fn fixed() -> FlowReport {
             vec![stay("intake", 0, Some(10)), stay("execute", 10, None)],
         ),
     ];
+    let runs = [
+        Run {
+            card_id: "a".to_owned(),
+            started_ms: T0 + 400 * S,
+            end: RunEnd::At {
+                ended_ms: T0 + 850 * S,
+                outcome: RunOutcome::Complete,
+            },
+        },
+        Run {
+            card_id: "c".to_owned(),
+            started_ms: T0 + 10 * S,
+            end: RunEnd::Open,
+        },
+    ];
     compute_flow(
         &[work_board()],
         &cards,
+        &runs,
         Window {
             since_ms: T0 - 3600 * S,
             until_ms: T0 + 2000 * S,
@@ -72,7 +88,9 @@ fn spec_103_text_report_matches_the_layout() {
         "board work",
         "completed    1  (feature 1)",
         "flow time    p50 30m 0s  p85 30m 0s  (n=1)",
-        "efficiency   83% (upper bound)",
+        "runs         2 started: 1 complete, 0 error, 0 interrupted, 0 unknown, 1 running",
+        "run success  100.0% (1 of 1 finished)",
+        "efficiency   25.0% of flow time in runs  (n=1)",
         "constraint   execute (most time in flow)",
         "phase       kind      load  dwell       in flow",
         "intake      resting      1  39m 20s     5m 0s",
@@ -92,6 +110,7 @@ fn spec_106_empty_report_prints_na_and_lists_malformed() {
     let t = T0;
     let empty = compute_flow(
         &[work_board()],
+        &[],
         &[],
         Window {
             since_ms: t,
@@ -160,6 +179,7 @@ fn spec_103_long_stays_print_hours_and_unknown_stays_are_listed() {
     let report = compute_flow(
         &[work_board()],
         &cards,
+        &[],
         Window {
             since_ms: T0,
             until_ms: T0 + 11_100 * S,
@@ -196,10 +216,12 @@ fn spec_108_ambiguous_url_exits_2_without_the_password() {
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
 async fn spec_108_report_end_to_end(pool: sqlx::PgPool) {
-    sqlx::raw_sql(include_str!("fixtures/schema.sql"))
-        .execute(&pool)
-        .await
-        .unwrap();
+    for sql in [
+        include_str!("fixtures/schema.sql"),
+        include_str!("../../src/events/schema.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+    }
     let now = chrono::Utc::now();
     let at = |mins: i64| {
         (now - chrono::Duration::minutes(mins)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -213,6 +235,13 @@ async fn spec_108_report_end_to_end(pool: sqlx::PgPool) {
         { "stage": "execute", "enteredAt": at(20), "exitedAt": at(5) },
         { "stage": "done", "enteredAt": at(5) }
     ]))
+    .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, outcome) \
+         SELECT 'r:' || k.kind, k.kind, $1::timestamptz - make_interval(mins => k.mins), 'org', 'p1', b.id::text, 'r', k.outcome \
+         FROM factory_board_items b, (VALUES ('run_start', 15, NULL), ('run_end', 10, 'complete')) AS k(kind, mins, outcome)",
+    )
+    .bind(now)
     .execute(&pool).await.unwrap();
     let mut url = url::Url::parse(&std::env::var("DATABASE_URL").unwrap()).unwrap();
     url.set_path(pool.connect_options().get_database().unwrap());
@@ -241,4 +270,8 @@ async fn spec_108_report_end_to_end(pool: sqlx::PgPool) {
     assert_eq!(board["completed_by_kind"]["feature"], 1);
     assert_eq!(board["flow_time_p50_ms"], 900_000);
     assert_eq!(board["constraint"], "execute");
+    assert_eq!(board["efficiency_count"], 1);
+    assert!((board["efficiency"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-5);
+    assert_eq!(v["report"]["runs"]["complete"], 1);
+    assert_eq!(v["report"]["runs"]["success_rate"], 1.0);
 }

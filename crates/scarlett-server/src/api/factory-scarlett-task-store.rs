@@ -17,7 +17,8 @@ const WRITE_TASKS: &str = r#"INSERT INTO scarlett_thread_state
                   "updatedAt" = EXCLUDED."updatedAt",
                   "updatedAtZ" = EXCLUDED."updatedAtZ""#;
 
-const LOCK_THREAD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('scarlett:task:' || $1, 0))";
+const LOCK_THREAD: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('scarlett:task:' || $1, 0))";
 
 async fn read_tasks(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<Vec<Task>, String> {
     let row: Option<(Option<String>,)> = sqlx::query_as(READ_TASKS)

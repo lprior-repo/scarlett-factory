@@ -12,7 +12,6 @@ use scarlett_core::board_workflow::terminal_cleanup::{
 };
 use serde_json::{Map, Value, json};
 
-
 const DEFAULT_TIME: &str = "2024-01-01T00:00:00.000Z";
 
 struct Replay {
@@ -378,8 +377,6 @@ fn first_difference(actual: &Value, expected: &Value, path: &str) -> Option<Stri
         _ => Some(format!("{path}: expected {expected:?}, actual {actual:?}")),
     }
 }
-
-
 
 fn run_ready<F: Future>(future: F) -> Result<F::Output, String> {
     let mut context = Context::from_waker(Waker::noop());

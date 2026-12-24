@@ -63,26 +63,36 @@ mod tests {
             publish_branch: Some("feature/worker".into()),
             token_env: None,
             revision: revision.clone(),
+            toolchain: None,
+            unattended: false,
+            base_branch: None,
         };
 
         let first = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
         let second = provision_workspace(mapping, workspaces.clone(), None, None)?;
-        assert_eq!(first.remote_url(), Some("https://github.com/org/repository.git"));
+        assert_eq!(
+            first.remote_url(),
+            Some("https://github.com/org/repository.git")
+        );
         let first_git = Git::new(root.path(), &first.roots.worktree)?;
         let second_git = Git::new(root.path(), &second.roots.worktree)?;
         assert!(first_git.local(&["remote"])?.is_empty());
         assert_ne!(first.mapping.remote_url.as_deref(), Some(mirror_text));
         assert!(second_git.local(&["remote"])?.is_empty());
-        assert!(!first
-            .roots
-            .worktree
-            .join(".git/objects/info/alternates")
-            .exists());
-        assert!(!second
-            .roots
-            .worktree
-            .join(".git/objects/info/alternates")
-            .exists());
+        assert!(
+            !first
+                .roots
+                .worktree
+                .join(".git/objects/info/alternates")
+                .exists()
+        );
+        assert!(
+            !second
+                .roots
+                .worktree
+                .join(".git/objects/info/alternates")
+                .exists()
+        );
         assert_ne!(first.roots.worktree, second.roots.worktree);
 
         first_git.local(&["update-ref", "refs/heads/private-worker", &revision])?;
@@ -90,33 +100,50 @@ mod tests {
         first_git.local(&["add", "source.txt"])?;
         let private_tree = first_git.local(&["write-tree"])?;
         assert_eq!(first_git.local(&["cat-file", "-t", &private_tree])?, "tree");
-        assert!(git
-            .local(&["--git-dir", mirror_text, "cat-file", "-e", &private_tree])
-            .is_err());
-        assert!(second_git.local(&["show-ref", "--verify", "refs/heads/private-worker"]).is_err());
+        assert!(
+            git.local(&["--git-dir", mirror_text, "cat-file", "-e", &private_tree])
+                .is_err()
+        );
+        assert!(
+            second_git
+                .local(&["show-ref", "--verify", "refs/heads/private-worker"])
+                .is_err()
+        );
         assert_eq!(
             fs::read_to_string(second.roots.worktree.join("source.txt"))?,
             "pinned\n"
         );
-        assert!(git
-            .local(&["--git-dir", mirror_text, "show-ref", "--verify", "refs/heads/private-worker"])
-            .is_err());
+        assert!(
+            git.local(&[
+                "--git-dir",
+                mirror_text,
+                "show-ref",
+                "--verify",
+                "refs/heads/private-worker"
+            ])
+            .is_err()
+        );
         let changed_blob = first_git.local(&["hash-object", "-w", "source.txt"])?;
-        assert!(git
-            .local(&["--git-dir", mirror_text, "cat-file", "-e", &changed_blob])
-            .is_err());
+        assert!(
+            git.local(&["--git-dir", mirror_text, "cat-file", "-e", &changed_blob])
+                .is_err()
+        );
         let private_tree = first_git.local(&["write-tree"])?;
         assert!(first_git.local(&["cat-file", "-e", &private_tree]).is_ok());
-        assert!(second_git.local(&["cat-file", "-e", &private_tree]).is_err());
+        assert!(
+            second_git
+                .local(&["cat-file", "-e", &private_tree])
+                .is_err()
+        );
         assert_eq!(
-            git.local(&["--git-dir", mirror_text, "rev-parse", "HEAD"])? ,
+            git.local(&["--git-dir", mirror_text, "rev-parse", "HEAD"])?,
             revision
         );
         fs::remove_dir_all(&mirror)?;
         assert_eq!(first_git.local(&["cat-file", "-t", &revision])?, "commit");
         assert_eq!(second_git.local(&["cat-file", "-t", &revision])?, "commit");
-        assert_eq!(first_git.local(&["rev-parse", "HEAD"] )?, revision);
-        assert_eq!(second_git.local(&["rev-parse", "HEAD"] )?, revision);
+        assert_eq!(first_git.local(&["rev-parse", "HEAD"])?, revision);
+        assert_eq!(second_git.local(&["rev-parse", "HEAD"])?, revision);
         assert_eq!(first_git.local(&["cat-file", "-t", &revision])?, "commit");
         assert_eq!(second_git.local(&["cat-file", "-t", &revision])?, "commit");
         assert_eq!(

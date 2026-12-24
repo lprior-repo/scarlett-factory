@@ -21,6 +21,10 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.dispatch_enabled = true;
+    let pause_dir = tempfile::tempdir()?;
+    let pause_file = pause_dir.path().join("pause");
+    storage.dispatch_pause =
+        scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown.clone());
     let feed = std::sync::Arc::new(crate::units::Feed::default());
@@ -38,7 +42,20 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         serde_json::from_slice::<Value>(&ready)?,
-        json!({"status":"ready"})
+        json!({"status":"ready","dispatch_paused":false})
+    );
+    std::fs::write(&pause_file, b"")?;
+    let (status, _, paused) = raw(&router, Method::GET, "/ready", None).await?;
+    assert_eq!(status, StatusCode::OK, "pausing must not change readiness");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&paused)?,
+        json!({"status":"ready","dispatch_paused":true})
+    );
+    std::fs::remove_file(&pause_file)?;
+    let (_, _, resumed) = raw(&router, Method::GET, "/ready", None).await?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&resumed)?,
+        json!({"status":"ready","dispatch_paused":false})
     );
     stop.send(true)?;
     timeout(Duration::from_secs(5), worker).await??;
@@ -51,7 +68,7 @@ async fn assert_dispatcher_inactive(router: &Router) -> TestResult {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         serde_json::from_slice::<Value>(&body)?,
-        json!({"status":"unavailable","reason":"dispatcher_inactive"})
+        json!({"status":"unavailable","reason":"dispatcher_inactive","dispatch_paused":false})
     );
     Ok(())
 }

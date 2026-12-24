@@ -22,7 +22,6 @@ use sqlx::{
 
 const DDL: &str = include_str!("../pg/fixtures/memory_threads_ddl.sql");
 
-
 const THREAD_ID: &str = "live-http-thread";
 const RESOURCE_ID: &str = "local";
 const SIGNAL_ID: &str = "10b31b9d-fc82-49c6-ab9a-215ba56bc22c";
@@ -78,8 +77,6 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     ensure_schema(&pool).await?;
     Ok(pool)
 }
-
-
 
 fn stored_row_from(capture: &Value, id: &str) -> Result<Value, Box<dyn Error>> {
     let rows = capture["storedRows"]
@@ -225,16 +222,6 @@ async fn budget_rows(pool: &PgPool) -> Result<i64, Box<dyn Error>> {
     Ok(rows)
 }
 
-
-
-
-
-
-
-
-
-
-
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn scoped_turn_sink_budget_resumes_after_a_restart_and_exhaustion_is_none()
@@ -310,7 +297,10 @@ async fn scoped_turn_sink_concurrent_budget_reservations_are_durably_accounted()
         "exactly one caller may spend the final request"
     );
     assert_eq!(
-        outcomes.iter().filter(|result| matches!(result, Ok(None))).count(),
+        outcomes
+            .iter()
+            .filter(|result| matches!(result, Ok(None)))
+            .count(),
         1,
         "the other caller must observe the durable exhausted budget"
     );

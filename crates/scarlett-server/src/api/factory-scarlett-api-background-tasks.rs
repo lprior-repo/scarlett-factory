@@ -417,9 +417,7 @@ struct StoredDates {
 }
 
 fn task_date(mirror: PgTimestamp, legacy: PgTimestamp) -> WireDate {
-    let Some(date) = mirror.or(legacy).map(i64::from_be_bytes) else {
-        return None;
-    };
+    let date = mirror.or(legacy).map(i64::from_be_bytes)?;
     if matches!(date, i64::MIN | i64::MAX) {
         return Some(None);
     }
@@ -492,7 +490,7 @@ fn normalize_json_numbers(value: Box<RawValue>) -> Result<Box<RawValue>, serde_j
                 };
                 if token != replacement {
                     normalized.push_str(&source[copied..start]);
-                    normalized.push_str(&replacement);
+                    normalized.push_str(replacement);
                     copied = cursor;
                 }
             }

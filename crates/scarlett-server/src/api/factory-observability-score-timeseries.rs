@@ -9,7 +9,6 @@ use scarlett_runtime::observation::observe::observer_datetime::{
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgPool};
-use tokio::sync::Semaphore;
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::factory_js_text::{js_number_string, json_type};
@@ -44,7 +43,7 @@ const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
 
 static LIMITS: super::observability_analytics::TimeSeriesLimits =
     super::observability_analytics::TimeSeriesLimits {
-        admission: Semaphore::const_new(2),
+        admission: &super::observability_analytics::OBSERVABILITY_ADMISSION,
         busy: BUSY_MESSAGE,
         dimensions: GROUP_BY_BUDGET,
         response: RESPONSE_BUDGET,
@@ -100,24 +99,24 @@ pub(super) async fn handle(
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     let projection = project(query, &["scoreSource", "groupBy"]);
-    if validated.score_source.is_none() {
-        if let Some(values) = projection.get("scoreSource") {
-            match values.as_slice() {
-                [single] => validated.score_source = Some(single.clone()),
-                _ => {
-                    validated.source_display = Some(values.join(","));
-                    validated.score_source = Some(pg_array_text(values));
-                }
+    if validated.score_source.is_none()
+        && let Some(values) = projection.get("scoreSource")
+    {
+        match values.as_slice() {
+            [single] => validated.score_source = Some(single.clone()),
+            _ => {
+                validated.source_display = Some(values.join(","));
+                validated.score_source = Some(pg_array_text(values));
             }
         }
     }
-    if validated.group_by.is_empty() {
-        if let Some(values) = projection.get("groupBy") {
-            match values.as_slice() {
-                [single] if single.is_empty() => {}
-                [_] => validated.group_by_string = true,
-                _ => validated.group_by = values.clone(),
-            }
+    if validated.group_by.is_empty()
+        && let Some(values) = projection.get("groupBy")
+    {
+        match values.as_slice() {
+            [single] if single.is_empty() => {}
+            [_] => validated.group_by_string = true,
+            _ => validated.group_by = values.clone(),
         }
     }
 }

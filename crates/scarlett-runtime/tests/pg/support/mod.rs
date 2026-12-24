@@ -13,6 +13,26 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 pub mod factory_schema;
 pub mod fixtures;
 
+pub const MEMORY_THREADS_SCHEMA: &str = concat!(
+    include_str!("../fixtures/memory_threads_ddl.sql"),
+    include_str!("../../../../../migrations/scarlett-message-content-decoder.sql"),
+);
+
+/// The scarlett_thread_state table shape delete_thread sweeps, matching the
+/// production CREATE TABLE in thread_state.rs.
+pub const THREAD_STATE_DDL: &str = r#"
+CREATE TABLE public.scarlett_thread_state (
+    "threadId" text NOT NULL,
+    "type" text NOT NULL,
+    "value" jsonb,
+    "createdAt" timestamp without time zone NOT NULL,
+    "createdAtZ" timestamp with time zone,
+    "updatedAt" timestamp without time zone NOT NULL,
+    "updatedAtZ" timestamp with time zone,
+    PRIMARY KEY ("threadId", "type")
+);
+"#;
+
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = match std::env::var("SCARLETT_PARITY_PG_PORT") {
         Ok(port) => port.parse::<u16>()?,

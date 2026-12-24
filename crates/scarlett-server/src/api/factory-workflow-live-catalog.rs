@@ -12,10 +12,10 @@ pub(super) async fn resolve_read(
         [] | ["run-counts"] => workflows_for_get(pool, registered).await,
         [raw_id] | [raw_id, "runs"] | [raw_id, "runs", _] => {
             let id = run_detail::decode_segment(raw_id);
-            if registered.get(id.as_ref()).is_none() {
-                if let Some(workflow) = workflow_for_get(pool, &registered, &id).await? {
-                    registered[id.as_ref()] = workflow;
-                }
+            if registered.get(id.as_ref()).is_none()
+                && let Some(workflow) = workflow_for_get(pool, &registered, &id).await?
+            {
+                registered[id.as_ref()] = workflow;
             }
             Ok(registered)
         }

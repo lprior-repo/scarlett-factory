@@ -1,5 +1,6 @@
 mod config;
 mod intake;
+#[allow(clippy::module_inception)]
 mod metrics;
 mod process;
 mod sandbox;

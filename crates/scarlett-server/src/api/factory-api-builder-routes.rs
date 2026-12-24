@@ -13,7 +13,10 @@ pub(super) fn router() -> Router<Original> {
             "/api/tools/{tool_id}",
             any(factory_scarlett_api_agents::get_tool),
         )
-        .route("/api/workflows", any(factory_scarlett_api_workflows::handle))
+        .route(
+            "/api/workflows",
+            any(factory_scarlett_api_workflows::handle),
+        )
         .route(
             "/api/workflows/{*path}",
             any(factory_scarlett_api_workflows::handle),

@@ -143,3 +143,133 @@ async fn initializes_fresh_schema_and_additively_upgrades_legacy_rows() -> Resul
         .await?;
     Ok(())
 }
+
+async fn state_base_index_def(pool: &PgPool, schema: &str) -> Result<Option<String>, sqlx::Error> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT pg_get_indexdef(i.indexrelid) \
+         FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid \
+         JOIN pg_namespace n ON c.relnamespace = n.oid \
+         WHERE c.relname = 'scarlett_workflow_run_entries_state_base_idx' \
+         AND n.nspname = $1",
+    )
+    .bind(schema)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().next())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    let schema = unique_schema("idxfix")?;
+    sqlx::query(&format!("CREATE SCHEMA \"{schema}\""))
+        .execute(&pool)
+        .await?;
+
+    // Simulate the legacy database: the index over the whole payload column.
+    sqlx::raw_sql(&format!(
+        "CREATE TABLE \"{s}\".scarlett_workflow_run_entries (\
+             workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, \
+             kind TEXT NOT NULL, step_id TEXT, payload JSONB, first_seq INTEGER, \
+             PRIMARY KEY (workflow_name, run_id, seq));
+         CREATE INDEX scarlett_workflow_run_entries_state_base_idx \
+             ON \"{s}\".scarlett_workflow_run_entries (payload);",
+        s = schema
+    ))
+    .execute(&pool)
+    .await?;
+
+    let wrong = state_base_index_def(&pool, &schema).await?;
+    assert!(
+        wrong.as_deref().is_some_and(|d| d.contains("(payload)")),
+        "expected legacy whole-payload index, got {wrong:?}"
+    );
+
+    initialize_workflow_schema_in(&pool, &schema).await?;
+    let repaired = state_base_index_def(&pool, &schema)
+        .await?
+        .expect("state-base index must exist after repair");
+    assert!(
+        repaired.contains("payload ->> 'workflowName'")
+            && repaired.contains("payload ->> 'runId'")
+            && repaired.contains("kind = 'state-base'::text"),
+        "index was not repaired to the targeted definition: {repaired}"
+    );
+    assert!(
+        !repaired.contains("(payload)"),
+        "legacy definition kept: {repaired}"
+    );
+
+    let oid: i64 = sqlx::query_scalar(
+        "SELECT c.oid::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid \
+         WHERE c.relname = 'scarlett_workflow_run_entries_state_base_idx' AND n.nspname = $1",
+    )
+    .bind(&schema)
+    .fetch_one(&pool)
+    .await?;
+    initialize_workflow_schema_in(&pool, &schema).await?;
+    let oid_after_second_boot: i64 = sqlx::query_scalar(
+        "SELECT c.oid::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid \
+         WHERE c.relname = 'scarlett_workflow_run_entries_state_base_idx' AND n.nspname = $1",
+    )
+    .bind(&schema)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(oid, oid_after_second_boot, "second boot rebuilt the index");
+
+    // A unique index over the same columns would reject a run's second entry.
+    sqlx::raw_sql(&format!(
+        "DROP INDEX \"{schema}\".scarlett_workflow_run_entries_state_base_idx;
+         CREATE UNIQUE INDEX scarlett_workflow_run_entries_state_base_idx \
+             ON \"{schema}\".scarlett_workflow_run_entries \
+             ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base';"
+    ))
+    .execute(&pool)
+    .await?;
+    scarlett_runtime::pg::workflow_schema::ensure_state_base_index_in(&pool, &schema).await?;
+    assert_eq!(
+        state_base_index_def(&pool, &schema).await?.as_deref(),
+        Some(repaired.as_str()),
+        "a unique index of the same name was kept"
+    );
+
+    // A payload larger than 3 kB of incompressible text must insert fine.
+    let big: String = sqlx::query_scalar(
+        "SELECT string_agg(md5(n::text), '' ORDER BY n) FROM generate_series(1, 400) AS n",
+    )
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(&format!(
+        "INSERT INTO \"{s}\".scarlett_workflow_run_entries \
+             (workflow_name, run_id, seq, kind, payload) \
+         VALUES ('big-flow', 'big-run', 1, 'state-base', $1::jsonb)",
+        s = schema
+    ))
+    .bind(format!(
+        r#"{{"workflowName":"big-flow","runId":"big-run","data":"{}"}}"#,
+        big
+    ))
+    .execute(&pool)
+    .await?;
+
+    // A fresh schema (never had the legacy index) gets the right definition.
+    let fresh_schema = unique_schema("idxfresh");
+    let fresh_schema = fresh_schema?;
+    initialize_workflow_schema_in(&pool, &fresh_schema).await?;
+    let fresh_def = state_base_index_def(&pool, &fresh_schema)
+        .await?
+        .expect("fresh schema state-base index");
+    assert_eq!(
+        fresh_def.split_once(" USING ").map(|(_, rest)| rest),
+        repaired.split_once(" USING ").map(|(_, rest)| rest),
+        "fresh definition diverges from repaired definition: {fresh_def} vs {repaired}"
+    );
+
+    for s in [&schema, &fresh_schema] {
+        sqlx::query(&format!("DROP SCHEMA \"{s}\" CASCADE"))
+            .execute(&pool)
+            .await?;
+    }
+    Ok(())
+}

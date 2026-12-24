@@ -46,8 +46,8 @@ fn run_case(case: &Path) -> Result<(), String> {
         .and_then(|n| n.to_str())
         .unwrap_or("?")
         .to_owned();
-    let expected: Value = fixture_yaml::read(case.join("expected.yaml"))
-        .map_err(|e| format!("{name}: {e}"))?;
+    let expected: Value =
+        fixture_yaml::read(case.join("expected.yaml")).map_err(|e| format!("{name}: {e}"))?;
 
     let app_dir = std::env::temp_dir().join(format!(
         "scarlett-settings-oracle-{name}-{}",
@@ -60,7 +60,8 @@ fn run_case(case: &Path) -> Result<(), String> {
         for entry in fs::read_dir(input_dir).map_err(|e| format!("{name}: {e}"))? {
             let entry = entry.map_err(|e| format!("{name}: {e}"))?;
             let entry_path = entry.path();
-            let input: Value = fixture_yaml::read(&entry_path).map_err(|e| format!("{name}: {e}"))?;
+            let input: Value =
+                fixture_yaml::read(&entry_path).map_err(|e| format!("{name}: {e}"))?;
             let raw = input
                 .get("raw")
                 .and_then(Value::as_str)

@@ -16,14 +16,13 @@ toolProviders:
       name: Sample tools
       description: Fixture provider
     displayName: Sample tools
-    capabilities:
-      oauth: false
     toolkits:
       data:
-      - id: sample
+      - slug: sample
+        name: Sample
     tools:
       data:
-      - id: echo
+      - slug: echo
         name: Echo
     schemas:
       echo:

@@ -199,10 +199,9 @@ fn parse_range_bounds(
     if let (Ok(start), Ok(end)) = (
         DateTime::parse_from_rfc3339(from),
         DateTime::parse_from_rfc3339(to),
-    ) {
-        if start >= end {
-            issues.push(json!({"code":"invalid_time_range","path":path,"message":"The time range must be positive"}));
-        }
+    ) && start >= end
+    {
+        issues.push(json!({"code":"invalid_time_range","path":path,"message":"The time range must be positive"}));
     }
 }
 

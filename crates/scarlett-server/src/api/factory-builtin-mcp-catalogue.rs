@@ -152,7 +152,8 @@ impl Operation {
 
     fn describe(&self) -> Value {
         let mut info = self.definition();
-        info["annotations"] = json!({"readOnlyHint":!self.write,"destructiveHint":self.name=="cancel_workflow_run"});
+        info["annotations"] =
+            json!({"readOnlyHint":!self.write,"destructiveHint":self.name=="cancel_workflow_run"});
         info
     }
 

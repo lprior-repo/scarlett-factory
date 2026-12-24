@@ -150,6 +150,9 @@ pub fn render_work_item(input: &RenderInput<'_>) -> Result<String, Thrown> {
                 format!(" on #{}", js::number_to_string(n))
             });
         state.push(format!("Last PR review: {verdict}{number}{sha}"));
+        if let Some(findings) = text(field(metadata, "reviewFindings")) {
+            state.push(format!("Findings of that review: {findings}"));
+        }
     }
     let open_pr = count(field(metadata, "openPullRequestNumber")).filter(|n| *n != 0.0);
     state.push(match open_pr {

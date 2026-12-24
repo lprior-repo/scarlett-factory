@@ -3,9 +3,6 @@ use scarlett_runtime::processors::process_input::{ProcessInputError, process_inp
 use scarlett_runtime::processors::task_state::{TaskSignal, TaskSignalInput, compute_signal};
 use serde_json::{Value, json};
 
-
-
-
 fn signal_json(signal: &TaskSignal) -> Value {
     let (cache_key, mode, contents) = match signal {
         TaskSignal::Snapshot {
@@ -47,10 +44,6 @@ fn run_vector(input: &Value) -> Value {
         Err(_) => json!({"error": "TypeError"}),
     }
 }
-
-
-
-
 
 #[test]
 fn input_phase_fails_closed_on_non_empty_messages() {

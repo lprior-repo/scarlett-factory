@@ -418,10 +418,10 @@ fn description_text(value: Option<&Value>) -> String {
     fn visit(value: &Value, output: &mut String) {
         match value {
             Value::Object(object) => {
-                if object.get("type").and_then(Value::as_str) == Some("text") {
-                    if let Some(text) = object.get("text").and_then(Value::as_str) {
-                        output.push_str(text);
-                    }
+                if object.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = object.get("text").and_then(Value::as_str)
+                {
+                    output.push_str(text);
                 }
                 for (key, child) in object {
                     if key != "text" {

@@ -54,7 +54,7 @@ async fn mounted_processor_catalog_details_and_provider_routes_match_consumer_co
         "/api/processor-providers/not-registered",
     ] {
         let (status, body) = send(&router, Method::GET, path, None).await?;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {body}");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
         assert_eq!(body, json!({"error":"Editor is not configured"}), "{path}");
     }
     Ok(())

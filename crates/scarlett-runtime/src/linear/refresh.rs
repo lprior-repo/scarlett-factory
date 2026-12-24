@@ -16,7 +16,7 @@ pub type Fut<T> = Pin<Box<dyn Future<Output = T>>>;
 
 pub type RefreshResult = Result<String, LinearError>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct StoredConnection {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -24,6 +24,22 @@ pub struct StoredConnection {
     pub scope: Option<String>,
     pub workspace_name: Option<String>,
     pub workspace_url_key: Option<String>,
+}
+
+impl std::fmt::Debug for StoredConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredConnection")
+            .field("access_token", &"[redacted]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[redacted]"),
+            )
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("scope", &self.scope)
+            .field("workspace_name", &self.workspace_name)
+            .field("workspace_url_key", &self.workspace_url_key)
+            .finish()
+    }
 }
 
 impl StoredConnection {

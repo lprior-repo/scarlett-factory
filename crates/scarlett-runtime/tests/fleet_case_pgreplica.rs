@@ -2,7 +2,7 @@
 mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ResourceBudget};
-use scarlett_runtime::pg::fleet::{ensure_fleet_schema_in, policy, set_policy, FleetError};
+use scarlett_runtime::pg::fleet::{FleetError, ensure_fleet_schema_in, policy, set_policy};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::error::Error;
 
@@ -14,13 +14,16 @@ fn policy_with_cap(global_cap: u16) -> Result<FleetPolicy, scarlett_core::fleet:
 
 async fn independent_pool() -> Result<PgPool, Box<dyn Error>> {
     let url = factory_schema::disposable_test_url()?;
-    Ok(PgPoolOptions::new().max_connections(2).connect(&url).await?)
+    Ok(PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?)
 }
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn independent_pg_pools_preserve_explicit_fleet_policy_across_bootstrap_and_reconcile_races(
-) -> TestResult {
+async fn independent_pg_pools_preserve_explicit_fleet_policy_across_bootstrap_and_reconcile_races()
+-> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetreplica").await?;
     let pool_b = match independent_pool().await {
         Ok(pool) => pool,

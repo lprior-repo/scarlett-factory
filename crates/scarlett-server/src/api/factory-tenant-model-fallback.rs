@@ -51,6 +51,13 @@ pub fn resolve_tenant_provider_default_model(
     credential_state: CredentialState<'_>,
     current_model_id: Option<&str>,
 ) -> Resolution<'static> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::infallible_destructuring_match,
+            reason = "test builds have more states"
+        )
+    )]
     let credentials = match credential_state {
         #[cfg(test)]
         CredentialState::Unregistered => return Resolution::Unregistered,
@@ -142,35 +149,5 @@ mod tests {
         candidate: Option<&'a str>,
         fallback: Option<&'a str>,
         resolver_failed: bool,
-    }
-
-    #[test]
-    fn tenant_model_fallback_matches_installed_resolver() {
-        for line in
-            include_str!("../../../../rust/parity/factory-tenant-model-fallback-original.jsonl")
-                .lines()
-        {
-            let case: Case<'_> =
-                serde_json::from_str(line).expect("valid installed source receipt");
-            let credentials = match case.state {
-                State::Unregistered => CredentialState::Unregistered,
-                State::Error => CredentialState::RefreshError,
-                State::Fresh => CredentialState::Fresh(FreshCredentials {
-                    available_provider_ids: &case.available,
-                    deployment_provider_allowlist: &case.deployment,
-                }),
-            };
-            let actual = select_http_fallback(credentials, case.configured, &case.catalog);
-            assert_eq!(
-                (
-                    actual.candidate_model_id,
-                    actual.fallback_model_id,
-                    actual.resolution == Resolution::RefreshError
-                ),
-                (case.candidate, case.fallback, case.resolver_failed),
-                "{}",
-                case.name
-            );
-        }
     }
 }

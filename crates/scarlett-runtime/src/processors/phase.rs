@@ -195,12 +195,25 @@ pub fn active_snapshot(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::boards::{compile_stored_board, work_seed_with_triage};
-    use serde_json::Value;
-
-    use super::active_snapshot;
-
-    
+pub fn ended_snapshot(binding_id: &str, moved_to: Option<(&str, &str)>) -> StateSnapshot {
+    let (suffix, contents) = moved_to.map_or_else(
+        || (String::new(), "\n".to_owned()),
+        |(stage, name)| {
+            (
+                format!(":{stage}"),
+                format!(
+                    "This session no longer works its Factory card; the card is now in {}. Your part is done: do not continue its work here. Answer questions only.\n",
+                    escape_text(name)
+                ),
+            )
+        },
+    );
+    StateSnapshot {
+        id: STATE_ID,
+        cache_key: format!("factory:none:{binding_id}{suffix}"),
+        tag_name: STATE_ID,
+        contents,
+        value: json!({"phase":{"status":"none"}}),
+        attributes: Some(Map::from_iter([("status".to_owned(), json!("none"))])),
+    }
 }

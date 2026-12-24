@@ -6,14 +6,19 @@ use serde_json::{Value, json};
 use crate::turn::FactoryError;
 use crate::turn::models_dev;
 use crate::turn::provider::WireRequest;
+use crate::turn::provider_endpoint::is_safe_provider_base;
 use crate::turn::rig_boundary::{
-    Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, responses_body,
+    ChatProvider, Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, chat_body,
+    responses_body,
 };
 use crate::turn::rig_http::RigHttp;
+use crate::turn::turn_wire::{attach_anthropic_system_cache, static_system_cache_key};
 
 const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
+/// Requests one Google answer may take, counting the first.
+const MAX_GOOGLE_ROUNDS: usize = 16;
 
 pub async fn complete_text(
     provider: &str,
@@ -52,7 +57,31 @@ async fn openai(
 ) -> Result<String, FactoryError> {
     let api_key = api_key("openai")?;
     let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
-    responses_text(&api_key, &base, model_id, turns, tenant, policy).await
+    responses_text(&api_key, &base, model_id, turns, tenant, policy, true).await
+}
+
+fn responses_request(
+    api_key: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+    cache_static_system: bool,
+) -> Result<WireRequest, FactoryError> {
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: None,
+        turns,
+    };
+    let mut wire = responses_body(api_key, &exchange, Mode::Unary)?;
+    if cache_static_system {
+        let prefix = turns
+            .iter()
+            .take_while(|turn| turn.speaker == Speaker::System)
+            .flat_map(|turn| turn.parts.iter().copied());
+        if let Some(key) = static_system_cache_key("scarlett-text", prefix) {
+            wire.body["prompt_cache_key"] = json!(key);
+        }
+    }
+    Ok(wire)
 }
 
 async fn responses_text(
@@ -62,14 +91,10 @@ async fn responses_text(
     turns: &[Turn<'_>],
     tenant: &str,
     policy: &str,
+    cache_static_system: bool,
 ) -> Result<String, FactoryError> {
-    let exchange = Exchange {
-        model: model_id,
-        max_tokens: None,
-        turns,
-    };
-    let wire = responses_body(api_key, &exchange, Mode::Unary)?;
-    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let wire = responses_request(api_key, model_id, turns, cache_static_system)?;
+    let http = scoped_http(origin(validate_provider_base(base)?), &wire, tenant, policy)?;
     let body = send_json(&http, &wire).await?;
     let text: String = body["output"]
         .as_array()
@@ -92,7 +117,25 @@ async fn anthropic(
     let api_key = api_key("anthropic")?;
     let base =
         models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
-    anthropic_text(&api_key, &base, model_id, turns, tenant, policy).await
+    anthropic_text(&api_key, &base, model_id, turns, tenant, policy, true).await
+}
+
+fn anthropic_request(
+    api_key: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+    cache_static_system: bool,
+) -> Result<WireRequest, FactoryError> {
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: Some(anthropic_output_cap(model_id)),
+        turns,
+    };
+    let mut wire = anthropic_unary(api_key, &exchange)?;
+    if cache_static_system {
+        attach_anthropic_system_cache(&mut wire.body);
+    }
+    Ok(wire)
 }
 
 async fn anthropic_text(
@@ -102,14 +145,10 @@ async fn anthropic_text(
     turns: &[Turn<'_>],
     tenant: &str,
     policy: &str,
+    cache_static_system: bool,
 ) -> Result<String, FactoryError> {
-    let exchange = Exchange {
-        model: model_id,
-        max_tokens: Some(anthropic_output_cap(model_id)),
-        turns,
-    };
-    let wire = anthropic_unary(api_key, &exchange)?;
-    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let wire = anthropic_request(api_key, model_id, turns, cache_static_system)?;
+    let http = scoped_http(origin(validate_provider_base(base)?), &wire, tenant, policy)?;
     let body = send_json(&http, &wire).await?;
     Ok(anthropic_content(&body))
 }
@@ -160,6 +199,7 @@ async fn google_text(
     tenant: &str,
     policy: &str,
 ) -> Result<String, FactoryError> {
+    let base = validate_provider_base(base)?;
     let http = RigHttp::with_pool_scope(
         base.trim_end_matches('/').to_owned(),
         tenant,
@@ -168,20 +208,32 @@ async fn google_text(
     )?;
     let mut text = String::new();
     let mut continuation: Option<String> = None;
-    loop {
+    for _ in 0..MAX_GOOGLE_ROUNDS {
         let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
         let body = send_json(&http, &wire).await?;
-        let candidate = &body["candidates"][0];
+        let candidate = google_candidate(&body)?;
         push_text_parts(&mut text, &candidate["content"]["parts"]);
         continuation = if candidate["finishReason"] == "CONTINUATION" {
-            candidate["continuationToken"].as_str().map(str::to_owned)
+            Some(
+                candidate["continuationToken"]
+                    .as_str()
+                    .filter(|token| !token.is_empty())
+                    .ok_or_else(|| FactoryError::new("Google continuation has no token"))?
+                    .to_owned(),
+            )
         } else {
             None
         };
         if continuation.is_none() {
+            if text.is_empty() {
+                return Err(FactoryError::new("Google candidate has no text"));
+            }
             return Ok(text);
         }
     }
+    Err(FactoryError::new(format!(
+        "Google continuation limit exceeded after {MAX_GOOGLE_ROUNDS} rounds"
+    )))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,14 +286,16 @@ async fn models_dev_text(
         models_dev::npm(provider, model_id),
     );
     match wire {
-        Wire::Responses => responses_text(&api_key, &base, model_id, turns, tenant, policy).await,
+        Wire::Responses => {
+            responses_text(&api_key, &base, model_id, turns, tenant, policy, false).await
+        }
         Wire::AnthropicMessages => {
-            anthropic_text(&api_key, &base, model_id, turns, tenant, policy).await
+            anthropic_text(&api_key, &base, model_id, turns, tenant, policy, false).await
         }
         Wire::GenerateContent => {
             google_text(&api_key, &base, model_id, turns, tenant, policy).await
         }
-        Wire::Chat => chat_text(&api_key, &base, model_id, turns, tenant, policy).await,
+        Wire::Chat => chat_text(provider, &api_key, &base, model_id, turns, tenant, policy).await,
         Wire::VercelGateway => Err(FactoryError::new(format!(
             "complete_text does not yet speak the {provider} gateway wire"
         ))),
@@ -249,6 +303,7 @@ async fn models_dev_text(
 }
 
 async fn chat_text(
+    provider: &str,
     api_key: &str,
     base: &str,
     model_id: &str,
@@ -256,7 +311,8 @@ async fn chat_text(
     tenant: &str,
     policy: &str,
 ) -> Result<String, FactoryError> {
-    let wire = chat_request(api_key, model_id, turns);
+    let wire = chat_request(provider, api_key, model_id, turns)?;
+    let base = validate_provider_base(base)?;
     let http = RigHttp::with_pool_scope(
         base.trim_end_matches('/').to_owned(),
         tenant,
@@ -289,6 +345,37 @@ fn api_key(provider: &str) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
 }
 
+fn validate_provider_base(base: &str) -> Result<&str, FactoryError> {
+    is_safe_provider_base(base)
+        .then_some(base)
+        .ok_or_else(|| FactoryError::new("Invalid or unsafe provider base URL"))
+}
+
+fn google_candidate(body: &Value) -> Result<&Value, FactoryError> {
+    if body["promptFeedback"]["blockReason"]
+        .as_str()
+        .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
+    {
+        return Err(FactoryError::new("Google blocked the prompt"));
+    }
+    let candidate = body["candidates"]
+        .as_array()
+        .and_then(|candidates| candidates.first())
+        .ok_or_else(|| FactoryError::new("Google response has no candidate"))?;
+    if candidate["finishReason"].as_str().is_some_and(|reason| {
+        matches!(
+            reason,
+            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
+        )
+    }) {
+        return Err(FactoryError::new("Google blocked the candidate"));
+    }
+    candidate["content"]["parts"]
+        .as_array()
+        .ok_or_else(|| FactoryError::new("Google candidate has no content parts"))?;
+    Ok(candidate)
+}
+
 fn origin(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
     trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
@@ -316,29 +403,26 @@ fn chat_content(body: &Value) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
 }
 
-fn chat_request(api_key: &str, model_id: &str, turns: &[Turn<'_>]) -> WireRequest {
-    let messages: Vec<Value> = turns
-        .iter()
-        .map(|turn| {
-            json!({
-                "role": speaker_role(turn.speaker),
-                "content": turn.parts.concat()
-            })
-        })
-        .collect();
-    WireRequest {
-        path: "/chat/completions".to_owned(),
-        headers: json_headers(&[("authorization", &format!("Bearer {api_key}"))]),
-        body: json!({"model": model_id, "messages": messages}),
-    }
-}
-
-fn speaker_role(speaker: Speaker) -> &'static str {
-    match speaker {
-        Speaker::System => "system",
-        Speaker::User => "user",
-        Speaker::Assistant => "assistant",
-    }
+fn chat_request(
+    provider: &str,
+    api_key: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<WireRequest, FactoryError> {
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: None,
+        turns,
+    };
+    // Providers rig-core knows get their own dialect's encoding; everything
+    // else falls back to the OpenAI-compatible dialect.
+    let chat_provider = ChatProvider::from_id(provider).unwrap_or(ChatProvider::Custom);
+    let mut wire = chat_body(chat_provider, api_key, &exchange, Mode::Unary)?;
+    // Keep the chat-completions path the hand-rolled request used. `chat_body`
+    // emits a `/v1/...` path that would double the base URL's trailing `/v1`
+    // for providers whose models.dev base already ends in one.
+    wire.path = "/chat/completions".to_owned();
+    Ok(wire)
 }
 
 fn json_headers(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -465,7 +549,9 @@ mod tests {
     async fn retired_scarlett_provider_is_rejected_before_request() {
         assert_eq!(
             super::complete_text("scarlett", "model", &[]).await,
-            Err(crate::turn::FactoryError::new("provider scarlett is retired"))
+            Err(crate::turn::FactoryError::new(
+                "provider scarlett is retired"
+            ))
         );
     }
 
@@ -541,6 +627,69 @@ mod tests {
         assert_eq!(request.body["contents"][0]["parts"][1]["text"], "hi");
     }
 
+    /// Answers `rounds` requests with "a", asking to continue on all but the
+    /// last when `finishes`. Returns the reply and how many requests arrived.
+    async fn google_rounds(
+        rounds: usize,
+        finishes: bool,
+    ) -> (Result<String, crate::turn::FactoryError>, usize) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let seen = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&seen);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback listener");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                // The request ends with its JSON body.
+                let mut request = Vec::new();
+                while !request.ends_with(b"}") {
+                    if stream.read_buf(&mut request).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                }
+                let round = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                let reason = if finishes && round == rounds {
+                    "STOP"
+                } else {
+                    "CONTINUATION"
+                };
+                let body = json!({"candidates": [{
+                    "content": {"parts": [{"text": "a"}]},
+                    "finishReason": reason,
+                    "continuationToken": "tok"
+                }]})
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        let turns = [turn(Speaker::User, &["hi"])];
+        let reply = super::google_text("k", &base, "gemini-2.5-flash", &turns, "t", "p").await;
+        server.abort();
+        (reply, seen.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn google_continuation_stops_at_the_round_limit() {
+        let limit = super::MAX_GOOGLE_ROUNDS;
+        let (reply, requests) = google_rounds(limit, false).await;
+        let error = reply.expect_err("an endless continuation must fail").0;
+        assert!(error.contains("continuation limit exceeded"), "{error}");
+        assert_eq!(requests, limit);
+
+        let (reply, requests) = google_rounds(limit, true).await;
+        assert_eq!(reply, Ok("a".repeat(limit)));
+        assert_eq!(requests, limit);
+    }
+
     #[test]
     fn google_wire_resends_continuation_token() {
         let turns = [
@@ -553,16 +702,86 @@ mod tests {
     }
 
     #[test]
-    fn plain_chat_sends_every_turn_as_a_string() {
+    fn plain_chat_sends_every_turn_as_a_string() -> Result<(), crate::turn::FactoryError> {
         let turns = [
             turn(Speaker::System, &["sys"]),
             turn(Speaker::Assistant, &["a", "b"]),
         ];
-        let request = chat_request("key", "m", &turns);
+        // "perplexity" has no rig-core ChatProvider id, so it falls back to the
+        // OpenAI-compatible dialect whose system content flattens to a string.
+        let request = chat_request("perplexity", "key", "m", &turns)?;
+        assert_eq!(request.path, "/chat/completions");
         assert_eq!(request.body["messages"][0]["content"], "sys");
         assert_eq!(
             request.body["messages"][1],
             json!({"role": "assistant", "content": "ab"})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn anthropic_request_caches_long_static_system_only_when_enabled()
+    -> Result<(), crate::turn::FactoryError> {
+        use crate::turn::turn_wire::STATIC_SYSTEM_CACHE_MIN_BYTES;
+
+        let short_turns = [
+            turn(Speaker::System, &["brief"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let short = super::anthropic_request("k", "claude-sonnet-4-6", &short_turns, true)?;
+        assert_eq!(short.body["max_tokens"], 128_000);
+        assert!(short.body["system"][0].get("cache_control").is_none());
+
+        let long_sys = "instruction ".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 12 + 1);
+        let long_parts = [long_sys.as_str()];
+        let long_turns = [
+            turn(Speaker::System, &long_parts),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let cached = super::anthropic_request("k", "claude-fable-5-2", &long_turns, true)?;
+        assert_eq!(cached.body["max_tokens"], 128_000);
+        assert_eq!(
+            cached.body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(
+            cached.body["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+
+        let third_party = super::anthropic_request("k", "kimi-k2", &long_turns, false)?;
+        assert!(third_party.body["system"][0].get("cache_control").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn responses_request_sets_prompt_cache_key_for_long_leading_system_prefix()
+    -> Result<(), crate::turn::FactoryError> {
+        use crate::turn::turn_wire::STATIC_SYSTEM_CACHE_MIN_BYTES;
+
+        let long_sys = "policy ".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 7 + 1);
+        let long_parts = [long_sys.as_str()];
+        let turns = [
+            turn(Speaker::System, &long_parts),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let cached = super::responses_request("k", "gpt-5", &turns, true)?;
+        let key = cached.body["prompt_cache_key"]
+            .as_str()
+            .expect("long OpenAI system prefix must carry prompt_cache_key");
+        assert!(key.starts_with("scarlett-text-"));
+        assert!(key.len() <= 64);
+
+        let short_turns = [
+            turn(Speaker::System, &["short"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let short = super::responses_request("k", "gpt-5", &short_turns, true)?;
+        assert!(short.body.get("prompt_cache_key").is_none());
+
+        let third_party = super::responses_request("k", "grok-4", &turns, false)?;
+        assert!(third_party.body.get("prompt_cache_key").is_none());
+        Ok(())
     }
 }

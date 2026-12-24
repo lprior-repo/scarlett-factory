@@ -1,7 +1,8 @@
 use sqlx::{PgPool, Row};
 
 use super::{
-    model::{FleetError, ReservationFence, DEFAULT_LEASE_MS, MAX_LEASE_MS, MIN_LEASE_MS}, schema,
+    model::{DEFAULT_LEASE_MS, FleetError, MAX_LEASE_MS, MIN_LEASE_MS, ReservationFence},
+    schema,
 };
 
 pub async fn renew_worker_lease(
@@ -40,12 +41,14 @@ pub async fn renew_worker_lease(
         return Ok(None);
     };
 
-    let now: i64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
-        .fetch_one(&mut *tx)
-        .await?;
+    let now: i64 =
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&mut *tx)
+            .await?;
     let lease_expires_at_ms: i64 = row.try_get("lease_expires_at_ms")?;
     let started_at_ms: Option<i64> = row.try_get("started_at_ms")?;
-    let Some(new_expiry) = renewed_expiry(now, lease_expires_at_ms, started_at_ms, not_after_ms) else {
+    let Some(new_expiry) = renewed_expiry(now, lease_expires_at_ms, started_at_ms, not_after_ms)
+    else {
         tx.commit().await?;
         return Ok(None);
     };

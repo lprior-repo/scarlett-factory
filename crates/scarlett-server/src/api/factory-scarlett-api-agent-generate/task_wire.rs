@@ -180,8 +180,6 @@ mod tests {
         }
     }
 
-    
-
     #[test]
     fn anthropic_tool_errors_mark_provider_result_as_error() {
         let invocation = json!({
@@ -210,8 +208,6 @@ mod tests {
         );
         assert_eq!(messages[1]["content"][0]["is_error"], true);
     }
-
-    
 
     #[test]
     fn attaches_openai_and_anthropic_tools() {
@@ -250,8 +246,6 @@ mod tests {
             json!(["content"])
         );
     }
-
-    
 
     #[test]
     fn appends_tool_errors_as_error_outputs_to_responses_history() {

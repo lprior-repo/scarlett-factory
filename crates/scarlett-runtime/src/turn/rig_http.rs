@@ -15,7 +15,7 @@ pub use crate::turn::provider::BodyStream;
 mod bounded;
 pub mod once;
 use crate::turn::provider::{
-    AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
+    Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
 use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize, read_bounded};
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
@@ -28,6 +28,7 @@ const DEFAULT_BUFFERED_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SCOPED_CLIENTS: usize = 64;
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 2;
+const MAX_REDIRECTS: usize = 20;
 
 pub struct StreamReply {
     pub status: u16,
@@ -57,6 +58,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .gzip(true)
         .deflate(true)
+        .pool_idle_timeout(Duration::from_secs(45))
         .pool_max_idle_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
 }
 
@@ -85,10 +87,10 @@ impl ClientPool {
         }
 
         let client = Arc::new(build()?);
-        if self.clients.len() == MAX_SCOPED_CLIENTS {
-            if let Some(oldest) = self.insertion_order.pop_front() {
-                self.clients.remove(&oldest);
-            }
+        if self.clients.len() == MAX_SCOPED_CLIENTS
+            && let Some(oldest) = self.insertion_order.pop_front()
+        {
+            self.clients.remove(&oldest);
         }
         self.clients.insert(key, Arc::clone(&client));
         self.insertion_order.push_back(key);
@@ -135,7 +137,14 @@ fn pooled_client(
     client_pool()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(base_url, tenant, credential, policy, transport_policy, build)
+        .get(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            transport_policy,
+            build,
+        )
 }
 
 pub(crate) fn pooled_transport_client(
@@ -146,12 +155,50 @@ pub(crate) fn pooled_transport_client(
     transport_policy: &str,
     build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
 ) -> Result<Arc<reqwest::Client>, FactoryError> {
-    pooled_client(base_url, tenant, credential, policy, transport_policy, build)
+    pooled_client(
+        base_url,
+        tenant,
+        credential,
+        policy,
+        transport_policy,
+        build,
+    )
 }
 
-fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
+#[derive(Clone, Copy, Debug)]
+enum Redirects {
+    Follow,
+    Refuse,
+}
+
+/// Follows redirects only within the origin that was first asked. reqwest drops
+/// `Authorization` on a change of host but keeps `x-api-key`, `x-goog-api-key`
+/// and the prompt, so a redirect elsewhere comes back as its own 3xx reply.
+pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+fn build_client(
+    connect_timeout: Duration,
+    redirects: Redirects,
+) -> Result<reqwest::Client, FactoryError> {
     base_client_builder()
-        .redirect(reqwest::redirect::Policy::limited(20))
+        .redirect(match redirects {
+            Redirects::Follow => same_origin_redirects(),
+            Redirects::Refuse => reqwest::redirect::Policy::none(),
+        })
         .default_headers(fetch_default_headers())
         .connect_timeout(connect_timeout)
         .build()
@@ -161,7 +208,7 @@ fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryErr
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT)?);
+        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -182,6 +229,26 @@ impl RigHttp {
             tenant,
             credential,
             policy,
+            Redirects::Follow,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_STREAM_HEADERS_TIMEOUT,
+            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            DEFAULT_BODY_TIMEOUT,
+        )
+    }
+
+    pub(crate) fn with_pool_scope_no_redirects(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Result<Self, FactoryError> {
+        Self::with_scoped_stage_timeouts(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            Redirects::Refuse,
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_STREAM_HEADERS_TIMEOUT,
             DEFAULT_BUFFERED_HEADERS_TIMEOUT,
@@ -197,7 +264,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -219,7 +286,7 @@ impl RigHttp {
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let client = Arc::new(build_client(connect_timeout)?);
+        let client = Arc::new(build_client(connect_timeout, Redirects::Follow)?);
         Ok(Self {
             base_url,
             client,
@@ -229,25 +296,30 @@ impl RigHttp {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_scoped_stage_timeouts(
         base_url: impl Into<String>,
         tenant: &str,
         credential: &str,
         policy: &str,
+        redirects: Redirects,
         connect_timeout: Duration,
         stream_headers_timeout: Duration,
         buffered_headers_timeout: Duration,
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
         let base_url = base_url.into();
-        let transport_policy = format!("rig-http-v1:connect-nanos={}", connect_timeout.as_nanos());
+        let transport_policy = format!(
+            "rig-http-v1:connect-nanos={}:redirects={redirects:?}",
+            connect_timeout.as_nanos()
+        );
         let client = pooled_client(
             &base_url,
             tenant,
             credential,
             policy,
             &transport_policy,
-            || build_client(connect_timeout),
+            || build_client(connect_timeout, redirects),
         )?;
         Ok(Self {
             base_url,
@@ -388,25 +460,25 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
     serde_json::from_slice(bytes).map_err(|error| FactoryError::new(error.to_string()))
 }
 
-impl Provider for RigProvider {
-    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw_blocking(request)?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
-    }
+/// A failed reply may be an HTML or plain-text page. Its status decides whether
+/// the turn is retried, so only a successful reply must be JSON.
+fn provider_reply(reply: &RawReply) -> Result<ProviderReply, FactoryError> {
+    let raw = String::from_utf8_lossy(&reply.body).into_owned();
+    let body = match parse_json(&reply.body) {
+        Ok(body) => body,
+        Err(error) if (200..300).contains(&reply.status) => return Err(error),
+        Err(_) => serde_json::Value::String(raw.clone()),
+    };
+    Ok(ProviderReply {
+        status: reply.status,
+        body,
+        raw,
+    })
 }
 
-impl AsyncProvider for RigHttp {
-    async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw(request).await?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
+impl Provider for RigProvider {
+    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        provider_reply(&self.send_raw_blocking(request)?)
     }
 }
 
@@ -414,14 +486,23 @@ impl AsyncProvider for RigHttp {
 mod pool_tests {
     use super::*;
 
-    fn get(pool: &mut ClientPool, tenant: &str, credential: &str, policy: &str) -> Arc<reqwest::Client> {
+    fn get(
+        pool: &mut ClientPool,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Arc<reqwest::Client> {
         pool.get(
             "https://provider.example/v1",
             tenant,
             credential,
             policy,
             "transport-a",
-            || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+            || {
+                base_client_builder()
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))
+            },
         )
         .expect("test client builds")
     }
@@ -441,7 +522,11 @@ mod pool_tests {
                 "credential-a",
                 "policy-a",
                 "transport-a",
-                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+                || {
+                    base_client_builder()
+                        .build()
+                        .map_err(|error| FactoryError::new(error.to_string()))
+                },
             )
             .expect("test client builds");
 
@@ -457,7 +542,11 @@ mod pool_tests {
                 "credential-a",
                 "policy-a",
                 "transport-b",
-                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+                || {
+                    base_client_builder()
+                        .build()
+                        .map_err(|error| FactoryError::new(error.to_string()))
+                },
             )
             .expect("test client builds");
         assert!(!Arc::ptr_eq(&tenant_a, &other_transport));
@@ -482,6 +571,19 @@ mod pool_tests {
         assert_eq!(pool.clients.len(), MAX_SCOPED_CLIENTS);
         assert_eq!(pool.insertion_order.len(), MAX_SCOPED_CLIENTS);
         assert!(!pool.clients.contains_key(&oldest));
+    }
+
+    #[test]
+    fn html_error_page_keeps_its_status_but_a_success_must_be_json() {
+        let page = |status| RawReply {
+            status,
+            body: "<html>Bad Gateway</html>".into(),
+            headers: HeaderMap::new(),
+        };
+        let failed = provider_reply(&page(502)).expect("a failed reply keeps its status");
+        assert_eq!(failed.status, 502);
+        assert_eq!(failed.body, "<html>Bad Gateway</html>");
+        assert!(provider_reply(&page(200)).is_err());
     }
 }
 

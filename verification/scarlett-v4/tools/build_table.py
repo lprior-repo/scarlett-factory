@@ -180,6 +180,8 @@ for i, e in enumerate(sorted(E, key=lambda x: (x["path"], x["method"])), 1):
         "confidence": e["confidence"], "notes": e["notes"], "built_ddl": e["id"] in BUILT_DDL, "built_idem": e.get("built_idempotency", e["idempotency"]),
         "corrected": sorted(k for k in CORR.get(e["id"], {}) if k != "why"),
     })
+    if "handler_revision" in e:
+        ops[-1]["handler_revision"] = e["handler_revision"]
 
 # ---------------------------------------------------------------- consistency findings
 findings = collections.defaultdict(list)
@@ -199,7 +201,7 @@ for o in ops:
 for o in ops:
     o["purge"] = o["path"].endswith("/purge") and o["method"] == "DELETE"
 yaml.safe_dump({"ops": ops, "nodes": nodes, "parent": parent, "static": static, "views": views, "archival": archival,
-                "children": {k: v for k, v in children.items()}, "findings": findings},
+                "children": dict(children), "findings": dict(findings)},
                open(HTTP / "ops_table.yaml", "w"), sort_keys=False, indent=1, allow_unicode=True)
 leaves = [n for n in nodes if not children.get(n)]
 depth = collections.Counter(len(ancestors(n)) for n in nodes)

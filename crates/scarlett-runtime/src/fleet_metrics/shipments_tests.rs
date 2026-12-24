@@ -54,7 +54,8 @@ fn counts_only_verified_receipts_in_the_requested_window() {
     fs::write(
         &receipt_path,
         json!({"verifiedMerges": {(sha): receipt(sha)}}).to_string(),
-    ).expect("receipt file");
+    )
+    .expect("receipt file");
 
     let metrics = verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000)
         .expect("complete receipt state");
@@ -69,28 +70,52 @@ fn counts_only_verified_receipts_in_the_requested_window() {
 fn empty_receipt_state_requires_a_coverage_marker() {
     let (_temp, config, path) = configured_lane();
     fs::write(&path, json!({"verifiedMerges": {}}).to_string()).expect("empty receipt state");
-    assert_eq!(verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000), None);
+    assert_eq!(
+        verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000),
+        None
+    );
 
-    fs::write(&path, json!({
-        "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T11:00:00.000Z"
-    }).to_string()).expect("covered empty receipt state");
+    fs::write(
+        &path,
+        json!({
+            "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T11:00:00.000Z"
+        })
+        .to_string(),
+    )
+    .expect("covered empty receipt state");
     let metrics = verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000)
         .expect("coverage marker proves empty window");
     assert_eq!(metrics.verified_shipments, 0);
 
-    fs::write(&path, json!({
-        "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T12:00:00.000Z"
-    }).to_string()).expect("inclusive window boundary marker");
-    assert_eq!(verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000), None);
+    fs::write(
+        &path,
+        json!({
+            "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T12:00:00.000Z"
+        })
+        .to_string(),
+    )
+    .expect("inclusive window boundary marker");
+    assert_eq!(
+        verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000),
+        None
+    );
 }
 
 #[test]
 fn equal_coverage_marker_is_incomplete_for_inclusive_window_start() {
     let (_temp, config, path) = configured_lane();
-    fs::write(&path, json!({
-        "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T12:00:00.000Z"
-    }).to_string()).expect("receipt state");
-    assert_eq!(verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000), None);
+    fs::write(
+        &path,
+        json!({
+            "verifiedMerges": {}, "verifiedMergesThrough": "2026-12-20T12:00:00.000Z"
+        })
+        .to_string(),
+    )
+    .expect("receipt state");
+    assert_eq!(
+        verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000),
+        None
+    );
 }
 
 #[test]
@@ -99,7 +124,9 @@ fn mismatched_receipt_is_unknown() {
     let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let mut entry = receipt(sha);
     entry["target"] = json!("other/repo");
-    fs::write(&path, json!({"verifiedMerges": {(sha): entry}}).to_string())
-        .expect("receipt file");
-    assert_eq!(verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000), None);
+    fs::write(&path, json!({"verifiedMerges": {(sha): entry}}).to_string()).expect("receipt file");
+    assert_eq!(
+        verified_shipments_in_window(Some(&config), 1_797_768_000_000, 60_000),
+        None
+    );
 }

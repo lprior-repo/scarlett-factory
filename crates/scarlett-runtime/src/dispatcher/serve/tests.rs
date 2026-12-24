@@ -123,6 +123,8 @@ async fn shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot() {
                 available_at_ms: now,
                 lease_owner: Some("owner-a:1:1:00000000-0000-4000-8000-000000000001".to_owned()),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -272,6 +274,8 @@ async fn stopped_handler_releases_its_owned_slot() {
                     "worker:pool:1:1:00000000-0000-4000-8000-000000000001".to_owned(),
                 ),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -503,6 +507,7 @@ async fn pending_start_fixture(url: &str, id: &str) -> Result<PgPool, sqlx::Erro
             binding_id text NOT NULL, kickoff_key text NOT NULL, message text,
             status text NOT NULL, attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
             available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+            failure_code text, last_error text,
             created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
         )",
     )
@@ -920,14 +925,15 @@ async fn guarded_settlement_release_interrupts_backlog_pacing()
     timeout(Duration::from_secs(1), started.notified()).await?;
     let (_shutdown_tx, mut shutdown) = watch::channel(false);
     let pace_wake = Arc::clone(&settlement_wake);
-    let pacing = tokio::spawn(async move {
-        super::pace_wake_backlog(&mut shutdown, &pace_wake).await
-    });
+    let pacing =
+        tokio::spawn(async move { super::pace_wake_backlog(&mut shutdown, &pace_wake).await });
     tokio::task::yield_now().await;
     release.notify_one();
-    assert!(timeout(Duration::from_millis(100), pacing)
-        .await?
-        .is_ok_and(|resumed| resumed));
+    assert!(
+        timeout(Duration::from_millis(100), pacing)
+            .await?
+            .is_ok_and(|resumed| resumed)
+    );
     assert_eq!(ledger.snapshot(), SlotsInUse::default());
     assert!(in_flight.join_next().await.is_some());
     Ok(())
@@ -986,6 +992,34 @@ async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycl
     );
 }
 
+fn spawn_progress_dispatcher(
+    pool: PgPool,
+    broker: impl Broker + 'static,
+    handler: PollProgressHandler,
+    mut shutdown: watch::Receiver<bool>,
+    drain_budget: Duration,
+) -> JoinSet<super::ServeReport> {
+    let mut task = JoinSet::new();
+    task.spawn(async move {
+        let mut dispatcher = Dispatcher::new("owner-a:pool", pool);
+        super::serve_with_drain_budget(
+            super::Serve {
+                dispatcher: &mut dispatcher,
+                broker: &broker,
+                origin: "replica-a",
+                wake: Arc::new(Notify::new()),
+                shutdown: &mut shutdown,
+                decision_effects: &Effects,
+                pending_handler: &handler,
+                maintenance: NeverMaintenance,
+            },
+            drain_budget,
+        )
+        .await
+    });
+    task
+}
+
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
 async fn ready_batch_does_not_starve_pending_lease_renewal()
@@ -1006,28 +1040,18 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
         completion_delay: Duration::from_secs(1),
         changed: Arc::new(AtomicUsize::new(0)),
     };
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    let mut dispatcher = Dispatcher::new("owner-a:pool", pool.clone());
-    let effects = Effects;
-    let broker = MemoryBroker::new();
-    let serve = Box::pin(super::serve_with_drain_budget(
-        super::Serve {
-            dispatcher: &mut dispatcher,
-            broker: &broker,
-            origin: "replica-a",
-            wake: Arc::new(Notify::new()),
-            shutdown: &mut shutdown_rx,
-            decision_effects: &effects,
-            pending_handler: &handler,
-            maintenance: NeverMaintenance,
-        },
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let mut serve = spawn_progress_dispatcher(
+        pool.clone(),
+        MemoryBroker::new(),
+        handler.clone(),
+        shutdown_rx,
         Duration::from_millis(100),
-    ));
-    tokio::pin!(serve);
+    );
 
     timeout(Duration::from_secs(5), async {
         tokio::select! {
-            report = &mut serve => panic!("serve exited before handling work: {report:?}"),
+            report = serve.join_next() => panic!("serve exited before handling work: {report:?}"),
             _ = handler.blocked_started.notified() => {}
         }
     })
@@ -1043,7 +1067,7 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     let sent_at_renewal = timeout(Duration::from_millis(LEASE_MS as u64), async {
         loop {
             tokio::select! {
-                report = &mut serve => {
+                report = serve.join_next() => {
                     return Err(
                         format!("serve exited before the blocked lease renewed: {report:?}")
                             .into(),
@@ -1071,7 +1095,7 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     let progress = timeout(Duration::from_millis(LEASE_MS.unsigned_abs() * 2), async {
         loop {
             tokio::select! {
-                report = &mut serve => {
+                report = serve.join_next() => {
                     return Err(
                         format!("serve exited before the ready batch completed: {report:?}")
                             .into(),
@@ -1093,7 +1117,9 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
     .await??;
 
     shutdown_tx.send(true)?;
-    let report = timeout(Duration::from_secs(2), &mut serve).await?;
+    let report = timeout(Duration::from_secs(2), serve.join_next())
+        .await?
+        .ok_or("dispatcher task missing")??;
     assert_eq!(progress, i64::try_from(READY_COUNT)?);
     assert_eq!(report.settled, u64::try_from(READY_COUNT)?);
     assert!(handler.blocked_dropped.load(Ordering::SeqCst));
@@ -1231,5 +1257,201 @@ async fn dropped_peer_wake_does_not_starve_ready_work_or_lease_renewal()
     assert!(handler.blocked_dropped.load(Ordering::SeqCst));
     assert_eq!(pending_start_status(&pool, READY_ID).await?, "sent");
     pool.close().await;
+    Ok(())
+}
+
+async fn pending_status(pool: &PgPool, id: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT status FROM factory_pending_starts WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+/// Holds claims while the pause file exists, keeps renewing the running claim,
+/// and resumes within one poll after the file is removed.
+async fn pause_script(
+    pool: &PgPool,
+    pause_path: &std::path::Path,
+    first: &str,
+    second: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let poll = Duration::from_millis(POLL_MS.unsigned_abs());
+    // A start whose run already executed is claimed even while paused, which
+    // also shows that the paused claim query itself succeeds.
+    let executed = "00000000-0000-4000-8000-0000000000a3";
+    insert_pending_start(pool, executed, "executed start").await?;
+    sqlx::query(
+        "CREATE TEMP TABLE factory_open_runs AS
+         SELECT 'factory-kickoff:' || id::text || ':1' AS kickoff_id, org_id, factory_project_id,
+                binding_id, NULL::text AS end_reason
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(executed)
+    .execute(pool)
+    .await?;
+    timeout(poll * 5, async {
+        while pending_status(pool, executed).await? != "leased" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "a start with an executed run was not recovered while paused")??;
+    tokio::time::sleep(poll * 3).await;
+    if pending_status(pool, first).await? != "pending" {
+        return Err("a claim ran while the pause file existed".into());
+    }
+    std::fs::remove_file(pause_path)?;
+    timeout(poll * 5, async {
+        while pending_status(pool, first).await? != "leased" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "the pending start was not claimed within five polls of resuming")??;
+
+    std::fs::write(pause_path, b"")?;
+    insert_pending_start(pool, second, "second start").await?;
+    let before = stored_pending_lease(pool, first).await?.1;
+    timeout(Duration::from_millis(LEASE_MS.unsigned_abs()), async {
+        while stored_pending_lease(pool, first).await?.1 <= before {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "the running claim was not renewed while paused")??;
+    if pending_status(pool, second).await? != "pending" {
+        return Err("a new claim ran while the pause file was present again".into());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
+async fn pause_file_holds_new_claims_while_renewal_continues_and_resumes_within_a_poll()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const FIRST: &str = "00000000-0000-4000-8000-0000000000a1";
+    const SECOND: &str = "00000000-0000-4000-8000-0000000000a2";
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let pool = pending_start_fixture(&url, FIRST).await?;
+    let dir = tempfile::tempdir()?;
+    let pause_path = dir.path().join("pause");
+    std::fs::write(&pause_path, b"")?;
+    let mut dispatcher = Dispatcher::new("owner-pause:pool", pool.clone()).with_pause(
+        crate::dispatcher::pause::DispatchPause::at(pause_path.clone()),
+    );
+    let handler = BlockingHandler::default();
+    let broker = MemoryBroker::new();
+    let effects = Effects;
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let serve = super::serve_with_drain_budget(
+        super::Serve {
+            dispatcher: &mut dispatcher,
+            broker: &broker,
+            origin: "replica-a",
+            wake: Arc::new(Notify::new()),
+            shutdown: &mut shutdown_rx,
+            decision_effects: &effects,
+            pending_handler: &handler,
+            maintenance: NeverMaintenance,
+        },
+        Duration::from_millis(200),
+    );
+    let script = async {
+        let outcome = pause_script(&pool, &pause_path, FIRST, SECOND).await;
+        shutdown_tx.send(true).ok();
+        outcome
+    };
+    let (_report, outcome) = timeout(Duration::from_secs(90), async {
+        tokio::join!(serve, script)
+    })
+    .await
+    .map_err(|_| "the paused dispatch loop did not stop")?;
+    outcome
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
+async fn dropped_wakes_during_sustained_arrivals_preserve_progress_and_renewal()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const BLOCKED_ID: &str = "00000000-0000-4000-8000-000000000031";
+    const WAVES: usize = 13;
+    const PER_WAVE: usize = 8;
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let pool = pending_start_fixture(&url, BLOCKED_ID).await?;
+    let broker = DroppingBroker::default();
+    broker.drop_all.store(true, Ordering::SeqCst);
+    let handler = PollProgressHandler {
+        blocked_id: BLOCKED_ID.to_owned(),
+        blocked_started: Arc::new(Notify::new()),
+        blocked_dropped: Arc::new(AtomicBool::new(false)),
+        completion_delay: Duration::from_millis(100),
+        changed: Arc::new(AtomicUsize::new(0)),
+    };
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let mut serve = spawn_progress_dispatcher(
+        pool.clone(),
+        broker.clone(),
+        handler.clone(),
+        shutdown_rx,
+        Duration::from_millis(250),
+    );
+    tokio::select! {
+        result = serve.join_next() => return Err(format!("dispatcher stopped at startup: {result:?}").into()),
+        result = timeout(Duration::from_secs(5), handler.blocked_started.notified()) => result?,
+    }
+    let (owner, original_expiry, generation) = stored_pending_lease(&pool, BLOCKED_ID).await?;
+    let ids: Vec<_> = (0..WAVES * PER_WAVE)
+        .map(|index| format!("00000000-0000-4000-8000-{:012x}", index + 0x200))
+        .collect();
+    let poll_interval = Duration::from_millis(u64::try_from(POLL_MS)?);
+    let arrivals = async {
+        let mut previous = 0;
+        for (wave, batch) in ids.chunks_exact(PER_WAVE).enumerate() {
+            insert_pending_starts(&pool, batch).await?;
+            publish_dispatch_wake(&broker, "replica-b").map_err(|error| format!("{error:?}"))?;
+            tokio::time::sleep(poll_interval).await;
+            assert!(
+                !handler.blocked_dropped.load(Ordering::SeqCst),
+                "pending handler lost its lease during arrivals"
+            );
+            let completed = sent_pending_start_count(&pool, &ids).await?;
+            assert!(completed >= previous);
+            if wave >= 2 {
+                assert!(completed >= i64::try_from((wave - 1) * PER_WAVE)?);
+            }
+            let (current_owner, _, current_generation) =
+                stored_pending_lease(&pool, BLOCKED_ID).await?;
+            assert_eq!(
+                (current_owner.as_str(), current_generation),
+                (owner.as_str(), generation)
+            );
+            previous = completed;
+        }
+        while sent_pending_start_count(&pool, &ids).await? != i64::try_from(ids.len())? {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (current_owner, renewed_expiry, current_generation) =
+            stored_pending_lease(&pool, BLOCKED_ID).await?;
+        assert_eq!((current_owner, current_generation), (owner, generation));
+        assert!(renewed_expiry > original_expiry);
+        assert!(!handler.blocked_dropped.load(Ordering::SeqCst));
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    tokio::select! {
+        result = serve.join_next() => return Err(format!("dispatcher stopped during arrivals: {result:?}").into()),
+        result = timeout(poll_interval * (u32::try_from(WAVES)? + 5), arrivals) => result??,
+    }
+    shutdown_tx.send(true)?;
+    let report = timeout(Duration::from_secs(2), serve.join_next())
+        .await?
+        .ok_or("dispatcher task missing")??;
+    assert_eq!(report.settled, u64::try_from(ids.len())?);
+    assert_eq!(handler.changed.load(Ordering::SeqCst), ids.len());
+    assert_eq!(broker.dropped.load(Ordering::SeqCst), WAVES);
+    assert_eq!(broker.forwarded.load(Ordering::SeqCst), 0);
+    assert!(handler.blocked_dropped.load(Ordering::SeqCst));
     Ok(())
 }

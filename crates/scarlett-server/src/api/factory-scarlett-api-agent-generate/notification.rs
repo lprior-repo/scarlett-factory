@@ -3,9 +3,9 @@ pub(in crate::units) use super::super::usage::sum_usage;
 use super::{Reply, assistant_content, assistant_error_part, assistant_text_part, observer};
 use crate::units::{
     ProjectReads,
+    factory_model_credential_reads::{missing_key, provider_key},
     factory_scarlett_api_agent_controller::build_model,
     factory_scarlett_task_state::to_llm_message,
-    factory_model_credential_reads::{missing_key, provider_key},
     factory_session_model_policy::{Address, resolve_for},
 };
 use chrono::{SecondsFormat, Utc};
@@ -13,11 +13,8 @@ use scarlett_core::contracts::model_selection::CredentialScope;
 use scarlett_runtime::auth::credentials::credential_label;
 use scarlett_runtime::gitlab::subscriptions::SubscriptionFields;
 use scarlett_runtime::turn::{
-    provider_endpoint::provider_http,
-    reply_credential::RunCredential,
-    reply_source::{ReplySource, Streamed},
-    step_observer::StepObserver,
-    turn_wire::WireKind,
+    provider_endpoint::provider_http, reply_credential::RunCredential, reply_source::Streamed,
+    step_observer::StepObserver, turn_wire::WireKind,
 };
 use serde_json::{Value, json};
 
@@ -285,5 +282,3 @@ impl MessageStart {
         content
     }
 }
-
-

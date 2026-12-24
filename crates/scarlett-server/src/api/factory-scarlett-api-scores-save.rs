@@ -333,7 +333,7 @@ RETURNING 0::bigint AS total"#;
         .bind(&preprocess_step_result)
         .bind(&extract_step_result)
         .bind(&analyze_step_result)
-        .bind(&score_value)
+        .bind(score_value)
         .bind(&reason)
         .bind(&metadata)
         .bind(&preprocess_prompt)

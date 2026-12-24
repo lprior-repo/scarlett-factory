@@ -14,7 +14,7 @@ pub struct OAuthApp<'a> {
     pub client_secret: &'a str,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Connection {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -22,12 +22,40 @@ pub struct Connection {
     pub scope: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl std::fmt::Debug for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connection")
+            .field("access_token", &"[redacted]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[redacted]"),
+            )
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub struct TokenSet {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at_ms: Option<i64>,
     pub scope: Option<String>,
+}
+
+impl std::fmt::Debug for TokenSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenSet")
+            .field("access_token", &"[redacted]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[redacted]"),
+            )
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 pub trait ConnectionStore {
@@ -160,12 +188,32 @@ pub fn normalize_token_response(
         .as_str()
         .filter(|t| !t.is_empty())
         .ok_or(LinearError::TokenNoAccessToken { label })?;
+    let expires_at_ms = match body["expires_in"].as_f64() {
+        Some(secs) => {
+            // Linear supplies a duration in seconds. Refuse nonsensical or
+            // unrepresentable values rather than allowing float-to-int
+            // saturation followed by overflowing timestamp arithmetic.
+            if !secs.is_finite() || secs < 0.0 {
+                return Err(LinearError::Transport(
+                    "Linear returned an invalid token lifetime".to_owned(),
+                ));
+            }
+            let lifetime_ms = (secs * 1000.0).floor();
+            if lifetime_ms > i64::MAX as f64 {
+                return Err(LinearError::Transport(
+                    "Linear returned an unrepresentable token lifetime".to_owned(),
+                ));
+            }
+            Some(now_ms.checked_add(lifetime_ms as i64).ok_or_else(|| {
+                LinearError::Transport("Linear token expiry is out of range".to_owned())
+            })?)
+        }
+        None => None,
+    };
     Ok(TokenSet {
         access_token: access_token.to_owned(),
         refresh_token: body["refresh_token"].as_str().map(str::to_owned),
-        expires_at_ms: body["expires_in"]
-            .as_f64()
-            .map(|secs| now_ms + (secs * 1000.0) as i64),
+        expires_at_ms,
         scope: body["scope"].as_str().map(str::to_owned),
     })
 }
@@ -214,5 +262,44 @@ pub(crate) fn usable(token: Option<&str>) -> Option<&str> {
 }
 
 pub(crate) fn is_expiring(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
-    expires_at_ms.is_some_and(|expires| expires - TOKEN_REFRESH_SKEW_MS <= now_ms)
+    expires_at_ms.is_some_and(|expires| expires.saturating_sub(TOKEN_REFRESH_SKEW_MS) <= now_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(expires_in: serde_json::Value) -> HttpResponse {
+        HttpResponse {
+            status: 200,
+            retry_after: None,
+            body: serde_json::json!({
+                "access_token": "access",
+                "expires_in": expires_in,
+            })
+            .to_string(),
+        }
+    }
+
+    #[test]
+    fn token_expiry_rejects_unrepresentable_lifetime_and_timestamp() {
+        assert!(matches!(
+            normalize_token_response(&response(serde_json::json!(1e16)), "refresh", 1_000),
+            Err(LinearError::Transport(_))
+        ));
+        assert!(matches!(
+            normalize_token_response(&response(serde_json::json!(10.0)), "refresh", i64::MAX - 1,),
+            Err(LinearError::Transport(_))
+        ));
+        assert!(matches!(
+            normalize_token_response(&response(serde_json::json!(-1.0)), "refresh", 1_000),
+            Err(LinearError::Transport(_))
+        ));
+    }
+
+    #[test]
+    fn expiry_check_handles_extreme_persisted_timestamps() {
+        assert!(is_expiring(Some(i64::MIN), 0));
+        assert!(!is_expiring(Some(i64::MAX), i64::MIN));
+    }
 }

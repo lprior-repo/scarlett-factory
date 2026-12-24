@@ -4,7 +4,7 @@ use axum::http::{Request, header};
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestResult {
+async fn api_root_ignores_the_host_header_and_openapi_advertises_operations() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -17,7 +17,7 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
         Some("text/html; charset=UTF-8")
     );
     let html = std::str::from_utf8(&body)?;
-    assert!(html.contains("http://localhost/swagger-ui"), "{html}");
+    assert!(html.contains("href=\"/swagger-ui\""), "{html}");
 
     let request = Request::builder()
         .method(Method::GET)
@@ -28,11 +28,11 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 65_536).await?;
     let html = std::str::from_utf8(&body)?;
+    assert!(html.contains("href=\"/swagger-ui\""), "{html}");
     assert!(
-        html.contains("http://alias.example.invalid:8080/swagger-ui"),
+        !html.to_ascii_lowercase().contains("alias.example.invalid"),
         "{html}"
     );
-    assert!(!html.contains("${baseUrl}"), "{html}");
 
     let (status, headers, body) = raw(&router, Method::GET, "/api/openapi.json", None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -46,6 +46,35 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
     assert_eq!(document["openapi"], "3.1.0");
     assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
+
+    let observe = &document["paths"]["/agents/{agentId}/observe"]["post"];
+    assert_eq!(
+        observe["responses"]["200"]["content"]["text/event-stream"]["schema"]["type"],
+        "string"
+    );
+    for status in ["400", "401", "404", "409", "413", "500"] {
+        assert!(
+            observe["responses"][status].is_object(),
+            "observe must document HTTP {status}"
+        );
+    }
+    let offset =
+        &observe["requestBody"]["content"]["application/json"]["schema"]["properties"]["offset"];
+    assert_eq!(offset["type"], "integer");
+    assert_eq!(offset["minimum"], 0);
+    assert_eq!(offset["maximum"], i32::MAX);
+
+    let recover = &document["paths"]["/agents/{agentId}/recover"]["post"];
+    assert_eq!(
+        recover["responses"]["200"]["content"]["text/event-stream"]["schema"]["type"],
+        "string"
+    );
+    for status in ["400", "401", "404", "413", "500"] {
+        assert!(
+            recover["responses"][status].is_object(),
+            "recover must document HTTP {status}"
+        );
+    }
 
     let agent = &document["paths"]["/agents"]["get"];
     assert_eq!(agent["summary"], "List all agents");
@@ -151,10 +180,16 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
-    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/factory-openapi.json"
+    )))?;
     assert_eq!(openapi["info"]["title"], "Scarlett Factory API");
     assert_eq!(openapi["servers"][0]["url"], "/api");
-    assert_eq!(openapi["paths"].as_object().map(serde_json::Map::len), Some(314));
+    assert_eq!(
+        openapi["paths"].as_object().map(serde_json::Map::len),
+        Some(314)
+    );
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -230,7 +265,10 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
         "liveKitConnectionRouteEnabled",
         "observabilityEnabled",
     ] {
-        assert_eq!(packages_route["responseSchema"]["properties"][field]["type"], "boolean");
+        assert_eq!(
+            packages_route["responseSchema"]["properties"][field]["type"],
+            "boolean"
+        );
     }
     assert_eq!(
         packages_route["responseSchema"]["properties"]["runtime"]["required"],

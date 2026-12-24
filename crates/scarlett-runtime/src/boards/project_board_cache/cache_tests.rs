@@ -38,12 +38,7 @@ impl BoardStorage for Storage {
         Box::pin(async { Ok(Some(Vec::new())) })
     }
 
-    fn seed_boards(
-        &self,
-        _: Scope,
-        _: Vec<StoredBoard>,
-        _: SeedOptions,
-    ) -> Fut<PortResult<()>> {
+    fn seed_boards(&self, _: Scope, _: Vec<StoredBoard>, _: SeedOptions) -> Fut<PortResult<()>> {
         Box::pin(async { Ok(()) })
     }
 
@@ -131,7 +126,8 @@ fn invalidation_removes_the_loaded_registry_from_for_project() {
 
     let warm = cache.for_project(&scope);
     assert!(Rc::ptr_eq(&warm.registry, &loaded_registry));
-    assert!(warm.warm_up.is_none());
+    // `recheck_ms` is 0 here, so the loaded registry is served while it is refreshed.
+    assert!(warm.warm_up.is_some());
 
     cache.invalidate(&scope);
     let cold = cache.for_project(&scope);

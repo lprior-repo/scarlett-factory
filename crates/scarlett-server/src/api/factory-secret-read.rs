@@ -135,5 +135,3 @@ fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadErro
         .map_err(|_| ReadError::WrongKey)?;
     serde_json::from_str(&String::from_utf8_lossy(&ciphertext)).map_err(|_| ReadError::WrongKey)
 }
-
-

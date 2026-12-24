@@ -2,6 +2,7 @@ use axum::{
     Json, Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
+    response::IntoResponse,
     routing::post,
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -31,6 +32,7 @@ const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
 const DECISION: &str = "a1000000-0000-4000-8000-000000000007";
 const CHILD: &str = "SCARLETT_KICKOFF_TELEMETRY_TEST_CHILD";
 const PROVIDER_CONTROL: &str = "SCARLETT_KICKOFF_TELEMETRY_TEST_PROVIDER_CONTROL";
+const MOVED_PARENT: &str = "SCARLETT_KICKOFF_TELEMETRY_TEST_MOVED_PARENT";
 const SECRET: &str = "raw-fixture-content-must-not-be-telemetry";
 const LIMIT: Duration = Duration::from_secs(25);
 const METRICS: &str = "/api/observability/metrics?organizationId=local&userId=local";
@@ -50,9 +52,302 @@ async fn kickoff_telemetry_mounted_approval_settlement_and_retry() -> TestResult
     }
 }
 
+#[tokio::test]
+async fn stopping_a_factory_run_from_its_card_frees_the_card() -> TestResult {
+    match std::env::var(CHILD).as_deref() {
+        Ok("stopped") => mounted("stopped").await,
+        _ => child_with_provider("stopped").await,
+    }
+}
+
+/// The provider answers the first call with 503. The retry is a new attempt
+/// with its own grant, and the first call's unknown charge stays reserved.
+#[tokio::test]
+async fn a_funded_retry_after_a_provider_503_runs_on_its_own_grant() -> TestResult {
+    match std::env::var(CHILD).as_deref() {
+        Ok("retried") => mounted("retried").await,
+        _ => child_with_provider("retried").await,
+    }
+}
+
+/// The same 503, under a policy that allows one generation.
+#[tokio::test]
+async fn the_generation_cap_ends_a_funded_start_instead_of_retrying_it() -> TestResult {
+    match std::env::var(CHILD).as_deref() {
+        Ok("capped") => mounted("capped").await,
+        _ => child_with_provider("capped").await,
+    }
+}
+
+/// The repository moves while an attempt runs. Its successor runs on the new
+/// parent, with the grant that was reserved for it.
+#[tokio::test]
+async fn the_successor_of_a_moved_parent_attempt_runs_on_the_new_parent() -> TestResult {
+    match std::env::var(CHILD).as_deref() {
+        Ok("moved") => mounted("moved").await,
+        _ => child_with_provider("moved").await,
+    }
+}
+
+type FundedAttempt = (i64, i64, String, i64, String);
+
+async fn funded_attempts(pool: &PgPool) -> TestResult<Vec<FundedAttempt>> {
+    Ok(sqlx::query_as(
+        "SELECT work_item_generation, attempt_ordinal, status, granted_microusd, parent
+         FROM factory_work_item_funding_reservations ORDER BY attempt_ordinal",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Every reserved micro-USD must belong to a call whose charge is unknown.
+async fn assert_only_unknown_calls_are_reserved(pool: &PgPool, calls: i64) -> TestResult {
+    let (tickets, held, reserved): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), COALESCE(sum(reserved_microusd) FILTER (WHERE status = 'unknown'), 0)::bigint,
+             (SELECT reserved_microusd FROM factory_work_item_funding)
+         FROM factory_work_item_funding_tickets",
+    )
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(tickets, calls);
+    assert_eq!(reserved, held);
+    Ok(())
+}
+
+const RETRY_SENT: &str = "SELECT EXISTS (
+    SELECT 1 FROM factory_deferred_decisions d
+    JOIN factory_pending_starts s ON s.kickoff_key='decision:' || d.id::text || ':0'
+    JOIN factory_open_runs r ON r.kickoff_id='factory-kickoff:' || s.id::text || ':' || s.attempts::text
+    WHERE d.id=$1::uuid AND d.status='succeeded' AND s.status='sent' AND s.attempts > 1
+      AND r.end_reason='complete' AND r.closed_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM factory_open_runs WHERE closed_at IS NULL))";
+
+async fn assert_retry(pool: &PgPool) -> TestResult {
+    until(pool, RETRY_SENT).await?;
+    let attempts = funded_attempts(pool).await?;
+    let shape: Vec<_> = attempts
+        .iter()
+        .map(|(generation, ordinal, status, granted, _)| {
+            (*generation, *ordinal, status.as_str(), *granted)
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [(1, 1, "released", 2_000_000), (2, 2, "released", 2_000_000)]
+    );
+    assert_only_unknown_calls_are_reserved(pool, 2).await
+}
+
+async fn assert_capped(pool: &PgPool) -> TestResult {
+    until(
+        pool,
+        "SELECT EXISTS (SELECT 1 FROM factory_pending_starts
+        WHERE kickoff_key='decision:' || $1::uuid::text || ':0' AND status='failed')",
+    )
+    .await?;
+    let (attempts, error): (i32, Option<String>) =
+        sqlx::query_as("SELECT attempts, last_error FROM factory_pending_starts")
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(attempts, 2);
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains("generation cap")),
+        "{error:?}"
+    );
+    assert_eq!(funded_attempts(pool).await?.len(), 1);
+    assert_only_unknown_calls_are_reserved(pool, 1).await
+}
+
+/// Retires the running attempt as a publication that met `parent` does. The
+/// call in flight is settled first: publication runs between calls.
+async fn move_parent(pool: &PgPool, parent: &str) -> TestResult {
+    use scarlett_runtime::funding_policy::{FundedRun, FundingPolicy};
+    use scarlett_runtime::pg::factory_attempt_archive::{
+        AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
+    };
+    use scarlett_runtime::pg::work_item_funding::{AttemptIdentity, settle_call};
+
+    let ticket: String =
+        sqlx::query_scalar("SELECT ticket_id::text FROM factory_work_item_funding_tickets")
+            .fetch_one(pool)
+            .await?;
+    settle_call(pool, &ticket, 0).await?;
+    let (start, item, owner, claim, old, binding): (String, String, String, i64, String, String) = sqlx::query_as(
+        "SELECT p.id::text, b.work_item_id, p.lease_owner, p.claim_generation, p.observed_parent, b.id::text
+         FROM factory_pending_starts p JOIN factory_run_bindings b ON b.id::text = p.binding_id",
+    )
+    .fetch_one(pool)
+    .await?;
+    let turn = format!("factory-kickoff:{start}");
+    let authorization = FundingPolicy::load_from_env()?
+        .ok_or("the child has no funding policy")?
+        .authorize(
+            FundedRun {
+                logical_turn_id: &turn,
+                org_id: "local",
+                project_id: PROJECT,
+                work_item_id: &item,
+            },
+            "telemetry",
+        )?;
+    let run = units::factory_run_outcome::AttemptIdentity {
+        pending_start_id: start.clone(),
+        run_id: format!("{turn}:1"),
+        org_id: "local".into(),
+        factory_project_id: PROJECT.into(),
+        binding_id: binding,
+        work_item_id: item.clone(),
+        role: "build".into(),
+        session_id: "fixture-session".into(),
+        thread_id: "fixture-session".into(),
+        resource_id: PROJECT.into(),
+        logical_turn_id: turn.clone(),
+        lease_owner: owner.clone(),
+        attempt_ordinal: 1,
+        claim_generation: claim,
+    };
+    let identity = AttemptIdentity {
+        pending_start_id: start,
+        org_id: "local".into(),
+        factory_project_id: PROJECT.into(),
+        work_item_id: item,
+        work_item_generation: 1,
+        attempt_ordinal: 1,
+        parent: Some(old),
+        lease_owner: owner,
+        claim_generation: claim,
+    };
+    let mut tx = pool.begin().await?;
+    let outcome = retire_moved_parent_attempt(
+        &mut tx,
+        AttemptRetirement {
+            identity,
+            observed_parent: parent.to_owned(),
+            provider_funding_scope: "telemetry".into(),
+            logical_turn_id: turn,
+            effect_history: json!({}),
+            boundary: MovedParentBoundary::Seal,
+            now_ms: Utc::now().timestamp_millis(),
+        },
+        &authorization,
+    )
+    .await?;
+    assert!(
+        matches!(outcome, RetirementOutcome::Queued { .. }),
+        "{outcome:?}"
+    );
+    let now = Utc::now().timestamp_millis();
+    units::factory_dispatch_runtime::kickoff_settlement::end_retired_run(&mut tx, &run, now)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn assert_moved(pool: &PgPool) -> TestResult {
+    let parent = std::env::var(MOVED_PARENT)?;
+    move_parent(pool, &parent).await?;
+    provider_control("POST", "/test/release").await?;
+    if let Err(error) = provider_control("GET", "/test/wait").await {
+        return Err(format!(
+            "no successor called the provider: {error}: {}",
+            settlement_facts(pool).await?
+        )
+        .into());
+    }
+    provider_control("POST", "/test/release").await?;
+    until(pool, RETRY_SENT).await?;
+    let attempts = funded_attempts(pool).await?;
+    assert!(
+        attempts.iter().all(|attempt| attempt.2 == "released"),
+        "{attempts:?}"
+    );
+    let last = attempts.last().ok_or("no funded attempt")?;
+    assert_eq!(
+        (last.0, last.4.as_str()),
+        (2, parent.as_str()),
+        "{attempts:?}"
+    );
+    let ends: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT outcome, failure_class FROM scarlett.event WHERE kind='run_end' ORDER BY attempt",
+    )
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(
+        ends,
+        [
+            ("error".to_owned(), Some("merge_conflict".to_owned())),
+            ("complete".to_owned(), None)
+        ]
+    );
+    assert_only_unknown_calls_are_reserved(pool, 2).await
+}
+
+async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
+    const CARD: &str = "a1000000-0000-4000-8000-000000000006";
+    sqlx::query("UPDATE factory_board_items SET stages = '[\"planning\"]' WHERE id = $1::uuid")
+        .bind(CARD)
+        .execute(pool)
+        .await?;
+    // Session creation always records an owner; the shared fixture thread leaves it out.
+    sqlx::query(
+        r#"UPDATE scarlett_threads SET metadata = metadata::jsonb || '{"ownerId":"scarlett-code"}'::jsonb
+           WHERE id = 'fixture-session'"#,
+    )
+    .execute(pool)
+    .await?;
+    let running = request(
+        app,
+        Method::GET,
+        "/api/agent-controller/code/active-runs",
+        None,
+    )
+    .await?;
+    assert_eq!(
+        running["runs"][0]["threadId"], "fixture-session",
+        "{running}"
+    );
+    request(
+        app,
+        Method::POST,
+        "/api/agent-controller/code/sessions/fixture-session/abort",
+        None,
+    )
+    .await?;
+    // The provider may already have charged for the call, so the run closes with no known outcome.
+    until(
+        pool,
+        "SELECT EXISTS (
+        SELECT 1 FROM factory_pending_starts s
+        JOIN factory_open_runs r ON r.kickoff_id='factory-kickoff:' || s.id::text || ':1'
+        WHERE s.kickoff_key='decision:' || $1::uuid::text || ':0' AND s.status='failed'
+          AND r.closed_at IS NOT NULL)",
+    )
+    .await?;
+    let revision: i32 =
+        sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
+            .bind(CARD)
+            .fetch_one(pool)
+            .await?;
+    let moved = request(
+        app,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/transition"),
+        Some(
+            json!({"board":"work","stage":"canceled","expectedRevision":revision,
+            "requestId":"a1000000-0000-4000-8000-00000000000a","cause":"Stopped by a person"}),
+        ),
+    )
+    .await?;
+    assert_eq!(moved["result"]["stage"], "canceled");
+    Ok(())
+}
+
 async fn child_with_provider(mode: &str) -> TestResult {
     let hits = Arc::new(Mutex::new(Vec::new()));
     let capture = hits.clone();
+    let unavailable_first = matches!(mode, "retried" | "capped");
     let provider_started = Arc::new(Notify::new());
     let provider_release = Arc::new(Notify::new());
     let started = provider_started.clone();
@@ -67,13 +362,21 @@ async fn child_with_provider(mode: &str) -> TestResult {
                 let started = started.clone();
                 let release = release.clone();
                 async move {
-                    capture.lock().unwrap().push(body);
+                    let first = {
+                        let mut hits = capture.lock().unwrap();
+                        hits.push(body);
+                        hits.len() == 1
+                    };
+                    if unavailable_first && first {
+                        return (StatusCode::SERVICE_UNAVAILABLE, "overloaded").into_response();
+                    }
                     started.notify_one();
                     release.notified().await;
                     (
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         provider_stream(),
                     )
+                        .into_response()
                 }
             }),
         )
@@ -117,29 +420,62 @@ async fn child_with_provider(mode: &str) -> TestResult {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     };
     git(&["init", "-q", "-b", "main", "source"])?;
-    git(&["-C", "source", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-        "commit", "-q", "--allow-empty", "-m", "fixture"])?;
+    git(&[
+        "-C",
+        "source",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fixture",
+    ])?;
     let revision = git(&["-C", "source", "rev-parse", "HEAD"])?;
+    // A later commit, which only a successor of a moved parent may check out.
+    git(&[
+        "-C",
+        "source",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "moved",
+    ])?;
+    let moved = git(&["-C", "source", "rev-parse", "HEAD"])?;
     git(&["clone", "-q", "--bare", "source", "mirror.git"])?;
     for name in ["worktrees", "sandbox"] {
         std::fs::create_dir(root.path().join(name))?;
     }
     let map = root.path().join("repositories.json");
-    std::fs::write(&map, serde_json::to_vec(&json!([{
-        "org_id":"local", "factory_project_id":PROJECT,
-        "project_repository_id":"a1000000-0000-4000-8000-000000000003",
-        "mirror_path":root.path().join("mirror.git"), "revision":revision,
-        "remote_url":null, "publish_branch":null, "token_env":null
-    }]))?)?;
+    std::fs::write(
+        &map,
+        serde_json::to_vec(&json!([{
+            "org_id":"local", "factory_project_id":PROJECT,
+            "project_repository_id":"a1000000-0000-4000-8000-000000000003",
+            "mirror_path":root.path().join("mirror.git"), "revision":revision,
+            "remote_url":null, "publish_branch":null, "token_env":null
+        }]))?,
+    )?;
     let policy = root.path().join("funding.json");
-    std::fs::write(&policy, serde_json::to_vec(&json!({"entries":[{
-        "logicalTurnId":"factory-kickoff:a1000000-0000-4000-8000-000000000009",
-        "providerFundingScope":"telemetry", "provider":"openai", "model":"fixture-chat",
-        "credentialScope":"environment", "endpoint":format!("http://{addr}/v1"),
-        "orgId":"local", "projectId":PROJECT, "workItemId":"a1000000-0000-4000-8000-000000000006",
-        "limitMicrousd":5000000, "perCallMaxMicrousd":1000000,
-        "retryPolicy":{"generationCap":3,"reservationMicrousd":2000000,"retryDelayMs":100}
-    }]}))?)?;
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&json!({"entries":[{
+            "logicalTurnId":"factory-kickoff:a1000000-0000-4000-8000-000000000009",
+            "providerFundingScope":"telemetry", "provider":"openai", "model":"fixture-chat",
+            "credentialScope":"environment", "endpoint":format!("http://{addr}/v1"),
+            "orgId":"local", "projectId":PROJECT, "workItemId":"a1000000-0000-4000-8000-000000000006",
+            "limitMicrousd":5000000, "perCallMaxMicrousd":1000000,
+            "retryPolicy":{"generationCap":if mode == "capped" { 1 } else { 3 },
+                "reservationMicrousd":2000000,"retryDelayMs":100}
+        }]}))?,
+    )?;
     let output = timeout(
         LIMIT + LIMIT,
         Command::new(std::env::current_exe()?)
@@ -153,14 +489,21 @@ async fn child_with_provider(mode: &str) -> TestResult {
             .env("SCARLETT_LOCAL_REPOSITORY_MAP", map)
             .env("SCARLETT_SANDBOX_WORKTREE", root.path().join("worktrees"))
             .env("SCARLETT_SANDBOX_TEMP", root.path().join("sandbox"))
-            .env("SCARLETT_CARGO", std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .env("SCARLETT_RUSTC", std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .env(
+                "SCARLETT_CARGO",
+                std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+            )
+            .env(
+                "SCARLETT_RUSTC",
+                std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
+            )
             .env(
                 "SCARLETT_LOCAL_OBSERVABILITY",
                 if mode == "disabled" { "0" } else { "1" },
             )
             .env("SCARLETT_TURN_PROVIDER_URL", format!("http://{addr}/v1"))
             .env(PROVIDER_CONTROL, addr.to_string())
+            .env(MOVED_PARENT, moved)
             .env("SCARLETT_TURN_PROVIDER_KEY", "fixture-key")
             .env("SCARLETT_TURN_MODEL", "fixture-chat")
             .kill_on_drop(true)
@@ -177,7 +520,11 @@ async fn child_with_provider(mode: &str) -> TestResult {
     let hits = hits.lock().unwrap();
     assert_eq!(
         hits.len(),
-        1,
+        if matches!(mode, "retried" | "moved") {
+            2
+        } else {
+            1
+        },
         "{mode}: provider must not be reinvoked on settlement retry"
     );
     assert_eq!(hits[0]["stream"], true);
@@ -214,19 +561,21 @@ async fn mounted(mode: &str) -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage = storage_at(&db.url());
     storage.integrations = &["github"];
+    storage.native_features |= mode == "stopped";
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(pool).await?;
     units::observability_store::ensure_schema(pool).await?;
     scarlett_runtime::events::ensure_schema(pool).await?;
     sqlx::raw_sql(include_str!(
-        "../../../../rust/parity/factory-dispatch-telemetry-settlement-fixture.sql"
+        "../../../../verification/legacy-rust/parity/factory-dispatch-telemetry-settlement-fixture.sql"
     ))
     .execute(pool)
     .await?;
     // Pin the generated ID in this disposable database so the preloaded
     // policy authorizes only this kickoff, including settlement retries.
-    sqlx::raw_sql(r#"
+    sqlx::raw_sql(
+        r#"
         UPDATE scarlett_threads SET metadata = metadata::jsonb ||
             '{"factoryProjectRepositoryId":"a1000000-0000-4000-8000-000000000003"}'::jsonb
             WHERE id='fixture-session';
@@ -237,7 +586,10 @@ async fn mounted(mode: &str) -> TestResult {
         END $$;
         CREATE TRIGGER pin_fixture_kickoff BEFORE INSERT ON factory_pending_starts
             FOR EACH ROW EXECUTE FUNCTION pin_fixture_kickoff();
-    "#).execute(pool).await?;
+    "#,
+    )
+    .execute(pool)
+    .await?;
     units::factory_intake_registry::seed_new_project(pool, "local", PROJECT).await?;
     if retry {
         sqlx::query(
@@ -267,8 +619,53 @@ async fn mounted(mode: &str) -> TestResult {
     assert_eq!(approved["decision"]["status"], "pending");
     let mut worker = JoinSet::new();
     worker.spawn(runtime.clone().run(storage.clone(), feed.clone(), shutdown));
+    if mode == "capped" {
+        assert_capped(pool).await?;
+        stop.send(true)?;
+        return join_dispatcher(&mut worker, mode).await;
+    }
     if let Err(error) = provider_control("GET", "/test/wait").await {
         return Err(format!("{error}: {}", settlement_facts(pool).await?).into());
+    }
+    if matches!(mode, "retried" | "moved") {
+        if mode == "moved" {
+            assert_moved(pool).await?;
+        } else {
+            provider_control("POST", "/test/release").await?;
+            assert_retry(pool).await?;
+        }
+        stop.send(true)?;
+        return join_dispatcher(&mut worker, mode).await;
+    }
+    if mode == "stopped" {
+        assert_stop_frees_the_card(pool, &app).await?;
+        stop.send(true)?;
+        join_dispatcher(&mut worker, mode).await?;
+        const NEXT: &str = "a1000000-0000-4000-8000-00000000000b";
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, work_item_id,
+                 evaluation_id, idempotency_key, causal_chain, actor, decision, status, attempts,
+                 available_at, created_at, updated_at)
+             SELECT $2::uuid, org_id, factory_project_id, work_item_id, evaluation_id, 'next', '[]',
+                 actor, decision, 'proposed', 0, now(), now(), now()
+             FROM factory_deferred_decisions WHERE id = $1::uuid",
+        )
+        .bind(DECISION)
+        .bind(NEXT)
+        .execute(pool)
+        .await?;
+        let next = request(
+            &app,
+            Method::POST,
+            &format!("/web/factory/projects/{PROJECT}/decisions/{NEXT}/approve"),
+            None,
+        )
+        .await?;
+        assert_eq!(
+            next["decision"]["status"], "pending",
+            "a stopped run must not block the next one"
+        );
+        return Ok(());
     }
     for _ in 0..32 {
         runtime.wake.notify_one();
@@ -688,6 +1085,67 @@ fn kickoff_telemetry_price_requires_one_real_total() {
     );
     call.price = None;
     assert_eq!(events(&call)[0], json!({"name":OUTPUT,"value":0}));
+}
+
+#[test]
+fn a_full_receipt_fits_its_database_row() -> TestResult {
+    let at = std::time::SystemTime::now();
+    let count = 9_999_999;
+    let mut usage = rig_core::completion::Usage::new();
+    usage.input_tokens = Some(count);
+    usage.output_tokens = Some(count);
+    usage.total_tokens = Some(count);
+    usage.reasoning_tokens = Some(count);
+    usage.cached_input_tokens = Some(count);
+    usage.cache_creation_input_tokens = Some(count);
+    let calls = vec![
+        scarlett_runtime::providers::CompletedUsage {
+            provider: None,
+            model: None,
+            started_at: at,
+            ended_at: at,
+            provider_reported_cost: None,
+            billable: Default::default(),
+            usage,
+        };
+        100
+    ];
+    let evidence = super::Evidence {
+        calls: Vec::new(),
+        interrupted_calls: (0..super::MAX_CALLS)
+            .map(|_| super::InterruptedCall {
+                started_at_ms: Utc::now().timestamp_millis(),
+                interrupted_at_ms: Utc::now().timestamp_millis(),
+                provider: Some(super::Provider::Anthropic),
+                model: Some("m".repeat(32)),
+                input_tokens: Some(count),
+                output_tokens: Some(count),
+                cache_read_tokens: std::num::NonZeroU64::new(count),
+                reasoning_tokens: std::num::NonZeroU64::new(count),
+                price: Some(Price::Complete(0.123_456_789_012_345_6)),
+            })
+            .collect(),
+        incomplete: true,
+        audit_only: true,
+        audit_usage: super::audit_usage(&calls),
+    };
+    let text = serde_json::to_string(&evidence)?;
+    let stored = text.len() + text.matches([',', ':']).count();
+    assert!(stored <= 8192, "{stored}");
+    Ok(())
+}
+
+#[test]
+fn a_receipt_staged_before_the_rename_still_decodes() -> TestResult {
+    let evidence: super::Evidence = serde_json::from_value(json!({"calls":[{
+        "started_at_ms":1,"ended_at_ms":2,"provider":"mastra","model":null,"input_tokens":3,
+        "output_tokens":4,"cache_read_tokens":null,"reasoning_tokens":null,"price":null
+    }],"incomplete":false}))?;
+    assert_eq!(
+        serde_json::to_value(evidence)?["calls"][0]["provider"],
+        "scarlett"
+    );
+    Ok(())
 }
 
 async fn request(

@@ -36,6 +36,7 @@ pub struct LiveRunRegistry {
     runs: Mutex<BTreeMap<String, Run>>,
     reservations: AtomicU64,
     tokens: AtomicU64,
+    released: tokio::sync::Notify,
 }
 
 impl LiveRunRegistry {
@@ -59,14 +60,22 @@ impl LiveRunRegistry {
     }
 
     pub fn mark_suspended(&self, run_id: &str) {
-        if let Some(run) = self.runs().get_mut(run_id) {
+        let changed = if let Some(run) = self.runs().get_mut(run_id) {
+            let changed = !run.suspended;
             run.suspended = true;
+            changed
+        } else {
+            false
+        };
+        if changed {
+            self.released.notify_waiters();
         }
     }
 
     fn mark_suspended_if(&self, run_id: &str, token: u64) {
         if let Some(run) = self.runs().get_mut(run_id).filter(|run| run.token == token) {
             run.suspended = true;
+            self.released.notify_waiters();
         }
     }
 
@@ -99,19 +108,60 @@ impl LiveRunRegistry {
         })
     }
 
+    pub fn admission_changed(&self) -> impl Future<Output = ()> + '_ {
+        let mut notified = Box::pin(self.released.notified());
+        notified.as_mut().enable();
+        notified
+    }
+
+    pub fn notify_admission_changed(&self) {
+        self.released.notify_waiters();
+    }
+
+    pub async fn wait_for_idle(&self, thread_id: &str) {
+        self.wait_for_registry_change_while(|| self.blocking_run_on(thread_id).is_some())
+            .await;
+    }
+
+    pub async fn wait_for_quiescent(&self, thread_id: &str) {
+        self.wait_for_registry_change_while(|| {
+            self.runs()
+                .values()
+                .any(|run| run.thread_id == thread_id && run.blocking && !run.suspended)
+        })
+        .await;
+    }
+
+    async fn wait_for_registry_change_while(&self, mut should_wait: impl FnMut() -> bool) {
+        loop {
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if !should_wait() {
+                return;
+            }
+            released.await;
+        }
+    }
+
     pub fn finish_run(&self, run_id: &str) {
-        self.runs().remove(run_id);
+        if self.runs().remove(run_id).is_some_and(|run| run.blocking) {
+            self.released.notify_waiters();
+        }
     }
 
     fn finish_run_if(&self, run_id: &str, token: u64) {
         let mut runs = self.runs();
-        if runs.get(run_id).is_some_and(|run| run.token == token) {
-            runs.remove(run_id);
+        if runs.get(run_id).is_some_and(|run| run.token == token)
+            && runs.remove(run_id).is_some_and(|run| run.blocking)
+        {
+            self.released.notify_waiters();
         }
     }
 
     pub fn finish_thread(&self, thread_id: &str) {
         self.runs().retain(|_, run| run.thread_id != thread_id);
+        self.released.notify_waiters();
     }
 
     pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {
@@ -215,22 +265,70 @@ impl Drop for RunGuard {
     }
 }
 
-pub trait LiveSessionController: Sync {
-    fn live_session_exists(&self, session_id: &str) -> bool;
-    fn delete_session(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
-    fn set_resource_id(
-        &self,
-        session_id: &str,
-        resource_id: &str,
-    ) -> impl Future<Output = Result<(), String>> + Send;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn admission_changed_registers_before_the_notification() {
+        let registry = LiveRunRegistry::default();
+        let changed = registry.admission_changed();
+
+        registry.notify_admission_changed();
+
+        tokio::time::timeout(Duration::from_secs(1), changed)
+            .await
+            .expect("notification after future creation must not be lost");
+    }
+
+    #[tokio::test]
+    async fn wait_for_idle_wakes_when_blocking_run_finishes() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", true);
+        let mut transitioned = false;
+
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            registry.wait_for_registry_change_while(|| {
+                let blocked = registry.blocking_run_on("thread-a").is_some();
+                if blocked && !transitioned {
+                    transitioned = true;
+                    registry.finish_run("run-1");
+                }
+                blocked
+            }),
+        )
+        .await
+        .expect("idle waiter should wake after run completion");
+    }
+
+    #[tokio::test]
+    async fn wait_for_quiescent_wakes_when_blocking_run_suspends() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        let _run = registry.begin_run("thread-a", "run-1", true);
+        let mut transitioned = false;
+
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            registry.wait_for_registry_change_while(|| {
+                let active = registry
+                    .runs()
+                    .values()
+                    .any(|run| run.thread_id == "thread-a" && run.blocking && !run.suspended);
+                if active && !transitioned {
+                    transitioned = true;
+                    registry.mark_suspended("run-1");
+                }
+                active
+            }),
+        )
+        .await
+        .expect("quiescent waiter should wake after run suspension");
     }
 
     #[test]

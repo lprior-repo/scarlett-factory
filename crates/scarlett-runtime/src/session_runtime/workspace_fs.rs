@@ -7,12 +7,60 @@ pub mod publishing;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
+use std::sync::Mutex;
 
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
 const MAX_FILE_BYTES: usize = 3 * 1024 * 1024;
+pub const PLAN_LIMIT: usize = 1_048_576;
+
+pub fn write_checkout_plan(
+    root: &Path,
+    path: &str,
+    content: &[u8],
+    stopped: impl Fn() -> bool,
+) -> Result<(), FsError> {
+    let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
+    mutations::write_plan_at(root, path, content, stopped)
+}
+
+#[cfg(test)]
+#[test]
+fn plan_write_is_confined_atomic_and_cancellable() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let file = ".artifacts/plans/review.md";
+    let path = WorkspacePath::parse(file)?;
+    write_checkout_plan(root.path(), file, b"# First", || false)?;
+    let before = std::fs::File::open(root.path().join(file))?;
+    write_checkout_plan(root.path(), file, b"# Revised", || false)?;
+    assert!(write_checkout_plan(root.path(), file, b"# Stopped", || true).is_err());
+    assert_eq!(
+        read_checkout_file(root.path(), &path, PLAN_LIMIT)?,
+        b"# Revised"
+    );
+    assert_eq!(io::read_to_string(before)?, "# First");
+    std::os::unix::fs::symlink(outside.path(), root.path().join(".artifacts/plans/link.md"))?;
+    assert!(
+        write_checkout_plan(root.path(), ".artifacts/plans/link.md", b"attempt", || {
+            false
+        })
+        .is_err()
+    );
+    assert!(
+        write_checkout_plan(
+            root.path(),
+            ".artifacts/plans/../escape.md",
+            b"attempt",
+            || false
+        )
+        .is_err()
+    );
+    assert!(!root.path().join(".artifacts/escape.md").exists());
+    Ok(())
+}
 const MAX_PATH_BYTES: usize = 2048;
 const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 1024;
@@ -98,6 +146,31 @@ pub struct FileStat {
     pub modified_seconds: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileFingerprint {
+    device: u64,
+    inode: u64,
+    size: i64,
+    modified_seconds: i64,
+    modified_nanoseconds: u64,
+    changed_seconds: i64,
+    changed_nanoseconds: u64,
+}
+
+impl From<&Stat> for FileFingerprint {
+    fn from(stat: &Stat) -> Self {
+        Self {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            size: stat.st_size,
+            modified_seconds: stat.st_mtime,
+            modified_nanoseconds: stat.st_mtime_nsec,
+            changed_seconds: stat.st_ctime,
+            changed_nanoseconds: stat.st_ctime_nsec,
+        }
+    }
+}
+
 pub struct WorkspaceWriter<'a>(pub(super) &'a Checkout);
 
 #[derive(Debug)]
@@ -107,7 +180,7 @@ pub struct Checkout {
     system_root: OwnedFd,
     configured_parent: String,
     relative: String,
-    pub(super) keyword_index: super::workspace_lexical::Index,
+    keyword_index: Mutex<Option<super::workspace_lexical::WorkspaceIndex>>,
 }
 
 impl Checkout {
@@ -131,7 +204,7 @@ impl Checkout {
             system_root,
             configured_parent,
             relative,
-            keyword_index: Default::default(),
+            keyword_index: Mutex::new(None),
         })
     }
 
@@ -184,37 +257,48 @@ impl Checkout {
         limit: usize,
         prefix: bool,
     ) -> Result<Vec<u8>, FsError> {
-        let pinned = open_at(&self.root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
-        let expected = fs::fstat(&pinned)?;
-        if kind(&expected)? != EntryKind::File {
-            return Err(FsError::Unsafe);
-        }
-        let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
-        if !prefix && size > limit {
-            return Err(FsError::Limit);
-        }
-        let file = reopen_regular(&pinned, &expected)?;
-        let mut bytes = Vec::with_capacity(size.min(limit));
-        let cap = if prefix { limit } else { limit + 1 };
-        File::from(file).take(cap as u64).read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err(FsError::Limit);
-        }
-        Ok(bytes)
+        read_regular_at(&self.root, path, limit, prefix)
     }
 
     pub fn stat(&self, path: &WorkspacePath) -> Result<FileStat, FsError> {
+        self.stat_with_fingerprint(path).map(|(stat, _)| stat)
+    }
+
+    pub(super) fn stat_with_fingerprint(
+        &self,
+        path: &WorkspacePath,
+    ) -> Result<(FileStat, FileFingerprint), FsError> {
         let stat = self.metadata(path.name())?;
-        let kind = kind(&stat)?;
-        Ok(FileStat {
-            kind,
-            size: if kind == EntryKind::File {
-                stat.st_size
-            } else {
-                0
+        let entry_kind = kind(&stat)?;
+        let fingerprint = FileFingerprint::from(&stat);
+        Ok((
+            FileStat {
+                kind: entry_kind,
+                size: if entry_kind == EntryKind::File {
+                    stat.st_size
+                } else {
+                    0
+                },
+                modified_seconds: stat.st_mtime,
             },
-            modified_seconds: stat.st_mtime,
-        })
+            fingerprint,
+        ))
+    }
+
+    pub(super) fn invalidate_keyword_index(&self) {
+        let mut index = self
+            .keyword_index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *index = None;
+    }
+
+    pub(super) fn keyword_index(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<super::workspace_lexical::WorkspaceIndex>> {
+        self.keyword_index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn list(&self, path: &WorkspacePath, recursive: bool) -> Result<Vec<Entry>, FsError> {
@@ -330,6 +414,40 @@ fn require_owned(dir: &OwnedFd) -> Result<(), FsError> {
 
 fn checkout_root(system_root: &OwnedFd, parent: &str, relative: &str) -> Result<OwnedFd, FsError> {
     open_at(&sandbox_parent(system_root, parent)?, relative, DIRECTORY)
+}
+
+pub fn read_checkout_file(
+    root: &Path,
+    path: &WorkspacePath,
+    limit: usize,
+) -> Result<Vec<u8>, FsError> {
+    let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
+    read_regular_at(&root, path, limit.min(MAX_FILE_BYTES), false)
+}
+
+fn read_regular_at(
+    root: &OwnedFd,
+    path: &WorkspacePath,
+    limit: usize,
+    prefix: bool,
+) -> Result<Vec<u8>, FsError> {
+    let pinned = open_at(root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
+    let expected = fs::fstat(&pinned)?;
+    if kind(&expected)? != EntryKind::File {
+        return Err(FsError::Unsafe);
+    }
+    let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
+    if !prefix && size > limit {
+        return Err(FsError::Limit);
+    }
+    let file = reopen_regular(&pinned, &expected)?;
+    let mut bytes = Vec::with_capacity(size.min(limit));
+    let cap = if prefix { limit } else { limit + 1 };
+    File::from(file).take(cap as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(FsError::Limit);
+    }
+    Ok(bytes)
 }
 
 fn reopen_regular(pinned: &OwnedFd, expected: &Stat) -> Result<OwnedFd, FsError> {

@@ -1,19 +1,52 @@
 use std::error::Error;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture,
 };
 use scarlett_runtime::turn::controller_turn::{
-    ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps,
-    Clock, IdSource, RequestBudget, TurnCompletion, TurnConfig, send_async_streaming,
+    ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner,
+    AsyncTurnDeps, Clock, IdSource, InteractiveTool, RequestBudget, ToolPermission, TurnCompletion,
+    TurnConfig, TurnTerminalReason, send_async_streaming,
 };
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// Provider that serves a different chunk script on each provider call.
+struct RoundsProvider {
+    rounds: Vec<Vec<Value>>,
+    bodies: Mutex<Vec<Value>>,
+}
+
+impl AsyncChatProvider for RoundsProvider {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        _cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
+        Box::pin(async move {
+            let mut bodies = self
+                .bodies
+                .lock()
+                .map_err(|_| FactoryError::new("provider body lock poisoned"))?;
+            let index = bodies.len();
+            bodies.push(body.clone());
+            drop(bodies);
+            let chunks = self
+                .rounds
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| vec![finish_chunk()]);
+            Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(
+                chunks.into_iter().map(Ok),
+            ))))
+        })
+    }
+}
 
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 const PROMPT: &str = "keep my prompt";
@@ -41,8 +74,26 @@ impl AsyncChatProvider for ScriptedProvider {
                     Ok(chunk)
                 }
             });
-            Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(chunks))))
+            Ok(AsyncChatReply::Stream(Box::pin(futures::stream::iter(
+                chunks,
+            ))))
         })
+    }
+}
+
+trait ProviderCalls {
+    fn call_count(&self) -> usize;
+}
+
+impl ProviderCalls for ScriptedProvider {
+    fn call_count(&self) -> usize {
+        self.bodies.lock().map(|bodies| bodies.len()).unwrap_or(0)
+    }
+}
+
+impl ProviderCalls for RoundsProvider {
+    fn call_count(&self) -> usize {
+        self.bodies.lock().map(|bodies| bodies.len()).unwrap_or(0)
     }
 }
 
@@ -88,6 +139,17 @@ impl AsyncToolRunner for ScriptedTools {
 struct ApproveAll;
 
 impl AsyncApprovalGate for ApproveAll {
+    fn arm_interactive(&mut self, _call: &str, _name: &str) -> Result<String, FactoryError> {
+        Ok("fixture-run".to_owned())
+    }
+
+    fn await_interactive<'a>(
+        &'a mut self,
+        _call: &'a str,
+    ) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+        Box::pin(async { Ok(Some(json!("yes"))) })
+    }
+
     fn arm<'a>(
         &'a mut self,
         _call_id: &'a str,
@@ -260,16 +322,26 @@ impl AsyncEventSink for TestEvents {
 
 async fn send_case(
     chunks: Vec<Value>,
-    tools: &mut ScriptedTools,
+    tools: &mut dyn AsyncToolRunner,
+    approval: &mut dyn AsyncApprovalGate,
+    sink: &mut dyn AsyncRowSink,
+    cancel: CancelFlag,
+) -> CaseOutcome {
+    let provider = ScriptedProvider {
+        chunks,
+        bodies: Mutex::new(Vec::new()),
+    };
+    send_with_provider(&provider, tools, approval, sink, cancel).await
+}
+
+async fn send_with_provider<P: AsyncChatProvider + ProviderCalls>(
+    provider: &P,
+    tools: &mut dyn AsyncToolRunner,
     approval: &mut dyn AsyncApprovalGate,
     sink: &mut dyn AsyncRowSink,
     cancel: CancelFlag,
 ) -> CaseOutcome {
     let config = test_config();
-    let provider = ScriptedProvider {
-        chunks,
-        bodies: Mutex::new(Vec::new()),
-    };
     let mut ids = CountingIds(0);
     let clock = FixedClock;
     let history = NoHistory;
@@ -278,7 +350,7 @@ async fn send_case(
         &config,
         PROMPT,
         AsyncTurnDeps {
-            provider: &provider,
+            provider,
             ids: &mut ids,
             clock: &clock,
             tools,
@@ -288,8 +360,9 @@ async fn send_case(
             sink,
         },
         &mut events,
-    ).await;
-    let provider_calls = provider.bodies.lock().map(|bodies| bodies.len()).unwrap_or_default();
+    )
+    .await;
+    let provider_calls = provider.call_count();
     CaseOutcome {
         events: events.0,
         provider_calls,
@@ -331,6 +404,91 @@ fn assert_live_closed_once(events: &[Value], id: &Value) -> TestResult {
         1,
         "assistant message_end must be emitted exactly once"
     );
+    Ok(())
+}
+
+struct PolicyChanges {
+    checks: usize,
+    executions: usize,
+    suspended: bool,
+}
+
+impl AsyncToolRunner for PolicyChanges {
+    fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
+        self.checks += 1;
+        let permission = if self.checks == 1 {
+            ToolPermission::Ask
+        } else {
+            ToolPermission::Unavailable
+        };
+        Box::pin(async move { permission })
+    }
+
+    fn interactive<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Option<InteractiveTool>> {
+        let suspended = self.suspended;
+        Box::pin(async move { suspended.then(|| InteractiveTool::Suspend(json!({}))) })
+    }
+
+    fn run<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        self.executions += 1;
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    fn resume_interactive<'a>(
+        &'a mut self,
+        _name: &'a str,
+        _payload: Value,
+        answer: Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        self.executions += 1;
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+#[tokio::test]
+async fn unavailable_policy_after_human_response_blocks_both_execution_paths() -> TestResult {
+    for suspended in [false, true] {
+        let mut tools = PolicyChanges {
+            checks: 0,
+            executions: 0,
+            suspended,
+        };
+        let result = send_case(
+            vec![tool_call_chunk(0, "call", "echo", "{}"), finish_chunk()],
+            &mut tools,
+            &mut ApproveAll,
+            &mut SavedRows::default(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        assert_eq!(tools.executions, 0);
+        assert_eq!(
+            count_events(
+                &result.events,
+                if suspended {
+                    "tool_suspended"
+                } else {
+                    "tool_approval_required"
+                }
+            ),
+            1
+        );
+        assert!(result.events.iter().any(|event| {
+            event["type"] == "tool_end"
+                && event["denied"] == true
+                && event["result"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("permissions are unavailable"))
+        }));
+    }
     Ok(())
 }
 
@@ -384,45 +542,6 @@ async fn approved_tool_failure_persists_prompt_and_redacted_terminal_error() -> 
 }
 
 #[tokio::test]
-async fn malformed_tool_arguments_persist_typed_error_without_running_tool() -> TestResult {
-    let chunks = vec![
-        tool_call_chunk(0, "call_1", "echo", "{\"te"),
-        tool_call_chunk(0, "call_1", "echo", "xt\":x}"),
-        finish_chunk(),
-    ];
-    let mut tools = ScriptedTools {
-        runs: 0,
-        failures: Vec::new(),
-    };
-    let mut approval = ApproveAll;
-    let mut sink = SavedRows::default();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let outcome = send_case(chunks, &mut tools, &mut approval, &mut sink, cancel).await;
-    let failure = outcome.result.err().ok_or("failed turn reported success")?;
-
-    let [user, error] = sink.0.as_slice() else {
-        return Err(format!("expected user and error rows, got {:?}", sink.0).into());
-    };
-    assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
-    assert_eq!(
-        error["content"]["parts"][0]["error"],
-        json!({"name": "ToolArgumentsError"})
-    );
-    assert_eq!(
-        tools.runs, 0,
-        "malformed arguments must never reach the tool"
-    );
-    assert_eq!(outcome.provider_calls, 1);
-    assert_eq!(count_events(&outcome.events, "tool_start"), 0);
-    assert_eq!(count_events(&outcome.events, "tool_input_end"), 1);
-    assert_eq!(
-        failure.to_string(),
-        "tool call arguments are not JSON: expected value at line 1 column 9"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn failing_sink_on_tool_failure_propagates_sink_error() -> TestResult {
     let chunks = vec![
         tool_call_chunk(0, "call_1", "boom", "{\"text\":\"x\"}"),
@@ -450,7 +569,7 @@ async fn failing_sink_on_tool_failure_propagates_sink_error() -> TestResult {
 }
 
 #[tokio::test]
-async fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
+async fn cancellation_at_approval_saves_only_the_finished_tool() -> TestResult {
     for released in [
         ApprovalDecision::Approved,
         ApprovalDecision::Denied {
@@ -480,12 +599,34 @@ async fn check_cancelled_gate(released: ApprovalDecision) -> TestResult {
         released,
     };
     let outcome = send_case(chunks, &mut tools, &mut gate, &mut sink, cancel).await;
-    let error = outcome
-        .result
-        .err()
-        .ok_or("cancellation reported as success")?;
-    assert_eq!(error.to_string(), "controller turn cancelled");
-    assert!(sink.0.is_empty(), "cancelled turn must persist nothing");
+    assert_eq!(outcome.result?.terminal, TurnTerminalReason::Aborted);
+    let [user, assistant] = sink.0.as_slice() else {
+        return Err(format!("expected user and assistant rows, got {:?}", sink.0).into());
+    };
+    assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
+    let saved_calls: Vec<_> = assistant["content"]["parts"]
+        .as_array()
+        .ok_or("assistant parts missing")?
+        .iter()
+        .filter(|part| part["type"] == "tool-invocation")
+        .map(|part| {
+            (
+                part["toolInvocation"]["toolCallId"].as_str(),
+                part["toolInvocation"]["state"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(saved_calls, [(Some("call_0"), Some("result"))]);
+    assert!(!assistant.to_string().contains("not approved"));
+    let ends: Vec<_> = outcome
+        .events
+        .iter()
+        .filter(|event| event["type"] == "agent_end")
+        .map(|event| event["reason"].as_str())
+        .collect();
+    assert_eq!(ends, [Some("aborted")]);
+    let ids = assistant_message_ids(&outcome.events);
+    assert_live_closed_once(&outcome.events, &ids[0])?;
     assert_eq!(tools.runs, 1, "only the pre-cancellation call ran");
     assert_eq!(count_events(&outcome.events, "tool_end"), 1);
     assert_eq!(outcome.provider_calls, 1);
@@ -681,7 +822,8 @@ async fn approved_tools_share_the_same_round_limit() -> TestResult {
         &mut ApproveAll,
         &mut SavedRows::default(),
         Arc::new(AtomicBool::new(false)),
-    ).await;
+    )
+    .await;
     outcome.result?;
     assert_eq!(outcome.provider_calls, 5);
     assert_eq!(tools.runs, 5);
@@ -691,5 +833,117 @@ async fn approved_tools_share_the_same_round_limit() -> TestResult {
             .iter()
             .any(|event| event["type"] == "agent_end" && event["reason"] == "budget_exhausted")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_arguments_go_back_to_the_model_without_running_the_tool() -> TestResult {
+    let mut tools = ScriptedTools {
+        runs: 0,
+        failures: vec![],
+    };
+    let provider = RoundsProvider {
+        rounds: vec![
+            vec![
+                tool_call_chunk(0, "call_1", "echo", "{\"te"),
+                tool_call_chunk(0, "call_1", "echo", "xt\":x}"),
+                finish_chunk(),
+            ],
+            vec![
+                tool_call_chunk(0, "call_2", "echo", "{\"text\":\"ok\"}"),
+                finish_chunk(),
+            ],
+            vec![json!({"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]})],
+        ],
+        bodies: Mutex::new(Vec::new()),
+    };
+    let outcome = send_with_provider(
+        &provider,
+        &mut tools,
+        &mut ApproveAll,
+        &mut SavedRows::default(),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await;
+    outcome.result?;
+
+    let ends: Vec<_> = outcome
+        .events
+        .iter()
+        .filter(|event| event["type"] == "tool_end")
+        .map(|event| (event["toolCallId"].clone(), event["isError"].clone()))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (json!("call_1"), json!(true)),
+            (json!("call_2"), json!(false))
+        ]
+    );
+    assert_eq!(tools.runs, 1, "only the corrected call may run");
+    assert_eq!(count_events(&outcome.events, "error"), 0);
+    assert_eq!(count_events(&outcome.events, "tool_approval_required"), 1);
+
+    let bodies = provider.bodies.lock().map_err(|_| "poisoned")?;
+    let retry = bodies[1]["messages"].as_array().ok_or("no messages")?;
+    let [.., call, result] = retry.as_slice() else {
+        return Err("the retry has no tool result".into());
+    };
+    assert_eq!(call["tool_calls"][0]["function"]["arguments"], "{}");
+    let content = result["content"].as_str().unwrap_or_default();
+    assert!(content.contains("not valid JSON"), "{content}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn endless_malformed_arguments_stop_at_the_round_limit() -> TestResult {
+    let mut tools = ScriptedTools {
+        runs: 0,
+        failures: vec![],
+    };
+    let outcome = send_case(
+        vec![
+            tool_call_chunk(0, "call_0", "echo", "{oops"),
+            finish_chunk(),
+        ],
+        &mut tools,
+        &mut ApproveAll,
+        &mut SavedRows::default(),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await;
+    outcome.result?;
+    assert_eq!(outcome.provider_calls, 5);
+    assert_eq!(tools.runs, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn infrastructure_tool_failure_still_ends_the_turn() -> TestResult {
+    let chunks = vec![
+        tool_call_chunk(0, "call_1", "echo", "{\"text\":\"x\"}"),
+        finish_chunk(),
+    ];
+    let mut tools = ScriptedTools {
+        runs: 0,
+        failures: vec!["worker stopped".to_owned()],
+    };
+    let mut approval = ApproveAll;
+    let mut sink = SavedRows::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let outcome = send_case(chunks, &mut tools, &mut approval, &mut sink, cancel).await;
+    let failure = outcome.result.err().ok_or("failed turn reported success")?;
+    assert_eq!(failure.to_string(), "worker stopped");
+    assert_eq!(
+        outcome
+            .events
+            .iter()
+            .filter(|event| event["type"] == "tool_end")
+            .count(),
+        0,
+        "infrastructure failure must not become a tool result"
+    );
+    assert_eq!(tools.runs, 1);
+    assert_eq!(outcome.provider_calls, 1);
     Ok(())
 }

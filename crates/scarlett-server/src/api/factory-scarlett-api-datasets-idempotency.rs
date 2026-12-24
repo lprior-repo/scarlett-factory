@@ -81,6 +81,7 @@ pub(super) struct HistoryGroup {
     pub open_count: i64,
     pub current_deleted: Option<bool>,
     pub current_projection: Option<String>,
+    pub current_projection_bytes: Option<i32>,
     pub projections_fit: bool,
 }
 
@@ -397,18 +398,21 @@ pub(super) async fn fetch_identity_history(
             SELECT DISTINCT ON ("externalId") id, "externalId", "datasetVersion", "isDeleted"
             FROM keys WHERE "validTo" IS NULL ORDER BY "externalId", "datasetVersion" DESC, id DESC
         ), projections AS MATERIALIZED (
-            SELECT c."externalId", ({ROW_PROJECTION})::text AS body FROM currents c
+            SELECT c."externalId", ({ROW_PROJECTION}) AS body FROM currents c
             JOIN group_stats gs USING ("externalId")
             JOIN scarlett_dataset_items m ON m."datasetId"=$1 AND m.id=c.id AND m."datasetVersion"=c."datasetVersion"
             WHERE gs.open_count=1 AND NOT c."isDeleted"
+        ), measured AS MATERIALIZED (
+            SELECT *, octet_length(convert_to(body::text,'UTF8')) AS bytes FROM projections
         ), budget AS (
-            SELECT COALESCE(sum(octet_length(convert_to(body,'UTF8'))),0) <= $3::bigint AS fits
-            FROM projections
+            SELECT COALESCE(sum(bytes),0) <= $3::bigint AS fits FROM measured
         )
         SELECT gs."externalId" AS external_id, gs.open_count, c."isDeleted" AS current_deleted,
-               CASE WHEN budget.fits THEN p.body END AS current_projection, budget.fits AS projections_fit
+               CASE WHEN budget.fits THEN (p.body - 'organizationId' - 'projectId')::text END AS current_projection,
+               CASE WHEN budget.fits THEN p.bytes END AS current_projection_bytes,
+               budget.fits AS projections_fit
         FROM group_stats gs CROSS JOIN budget LEFT JOIN currents c ON c."externalId"=gs."externalId"
-        LEFT JOIN projections p ON p."externalId"=gs."externalId""#
+        LEFT JOIN measured p ON p."externalId"=gs."externalId""#
     );
     sqlx::query_as::<_, HistoryGroup>(&query)
         .bind(dataset_id)
@@ -426,7 +430,7 @@ pub(super) async fn insert_planned_item(
     request_context: Option<&Value>,
     owner: (Option<&str>, Option<&str>),
     projection_limit: usize,
-) -> sqlx::Result<Option<String>> {
+) -> sqlx::Result<Option<(String, i32)>> {
     let query = format!(
         r#"
         WITH inserted AS (
@@ -435,11 +439,16 @@ pub(super) async fn insert_planned_item(
                 "toolMocks","unmockedToolPolicy","scorerIds","createdAt","updatedAt")
             VALUES(gen_random_uuid()::text,$1,$2,$3,$13,$14,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,
                 $8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING *
-        ), projected AS MATERIALIZED (SELECT ({ROW_PROJECTION})::text AS body FROM inserted m)
-        SELECT CASE WHEN octet_length(convert_to(body,'UTF8')) <= $15::bigint THEN body END FROM projected"#
+        ), projected AS MATERIALIZED (
+            SELECT ({ROW_PROJECTION}) AS body FROM inserted m
+        ), measured AS MATERIALIZED (
+            SELECT body, octet_length(convert_to(body::text,'UTF8')) AS bytes FROM projected
+        )
+        SELECT (body - 'organizationId' - 'projectId')::text, bytes
+        FROM measured WHERE bytes <= $15::bigint"#
     );
     let field = |key| item.get(key).map(Json);
-    sqlx::query_scalar::<_, Option<String>>(&query)
+    sqlx::query_as::<_, (String, i32)>(&query)
         .bind(dataset_id)
         .bind(version)
         .bind(item_external_id(item))
@@ -455,7 +464,7 @@ pub(super) async fn insert_planned_item(
         .bind(owner.0)
         .bind(owner.1)
         .bind(projection_limit as i64)
-        .fetch_one(connection)
+        .fetch_optional(connection)
         .await
 }
 

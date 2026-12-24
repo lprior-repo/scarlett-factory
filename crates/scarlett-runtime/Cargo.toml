@@ -14,6 +14,7 @@ bytes = "1.12.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "=0.10.4"
 clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
 form_urlencoded = "1"
 futures = "0.3"
 futures-executor = "0.3.34"
@@ -32,8 +33,8 @@ ort-sys = { version = "=2.0.0-rc.9", default-features = false }
 percent-encoding = "2"
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
-rig-agent = { version = "=0.47.1", default-features = false }
 rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+rig-memory = "=0.47.1"
 rig-reqwest = "=0.47.1"
 rkyv = "0.8"
 rustix = { version = "1", features = ["fs", "process"] }
@@ -46,6 +47,7 @@ sha1 = "0.10"
 sha2 = "=0.10.9"
 sha2-modern = { version = "0.11", package = "sha2" }
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls"] }
+tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
@@ -62,7 +64,7 @@ assert_cmd = "2"
 bytes = "1"
 futures-executor = "0.3"
 proptest = "1"
-scarlett-types = { path = "../../rust/outcome/types" }
+scarlett-types = { path = "../scarlett-types" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 saphyr = "=0.0.6"
 sha2 = "0.10"

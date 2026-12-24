@@ -497,7 +497,8 @@ fn array_values_match(left: &[Value], right: &[Value]) -> bool {
     if left.len() != right.len() || string_multiset(left) != string_multiset(right) {
         return false;
     }
-    left.iter().filter(|value| !value.is_string())
+    left.iter()
+        .filter(|value| !value.is_string())
         .zip(right.iter().filter(|value| !value.is_string()))
         .all(|(left, right)| same_value(Some(left), right))
 }
@@ -523,7 +524,10 @@ mod tests {
             &[json!(7), json!({"id": 1})],
             &[json!({"id": 1}), json!(7)],
         ));
-        assert!(!array_values_match(&[json!("tag")], &[json!("tag"), json!(7)]));
+        assert!(!array_values_match(
+            &[json!("tag")],
+            &[json!("tag"), json!(7)]
+        ));
         assert!(!array_values_match(&[json!(7)], &[json!(8)]));
         assert!(!array_values_match(
             &[json!(7), json!({"id": 1})],
@@ -538,7 +542,10 @@ mod tests {
             &[json!(7), json!(8)],
             &[json!(8), json!(7)],
         ));
-        assert!(!array_values_match(&[json!({"id": 1})], &[json!({"id": 2})]));
+        assert!(!array_values_match(
+            &[json!({"id": 1})],
+            &[json!({"id": 2})]
+        ));
     }
 
     #[test]

@@ -204,6 +204,17 @@ async fn set_session_model(
             headers,
         );
     };
+    match session_model_chat_route(storage, &policy, model).await {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"unsupported_chat_route", "message":reason}),
+                headers,
+            );
+        }
+        Err(error) => return storage_error(error, headers),
+    }
     match registry
         .switch_session_model(
             &storage.pool,
@@ -228,6 +239,42 @@ async fn set_session_model(
         ),
         Err(error) => storage_error(error, headers),
     }
+}
+
+pub(super) async fn session_model_chat_route(
+    storage: &ProjectReads,
+    policy: &super::factory_session_model_policy::Policy<'_>,
+    model_id: &str,
+) -> Result<Result<(), &'static str>, sqlx::Error> {
+    let (provider, model) = model_id.split_once('/').ok_or_else(|| {
+        sqlx::Error::Protocol("session model passed chat guard without provider separator".into())
+    })?;
+    let evidence = if scarlett_core::catalog::registry_entry(provider).is_some() {
+        super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel
+    } else if super::factory_custom_providers::reserved_id(provider) {
+        return Ok(Err(
+            super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        ));
+    } else {
+        use scarlett_core::contracts::model_selection::CredentialScope;
+        let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        if !super::factory_custom_providers::preference_model_allowed(
+            storage, provider, model, owner,
+        )
+        .await?
+        {
+            return Ok(Err(
+                super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON,
+            ));
+        }
+        super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable: true }
+    };
+    Ok(
+        match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
+            Ok(_) => Ok(()),
+            Err(reason) => Err(reason),
+        },
+    )
 }
 
 fn session_model_host(request: &Request) -> bool {
@@ -369,11 +416,14 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
     let result = async {
         let current = load(pool, "local", "local").await?;
         let next = with_default_model(current, model_id);
-        let first = next
+        let default_id = next
+            .get("defaultModelPackId")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        let model = next
             .get("modelPacks")
             .and_then(Value::as_array)
-            .and_then(|packs| packs.first());
-        let model = first
+            .and_then(|packs| packs.iter().find(|pack| pack_has_id(pack, default_id)))
             .and_then(|pack| pack.get("models"))
             .and_then(Value::as_array)
             .and_then(|models| models.first());
@@ -387,10 +437,6 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
             .and_then(|model| model.get("thinkingLevel"))
             .and_then(Value::as_str)
             .unwrap_or("medium");
-        let default_id = next
-            .get("defaultModelPackId")
-            .and_then(Value::as_str)
-            .unwrap_or("default");
         sqlx::query(UPSERT_DEFAULTS)
             .bind(model_id)
             .bind(level)
@@ -510,40 +556,48 @@ fn personal_defaults(record: Option<Record>) -> Value {
 
 fn with_default_model(record: Option<Record>, model_id: &str) -> Value {
     let defaults = personal_defaults(record);
-    let packs = defaults
+    let mut packs = defaults
         .get("modelPacks")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let default_id = defaults
+    let mut default_id = defaults
         .get("defaultModelPackId")
         .and_then(Value::as_str)
-        .unwrap_or("default");
-    let mut next = packs;
-    let selected = next
+        .unwrap_or("default")
+        .to_owned();
+    // A default id that names no saved pack must not discard the saved packs.
+    if !packs.iter().any(|pack| pack_has_id(pack, &default_id)) {
+        "default".clone_into(&mut default_id);
+        if !packs.iter().any(|pack| pack_has_id(pack, &default_id)) {
+            packs.push(json!({"id":"default","name":"Default","models":[]}));
+        }
+    }
+    if let Some(pack) = packs
         .iter_mut()
-        .find(|pack| pack.get("id").and_then(Value::as_str) == Some(default_id));
-    if let Some(pack) = selected {
-        let Some(models) = pack.get_mut("models").and_then(Value::as_array_mut) else {
-            return legacy_pack(model_id);
-        };
+        .find(|pack| pack_has_id(pack, &default_id))
+        .and_then(Value::as_object_mut)
+    {
+        let mut models = pack
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let level = models
             .first()
             .and_then(|model| model.get("thinkingLevel"))
             .and_then(Value::as_str)
             .unwrap_or("medium")
             .to_owned();
-        let replacement = json!({"modelId":model_id,"thinkingLevel":level});
         models.retain(|model| model.get("modelId").and_then(Value::as_str) != Some(model_id));
-        models.insert(0, replacement);
-        json!({"modelPacks":next,"defaultModelPackId":default_id})
-    } else {
-        legacy_pack(model_id)
+        models.insert(0, json!({"modelId":model_id,"thinkingLevel":level}));
+        pack.insert("models".to_owned(), Value::Array(models));
     }
+    json!({"modelPacks":packs,"defaultModelPackId":default_id})
 }
 
-fn legacy_pack(model_id: &str) -> Value {
-    json!({"modelPacks":[{"id":"default","name":"Default","models":[{"modelId":model_id,"thinkingLevel":"medium"}]}],"defaultModelPackId":"default"})
+fn pack_has_id(pack: &Value, id: &str) -> bool {
+    pack.get("id").and_then(Value::as_str) == Some(id)
 }
 
 fn parse_model_id(value: &Value) -> Option<&str> {

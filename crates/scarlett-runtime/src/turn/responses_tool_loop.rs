@@ -3,15 +3,26 @@ use serde_json::{Value, json};
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
 use crate::turn::round_driver::{self, RoundControl};
-use crate::turn::turn_tools::unknown_tool_message;
 
 pub const MAX_STEPS: usize = 5;
 
 #[derive(Debug)]
 pub enum Error {
-    Resolve(FactoryError),
+    /// A tool could not be run. `completed` holds the earlier rounds, whose
+    /// tools already ran and whose history the caller must keep.
+    Resolve {
+        error: FactoryError,
+        completed: Option<Box<Steps>>,
+    },
     Step(FactoryError),
-    Suspended { step: Box<Step>, round: usize },
+    Continuation {
+        error: FactoryError,
+        completed: Box<Steps>,
+    },
+    Suspended {
+        step: Box<Step>,
+        round: usize,
+    },
 }
 
 impl From<FactoryError> for Error {
@@ -23,7 +34,9 @@ impl From<FactoryError> for Error {
 impl From<Error> for FactoryError {
     fn from(error: Error) -> Self {
         match error {
-            Error::Resolve(error) | Error::Step(error) => error,
+            Error::Resolve { error, .. }
+            | Error::Step(error)
+            | Error::Continuation { error, .. } => error,
             Error::Suspended { .. } => FactoryError::new("Tool approval required"),
         }
     }
@@ -132,6 +145,10 @@ struct ResponseRounds<'a, F, S, R> {
     _future: std::marker::PhantomData<fn() -> F>,
 }
 
+#[expect(
+    clippy::manual_async_fn,
+    reason = "callers need the explicit `Send` bound, which `async fn` cannot state"
+)]
 pub fn run_classified<'a, F>(
     send: impl Fn(WireRequest) -> F + Send + 'a,
     wire: &'a WireRequest,
@@ -207,14 +224,19 @@ where
         .ok_or_else(|| Error::Step(FactoryError::new("missing next request")))?;
     let response = match response {
         Some(response) => response,
-        None => {
-            (state.send)(WireRequest {
-                path: state.wire.path.clone(),
-                headers: state.wire.headers.clone(),
-                body: body.clone(),
-            })
-            .await?
-        }
+        None => (state.send)(WireRequest {
+            path: state.wire.path.clone(),
+            headers: state.wire.headers.clone(),
+            body: body.clone(),
+        })
+        .await
+        .map_err(|error| match state.head.take() {
+            Some(head) => Error::Continuation {
+                error,
+                completed: Box::new(Steps::new(head, std::mem::take(&mut state.rest))),
+            },
+            None => Error::Step(error),
+        })?,
     };
     let (step, next) = advance(
         body,
@@ -223,7 +245,17 @@ where
         state.available,
         state.resolve.first_round() + index,
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        Error::Resolve { error, .. } => Error::Resolve {
+            error,
+            completed: state
+                .head
+                .take()
+                .map(|head| Box::new(Steps::new(head, std::mem::take(&mut state.rest)))),
+        },
+        other => other,
+    })?;
     if state.head.is_none() {
         state.head = Some(step);
     } else {
@@ -304,7 +336,10 @@ async fn answer_calls(
             Decision::Execute => resolve
                 .resolve_for_call(round, &call_id, &name, &arguments)
                 .await
-                .map_err(Error::Resolve)?
+                .map_err(|error| Error::Resolve {
+                    error,
+                    completed: None,
+                })?
                 .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
             Decision::Suspend => {
                 return Err(FactoryError::new("Tool decision changed during dispatch").into());
@@ -319,6 +354,13 @@ async fn answer_calls(
         });
     }
     Ok(calls)
+}
+
+fn unknown_tool_message(name: &str, available: &[&str]) -> String {
+    format!(
+        "Tool \"{name}\" not found. Available tools: {}. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+        available.join(", ")
+    )
 }
 
 fn append_turn(body: &Value, calls: &[ToolCall]) -> Result<Value, FactoryError> {
@@ -464,8 +506,6 @@ mod tests {
         Ok(())
     }
 
-    
-
     #[tokio::test]
     async fn loop_stops_at_the_step_limit_without_a_further_request() -> Result<(), FactoryError> {
         let provider = Scripted {
@@ -529,7 +569,9 @@ mod tests {
     async fn same_name_calls_with_distinct_ids_resolve_per_call_across_rounds() {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::from([
-                ok(json!({"id":"r2","output":[{"arguments":"{}","call_id":"b2","id":"fc2","name":"dup","type":"function_call"}]})),
+                ok(
+                    json!({"id":"r2","output":[{"arguments":"{}","call_id":"b2","id":"fc2","name":"dup","type":"function_call"}]}),
+                ),
                 ok(json!({"id":"r3","output":[]})),
             ])),
             sent: Mutex::new(Vec::new()),
@@ -539,7 +581,9 @@ mod tests {
         }
         impl Resolver for PerCall {
             async fn resolve(&self, _name: &str, _arguments: &str) -> Resolution {
-                Err(FactoryError::new("resolve must not be used for per-call routing"))
+                Err(FactoryError::new(
+                    "resolve must not be used for per-call routing",
+                ))
             }
             async fn resolve_for_call(
                 &self,
@@ -552,7 +596,9 @@ mod tests {
                 Ok(Some(Ok(json!({"seen": call_id}))))
             }
         }
-        let resolver = PerCall { seen: Mutex::new(Vec::new()) };
+        let resolver = PerCall {
+            seen: Mutex::new(Vec::new()),
+        };
         let steps = run_classified(
             |wire| provider.send(wire),
             &wire(),
@@ -616,5 +662,110 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn each_round_is_numbered_from_one() -> Result<(), FactoryError> {
+        struct Rounds(Mutex<Vec<usize>>);
+        impl Resolver for Rounds {
+            async fn resolve(&self, _: &str, _: &str) -> Resolution {
+                Ok(None)
+            }
+            async fn resolve_for_call(
+                &self,
+                round: usize,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Resolution {
+                if let Ok(mut seen) = self.0.lock() {
+                    seen.push(round);
+                }
+                Ok(None)
+            }
+        }
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([
+                ok(call_reply("c1")),
+                ok(call_reply("c2")),
+                ok(json!({"id":"end","output":[]})),
+            ])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let rounds = Rounds(Mutex::new(Vec::new()));
+        let wire = wire();
+        run_classified(
+            |wire| provider.send(wire),
+            &wire,
+            ok(call_reply("c0")),
+            &rounds,
+            &["ghost_tool"],
+        )
+        .await?;
+        let seen = rounds.0.lock().map(|seen| seen.clone()).unwrap_or_default();
+        assert_eq!(seen, [1, 2, 3]);
+        Ok(())
+    }
+
+    proptest::proptest! {
+        /// Whichever round the provider or a tool fails in, every earlier
+        /// round comes back with the calls it ran, so their history is kept.
+        #[test]
+        fn a_failure_after_tools_ran_keeps_every_completed_round(
+            rounds in 1_usize..=MAX_STEPS,
+            fails_at in 0_usize..=MAX_STEPS,
+            tool_fails in proptest::bool::ANY,
+        ) {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
+            let ran = AtomicUsize::new(0);
+            // Replies for rounds after the first; round `fails_at` never arrives
+            // or its tool cannot be run.
+            let replies: VecDeque<(Value, Value)> = (1..MAX_STEPS)
+                .filter(|round| tool_fails || *round < fails_at)
+                .map(|round| ok(if round < rounds {
+                    call_reply(&format!("c{round}"))
+                } else {
+                    json!({"id":"end","output":[]})
+                }))
+                .collect();
+            let provider = Scripted { replies: Mutex::new(replies), sent: Mutex::new(Vec::new()) };
+            let failing = format!("c{fails_at}");
+            struct Tools<'a> { ran: &'a AtomicUsize, failing: Option<&'a str> }
+            impl Resolver for Tools<'_> {
+                async fn resolve(&self, _: &str, _: &str) -> Resolution {
+                    Ok(None)
+                }
+                async fn resolve_for_call(
+                    &self, _: usize, call_id: &str, _: &str, _: &str,
+                ) -> Resolution {
+                    if self.failing == Some(call_id) {
+                        return Err(FactoryError::new("tool backend down"));
+                    }
+                    self.ran.fetch_add(1, Ordering::Relaxed);
+                    Ok(Some(Ok(json!({}))))
+                }
+            }
+            let tools = Tools { ran: &ran, failing: tool_fails.then_some(failing.as_str()) };
+            let wire = wire();
+            let outcome = runtime.block_on(run_classified(
+                |wire| provider.send(wire),
+                &wire,
+                ok(call_reply("c0")),
+                &tools,
+                &["ghost_tool"],
+            ));
+            let kept = match &outcome {
+                Ok(steps) => steps.iter().map(|step| step.calls.len()).sum(),
+                Err(Error::Continuation { completed, .. }
+                    | Error::Resolve { completed: Some(completed), .. }) =>
+                    completed.iter().map(|step| step.calls.len()).sum(),
+                Err(_) => 0,
+            };
+            proptest::prop_assert_eq!(kept, ran.load(Ordering::Relaxed));
+        }
     }
 }

@@ -153,9 +153,6 @@ mod tests {
         fixture["rows"].as_array().expect("rows").clone()
     }
 
-    
-    
-
     fn factory(root: &Path) -> LocalFactorySandbox {
         use scarlett_runtime::workspace::local_sandbox::SandboxEnv;
         LocalFactorySandbox::new(
@@ -163,12 +160,6 @@ mod tests {
             SandboxEnv::Fixed(Default::default()),
         )
     }
-
-    
-
-    
-
-    
 
     #[cfg(unix)]
     #[tokio::test]
@@ -244,8 +235,6 @@ mod tests {
             .body(axum::body::Body::empty())
             .expect("request builds")
     }
-
-    
 
     #[tokio::test]
     async fn an_authorized_route_is_refused_off_loopback() {

@@ -1,9 +1,9 @@
 use std::{error::Error, sync::Arc};
 
 use scarlett_runtime::pg::work_item_funding::{
-    AttemptIdentity, CallStatus, FundingError, ReservationStatus, adopt_current_retry, mark_unknown,
-    reserve_call, reserve_initial_attempt, reserve_next_call, reserve_retry, release_retry,
-    set_work_item_limit, settle_call, settle_call_in_for_attempt,
+    AttemptIdentity, CallStatus, FundingError, ReservationStatus, adopt_current_retry,
+    mark_unknown, release_retry, reserve_call, reserve_initial_attempt, reserve_next_call,
+    reserve_retry, set_work_item_limit, settle_call, settle_call_in_for_attempt,
 };
 use sqlx::PgPool;
 use tokio::sync::Barrier;
@@ -12,16 +12,21 @@ use tokio::sync::Barrier;
 #[path = "support/factory_schema.rs"]
 mod factory_schema;
 
-type TestResult = Result<(), Box<dyn Error>>;
-const ORG: &str = "org-funding";
-const PROJECT: &str = "project-funding";
-const ITEM: &str = "item-funding";
+pub(super) type TestResult = Result<(), Box<dyn Error>>;
+pub(super) const ORG: &str = "org-funding";
+pub(super) const PROJECT: &str = "project-funding";
+pub(super) const ITEM: &str = "item-funding";
 
-fn uuid(n: u64) -> String {
+pub(super) fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
 
-async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> TestResult {
+pub(super) async fn create_binding(
+    pool: &PgPool,
+    pending_id: &str,
+    binding_id: &str,
+    work_item_id: &str,
+) -> TestResult {
     sqlx::query(
         "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, \
          thread_id, resource_id, session_id, branch, status, created_at) \
@@ -30,7 +35,7 @@ async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> Te
     .bind(binding_id)
     .bind(ORG)
     .bind(PROJECT)
-    .bind(ITEM)
+    .bind(work_item_id)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -49,7 +54,7 @@ async fn create_binding(pool: &PgPool, pending_id: &str, binding_id: &str) -> Te
     Ok(())
 }
 
-fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIdentity {
+pub(super) fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIdentity {
     AttemptIdentity {
         pending_start_id: pending_start_id.to_owned(),
         org_id: ORG.to_owned(),
@@ -63,15 +68,19 @@ fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIde
     }
 }
 
-async fn setup(pool: &PgPool, n: u64, limit: i64) -> Result<AttemptIdentity, Box<dyn Error>> {
+pub(super) async fn setup(
+    pool: &PgPool,
+    n: u64,
+    limit: i64,
+) -> Result<AttemptIdentity, Box<dyn Error>> {
     let pending_id = uuid(n);
     let binding_id = uuid(n + 1000);
-    create_binding(pool, &pending_id, &binding_id).await?;
+    create_binding(pool, &pending_id, &binding_id, ITEM).await?;
     set_work_item_limit(pool, ORG, PROJECT, ITEM, limit).await?;
     Ok(identity(&pending_id, 1, 1))
 }
 
-async fn schema_setup(pool: &PgPool) -> TestResult {
+pub(super) async fn schema_setup(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(
         "CREATE TABLE factory_run_bindings (id uuid PRIMARY KEY, org_id text NOT NULL, \
          factory_project_id text NOT NULL, work_item_id text NOT NULL, role text NOT NULL, \
@@ -94,11 +103,15 @@ async fn work_item_call_reservations_settle_once_and_hold_unknown_usage() -> Tes
         let ident = setup(&pool, 1, 100).await?;
         reserve_initial_attempt(&pool, &ident, 100).await?;
 
-        let ticket = reserve_next_call(&pool, &ident, 60, "provider", "model", "bill-scope").await?;
+        let ticket =
+            reserve_next_call(&pool, &ident, 60, "provider", "model", "bill-scope").await?;
         assert_eq!(ticket.call_number, 1);
         assert_eq!(ticket.status, CallStatus::Held);
         let duplicate = reserve_call(&pool, &ident, 1, 60, "provider", "model", "bill-scope").await;
-        assert!(matches!(duplicate, Err(FundingError::CallAlreadyReserved { .. })));
+        assert!(matches!(
+            duplicate,
+            Err(FundingError::CallAlreadyReserved { .. })
+        ));
         let first = settle_call(&pool, &ticket.ticket_id, 40).await?;
         assert_eq!(first.actual_microusd, 40);
         assert_eq!(first.refunded_microusd, 20);
@@ -109,13 +122,20 @@ async fn work_item_call_reservations_settle_once_and_hold_unknown_usage() -> Tes
             Err(FundingError::SettlementConflict)
         ));
 
-        let unknown = reserve_next_call(&pool, &ident, 20, "provider", "model", "bill-scope").await?;
+        let unknown =
+            reserve_next_call(&pool, &ident, 20, "provider", "model", "bill-scope").await?;
         assert_eq!(unknown.call_number, 2);
         let unknown = mark_unknown(&pool, &unknown.ticket_id).await?;
-        let second_concurrent = reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
-        let third_concurrent = reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
-        let (second_concurrent, third_concurrent) = tokio::join!(second_concurrent, third_concurrent);
-        let mut allocated = [second_concurrent?.call_number, third_concurrent?.call_number];
+        let second_concurrent =
+            reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
+        let third_concurrent =
+            reserve_next_call(&pool, &ident, 5, "provider", "model", "bill-scope");
+        let (second_concurrent, third_concurrent) =
+            tokio::join!(second_concurrent, third_concurrent);
+        let mut allocated = [
+            second_concurrent?.call_number,
+            third_concurrent?.call_number,
+        ];
         allocated.sort_unstable();
         assert_eq!(allocated, [3, 4]);
         assert_eq!(unknown.status, CallStatus::Unknown);
@@ -146,7 +166,7 @@ async fn concurrent_attempt_reservations_never_overspend_shared_cap() -> TestRes
         let first = setup(&pool, 2, 100).await?;
         let mut second = first.clone();
         second.pending_start_id = uuid(3);
-        create_binding(&pool, &second.pending_start_id, &uuid(1003)).await?;
+        create_binding(&pool, &second.pending_start_id, &uuid(1003), ITEM).await?;
         let barrier = Arc::new(Barrier::new(3));
         let p1 = pool.clone();
         let i1 = first.clone();

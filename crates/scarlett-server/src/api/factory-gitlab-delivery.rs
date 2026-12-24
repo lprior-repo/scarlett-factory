@@ -139,6 +139,16 @@ async fn receive(
         }
         signal["deliveryReason"] = json!(reason);
     }
+    // While paused, a notification that would wake the agent stays pending;
+    // the dispatch schedule delivers it in full after the pause. Without a
+    // coalesce key it keeps its own row: another event of its kind must not
+    // replace what nobody has read yet.
+    let held = !summary && storage.dispatch_pause.refresh().await;
+    if held {
+        signal["coalesceKey"] = Value::Null;
+        signal["deliverAt"] = json!(chrono::Utc::now().to_rfc3339());
+        signal["deliveryReason"] = json!(reason);
+    }
     let receipt = scarlett_runtime::pg::notifications::receive(
         &mut tx,
         &scope.thread_id,
@@ -147,7 +157,7 @@ async fn receive(
         &signal,
     )
     .await?;
-    let wake = if !summary && owner(&mut tx, scope).await? {
+    let wake = if !summary && !held && owner(&mut tx, scope).await? {
         Some(
             deliver(
                 &mut tx,
@@ -160,7 +170,7 @@ async fn receive(
             .await?,
         )
     } else {
-        if !summary {
+        if !summary && !held {
             failed(&mut tx, &scope.thread_id, &receipt.id).await?;
         }
         schedule(&mut tx).await?;

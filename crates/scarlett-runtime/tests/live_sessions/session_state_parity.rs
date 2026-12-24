@@ -11,7 +11,6 @@ fn load() -> Result<Value, Box<dyn Error>> {
     Ok(crate::fixture_yaml::read(path)?)
 }
 
-
 fn object(value: Option<&Value>) -> Result<Map<String, Value>, Box<dyn Error>> {
     match value {
         None | Some(Value::Null) => Ok(Map::new()),

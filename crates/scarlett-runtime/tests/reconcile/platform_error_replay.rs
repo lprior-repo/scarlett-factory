@@ -1,6 +1,6 @@
 use scarlett_runtime::reconcile::platform_error::{
-    JavaScriptDetail, JavaScriptOptionalNumber, ScarlettConnectError, NonErrorThrownValue,
-    PlatformError, platform_error_message, platform_error_status, platform_retry_delay_ms,
+    JavaScriptDetail, JavaScriptOptionalNumber, NonErrorThrownValue, PlatformError,
+    ScarlettConnectError, platform_error_message, platform_error_status, platform_retry_delay_ms,
 };
 use serde_json::{Value, json};
 use std::error::Error;

@@ -1,38 +1,23 @@
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
-const TEMPLATE: &str = include_str!("../../assets/factory-api-root-template.html");
+const PAGE: &str = include_str!("../../assets/factory-api-root-template.html");
+const PAGE_POLICY: &str = "default-src 'none'; \
+     style-src 'unsafe-inline' https://cdnjs.cloudflare.com/ajax/libs/inter-ui/; \
+     font-src https://cdnjs.cloudflare.com/ajax/libs/inter-ui/; \
+     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-pub(super) async fn handle(method: Method, headers: HeaderMap) -> Response {
+pub(super) async fn handle(method: Method) -> Response {
     if !matches!(method, Method::GET | Method::HEAD) {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    let Some(origin) = request_origin(&headers) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let html = TEMPLATE.replace("${baseUrl}", &origin);
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        html,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=UTF-8"),
+            (header::CONTENT_SECURITY_POLICY, PAGE_POLICY),
+        ],
+        PAGE,
     )
         .into_response()
-}
-
-fn request_origin(headers: &HeaderMap) -> Option<String> {
-    let mut hosts = headers.get_all(header::HOST).iter();
-    let host = hosts
-        .next()?
-        .to_str()
-        .ok()?
-        .parse::<axum::http::uri::Authority>()
-        .ok()?;
-    if hosts.next().is_some() {
-        return None;
-    }
-    let host_name = host.host().to_ascii_lowercase();
-    match host.port_u16() {
-        None | Some(80) => Some(format!("http://{host_name}")),
-        Some(port) => Some(format!("http://{host_name}:{port}")),
-    }
 }

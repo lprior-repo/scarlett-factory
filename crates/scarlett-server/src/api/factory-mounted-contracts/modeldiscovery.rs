@@ -70,7 +70,11 @@ async fn agent_providers_returns_local_configuration_metadata_without_credential
         assert!(providers.is_empty());
         return Ok(());
     }
-    assert!(!providers.iter().any(|provider| provider["id"] == "scarlett"));
+    assert!(
+        !providers
+            .iter()
+            .any(|provider| provider["id"] == "scarlett")
+    );
     assert!(
         !providers
             .iter()

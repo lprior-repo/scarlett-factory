@@ -6,7 +6,7 @@ const CONNECTION_ID: &str = "5c000000-0000-4000-8000-0000000000d1";
 const SOURCE_REPOSITORY_ID: &str = "5c000000-0000-4000-8000-0000000000b1";
 async fn source_control_router(fx: &Fixture) -> TestResult<Router> {
     sqlx::raw_sql(include_str!(
-        "../../../../../rust/parity/sql/web-project-source-control-fixtures.sql"
+        "../../../../../verification/legacy-rust/parity/sql/web-project-source-control-fixtures.sql"
     ))
     .execute(&fx.pool)
     .await?;

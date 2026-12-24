@@ -12,17 +12,12 @@ use crate::sandbox::{JobRequest, SandboxError, Toolchain};
 
 const CP: &str = "/usr/bin/cp";
 
-/// An open handle on a cached toolchain directory whose integrity stamp
-/// matched when it was opened.
-///
-/// A job that mounts the handle keeps the directory it verified even if the
-/// cache path is renamed or replaced afterwards. The handle does not freeze
-/// the files: in-place edits stay possible, and only the stamp check of the
-/// next preparation catches them.
 #[derive(Debug)]
 pub(crate) struct PinnedToolchain {
     pub(crate) image_key: String,
+    image: File,
     directory: File,
+    stamp: String,
 }
 
 impl PinnedToolchain {
@@ -130,17 +125,7 @@ impl CompilerImageStore {
         let image = images.join(&image_key);
         let staged_toolchain = image.join("toolchain");
 
-        let lock_path = images.join(format!("{image_key}.lock"));
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(|error| staging_error(&lock_path, error))?;
-        lock.lock()
-            .map_err(|error| staging_error(&lock_path, error))?;
+        let _lock = lock_image(&images, &image_key)?;
         match fs::symlink_metadata(&image) {
             Ok(metadata) => {
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -202,6 +187,27 @@ impl CompilerImageStore {
         }
     }
 
+    pub(crate) fn verify_completed_toolchain(
+        &self,
+        pinned: &PinnedToolchain,
+    ) -> Result<(), SandboxError> {
+        let images = self.root.join("images");
+        let image = images.join(&pinned.image_key);
+        let mounted = pinned_toolchain_path(&pinned.directory);
+        match tree_metadata_digest_from(&mounted) {
+            Ok(stamp) if stamp == pinned.stamp => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(staging_error(&image, error)),
+        }
+        let quarantine_detail = match quarantine_pinned_image(&images, &image, pinned) {
+            Ok(()) => String::new(),
+            Err(error) => format!("; quarantine failed: {error}"),
+        };
+        Err(SandboxError::CompilerImageChanged { quarantine_detail })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn prepare_target(
         &self,
         worktree: &Path,
@@ -582,7 +588,7 @@ impl Drop for StagingDir {
 
 /// Restores owner access on every directory of a tree so it can be deleted.
 /// Best effort: the tree is being discarded and the caller already reports why.
-fn make_removable(path: &Path) {
+pub fn make_removable(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return;
     };
@@ -695,6 +701,10 @@ fn copy_workspace_entry(
     depth: usize,
 ) -> Result<(), SandboxError> {
     validate_workspace_entry(root, source, budget, depth)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the sandbox stages files with reflink copies"
+    )]
     let result = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -801,6 +811,10 @@ pub(crate) fn copy_on_write(source: &Path, destination: &Path) -> Result<(), San
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|error| staging_error(parent, error))?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the sandbox stages files with reflink copies"
+    )]
     let output = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -935,6 +949,51 @@ fn toolchain_content_digest(
 
 fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn lock_image(images: &Path, key: &str) -> Result<File, SandboxError> {
+    let lock_path = images.join(format!("{key}.lock"));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|error| staging_error(&lock_path, error))?;
+    lock.lock()
+        .map_err(|error| staging_error(&lock_path, error))?;
+    Ok(lock)
+}
+
+fn quarantine_pinned_image(
+    images: &Path,
+    image: &Path,
+    pinned: &PinnedToolchain,
+) -> Result<(), SandboxError> {
+    let _lock = lock_image(images, &pinned.image_key)?;
+    if same_directory(image, &pinned.image)?
+        && same_directory(&image.join("toolchain"), &pinned.directory)?
+    {
+        quarantine_corrupt_image(images, image)?;
+    }
+    Ok(())
+}
+
+fn same_directory(path: &Path, pinned: &File) -> Result<bool, SandboxError> {
+    let present = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(staging_error(path, error)),
+    };
+    let pinned = pinned
+        .metadata()
+        .map_err(|error| staging_error(path, error))?;
+    Ok(present.is_dir() && present.dev() == pinned.dev() && present.ino() == pinned.ino())
+}
+
+fn pinned_toolchain_path(directory: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}/.", directory.as_raw_fd()))
 }
 
 fn quarantine_corrupt_image(images: &Path, image: &Path) -> Result<(), SandboxError> {
@@ -1076,7 +1135,7 @@ fn pin_verified_toolchain(
     // can be said about its bytes.
     let proc_fd = Path::new("/proc/self/fd");
     fs::metadata(proc_fd).map_err(|error| PinError::Unverified(staging_error(proc_fd, error)))?;
-    let toolchain_path = PathBuf::from(format!("/proc/self/fd/{}/.", toolchain.as_raw_fd()));
+    let toolchain_path = pinned_toolchain_path(&toolchain);
     if !usable_toolchain(&toolchain_path) {
         return Err(corrupt("cached Rust toolchain is incomplete"));
     }
@@ -1089,7 +1148,9 @@ fn pin_verified_toolchain(
     }
     Ok(PinnedToolchain {
         image_key: expected_key.to_owned(),
+        image: File::from(image_fd),
         directory: toolchain,
+        stamp: actual_stamp,
     })
 }
 
@@ -1179,6 +1240,7 @@ struct HashBudget {
     entries: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_tree(
     writer: &mut (impl Write + ?Sized),
     root: &Path,
@@ -1360,7 +1422,25 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::{CompilerImageStore, copy_on_write, tree_digest};
+    use super::{CompilerImageStore, copy_on_write, make_removable, tree_digest};
+
+    struct RemovableTempDir(tempfile::TempDir);
+
+    impl RemovableTempDir {
+        fn new() -> std::io::Result<Self> {
+            tempfile::tempdir().map(Self)
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for RemovableTempDir {
+        fn drop(&mut self) {
+            make_removable(self.0.path());
+        }
+    }
 
     #[tokio::test]
     async fn target_cache_only_reuses_verified_successful_builds() -> Result<(), Box<dyn Error>> {
@@ -1538,7 +1618,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;
@@ -1632,7 +1712,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;
@@ -1763,12 +1843,13 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>> {
+    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>>
+    {
         use crate::sandbox::Toolchain;
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
@@ -1784,27 +1865,40 @@ mod tests {
         let store = super::CompilerImageStore::new(cache.path())?;
         let (image_toolchain, image_key) = store.prepare_toolchain(&toolchain, |destination| {
             fs::create_dir_all(destination.join("bin")).map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             for name in ["cargo", "rustc", "rustdoc"] {
                 let executable = destination.join("bin").join(name);
                 fs::write(&executable, b"verified tool").map_err(|error| {
-                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                    crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    }
                 })?;
-                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
-                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
-                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(
+                    |error| crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    },
+                )?;
             }
             fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
-                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                crate::sandbox::SandboxError::Staging {
+                    message: error.to_string(),
+                }
             })?;
             Ok(())
         })?;
         let image = image_toolchain.parent().ok_or("image path has no parent")?;
-        fs::set_permissions(image_toolchain.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(
+            image_toolchain.join("bin/rustc"),
+            fs::Permissions::from_mode(0o644),
+        )?;
         fs::write(image_toolchain.join("bin/rustc"), b"corrupt tool")?;
 
         let starts = std::sync::atomic::AtomicUsize::new(0);
@@ -1812,10 +1906,19 @@ mod tests {
             starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         });
-        assert!(matches!(rejected, Err(crate::sandbox::SandboxError::Staging { .. })));
+        assert!(matches!(
+            rejected,
+            Err(crate::sandbox::SandboxError::Staging { .. })
+        ));
         assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(!image.exists());
-        assert!(cache.path().join("images").join(format!("{image_key}.lock")).is_file());
+        assert!(
+            cache
+                .path()
+                .join("images")
+                .join(format!("{image_key}.lock"))
+                .is_file()
+        );
         Ok(())
     }
 
@@ -1831,7 +1934,7 @@ mod tests {
         }
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
@@ -2007,7 +2110,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy() -> Result<(), Box<dyn Error>> {
+    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy()
+    -> Result<(), Box<dyn Error>> {
         use std::cell::Cell;
 
         let source = tempfile::tempdir()?;
@@ -2015,12 +2119,10 @@ mod tests {
 
         let before_failure = tempfile::tempdir()?;
         let before_destination = before_failure.path().join("workspace");
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &before_destination,
-            1024,
-            |_| None,
-        );
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &before_destination, 1024, |_| {
+                None
+            });
         assert!(result.is_err());
         assert!(!before_destination.exists());
 
@@ -2086,11 +2188,8 @@ mod tests {
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     let digest = super::tree_digest(path);
@@ -2099,8 +2198,7 @@ mod tests {
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read(source.path().join("input"))?, b"changed");
@@ -2116,49 +2214,42 @@ mod tests {
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     Some("different digest".into())
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         Ok(())
     }
 
     #[test]
-    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source() -> Result<(), Box<dyn Error>> {
+    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source()
+    -> Result<(), Box<dyn Error>> {
         use std::cell::Cell;
         use std::os::unix::fs::PermissionsExt;
 
-        let source = tempfile::tempdir()?;
+        let source = RemovableTempDir::new()?;
         let source_file = source.path().join("input");
         fs::write(&source_file, b"source")?;
         fs::set_permissions(source.path(), fs::Permissions::from_mode(0o555))?;
         let parent = tempfile::tempdir()?;
         let destination = parent.path().join("workspace");
         let calls = Cell::new(0);
-        let result = super::snapshot_workspace_with_digest(
-            source.path(),
-            &destination,
-            1024,
-            |path| {
+        let result =
+            super::snapshot_workspace_with_digest(source.path(), &destination, 1024, |path| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 3 {
                     None
                 } else {
                     super::tree_digest(path)
                 }
-            },
-        );
+            });
         assert!(result.is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read(source_file)?, b"source");
@@ -2191,7 +2282,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;

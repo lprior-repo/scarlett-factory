@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
 use js_sys::Date;
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{ErrorNotice, Route, api, dates};
 
@@ -89,6 +88,11 @@ struct Page {
     next_cursor: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ActionResponse {
+    decision: Decision,
+}
+
 #[derive(Clone, Copy)]
 enum Act {
     Retry,
@@ -104,6 +108,28 @@ impl Act {
             Self::Dismiss => "dismiss",
         }
     }
+}
+
+async fn find_decision(
+    project_id: &str,
+    decision_id: &str,
+) -> Result<Option<Decision>, api::ApiError> {
+    let page = api::get::<Page>(&target_url(project_id, decision_id)).await?;
+    Ok(decision_by_id(page.decisions, decision_id))
+}
+
+fn target_url(project_id: &str, decision_id: &str) -> String {
+    format!(
+        "{}/decisions?decisionId={}&limit=1",
+        api::project_path(project_id),
+        api::encode(decision_id)
+    )
+}
+
+fn decision_by_id(decisions: Vec<Decision>, decision_id: &str) -> Option<Decision> {
+    decisions
+        .into_iter()
+        .find(|decision| decision.id == decision_id)
 }
 
 fn list_url(project_id: &str, group: Group, before: Option<&str>) -> String {
@@ -205,14 +231,30 @@ impl Feed {
 }
 
 #[component]
-pub(super) fn RuleDecisionsPage(project_id: String, group: Option<String>) -> Element {
+pub(super) fn RuleDecisionsPage(
+    project_id: String,
+    group: Option<String>,
+    fragment: String,
+) -> Element {
     let group = Group::parse(group.as_deref());
-    rsx! { RuleDecisions { project_id, group } }
+    rsx! { RuleDecisions { project_id, group, fragment } }
 }
 
 #[component]
-fn RuleDecisions(project_id: String, group: Group) -> Element {
+fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element {
     let pages = use_signal(Vec::<Decision>::new);
+    let target_id = fragment
+        .strip_prefix("decision-")
+        .map(|value| value.strip_suffix("-run").unwrap_or(value).to_owned());
+    let target_props = (project_id.clone(), target_id.clone());
+    let target = use_resource(use_reactive!(|(target_props)| async move {
+        let (project_id, target_id) = target_props;
+        let Some(decision_id) = target_id else {
+            return Ok(None);
+        };
+        find_decision(&project_id, &decision_id).await
+    }));
+    let mut refreshed_target = use_signal(|| None::<(String, Decision)>);
     let cursor = use_signal(|| None::<String>);
     let loaded = use_signal(|| false);
     let loading = use_signal(|| false);
@@ -240,16 +282,25 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
     let act = {
         let project_id = project_id.clone();
         let load = load.clone();
+        let target_id = target_id.clone();
         move |decision_id: String, act: Act| {
-            let (project_id, load) = (project_id.clone(), load.clone());
+            let (project_id, load, target_id) =
+                (project_id.clone(), load.clone(), target_id.clone());
             let issued = *generation.peek();
             spawn(async move {
                 acting.set(Some((decision_id.clone(), act.verb())));
                 let result =
-                    api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await;
+                    api::post_bare::<ActionResponse>(&action_url(&project_id, &decision_id, act))
+                        .await;
                 if *generation.peek() == issued {
                     match result {
-                        Ok(_) => load(true),
+                        Ok(response) => {
+                            let decision = response.decision;
+                            if target_id.as_deref() == Some(decision.id.as_str()) {
+                                refreshed_target.set(Some((decision.id.clone(), decision)));
+                            }
+                            load(true);
+                        }
                         Err(error) => failure.set(Some(error.to_string())),
                     }
                 }
@@ -260,11 +311,27 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
 
     let now = Date::new_0();
     let rows = pages.read().clone();
+    let target_state = target.read();
+    let target_result: Option<Result<Option<Decision>, String>> = refreshed_target
+        .read()
+        .as_ref()
+        .and_then(|(id, decision)| {
+            (target_id.as_deref() == Some(id.as_str())).then(|| Ok(Some(decision.clone())))
+        })
+        .or_else(|| {
+            (*target_state).as_ref().map(|result| match result {
+                Ok(decision) => Ok(decision.clone()),
+                Err(error) => Err(error.to_string()),
+            })
+        });
     let busy = acting();
     let (empty_title, empty_text) = empty_message(group);
     rsx! {
         section { class: "rule-decisions", "aria-labelledby": "rule-decisions-heading",
             h1 { id: "rule-decisions-heading", "Rule decisions" }
+                if let Some(decision_id) = target_id.as_deref() {
+                    a { href: "#decision-{decision_id}", "Jump to selected decision" }
+                }
             div { role: "group", "aria-label": "Rule decision filter",
                 for entry in GROUPS {
                     Link {
@@ -272,6 +339,7 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
                         to: Route::RuleDecisions {
                             project_id: project_id.clone(),
                             group: (entry != Group::All).then(|| entry.key().to_owned()),
+                            fragment: String::new(),
                         },
                         class: if entry == group { "active" } else { "" },
                         "aria-current": if entry == group { "true" } else { "false" },
@@ -282,6 +350,42 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
             if let Some(message) = failure() {
                 ErrorNotice { message }
             }
+            if target_id.is_some() {
+                match &target_result {
+                    Some(Ok(Some(decision))) => rsx! {
+                        h2 { "Selected decision" }
+                        ul { class: "decision-list decision-target",
+                            li { id: "decision-{decision.id}", "data-decision": "{decision.id}", "data-status": "{decision.status}",
+                                span { "{decision.decision_type}" }
+                                if let Some(role) = &decision.role { span { class: "muted", " · {role}" } }
+                                if let Some(item) = &decision.work_item_id { span { class: "decision-item", "Work item {item}" } }
+                                " "
+                                span { class: "badge", "{status_label(&decision.status)}" }
+                                if matches!(decision.decision_type.as_str(), "invokeSkill" | "sendMessage") {
+                                    if let (Some(item), Some(role)) = (&decision.work_item_id, &decision.role) {
+                                        crate::card_run_approval::RunViewApproval {
+                                            project_id: project_id.clone(),
+                                            work_item_id: item.clone(),
+                                            role: role.clone(),
+                                        }
+                                    }
+                                }
+                                if decision.status == "proposed" {
+                                    button {
+                                        id: "decision-{decision.id}-run",
+                                        disabled: busy.is_some(),
+                                        onclick: { let (id, act) = (decision.id.clone(), act.clone()); move |_| act(id.clone(), Act::Approve) },
+                                        "Run"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Some(Ok(None)) => rsx! { p { class: "muted", "The linked decision was not found." } },
+                    Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
+                    None => rsx! { p { role: "status", "Loading linked decision…" } },
+                }
+            }
             if !loaded() && failure().is_none() {
                 p { role: "status", "Loading rule decisions…" }
             } else if loaded() && rows.is_empty() {
@@ -289,14 +393,14 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
                 p { class: "muted", "{empty_text}" }
                 if group != Group::All {
                     Link {
-                        to: Route::RuleDecisions { project_id: project_id.clone(), group: None },
+                        to: Route::RuleDecisions { project_id: project_id.clone(), group: None, fragment: String::new() },
                         "Show all effects"
                     }
                 }
             } else {
                 ul { class: "decision-list",
                     for decision in rows {
-                        li { key: "{decision.id}", "data-decision": "{decision.id}", "data-status": "{decision.status}",
+                        li { id: "decision-list-{decision.id}", key: "{decision.id}", "data-decision": "{decision.id}", "data-status": "{decision.status}",
                             span { "{decision.decision_type}" }
                             if let Some(role) = &decision.role {
                                 span { class: "muted", " · {role}" }
@@ -325,6 +429,7 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
                                     "Dismiss"
                                 }
                                 button {
+                                    id: "decision-{decision.id}-run",
                                     disabled: busy.is_some(),
                                     onclick: {
                                         let (id, act) = (decision.id.clone(), act.clone());
@@ -375,6 +480,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn target_lookup_selects_the_exact_decision_even_when_another_decision_is_on_the_page() {
+        assert!(
+            target_url("p", "37000000-0000-4000-8000-000000000005")
+                .contains("decisionId=37000000-0000-4000-8000-000000000005")
+        );
+        let make = |id: &str, status: &str| Decision {
+            id: id.to_owned(),
+            work_item_id: None,
+            role: None,
+            decision_type: "invokeSkill".to_owned(),
+            status: status.to_owned(),
+            attempts: 0,
+            can_retry: false,
+            last_error: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            completed_at: None,
+        };
+        let decisions = vec![make("other", "proposed"), make("target", "proposed")];
+        assert_eq!(decision_by_id(decisions, "target").unwrap().id, "target");
+        assert!(decision_by_id(vec![make("other", "proposed")], "missing").is_none());
+    }
     fn groups_ask_for_the_statuses_they_name() {
         assert_eq!(Group::parse(None), Group::All);
         assert_eq!(Group::parse(Some("bogus")), Group::All);
@@ -385,6 +512,10 @@ mod tests {
         assert_eq!(
             list_url("p", Group::All, Some("a b")),
             "/web/factory/projects/p/decisions?limit=25&before=a%20b"
+        );
+        assert_eq!(
+            target_url("p", "550e8400-e29b-41d4-a716-446655440000"),
+            "/web/factory/projects/p/decisions?decisionId=550e8400-e29b-41d4-a716-446655440000&limit=1"
         );
         assert_eq!(
             action_url("p", "d/1", Act::Approve),

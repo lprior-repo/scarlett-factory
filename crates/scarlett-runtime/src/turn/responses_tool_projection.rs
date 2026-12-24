@@ -27,16 +27,30 @@ fn usage_of(response: &Value) -> Value {
     let input = response["usage"]["input_tokens"].as_u64().unwrap_or(0);
     let output = response["usage"]["output_tokens"].as_u64().unwrap_or(0);
     let total = response["usage"]["total_tokens"].as_u64().unwrap_or(0);
+    let cached = response["usage"]["input_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .unwrap_or(0);
+    let reasoning = response["usage"]["output_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .unwrap_or(0);
     json!({
-        "cachedInputTokens": 0,
+        "cachedInputTokens": cached,
         "inputTokens": input,
         "outputTokens": output,
         "raw": {
-            "inputTokens": {"cacheRead": 0, "noCache": input, "total": input},
-            "outputTokens": {"reasoning": 0, "text": output, "total": output},
+            "inputTokens": {
+                "cacheRead": cached,
+                "noCache": input.saturating_sub(cached),
+                "total": input,
+            },
+            "outputTokens": {
+                "reasoning": reasoning,
+                "text": output.saturating_sub(reasoning),
+                "total": output,
+            },
             "raw": response["usage"],
         },
-        "reasoningTokens": 0,
+        "reasoningTokens": reasoning,
         "totalTokens": total,
     })
 }
@@ -44,9 +58,34 @@ fn usage_of(response: &Value) -> Value {
 fn sum_usage(usages: &[Value]) -> Value {
     let sum = |key: &str| -> u64 { usages.iter().map(|u| u[key].as_u64().unwrap_or(0)).sum() };
     let mut total = usages.first().cloned().unwrap_or(Value::Null);
-    total["inputTokens"] = json!(sum("inputTokens"));
-    total["outputTokens"] = json!(sum("outputTokens"));
+    if !total.is_object() {
+        return total;
+    }
+    let cached = sum("cachedInputTokens");
+    let input = sum("inputTokens");
+    let output = sum("outputTokens");
+    let reasoning = sum("reasoningTokens");
+    total["cachedInputTokens"] = json!(cached);
+    total["inputTokens"] = json!(input);
+    total["outputTokens"] = json!(output);
+    total["reasoningTokens"] = json!(reasoning);
     total["totalTokens"] = json!(sum("totalTokens"));
+    if let Some(raw_input) = total
+        .pointer_mut("/raw/inputTokens")
+        .and_then(Value::as_object_mut)
+    {
+        raw_input.insert("cacheRead".to_owned(), json!(cached));
+        raw_input.insert("noCache".to_owned(), json!(input.saturating_sub(cached)));
+        raw_input.insert("total".to_owned(), json!(input));
+    }
+    if let Some(raw_output) = total
+        .pointer_mut("/raw/outputTokens")
+        .and_then(Value::as_object_mut)
+    {
+        raw_output.insert("reasoning".to_owned(), json!(reasoning));
+        raw_output.insert("text".to_owned(), json!(output.saturating_sub(reasoning)));
+        raw_output.insert("total".to_owned(), json!(output));
+    }
     total
 }
 
@@ -249,7 +288,7 @@ fn step_value(
         "dynamicToolCalls": [],
         "dynamicToolResults": [],
         "files": [],
-        "finishReason": if text.is_some() {"stop"} else {"tool-calls"},
+        "finishReason": if step.calls.is_empty() {"stop"} else {"tool-calls"},
         "providerMetadata": {"openai": {"responseId": response_id(&step.response)}},
         "reasoning": [],
         "reasoningText": "",
@@ -476,6 +515,18 @@ mod tests {
     }
 
     #[test]
+    fn finish_reason_follows_the_calls_not_the_text() -> Result<(), FactoryError> {
+        let mut talking = step(vec![call("a")]);
+        talking.response["output"] = json!([
+            {"type":"message","id":"msg_1","content":[{"type":"output_text","text":"checking"}]}
+        ]);
+        let body = with_ctx(|ctx| project(&Steps::new(talking, vec![step(vec![])]), ctx))?;
+        assert_eq!(body["steps"][0]["finishReason"], "tool-calls");
+        assert_eq!(body["steps"][1]["finishReason"], "stop");
+        Ok(())
+    }
+
+    #[test]
     fn usage_sums_across_steps() -> Result<(), FactoryError> {
         let steps = Steps::new(step(vec![call("a")]), vec![step(vec![call("b")])]);
         let body = with_ctx(|ctx| project(&steps, ctx))?;
@@ -484,7 +535,48 @@ mod tests {
         Ok(())
     }
 
-    
+    #[test]
+    fn usage_extracts_and_sums_cached_and_reasoning_tokens() -> Result<(), FactoryError> {
+        let mut first = step(vec![call("a")]);
+        first.response["usage"] = json!({
+            "input_tokens": 100,
+            "input_tokens_details": {"cached_tokens": 60},
+            "output_tokens": 20,
+            "output_tokens_details": {"reasoning_tokens": 5},
+            "total_tokens": 120,
+        });
+        let mut second = step(vec![]);
+        second.response["usage"] = json!({
+            "input_tokens": 150,
+            "input_tokens_details": {"cached_tokens": 90},
+            "output_tokens": 30,
+            "output_tokens_details": {"reasoning_tokens": 10},
+            "total_tokens": 180,
+        });
+        let body = with_ctx(|ctx| project(&Steps::new(first, vec![second]), ctx))?;
+
+        let step0_usage = &body["steps"][0]["usage"];
+        assert_eq!(step0_usage["cachedInputTokens"], 60);
+        assert_eq!(step0_usage["raw"]["inputTokens"]["cacheRead"], 60);
+        assert_eq!(step0_usage["raw"]["inputTokens"]["noCache"], 40);
+        assert_eq!(step0_usage["reasoningTokens"], 5);
+        assert_eq!(step0_usage["raw"]["outputTokens"]["reasoning"], 5);
+        assert_eq!(step0_usage["raw"]["outputTokens"]["text"], 15);
+
+        let total = &body["totalUsage"];
+        assert_eq!(total["cachedInputTokens"], 150);
+        assert_eq!(total["inputTokens"], 250);
+        assert_eq!(total["outputTokens"], 50);
+        assert_eq!(total["reasoningTokens"], 15);
+        assert_eq!(total["totalTokens"], 300);
+        assert_eq!(total["raw"]["inputTokens"]["cacheRead"], 150);
+        assert_eq!(total["raw"]["inputTokens"]["noCache"], 100);
+        assert_eq!(total["raw"]["inputTokens"]["total"], 250);
+        assert_eq!(total["raw"]["outputTokens"]["reasoning"], 15);
+        assert_eq!(total["raw"]["outputTokens"]["text"], 35);
+        assert_eq!(total["raw"]["outputTokens"]["total"], 50);
+        Ok(())
+    }
 
     #[test]
     fn successful_registered_tool_outputs_match_captured_agent_and_workflow_shapes()

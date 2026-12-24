@@ -345,6 +345,7 @@ pub(super) fn IntakePage(
     let on_edit = {
         let project = project_id.clone();
         let test = test.clone();
+        let fragment = fragment.clone();
         EventHandler::new(move |(board, rule): (String, String)| {
             navigator.push(intake_focus(
                 &project,
@@ -355,11 +356,25 @@ pub(super) fn IntakePage(
             ));
         })
     };
+    let on_board_change = {
+        let project = project_id.clone();
+        let test = test.clone();
+        let fragment = fragment.clone();
+        EventHandler::new(move |board: String| {
+            navigator.push(intake_focus(
+                &project,
+                &board,
+                test.clone(),
+                None,
+                fragment.clone(),
+            ));
+        })
+    };
     rsx! {
         main { class: "intake", "data-testid": "intake-page",
             IntakeRules {
                 key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id,
-                test, rule, navigate, on_edit,
+                test, rule, navigate, on_edit, on_board_change,
             }
             intake_history::IntakeHistory {
                 key: "{project_id}", project_id, show_not_routed,
@@ -379,32 +394,28 @@ fn IntakeRules(
     rule: Option<String>,
     navigate: EventHandler<Option<String>>,
     on_edit: EventHandler<(String, String)>,
+    on_board_change: EventHandler<String>,
 ) -> Element {
-    let mut selected = use_signal(|| board_id.clone());
     let mut drafting = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
     let mut deleted = use_signal(|| None::<String>);
     let mut reordering = use_signal(|| false);
     let order_saved = use_signal(|| false);
     let mut boards = use_resource(use_reactive!(|project_id| load_boards(project_id)));
-    let focus_open = rule.is_some();
-    use_effect(use_reactive!(|(board_id, focus_open)| {
-        if focus_open && *selected.peek() != board_id {
-            selected.set(board_id);
-        }
-    }));
-    let mut routes = use_resource(use_reactive!(|project_id| {
-        let board = selected();
+    let routed_project = project_id.clone();
+    let routed_board = board_id.clone();
+    let mut routes = use_resource(use_reactive!(|(routed_project, routed_board)| {
+        let requested_board = routed_board.clone();
         async move {
-            load_routes(project_id, board.clone())
+            load_routes(routed_project, requested_board.clone())
                 .await
-                .map(|list| (board, list))
+                .map(|list| (requested_board, list))
         }
     }));
     let refresh = EventHandler::new(move |()| routes.restart());
     let refresh_boards = EventHandler::new(move |()| boards.restart());
 
-    let current = selected();
+    let current = board_id.clone();
     let (order, list) = match (&*boards.read(), &*routes.read()) {
         (Some(Ok(order)), Some(Ok((board, list)))) if *board == current => {
             (order.clone(), list.clone())
@@ -461,7 +472,7 @@ fn IntakeRules(
             header { class: "intake-header",
                 h1 { "Intake routing" }
                 if list.can_edit {
-                    button { r#type: "button", "data-testid": "intake-new-rule",
+                    crate::ui::Button { primary: true, icon: crate::ui::Icon::Add, test_id: "intake-new-rule",
                         onclick: move |_| drafting.toggle(), "New rule" }
                 }
             }
@@ -472,7 +483,8 @@ fn IntakeRules(
             }
             label { r#for: "intake-board", "Board" }
             select { id: "intake-board", "data-testid": "intake-board-filter",
-                onchange: move |event: Event<FormData>| selected.set(event.value()),
+                value: current.clone(),
+                onchange: move |event: Event<FormData>| on_board_change.call(event.value()),
                 for board in &order.boards {
                     option { key: "{board.board_key}", value: "{board.board_key}",
                         selected: current == board.board_key, "{board.name}" }
@@ -491,6 +503,7 @@ fn IntakeRules(
             if let Some(message) = notice() { ErrorNotice { message } }
             if let Some(name) = deleted() { p { role: "status", "Deleted “{name}”" } }
             if order_saved() { p { role: "status", "Intake order saved." } }
+            h2 { "Routing rules" }
             if rules.is_empty() { p { class: "muted", "No intake rules route to this board." } }
             ol { class: "intake-routes", "data-testid": "intake-routes",
                 for (route, places) in rules.into_iter().zip(placed) {
@@ -669,17 +682,7 @@ fn RouteRow(
     let order = route.position + 1;
     let target = target_label(&route.target);
     let events = route.on.join(", ");
-    let labels: Vec<String> = placements
-        .iter()
-        .map(|placement| {
-            format!(
-                "{}: {} of {}",
-                placement.event,
-                placement.place + 1,
-                placement.count
-            )
-        })
-        .collect();
+    let single_event = route.on.len() == 1;
     let toggle = {
         let (project, id, revision) = (project_id.clone(), route.id.clone(), route.revision);
         move |event: Event<FormData>| {
@@ -702,23 +705,32 @@ fn RouteRow(
     };
     rsx! {
         li { class: "intake-route", "data-testid": "intake-route", "data-enabled": "{route.enabled}",
-            span { class: "intake-order", "{order}." }
+            span { class: "intake-order", "{order}" }
             strong { "{route.name}" }
-            span { class: "intake-state", "data-testid": "intake-route-state", "{state}" }
-            span { class: "intake-target", "Routes to {target}" }
-            span { class: "intake-events", "On {events}" }
+            label { class: "intake-state", "data-testid": "intake-route-state",
+                if can_edit {
+                    input { r#type: "checkbox", "data-testid": "intake-route-enabled",
+                        aria_label: "Enable {route.name}",
+                        checked: route.enabled, disabled: busy() || editing() || moving, onchange: toggle }
+                }
+                "{state}"
+            }
+            if can_edit && !editing() {
+                button { class: "intake-edit", r#type: "button", disabled: busy() || moving,
+                    onclick: move |_| editing.set(true), "Edit" }
+            }
+            div { class: "intake-flow",
+                code { class: "intake-events", "{events}" }
+                span { aria_hidden: "true", "→" }
+                span { class: "intake-target", span { class: "visually-hidden", "Routes to " } "{target}" }
+            }
             for problem in &route.problems { p { class: "warning", "{problem}" } }
             if can_edit {
-                label {
-                    input { r#type: "checkbox", "data-testid": "intake-route-enabled",
-                        checked: route.enabled, disabled: busy() || editing(), onchange: toggle }
-                    " Enabled"
-                }
-                if !editing() {
-                    button { r#type: "button", disabled: busy() || moving, onclick: move |_| editing.set(true), "Edit" }
-                }
-                for (placement, label) in placements.into_iter().zip(labels) {
-                    span { class: "intake-placement", "data-testid": "intake-route-placement", "{label}" }
+                for placement in placements {
+                    span { class: "intake-placement", "data-testid": "intake-route-placement",
+                        if !single_event { "{placement.event} · " }
+                        "Priority {placement.place + 1} of {placement.count}"
+                    }
                     button { r#type: "button", disabled: busy() || editing() || moving || placement.place == 0,
                         onclick: move |_| on_move.call((placement.event, placement.place, placement.place - 1)),
                         "Check earlier" }
@@ -912,13 +924,15 @@ fn RouteEditor(
                     retest::Comparison { project_id, subject: test, on: checked }
                 }
             }
-            button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
-            if changed {
-                button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
-            } else if !conflict() {
-                button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+            crate::ui::Actions {
+                crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict(), "Save rule" }
+                if changed {
+                    button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+                } else if !conflict() {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+                }
+                button { class: "danger", r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             }
-            button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             if conflict() {
                 p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
                     "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
@@ -980,7 +994,7 @@ fn RuleForm(
                     label { input { r#type: "checkbox", name: "{event}" } "{event}" }
                 }
             }
-            button { r#type: "submit", disabled: busy(), "Create rule" }
+            crate::ui::Button { primary: true, submit: true, disabled: busy(), "Create rule" }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }

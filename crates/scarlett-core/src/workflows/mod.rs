@@ -153,6 +153,7 @@ fn parse_definition<'a>(value: &'a Value, prefix: &str) -> Result<Definition<'a>
                 "id",
                 "description",
                 "metadata",
+                "authorId",
                 "inputSchema",
                 "outputSchema",
                 "stateSchema",
@@ -378,12 +379,13 @@ fn validate_references(
                 "Step declares {{ type: \"tool\", toolId: \"{id}\" }} but \"{id}\" is a registered AGENT, not a tool. Change this entry to {{ type: \"agent\", agentId: \"{id}\" }}."
             ),
             "classifier" => {
-                let available = catalog
+                let mut available = catalog
                     .classifier_schemas
                     .keys()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                available.sort_unstable();
+                let available = available.join(", ");
                 format!(
                     "Step declares classifierId \"{id}\" which is not a registered classifier.{}",
                     if available.is_empty() {

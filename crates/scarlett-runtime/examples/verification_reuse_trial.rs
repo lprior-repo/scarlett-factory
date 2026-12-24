@@ -49,7 +49,7 @@ const TEST_MANIFEST: &[u8] =
     b"suite=verification-reuse-trial-v1\nrequired=artifact_inputs_are_integrity_checked\n";
 const PACKAGE_MANIFEST: &[u8] = include_bytes!("../Cargo.toml");
 const WORKSPACE_LOCKFILE: &[u8] = include_bytes!("../../../Cargo.lock");
-const VERIFIER_SOURCE: &[u8] = include_bytes!("../src/bin/scarlett-verify.rs");
+const VERIFIER_SOURCE: &[u8] = include_bytes!("../src/cli/verify.rs");
 const CACHE_SOURCE: &[u8] = include_bytes!("../src/artifacts/verification.rs");
 
 type TrialResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -193,13 +193,16 @@ fn trial_cache_access(cache_root: &Path) -> TrialResult<AuthorizedAccess> {
     let scope = ArtifactAccessScope::new("trial-tenant", "trial-repository")?;
     let signature = signer.sign(&signed_scope_payload(&scope));
     let binding = encode_signed_binding(&scope, signature.as_ref())?;
-    Ok(VerificationCache::authorize_signed_binding(cache_root, &binding)?)
+    Ok(VerificationCache::authorize_signed_binding(
+        cache_root, &binding,
+    )?)
 }
 
 fn open_trial_store(root: &Path) -> TrialResult<ArtifactStore> {
     let signer = trial_signing_key()?;
     Ok(ArtifactStore::initialize_with_trusted_caller_authority(
-        root, signer.public_key().as_ref(),
+        root,
+        signer.public_key().as_ref(),
     )?)
 }
 
@@ -387,7 +390,8 @@ fn cold_record_sample(
         return Err(io::Error::other("cold-record cache namespace was not empty").into());
     }
     let start = Instant::now();
-    let recorded = cache.record_after_verification(&candidate.inputs, &candidate.evidence, access)?;
+    let recorded =
+        cache.record_after_verification(&candidate.inputs, &candidate.evidence, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos())?;
     validate_evidence(Some(recorded), candidate, input_key)?;
     validate_evidence(cache.get(&candidate.inputs, access)?, candidate, input_key)?;
@@ -401,7 +405,8 @@ fn cold_record_in_fresh_namespace(
 ) -> TrialResult<u64> {
     let directory = tempfile::tempdir_in(parent)?;
     let cache = VerificationCache::open_with_trusted_caller_authority(
-        directory.path(), trial_signing_key()?.public_key().as_ref(),
+        directory.path(),
+        trial_signing_key()?.public_key().as_ref(),
     )?;
     let access = trial_cache_access(directory.path())?;
     cold_record_sample(&cache, &access, candidate, input_key)
@@ -537,7 +542,8 @@ fn run(args: Args) -> TrialResult<()> {
     let original_key = original.inputs.key()?;
     let changed_key = changed.inputs.key()?;
     let cache = VerificationCache::open_with_trusted_caller_authority(
-        &root.path().join("cache"), trial_signing_key()?.public_key().as_ref(),
+        &root.path().join("cache"),
+        trial_signing_key()?.public_key().as_ref(),
     )?;
     let mut samples = Samples::default();
 
@@ -546,9 +552,12 @@ fn run(args: Args) -> TrialResult<()> {
     for _ in 0..args.warmup {
         cold_record_in_fresh_namespace(root.path(), &original, &original_key)?;
     }
-    samples
-        .cold_record_ns
-        .push(cold_record_sample(&cache, &cache_access, &original, &original_key)?);
+    samples.cold_record_ns.push(cold_record_sample(
+        &cache,
+        &cache_access,
+        &original,
+        &original_key,
+    )?);
     for _ in 1..args.iterations {
         samples.cold_record_ns.push(cold_record_in_fresh_namespace(
             root.path(),

@@ -1,4 +1,7 @@
-use axum::{Router, routing::{any, put}};
+use axum::{
+    Router,
+    routing::{any, put},
+};
 
 use super::*;
 
@@ -38,7 +41,10 @@ pub(super) fn router() -> Router<Original> {
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
-        .route("/web/config/om", axum::routing::get(factory_om_observe_attachments::get))
+        .route(
+            "/web/config/om",
+            axum::routing::get(factory_om_observe_attachments::get),
+        )
         .route(
             "/web/config/om/observe-attachments",
             put(factory_om_observe_attachments::put_observe_attachments),

@@ -147,14 +147,19 @@ pub(super) async fn read_delta(
         }
         Some(after) => {
             let (shared, shared_binds, next) = signal_conditions(&parsed, 4, "e.");
+            let projection = if kind == "feedback" {
+                super::observability_events::feedback_projection("e.payload", "e.timestamp")
+            } else {
+                "e.payload".to_owned()
+            };
             let sql = format!(
-                "WITH horizon AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid), cand AS (SELECT c.kind, c.id, c.xact_id, c.cursor_id FROM scarlett_signal_changes c WHERE c.kind = $1 AND c.xact_id < (SELECT xid FROM horizon) AND (c.xact_id, c.cursor_id) > ($2::text::xid8, $3::bigint) AND NOT EXISTS (SELECT 1 FROM scarlett_signal_changes newer WHERE newer.kind = c.kind AND newer.id = c.id AND newer.cursor_id > c.cursor_id)), page AS (SELECT e.payload, c.xact_id, c.cursor_id FROM cand c JOIN scarlett_observability_events e ON e.kind = c.kind AND e.id = c.id WHERE {} ORDER BY c.xact_id ASC, c.cursor_id ASC LIMIT ${}) SELECT COALESCE(jsonb_agg(jsonb_build_object('item', payload, 'xact', xact_id::text, 'cursor', cursor_id::text) ORDER BY xact_id, cursor_id), '[]'::jsonb) AS items, (SELECT xid::text FROM horizon) AS horizon FROM page",
+                "WITH horizon AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid), cand AS (SELECT c.kind, c.id, c.xact_id, c.cursor_id FROM scarlett_signal_changes c WHERE c.kind = $1 AND c.xact_id < (SELECT xid FROM horizon) AND (c.xact_id, c.cursor_id) > ($2::text::xid8, $3::bigint) AND NOT EXISTS (SELECT 1 FROM scarlett_signal_changes newer WHERE newer.kind = c.kind AND newer.id = c.id AND newer.cursor_id > c.cursor_id)), page AS (SELECT {projection} AS payload, c.xact_id, c.cursor_id FROM cand c JOIN scarlett_observability_events e ON e.kind = c.kind AND e.id = c.id WHERE {} ORDER BY c.xact_id ASC, c.cursor_id ASC LIMIT ${}) SELECT COALESCE(jsonb_agg(jsonb_build_object('item', payload, 'xact', xact_id::text, 'cursor', cursor_id::text) ORDER BY xact_id, cursor_id), '[]'::jsonb) AS items, (SELECT xid::text FROM horizon) AS horizon FROM page",
                 shared.join(" AND "),
                 next,
             );
             let after_xact = after.xact.to_string();
             let mut items_query = sqlx::query_as::<_, (Value, String)>(&sql);
-            items_query = items_query.bind(kind).bind(&after_xact).bind(&after.cursor);
+            items_query = items_query.bind(kind).bind(&after_xact).bind(after.cursor);
             apply_binds!(items_query, shared_binds);
             items_query = items_query.bind(limit + 1);
 

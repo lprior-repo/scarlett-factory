@@ -31,7 +31,9 @@ pub(crate) fn fleet_table(schema: &str, table: &str) -> Result<String, FleetErro
     validate_schema(schema)?;
     if table.is_empty()
         || table.len() > 63
-        || !table.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        || !table
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
         || !table.as_bytes()[0].is_ascii_lowercase()
     {
         return Err(FleetError::InvalidSchema);
@@ -39,7 +41,10 @@ pub(crate) fn fleet_table(schema: &str, table: &str) -> Result<String, FleetErro
     Ok(format!("\"{schema}\".\"{table}\""))
 }
 
-pub async fn ensure_public_fleet_schema(pool: &PgPool, initial_policy: FleetPolicy) -> Result<(), FleetError> {
+pub async fn ensure_public_fleet_schema(
+    pool: &PgPool,
+    initial_policy: FleetPolicy,
+) -> Result<(), FleetError> {
     ensure_fleet_schema_in(pool, "public", initial_policy).await
 }
 
@@ -66,15 +71,28 @@ pub async fn ensure_fleet_schema_in(
         .execute(&mut *tx)
         .await?;
     for migration in [
-        format!("ALTER TABLE {state} ADD COLUMN IF NOT EXISTS policy_change_reason TEXT NOT NULL DEFAULT 'bootstrap'"),
-        format!("ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observation_complete BOOLEAN NOT NULL DEFAULT FALSE"),
-        format!("ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observation_id TEXT NOT NULL DEFAULT ''"),
-        format!("ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observed_at_ms BIGINT NOT NULL DEFAULT 0"),
-        format!("ALTER TABLE {state} ADD COLUMN IF NOT EXISTS heartbeat_observed_at_ms BIGINT NOT NULL DEFAULT 0"),
+        format!(
+            "ALTER TABLE {state} ADD COLUMN IF NOT EXISTS policy_change_reason TEXT NOT NULL DEFAULT 'bootstrap'"
+        ),
+        format!(
+            "ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observation_complete BOOLEAN NOT NULL DEFAULT FALSE"
+        ),
+        format!(
+            "ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observation_id TEXT NOT NULL DEFAULT ''"
+        ),
+        format!(
+            "ALTER TABLE {state} ADD COLUMN IF NOT EXISTS observed_at_ms BIGINT NOT NULL DEFAULT 0"
+        ),
+        format!(
+            "ALTER TABLE {state} ADD COLUMN IF NOT EXISTS heartbeat_observed_at_ms BIGINT NOT NULL DEFAULT 0"
+        ),
     ] {
         sqlx::query(&migration).execute(&mut *tx).await?;
     }
-    sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT)"))
+    sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT, released_by TEXT, release_reason TEXT)"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS scarlett_fleet_active_work_idx ON {reservations}(work_id) WHERE status IN ('reserved','running')"))
@@ -110,9 +128,11 @@ pub async fn ensure_fleet_schema_in(
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {events} (event_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL, generation BIGINT NOT NULL, kind TEXT NOT NULL, occurred_at_ms BIGINT NOT NULL, model_tier TEXT NOT NULL, owner_id TEXT NOT NULL, worker_id TEXT, outcome TEXT)"))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_events_time_idx ON {events}(occurred_at_ms,kind)"))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(&format!(
+        "CREATE INDEX IF NOT EXISTS scarlett_fleet_events_time_idx ON {events}(occurred_at_ms,kind)"
+    ))
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {rollups} (bucket_start_ms BIGINT NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', model_tier TEXT NOT NULL, event_count BIGINT NOT NULL, PRIMARY KEY(bucket_start_ms,kind,outcome,model_tier))"))
         .execute(&mut *tx)
         .await?;
@@ -133,8 +153,10 @@ pub async fn ensure_fleet_schema_in(
     let memory_bytes: String = row.try_get("budget_memory_bytes")?;
     let disk_bytes: String = row.try_get("budget_disk_bytes")?;
     let stored = crate::pg::fleet::model::policy_from_values(
-        row.try_get("global_cap")?, row.try_get("sol_low_auto_ratio")?,
-        row.try_get("budget_builds")?, row.try_get("budget_gpu_slots")?,
+        row.try_get("global_cap")?,
+        row.try_get("sol_low_auto_ratio")?,
+        row.try_get("budget_builds")?,
+        row.try_get("budget_gpu_slots")?,
         memory_bytes.parse().map_err(|_| FleetError::InvalidState)?,
         disk_bytes.parse().map_err(|_| FleetError::InvalidState)?,
     )?;
@@ -149,16 +171,31 @@ pub(crate) async fn lock_fleet_state(
     tx: &mut Transaction<'_, Postgres>,
     schema: &str,
 ) -> Result<(), sqlx::Error> {
-    let state = fleet_table(schema, STATE).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-    sqlx::query(&format!("SELECT singleton_id FROM {state} WHERE singleton_id=TRUE FOR UPDATE"))
-        .fetch_one(&mut **tx)
-        .await?;
+    let state =
+        fleet_table(schema, STATE).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    sqlx::query(&format!(
+        "SELECT singleton_id FROM {state} WHERE singleton_id=TRUE FOR UPDATE"
+    ))
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(())
 }
 
-pub(crate) fn state_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, STATE) }
-pub(crate) fn reservations_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, RESERVATIONS) }
-pub(crate) fn observations_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, OBSERVATIONS) }
-pub(crate) fn observation_runs_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, OBSERVATION_RUNS) }
-pub(crate) fn heartbeat_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, HEARTBEATS) }
-pub(crate) fn waiting_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, WAITING) }
+pub(crate) fn state_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, STATE)
+}
+pub(crate) fn reservations_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, RESERVATIONS)
+}
+pub(crate) fn observations_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, OBSERVATIONS)
+}
+pub(crate) fn observation_runs_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, OBSERVATION_RUNS)
+}
+pub(crate) fn heartbeat_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, HEARTBEATS)
+}
+pub(crate) fn waiting_table(schema: &str) -> Result<String, FleetError> {
+    fleet_table(schema, WAITING)
+}

@@ -48,8 +48,8 @@ async fn assert_relation_matches(
 }
 
 #[tokio::test]
-async fn related_exists_is_scoped_by_organization_user_and_null_values(
-) -> Result<(), Box<dyn Error>> {
+async fn related_exists_is_scoped_by_organization_user_and_null_values()
+-> Result<(), Box<dyn Error>> {
     let schema = format!(
         "{FULL_SCHEMA}
          INSERT INTO public.scarlett_ai_spans

@@ -1,4 +1,3 @@
-
 use crate::memory::om::record::ObservationalMemoryRecord;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};

@@ -46,7 +46,7 @@ const MAX_DIMENSIONS: usize = 16;
 const TRANSFER_BUDGET: usize = 2 * 1024 * 1024;
 const RESPONSE_BUDGET: usize = 8 * 1024 * 1024;
 const LIMIT_MESSAGE: &str = "Metric breakdown result exceeds the response budget";
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 struct Validated {
     names: Vec<String>,
@@ -63,37 +63,50 @@ pub(super) async fn handle(
     body: Option<Value>,
     local: bool,
     process_time_zone: Option<&str>,
-) -> Result<(StatusCode, Vec<u8>), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let received = body.as_ref().map_or("undefined", json_type_name);
         let (status, value) = root_issue(received);
-        return Ok(respond(status, value));
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(status, value),
+        ));
     };
     let validated = match validate_body(&root) {
         Ok(validated) => validated,
-        Err((status, value)) => return Ok(respond(status, value)),
-    };
-    if !local {
-        return Ok(respond(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
-    }
-    if validated.group_by.len() > MAX_DIMENSIONS {
-        return Ok(respond(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": LIMIT_MESSAGE}),
-        ));
-    }
-    let admission = match ADMISSION.try_acquire() {
-        Ok(admission) => admission,
-        Err(_) => {
-            return Ok(respond(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": "Metric breakdown is busy"}),
+        Err((status, value)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete(
+                respond(status, value),
             ));
         }
     };
+    if !local {
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": DOMAIN_UNAVAILABLE}),
+            ),
+        ));
+    }
+    if validated.group_by.len() > MAX_DIMENSIONS {
+        return Ok(super::observability_analytics::AdmissionReply::Complete(
+            respond(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": LIMIT_MESSAGE}),
+            ),
+        ));
+    }
+    let (admission, deadline) =
+        match super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await {
+            Ok(admission) => admission,
+            Err(_) => {
+                return Ok(super::observability_analytics::AdmissionReply::Busy(
+                    respond(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({"error": "Metric breakdown is busy"}),
+                    ),
+                ));
+            }
+        };
     let request = Request {
         aggregation: validated.aggregation,
         distinct_column: validated.distinct_column,
@@ -104,14 +117,16 @@ pub(super) async fn handle(
         metric_filters: validated.filters.clone(),
         feedback_filters: None,
     };
-    let outcome = tokio::time::timeout(
-        QUERY_DEADLINE,
+    let outcome = tokio::time::timeout_at(
+        deadline,
         breakdown(pool, &request, &validated, process_time_zone),
     )
     .await
     .map_err(|_| AggregateError::Deadline("metric breakdown"))??;
     drop(admission);
-    Ok(outcome)
+    Ok(super::observability_analytics::AdmissionReply::Complete(
+        outcome,
+    ))
 }
 
 fn respond(status: StatusCode, value: Value) -> (StatusCode, Vec<u8>) {
@@ -209,7 +224,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
                     "Invalid input: expected int, received number".to_owned(),
                 ));
                 None
-            } else if !(value > 0.0) {
+            } else if value <= 0.0 {
                 issues.push((
                     "limit".to_owned(),
                     "Too small: expected number to be >0".to_owned(),
@@ -408,6 +423,10 @@ async fn fetch(
     let labels_expression = normalized_labels_expression();
     let mut selection = Vec::new();
     let mut grouping = Vec::new();
+    let mut ordering = vec![format!(
+        "\"value\" {} NULLS LAST",
+        validated.order_direction
+    )];
     let mut projections = vec![
         "overflow".to_owned(),
         "\"value\"".to_owned(),
@@ -418,6 +437,7 @@ async fn fetch(
     for (index, key) in validated.group_by.iter().enumerate() {
         let typed = METRIC_TYPED_COLUMNS.contains(&key.as_str());
         let alias = format!("group_by_{index}");
+        ordering.push(format!("{alias} ASC NULLS LAST"));
         projections.push(format!(
             "CASE WHEN NOT overflow THEN {alias} END AS {alias}"
         ));
@@ -452,15 +472,15 @@ async fn fetch(
     }
     let value = value_expression(Signal::Metric, request)?;
     let limit = validated.limit.unwrap_or((MAX_GROUPS + 1) as i64);
-    let direction = validated.order_direction;
+    let ordering = ordering.join(", ");
     let sql = format!(
         "WITH grouped AS MATERIALIZED (\
             SELECT {}, {value} AS \"value\", {COST_SUM_EXPRESSION} AS \"agg_estimatedCost\", {COST_UNIT_EXPRESSION} AS \"agg_costUnit\" \
             FROM {TABLE} WHERE {} \
-            GROUP BY {} ORDER BY \"value\" {direction} NULLS LAST LIMIT {limit}\
+            GROUP BY {} ORDER BY {ordering} LIMIT {limit}\
          ), bounded AS (\
             SELECT *, COUNT(*) OVER () > {MAX_GROUPS} OR SUM({}) OVER () > {TRANSFER_BUDGET} AS overflow FROM grouped\
-         ) SELECT {} FROM bounded ORDER BY \"value\" {direction} NULLS LAST",
+         ) SELECT {} FROM bounded ORDER BY {ordering}",
         selection.join(", "),
         conditions.join(" AND "),
         grouping.join(", "),

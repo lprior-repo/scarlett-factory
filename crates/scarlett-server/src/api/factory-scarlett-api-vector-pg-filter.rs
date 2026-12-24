@@ -762,7 +762,7 @@ fn validate_filter_support(node: &Value, path: &str) -> ValidationState {
                     }
                     continue;
                 }
-                let parent_last = path.split('.').last().unwrap_or_default();
+                let parent_last = path.split('.').next_back().unwrap_or_default();
                 if !path.is_empty() && !is_logical_operator(parent_last) {
                     state.supported = false;
                     state.messages.push(format!(
@@ -837,10 +837,10 @@ fn build_condition(
         return Ok("true".to_owned());
     };
     if operator == "$not" {
-        return build_not_condition(&operator_value, key, values);
+        return build_not_condition(operator_value, key, values);
     }
     let param_index = values.len() + 1;
-    let result = dispatch_operator(&operator, key, param_index, &operator_value)?;
+    let result = dispatch_operator(operator, key, param_index, operator_value)?;
     values.extend(result.binds);
     Ok(result.sql)
 }

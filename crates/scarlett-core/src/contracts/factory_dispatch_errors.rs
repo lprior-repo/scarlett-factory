@@ -34,6 +34,7 @@ pub enum FailureCode {
     RunCredentialsUnavailable,
     RunUserUnauthenticated,
     FactoryOrgKeyMissing,
+    ManualApprovalRequired,
     RunFailed,
     Unknown,
     PlanAwaitingApproval,
@@ -48,7 +49,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureCode {
-    pub const ALL: [FailureCode; 28] = [
+    pub const ALL: [FailureCode; 29] = [
         Self::SessionUnavailable,
         Self::SourceControlMissing,
         Self::SourceRepositoryMissing,
@@ -73,6 +74,7 @@ impl FailureCode {
         Self::RunCredentialsUnavailable,
         Self::RunUserUnauthenticated,
         Self::FactoryOrgKeyMissing,
+        Self::ManualApprovalRequired,
         Self::RunFailed,
         Self::Unknown,
         Self::PlanAwaitingApproval,
@@ -105,6 +107,7 @@ impl FailureCode {
             Self::RunCredentialsUnavailable => "run_credentials_unavailable",
             Self::RunUserUnauthenticated => "run_user_unauthenticated",
             Self::FactoryOrgKeyMissing => "factory_org_key_missing",
+            Self::ManualApprovalRequired => "manual_approval_required",
             Self::RunFailed => "run_failed",
             Self::Unknown => "unknown",
             Self::PlanAwaitingApproval => "plan_awaiting_approval",
@@ -156,6 +159,11 @@ impl FailureCode {
                 true,
                 Some(false),
                 "Add an organization model key to run this automatically",
+            ),
+            ManualApprovalRequired => (
+                true,
+                Some(false),
+                "Manual approval is required to authorize work-item spending",
             ),
             RunFailed => (true, None, "Agent run ended in error"),
             Unknown => (true, None, "Factory automation failed"),
@@ -297,7 +305,7 @@ mod tests {
         assert_eq!(org_key.auto_retry, Some(false));
         assert!(org_key.can_retry);
         assert!(!FailureCode::RunOverdue.metadata().can_retry);
-        assert_eq!(FailureCode::ALL.len(), 28);
+        assert_eq!(FailureCode::ALL.len(), 29);
         for code in FailureCode::ALL {
             assert_eq!(FailureCode::parse(code.as_str()), Some(code));
         }

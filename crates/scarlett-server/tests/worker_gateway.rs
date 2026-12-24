@@ -1,18 +1,24 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::artifacts::{
-    access::{encode_signed_binding, signed_scope_payload, ArtifactAccessScope}, ArtifactStore,
+    ArtifactStore,
+    access::{ArtifactAccessScope, encode_signed_binding, signed_scope_payload},
 };
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, promote, reserve, PromotionOutcome, ReserveOutcome, ReserveRequest,
+    PromotionOutcome, ReserveOutcome, ReserveRequest, ensure_fleet_schema_in, promote, reserve,
 };
-use ring::signature::{Ed25519KeyPair, KeyPair};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions};
 use std::{
-    error::Error, fs, io, net::TcpListener, path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio}, str::FromStr, time::Duration,
+    error::Error,
+    fs, io,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    str::FromStr,
+    time::Duration,
 };
 use tempfile::TempDir;
 use tokio::time::sleep;
@@ -36,17 +42,28 @@ struct Database {
 
 impl Database {
     async fn create() -> TestResult<Self> {
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok().as_deref() != Some("yes") {
+        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")
+            .ok()
+            .as_deref()
+            != Some("yes")
+        {
             return Err(io::Error::other("SCARLETT_PARITY_DISPOSABLE_DB=yes is required").into());
         }
         let url = std::env::var("SCARLETT_PG_TEST_URL")?;
         let admin_options = PgConnectOptions::from_str(&url)?.database("postgres");
         let host = admin_options.get_host();
         if !matches!(host, "localhost" | "127.0.0.1" | "::1") {
-            return Err(io::Error::other("SCARLETT_PG_TEST_URL must use a loopback PostgreSQL host").into());
+            return Err(io::Error::other(
+                "SCARLETT_PG_TEST_URL must use a loopback PostgreSQL host",
+            )
+            .into());
         }
         let mut admin = PgConnection::connect_with(&admin_options).await?;
-        let database = format!("worker_gateway_{}_{}", std::process::id(), Uuid::new_v4().simple());
+        let database = format!(
+            "worker_gateway_{}_{}",
+            std::process::id(),
+            Uuid::new_v4().simple()
+        );
         sqlx::query(&format!("CREATE DATABASE \"{database}\""))
             .execute(&mut admin)
             .await?;
@@ -54,9 +71,11 @@ impl Database {
         let pool = match PgPool::connect_with(options).await {
             Ok(pool) => pool,
             Err(error) => {
-                let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"))
-                    .execute(&mut admin)
-                    .await;
+                let _ = sqlx::query(&format!(
+                    "DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"
+                ))
+                .execute(&mut admin)
+                .await;
                 return Err(error.into());
             }
         };
@@ -68,22 +87,34 @@ impl Database {
         .await;
         if let Err(error) = schema_result {
             pool.close().await;
-            let cleanup = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"))
-                .execute(&mut admin)
-                .await;
+            let cleanup = sqlx::query(&format!(
+                "DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"
+            ))
+            .execute(&mut admin)
+            .await;
             return match cleanup {
                 Ok(_) => Err(error.into()),
-                Err(cleanup_error) => Err(io::Error::other(format!("{error}; database setup cleanup failed: {cleanup_error}")).into()),
+                Err(cleanup_error) => Err(io::Error::other(format!(
+                    "{error}; database setup cleanup failed: {cleanup_error}"
+                ))
+                .into()),
             };
         }
-        Ok(Self { admin, pool, database })
+        Ok(Self {
+            admin,
+            pool,
+            database,
+        })
     }
 
     async fn cleanup(mut self) -> TestResult {
         self.pool.close().await;
-        sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.database))
-            .execute(&mut self.admin)
-            .await?;
+        sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
+            self.database
+        ))
+        .execute(&mut self.admin)
+        .await?;
         Ok(())
     }
 }
@@ -98,7 +129,12 @@ struct Gateway {
 }
 
 impl Gateway {
-    async fn start(database_url: &str, manifest: &[u8], artifact_root: &Path, files: &Certificates) -> TestResult<Self> {
+    async fn start(
+        database_url: &str,
+        manifest: &[u8],
+        artifact_root: &Path,
+        files: &Certificates,
+    ) -> TestResult<Self> {
         let root = TempDir::new()?;
         let manifest_path = root.path().join("manifest.json");
         fs::write(&manifest_path, manifest)?;
@@ -138,7 +174,13 @@ impl Gateway {
             if !self.child.try_wait()?.is_none() {
                 return Err(io::Error::other("worker-gateway exited before listening").into());
             }
-            let response = curl(&self.url, "/v1/grant", &self.ca, Some((&self.worker_cert, &self.worker_key)), &[])?;
+            let response = curl(
+                &self.url,
+                "/v1/grant",
+                &self.ca,
+                Some((&self.worker_cert, &self.worker_key)),
+                &[],
+            )?;
             if response.status == "200" || response.status == "404" {
                 return Ok(());
             }
@@ -173,16 +215,74 @@ impl Certificates {
     fn generate(dir: &Path) -> TestResult<Self> {
         let ca = dir.join("ca.pem");
         let ca_key = dir.join("ca.key");
-        openssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path(&ca_key), "-out", path(&ca), "-days", "1", "-subj", "/CN=Gateway test CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"])?;
-        let server_cert = sign_certificate(dir, "server", &ca, &ca_key, "serverAuth", Some("IP:127.0.0.1"))?;
+        openssl(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            path(&ca_key),
+            "-out",
+            path(&ca),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Gateway test CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        ])?;
+        let server_cert = sign_certificate(
+            dir,
+            "server",
+            &ca,
+            &ca_key,
+            "serverAuth",
+            Some("IP:127.0.0.1"),
+        )?;
         let worker_cert = sign_certificate(dir, "worker", &ca, &ca_key, "clientAuth", None)?;
         let unlisted_cert = sign_certificate(dir, "unlisted", &ca, &ca_key, "clientAuth", None)?;
         let untrusted_ca = dir.join("untrusted-ca.pem");
         let untrusted_ca_key = dir.join("untrusted-ca.key");
-        openssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path(&untrusted_ca_key), "-out", path(&untrusted_ca), "-days", "1", "-subj", "/CN=Untrusted test CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"])?;
-        let untrusted_cert = sign_certificate(dir, "untrusted", &untrusted_ca, &untrusted_ca_key, "clientAuth", None)?;
+        openssl(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            path(&untrusted_ca_key),
+            "-out",
+            path(&untrusted_ca),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Untrusted test CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        ])?;
+        let untrusted_cert = sign_certificate(
+            dir,
+            "untrusted",
+            &untrusted_ca,
+            &untrusted_ca_key,
+            "clientAuth",
+            None,
+        )?;
         let worker_der = dir.join("worker.der");
-        openssl(&["x509", "-in", path(&worker_cert), "-outform", "DER", "-out", path(&worker_der)])?;
+        openssl(&[
+            "x509",
+            "-in",
+            path(&worker_cert),
+            "-outform",
+            "DER",
+            "-out",
+            path(&worker_der),
+        ])?;
         let worker_sha256 = hex(&Sha256::digest(fs::read(worker_der)?));
         Ok(Self {
             ca,
@@ -199,31 +299,75 @@ impl Certificates {
     }
 }
 
-fn sign_certificate(dir: &Path, name: &str, ca: &Path, ca_key: &Path, usage: &str, san: Option<&str>) -> TestResult<PathBuf> {
+fn sign_certificate(
+    dir: &Path,
+    name: &str,
+    ca: &Path,
+    ca_key: &Path,
+    usage: &str,
+    san: Option<&str>,
+) -> TestResult<PathBuf> {
     let key = dir.join(format!("{name}.key"));
     let request = dir.join(format!("{name}.csr"));
     let cert = dir.join(format!("{name}.pem"));
     let extensions = dir.join(format!("{name}.ext"));
-    openssl(&["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", path(&key), "-out", path(&request), "-subj", &format!("/CN={name}")])?;
-    let mut ext = format!("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage={usage}\n");
+    openssl(&[
+        "req",
+        "-new",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        path(&key),
+        "-out",
+        path(&request),
+        "-subj",
+        &format!("/CN={name}"),
+    ])?;
+    let mut ext = format!(
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage={usage}\n"
+    );
     if let Some(san) = san {
         ext.push_str(&format!("subjectAltName={san}\n"));
     }
     fs::write(&extensions, ext)?;
-    openssl(&["x509", "-req", "-in", path(&request), "-CA", path(ca), "-CAkey", path(ca_key), "-CAcreateserial", "-out", path(&cert), "-days", "1", "-sha256", "-extfile", path(&extensions)])?;
+    openssl(&[
+        "x509",
+        "-req",
+        "-in",
+        path(&request),
+        "-CA",
+        path(ca),
+        "-CAkey",
+        path(ca_key),
+        "-CAcreateserial",
+        "-out",
+        path(&cert),
+        "-days",
+        "1",
+        "-sha256",
+        "-extfile",
+        path(&extensions),
+    ])?;
     Ok(cert)
 }
 
 fn openssl(arguments: &[&str]) -> TestResult<Output> {
     let output = Command::new("openssl").args(arguments).output()?;
     if !output.status.success() {
-        return Err(io::Error::other(format!("openssl failed: {}", String::from_utf8_lossy(&output.stderr))).into());
+        return Err(io::Error::other(format!(
+            "openssl failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+        .into());
     }
     Ok(output)
 }
 
 fn path(value: &Path) -> &str {
-    value.to_str().expect("temporary certificate path is valid UTF-8")
+    value
+        .to_str()
+        .expect("temporary certificate path is valid UTF-8")
 }
 
 struct CurlResponse {
@@ -233,10 +377,25 @@ struct CurlResponse {
     success: bool,
 }
 
-fn curl(base: &str, route: &str, ca: &Path, identity: Option<(&Path, &Path)>, headers: &[(&str, &str)]) -> TestResult<CurlResponse> {
+fn curl(
+    base: &str,
+    route: &str,
+    ca: &Path,
+    identity: Option<(&Path, &Path)>,
+    headers: &[(&str, &str)],
+) -> TestResult<CurlResponse> {
     let output = tempfile::NamedTempFile::new()?;
     let mut command = Command::new("curl");
-    command.args(["--silent", "--show-error", "--noproxy", "*", "--http1.1", "--max-time", "5", "--cacert"]);
+    command.args([
+        "--silent",
+        "--show-error",
+        "--noproxy",
+        "*",
+        "--http1.1",
+        "--max-time",
+        "5",
+        "--cacert",
+    ]);
     command.arg(ca);
     if let Some((cert, key)) = identity {
         command.arg("--cert").arg(cert).arg("--key").arg(key);
@@ -245,8 +404,10 @@ fn curl(base: &str, route: &str, ca: &Path, identity: Option<(&Path, &Path)>, he
         command.arg("-H").arg(format!("{name}: {value}"));
     }
     let result = command
-        .arg("--output").arg(output.path())
-        .arg("--write-out").arg("%{http_code}\\n%{content_type}")
+        .arg("--output")
+        .arg(output.path())
+        .arg("--write-out")
+        .arg("%{http_code}\\n%{content_type}")
         .arg(format!("{base}{route}"))
         .output()?;
     let response_metadata = String::from_utf8_lossy(&result.stdout);
@@ -260,7 +421,6 @@ fn curl(base: &str, route: &str, ca: &Path, identity: Option<(&Path, &Path)>, he
         success: result.status.success(),
     })
 }
-
 
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -315,13 +475,19 @@ fn assert_refused(response: CurlResponse) {
 
 #[track_caller]
 fn assert_http_refused(response: CurlResponse) {
-    assert!(response.success, "TLS/HTTP request failed before an HTTP refusal");
+    assert!(
+        response.success,
+        "TLS/HTTP request failed before an HTTP refusal"
+    );
     assert_eq!(response.status, "404");
 }
 
 #[track_caller]
 fn assert_http_status(response: CurlResponse, expected: &str) {
-    assert!(response.success, "TLS/HTTP request failed before an HTTP response");
+    assert!(
+        response.success,
+        "TLS/HTTP request failed before an HTTP response"
+    );
     assert_eq!(response.status, expected);
 }
 
@@ -707,6 +873,9 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
         (Ok(()), Ok(())) => Ok(()),
         (Err(error), Ok(())) => Err(error),
         (Ok(()), Err(error)) => Err(error),
-        (Err(error), Err(cleanup_error)) => Err(io::Error::other(format!("{error}; database cleanup failed: {cleanup_error}")).into()),
+        (Err(error), Err(cleanup_error)) => Err(io::Error::other(format!(
+            "{error}; database cleanup failed: {cleanup_error}"
+        ))
+        .into()),
     }
 }

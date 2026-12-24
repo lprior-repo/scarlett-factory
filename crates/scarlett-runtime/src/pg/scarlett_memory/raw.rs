@@ -9,7 +9,8 @@ const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITT
 const DISCOVER_MESSAGES: &str =
     r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1)"#;
 
-const LOCK_THREAD: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#;
+const LOCK_THREAD: &str =
+    r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#;
 
 const LOCK_MESSAGE_TUPLE: &str = r#"SELECT id FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 FOR UPDATE"#;
 
@@ -106,7 +107,6 @@ async fn delete_in_tx(
             return Err(MemoryError::MessageScope);
         }
     }
-    bump_threads(tx, parents).await?;
     Ok(())
 }
 
@@ -138,10 +138,10 @@ async fn discover_messages(
 async fn lock_threads(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[String],
-) -> Result<HashMap<String, String>, MemoryError> {
+) -> Result<HashMap<String, Option<String>>, MemoryError> {
     let mut locked = HashMap::with_capacity(ids.len());
     for thread_id in ids {
-        let row = sqlx::query_as::<_, (String, String)>(LOCK_THREAD)
+        let row = sqlx::query_as::<_, (String, Option<String>)>(LOCK_THREAD)
             .bind(thread_id)
             .fetch_optional(&mut **tx)
             .await?;
@@ -153,7 +153,7 @@ async fn lock_threads(
 }
 
 fn revalidate_destinations<'a>(
-    locked: &HashMap<String, String>,
+    locked: &HashMap<String, Option<String>>,
     messages: &'a [NewMessage<'a>],
 ) -> Result<Vec<(&'a str, &'a str)>, MemoryError> {
     let mut destinations: Vec<(&str, &str)> = messages
@@ -164,7 +164,7 @@ fn revalidate_destinations<'a>(
     destinations.dedup();
     for (thread_id, resource_id) in &destinations {
         match locked.get(*thread_id) {
-            Some(resource) if resource == resource_id => {}
+            Some(Some(resource)) if resource == resource_id => {}
             _ => return Err(MemoryError::ThreadNotFound((*thread_id).to_owned())),
         }
     }
@@ -174,14 +174,12 @@ fn revalidate_destinations<'a>(
 async fn revalidate_sources(
     tx: &mut Transaction<'_, Postgres>,
     discovered: &BTreeMap<String, Discovered>,
-    locked: &HashMap<String, String>,
+    locked: &HashMap<String, Option<String>>,
 ) -> Result<(), MemoryError> {
     for (id, (_, thread_id, resource)) in discovered {
-        let Some(parent_resource) = locked.get(thread_id) else {
-            return Err(MemoryError::MessageScope);
-        };
-        if resource.as_ref() != Some(parent_resource) {
-            return Err(MemoryError::MessageScope);
+        match locked.get(thread_id.as_str()) {
+            Some(parent_resource) if parent_resource.as_deref() == resource.as_deref() => {}
+            _ => return Err(MemoryError::MessageScope),
         }
         let locked_tuple = sqlx::query(LOCK_MESSAGE_TUPLE)
             .bind(id)
@@ -201,10 +199,10 @@ fn verify_sources_match_destinations(
     discovered: &BTreeMap<String, Discovered>,
 ) -> Result<(), MemoryError> {
     for message in messages {
-        if let Some((_id, thread_id, resource)) = discovered.get(message.id) {
-            if thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id) {
-                return Err(MemoryError::MessageScope);
-            }
+        if let Some((_id, thread_id, resource)) = discovered.get(message.id)
+            && (thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id))
+        {
+            return Err(MemoryError::MessageScope);
         }
     }
     Ok(())

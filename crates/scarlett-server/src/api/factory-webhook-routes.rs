@@ -43,15 +43,24 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
     let routes = routes
         .route(
             "/web/github/projects/{id}/commit",
-            integration_readiness.guard("github", axum::routing::post(github_project_reads::git::handle)),
+            integration_readiness.guard(
+                "github",
+                axum::routing::post(github_project_reads::git::handle),
+            ),
         )
         .route(
             "/web/github/projects/{id}/push",
-            integration_readiness.guard("github", axum::routing::post(github_project_reads::git::handle)),
+            integration_readiness.guard(
+                "github",
+                axum::routing::post(github_project_reads::git::handle),
+            ),
         )
         .route(
             "/web/github/projects/{id}/pr",
-            integration_readiness.guard("github", axum::routing::post(github_project_reads::git::handle)),
+            integration_readiness.guard(
+                "github",
+                axum::routing::post(github_project_reads::git::handle),
+            ),
         );
 
     routes

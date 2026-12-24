@@ -587,6 +587,10 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
 #[tokio::test]
 async fn contended_discovery_returns_timeout_then_reads_after_release() -> TestResult {
     let (fixture, router) = fx().await?;
+    let _saturation =
+        crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+            .write()
+            .await;
     seed_root(
         &fixture.pool,
         "trace-timeout",

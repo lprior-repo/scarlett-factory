@@ -5,6 +5,20 @@ use scarlett_core::contracts::js_json::write_js_value;
 use serde_json::{Map, Value};
 
 pub(super) const PAGE_SIZE: usize = 100;
+pub(super) const MAX_PAGES: usize = 100;
+pub(super) const MAX_PROJECTS: usize = PAGE_SIZE * MAX_PAGES;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::units::gitlab) enum ProjectLimit {
+    Pages(usize),
+    Projects(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageError {
+    Invalid(&'static str),
+    ProjectLimit(usize),
+}
 
 #[derive(Default)]
 pub(in crate::units::gitlab) struct Projects {
@@ -12,32 +26,42 @@ pub(in crate::units::gitlab) struct Projects {
 }
 
 impl Projects {
-    pub(super) fn add_page(
-        &mut self,
-        body: Option<Value>,
-        host: &str,
-    ) -> Result<bool, &'static str> {
+    pub(super) fn add_page(&mut self, body: Option<Value>, host: &str) -> Result<bool, PageError> {
         let projects = match body {
             Some(Value::Array(projects)) => projects,
-            Some(Value::Null) => return Err("Cannot read properties of null (reading 'map')"),
-            None => return Err("Cannot read properties of undefined (reading 'map')"),
-            Some(_) => return Err("projects.map is not a function"),
+            Some(Value::Null) => {
+                return Err(PageError::Invalid(
+                    "Cannot read properties of null (reading 'map')",
+                ));
+            }
+            None => {
+                return Err(PageError::Invalid(
+                    "Cannot read properties of undefined (reading 'map')",
+                ));
+            }
+            Some(_) => return Err(PageError::Invalid("projects.map is not a function")),
         };
         let finished = projects.len() < PAGE_SIZE;
         for mut project in projects {
             if project.is_null() {
-                return Err("Cannot read properties of null (reading 'id')");
+                return Err(PageError::Invalid(
+                    "Cannot read properties of null (reading 'id')",
+                ));
             }
             let project_id = project
                 .get("id")
-                .map_or(Ok(Cow::Borrowed("undefined")), scalar_string)?;
+                .map_or(Ok(Cow::Borrowed("undefined")), scalar_string)
+                .map_err(PageError::Invalid)?;
             if project_id.is_empty() {
                 continue;
             }
             let id = encode_canonical_source_id(host, &project_id);
-            let serde_json::map::Entry::Vacant(entry) = self.by_id.entry(id) else {
+            if self.by_id.contains_key(&id) {
                 continue;
-            };
+            }
+            if self.by_id.len() == MAX_PROJECTS {
+                return Err(PageError::ProjectLimit(MAX_PROJECTS));
+            }
             let project_id = project_id.into_owned();
             let mut metadata = Map::new();
             metadata.insert("projectId".into(), Value::String(project_id));
@@ -55,7 +79,7 @@ impl Projects {
             if let Some(url) = project.get_mut("web_url") {
                 metadata.insert("url".into(), url.take());
             }
-            entry.insert(Value::Object(metadata));
+            self.by_id.insert(id, Value::Object(metadata));
         }
         Ok(finished)
     }
@@ -149,10 +173,8 @@ fn scalar_string(value: &Value) -> Result<Cow<'_, str>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PAGE_SIZE, Projects};
+    use super::{PAGE_SIZE, PageError, Projects};
     use serde_json::{Value, json};
-
-    
 
     #[test]
     fn full_page_requires_continuation_and_first_source_projection_wins() {
@@ -223,15 +245,19 @@ mod tests {
         let mut projects = Projects::default();
         assert_eq!(
             projects.add_page(None, "gitlab.example"),
-            Err("Cannot read properties of undefined (reading 'map')")
+            Err(PageError::Invalid(
+                "Cannot read properties of undefined (reading 'map')"
+            ))
         );
         assert_eq!(
             projects.add_page(Some(json!({})), "gitlab.example"),
-            Err("projects.map is not a function")
+            Err(PageError::Invalid("projects.map is not a function"))
         );
         assert_eq!(
             projects.add_page(Some(json!([null])), "gitlab.example"),
-            Err("Cannot read properties of null (reading 'id')")
+            Err(PageError::Invalid(
+                "Cannot read properties of null (reading 'id')"
+            ))
         );
     }
 }

@@ -29,35 +29,36 @@ pub(super) async fn compare_experiments(
     if let Some(response) = reject_unknown_fields(&body, allowed, &headers) {
         return response;
     }
-    let (submitted_ids, submitted_baseline) =
-        if let Some(ids) = body.get("experimentIds").and_then(Value::as_array) {
-            if ids.len() > 10 {
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"Invalid request body","issues":[{"field":"experimentIds","message":"Too big: expected array to have <=10 items"}]}),
-                    &headers,
-                );
-            }
-            let Some(ids) = ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"Invalid request body"}),
-                    &headers,
-                );
-            };
-            (ids, body.get("baselineId").and_then(Value::as_str))
-        } else if let (Some(id_a), Some(id_b)) = (
-            body.get("experimentIdA").and_then(Value::as_str),
-            body.get("experimentIdB").and_then(Value::as_str),
-        ) {
-            (vec![id_a, id_b], Some(id_a))
-        } else {
+    let (submitted_ids, submitted_baseline) = if let Some(ids) =
+        body.get("experimentIds").and_then(Value::as_array)
+    {
+        if ids.len() > 10 {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"experimentIds","message":"Too big: expected array to have <=10 items"}]}),
+                &headers,
+            );
+        }
+        let Some(ids) = ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Invalid request body"}),
                 &headers,
             );
         };
+        (ids, body.get("baselineId").and_then(Value::as_str))
+    } else if let (Some(id_a), Some(id_b)) = (
+        body.get("experimentIdA").and_then(Value::as_str),
+        body.get("experimentIdB").and_then(Value::as_str),
+    ) {
+        (vec![id_a, id_b], Some(id_a))
+    } else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body"}),
+            &headers,
+        );
+    };
     if submitted_ids.len() < 2 {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -85,10 +86,12 @@ pub(super) async fn compare_experiments(
             &headers,
         );
     }
-    match sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1)")
-        .bind(dataset_id)
-        .fetch_one(pool)
-        .await
+    match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1)",
+    )
+    .bind(dataset_id)
+    .fetch_one(pool)
+    .await
     {
         Ok(true) => {}
         Ok(false) => {
@@ -462,7 +465,10 @@ pub(super) async fn cluster_failures(request: Request) -> Response {
     };
     let mut issues = Vec::new();
     if let Some(object) = value.as_object() {
-        for key in object.keys().filter(|key| !["modelId", "items", "availableTags", "prompt"].contains(&key.as_str())) {
+        for key in object
+            .keys()
+            .filter(|key| !["modelId", "items", "availableTags", "prompt"].contains(&key.as_str()))
+        {
             issues.push(json!({"field":key,"message":"Unrecognized key"}));
         }
     }
@@ -479,8 +485,13 @@ pub(super) async fn cluster_failures(request: Request) -> Response {
                 continue;
             }
             if let Some(object) = item.as_object() {
-                for key in object.keys().filter(|key| !["id", "input", "output", "error", "scores", "existingTags"].contains(&key.as_str())) {
-                    issues.push(json!({"field":format!("{prefix}.{key}"),"message":"Unrecognized key"}));
+                for key in object.keys().filter(|key| {
+                    !["id", "input", "output", "error", "scores", "existingTags"]
+                        .contains(&key.as_str())
+                }) {
+                    issues.push(
+                        json!({"field":format!("{prefix}.{key}"),"message":"Unrecognized key"}),
+                    );
                 }
             }
             if let Some(issue) = validation_issue(item, "id", "string") {

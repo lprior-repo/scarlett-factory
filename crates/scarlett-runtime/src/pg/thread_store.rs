@@ -1,4 +1,3 @@
-
 use serde_json::{Map, Value};
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow, types::Json};
 use thiserror::Error;

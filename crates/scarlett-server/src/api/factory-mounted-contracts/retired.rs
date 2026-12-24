@@ -37,19 +37,9 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
             Method::POST,
             "/api/agents/example/approve-network-tool-call",
         ),
-        (Method::POST, "/api/agents/example/approve-tool-call"),
-        (
-            Method::POST,
-            "/api/agents/example/approve-tool-call-generate",
-        ),
         (
             Method::POST,
             "/api/agents/example/decline-network-tool-call",
-        ),
-        (Method::POST, "/api/agents/example/decline-tool-call"),
-        (
-            Method::POST,
-            "/api/agents/example/decline-tool-call-generate",
         ),
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
@@ -95,7 +85,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/workspaces/example/index"),
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
-        (Method::POST, "/web/user-sessions/example/title"),
     ] {
         let (status, _, _) = raw(&router, method.clone(), path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
@@ -114,11 +103,8 @@ async fn deprecated_stream_ui_validates_then_returns_deprecation_error() -> Test
         Some(json!({"messages":[]})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        body["error"],
-        "This endpoint is deprecated. Please use the @legacy/ai-sdk package for uiMessage transformations"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Argument \"messages\" is required");
     let (status, body) = send(
         &router,
         Method::POST,

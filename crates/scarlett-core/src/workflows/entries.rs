@@ -1,6 +1,6 @@
 use super::{Issue, issue};
-use serde_json::{Map, Value};
 use crate::contracts::workflow_dynamic_graph::is_single_step;
+use serde_json::{Map, Value};
 
 pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues: &mut Vec<Issue>) {
     let Some(object) = entry.as_object() else {
@@ -339,14 +339,14 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
                 }
             }
             check_strings(object, path, &["id", "date"], issues);
-            if let Some(date) = object.get("date") {
-                if date.as_str().is_none_or(str::is_empty) {
-                    issues.push(issue(
-                        "invalid-entry",
-                        &format!("{path}.date"),
-                        "Sleep-until date must be a valid string.",
-                    ));
-                }
+            if let Some(date) = object.get("date")
+                && date.as_str().is_none_or(str::is_empty)
+            {
+                issues.push(issue(
+                    "invalid-entry",
+                    &format!("{path}.date"),
+                    "Sleep-until date must be a valid string.",
+                ));
             }
         }
         _ => issues.push(issue(

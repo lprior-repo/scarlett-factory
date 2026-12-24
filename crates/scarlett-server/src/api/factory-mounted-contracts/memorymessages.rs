@@ -137,7 +137,7 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
     .bind(&thread_ids)
     .fetch_all(&fx.pool)
     .await?;
-    assert_eq!(advanced_threads, thread_ids);
+    assert!(advanced_threads.is_empty());
 
     for id in [
         generated_id,

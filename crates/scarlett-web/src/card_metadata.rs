@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
-use crate::card_timeline::{CardTimeline, StageEntry};
+use crate::card_timeline::{CardTimeline, StageHistory};
 use crate::{
     ErrorNotice,
     api::{ApiError, PROJECTS, decode, encode},
@@ -18,13 +18,15 @@ const MAX_DESCRIPTION_UNITS: usize = 8000;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Item {
     pub id: String,
+    #[serde(rename = "workItemId")]
+    pub work_item_id: Option<String>,
     pub title: String,
     pub description: Option<String>,
     pub revision: u64,
     #[serde(rename = "workItem")]
     work: WorkRevision,
     #[serde(rename = "stageHistory")]
-    pub stage_history: Vec<StageEntry>,
+    pub stage_history: StageHistory,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -58,7 +60,7 @@ struct Patch<'a> {
     description: Option<&'a str>,
 }
 
-async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
+pub(super) async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
     let path = format!("{PROJECTS}/{}/work-items", encode(project_id));
     let response = Request::get(&path)
         .query([("workItemId", work_item_id)])
@@ -68,7 +70,7 @@ async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
     let list: ItemList = decode(response).await?;
     list.work_items
         .into_iter()
-        .find(|item| item.id == work_item_id)
+        .find(|item| item.id == work_item_id || item.work_item_id.as_deref() == Some(work_item_id))
         .ok_or(ApiError::Http {
             status: 404,
             message: Some("Work item not found".to_string()),
@@ -99,6 +101,19 @@ async fn save(
     }
     let saved: ItemResponse = decode(response).await?;
     Ok(Saved::Updated(saved.work_item))
+}
+
+async fn delete_work_item(work_item_id: &str) -> Result<(), ApiError> {
+    let path = format!("{WORK_ITEMS}/{}", encode(work_item_id));
+    let response = Request::delete(&path)
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    if response.ok() {
+        Ok(())
+    } else {
+        decode::<ItemResponse>(response).await.map(drop)
+    }
 }
 
 pub(super) fn validate(title: &str, description: &str) -> Result<(), String> {
@@ -164,6 +179,7 @@ pub(super) fn CardMetadataEditor(
     refresh: u64,
     on_saved: EventHandler<u64>,
     on_item: EventHandler<Item>,
+    on_deleted: EventHandler<()>,
 ) -> Element {
     let mut draft = Draft {
         base: use_signal(|| None),
@@ -176,6 +192,7 @@ pub(super) fn CardMetadataEditor(
     });
     let mut notice = use_signal(|| None::<Notice>);
     let mut busy = use_signal(|| false);
+    let mut confirming_delete = use_signal(|| false);
     let mut drafts = use_context::<Signal<Drafts>>();
     let key = (project_id.clone(), work_item_id.clone());
     let restore_key = key.clone();
@@ -199,6 +216,8 @@ pub(super) fn CardMetadataEditor(
             load(&project_id, &work_item_id).await
         }
     ));
+    let save_project_id = project_id.clone();
+    let save_work_item_id = work_item_id.clone();
 
     use_effect(move || {
         let item = match &*loaded.read() {
@@ -223,6 +242,8 @@ pub(super) fn CardMetadataEditor(
         }
     });
 
+    let submit_project_id = save_project_id.clone();
+    let submit_work_item_id = save_work_item_id.clone();
     let submit = move |event: FormEvent| {
         event.prevent_default();
         if busy() || stale() {
@@ -246,8 +267,8 @@ pub(super) fn CardMetadataEditor(
             notice.set(Some(Notice::Message("No changes to save".to_string())));
             return;
         }
-        let project_id = project_id.clone();
-        let work_item_id = work_item_id.clone();
+        let project_id = submit_project_id.clone();
+        let work_item_id = submit_work_item_id.clone();
         busy.set(true);
         notice.set(None);
         spawn(async move {
@@ -312,6 +333,35 @@ pub(super) fn CardMetadataEditor(
             notice.set(None);
         }
     };
+    let delete_project_id = save_project_id.clone();
+    let delete_work_item_id = save_work_item_id.clone();
+    let delete_title = latest
+        .read()
+        .as_ref()
+        .map(|item| item.title.clone())
+        .unwrap_or_else(|| "work item".to_string());
+    let confirm_delete = move |_| {
+        if busy() {
+            return;
+        }
+        let project_id = delete_project_id.clone();
+        let work_item_id = delete_work_item_id.clone();
+        busy.set(true);
+        notice.set(None);
+        spawn(async move {
+            match delete_work_item(&work_item_id).await {
+                Ok(()) => {
+                    drafts.write().remove(&(project_id, work_item_id));
+                    draft.base.set(None);
+                    on_deleted.call(());
+                }
+                Err(error) => {
+                    busy.set(false);
+                    notice.set(Some(Notice::Error(error.to_string())));
+                }
+            }
+        });
+    };
     rsx! {
         form { class: "card-metadata", "data-testid": "card-metadata", onsubmit: submit,
             oninput: move |_| notice.set(None),
@@ -330,13 +380,26 @@ pub(super) fn CardMetadataEditor(
                         p { "Server title: {server.title}" }
                         p { class: "description", "Server description: ", {server.description.as_deref().unwrap_or_default()} }
                     }
-                    button { r#type: "button", onclick: review, "Review my edits on latest version" }
-                    button { r#type: "button", onclick: reload, "Load server version (discards edits)" }
+                    crate::ui::Actions {
+                        button { r#type: "button", onclick: review, "Review my edits on latest version" }
+                        button { r#type: "button", onclick: reload, "Load server version (discards edits)" }
+                    }
                 }
             }
             div { class: "card-metadata-actions",
-                button { r#type: "submit", disabled: busy() || !dirty || stale, "Save" }
+                crate::ui::Button { primary: true, submit: true, disabled: busy() || !dirty || stale, "Save" }
                 button { r#type: "button", disabled: busy() || !dirty, onclick: reload, "Discard changes" }
+                button { r#type: "button", "data-testid": "card-delete", disabled: busy(), onclick: move |_| confirming_delete.set(true), "Delete work item" }
+            }
+            if confirming_delete() {
+                section { class: "card-delete-confirm", "data-testid": "card-delete-confirm", role: "alertdialog", "aria-labelledby": "card-delete-title", "aria-describedby": "card-delete-description",
+                    h2 { id: "card-delete-title", "Delete {delete_title}?" }
+                    p { id: "card-delete-description", "This removes the card, its source links, and its subscriptions. Child cards are unlinked. Linked sessions, runs, and worktrees are not deleted." }
+                    crate::ui::Actions {
+                        button { r#type: "button", autofocus: true, "data-testid": "card-delete-cancel", disabled: busy(), onclick: move |_| confirming_delete.set(false), "Cancel" }
+                        button { class: "danger", r#type: "button", "data-testid": "card-delete-submit", disabled: busy(), onclick: confirm_delete, "Confirm deletion" }
+                    }
+                }
             }
             if let Some(Notice::Message(message)) = notice() { p { role: "status", "{message}" } }
             if let Some(Notice::Error(message)) = notice() { ErrorNotice { message } }
@@ -361,5 +424,73 @@ mod tests {
             validate("a", &"b".repeat(8001)),
             Err("Description must be at most 8000 characters".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use serde_json::{from_value, json};
+    fn item() -> serde_json::Value {
+        json!({
+            "id":"card", "title":"Displayed title", "description":"Text",
+            "revision":4, "workItem":{"revision":5},
+            "stageHistory":[
+                {"stage":"A","enteredAt":"t1","by":"user","exitedAt":"t2"},
+                {}, 42,
+                {"stage":"B","enteredAt":"t3","by":"user"},
+                {"stage":7,"enteredAt":"t4","by":"user"},
+                ["C","t5",null,"user",null]
+            ]
+        })
+    }
+    #[test]
+    fn mixed_history_retains_metadata_and_valid_rows() -> Result<(), serde_json::Error> {
+        let list: ItemList = from_value(json!({"workItems":[item()]}))?;
+        let single: ItemResponse = from_value(json!({"workItem":item()}))?;
+        assert_eq!(list.work_items.as_slice(), &[single.work_item.clone()]);
+        let result = single.work_item;
+        assert_eq!(result.title, "Displayed title");
+        assert_eq!(result.version(), (4, 5));
+        assert_eq!(result.stage_history.omitted, 4);
+        assert_eq!(
+            result
+                .stage_history
+                .entries
+                .iter()
+                .map(|e| e.stage.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        Ok(())
+    }
+    #[test]
+    fn keeps_outer_metadata_and_history_container_strict() {
+        for bad in [json!(null), json!({}), json!("bad")] {
+            let mut value = item();
+            value["stageHistory"] = bad;
+            assert!(from_value::<Item>(value).is_err());
+        }
+        let mut missing = item();
+        if let Some(object) = missing.as_object_mut() {
+            object.remove("stageHistory");
+        }
+        assert!(from_value::<Item>(missing).is_err());
+        let mut bad_title = item();
+        bad_title["title"] = json!(7);
+        assert!(from_value::<Item>(bad_title).is_err());
+        let mut bad_revision = item();
+        bad_revision["workItem"]["revision"] = json!("5");
+        assert!(from_value::<Item>(bad_revision).is_err());
+    }
+    #[test]
+    fn empty_and_entirely_invalid_are_distinct() -> Result<(), serde_json::Error> {
+        let empty: StageHistory = from_value(json!([]))?;
+        let invalid: StageHistory = from_value(json!([{}, null]))?;
+        assert!(empty.entries.is_empty());
+        assert!(invalid.entries.is_empty());
+        assert_eq!(empty.omitted, 0);
+        assert_eq!(invalid.omitted, 2);
+        Ok(())
     }
 }

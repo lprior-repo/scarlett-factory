@@ -332,7 +332,12 @@ async fn poll(
         let item = row
             .shift_remove("item")
             .ok_or_else(|| "invalid delta payload".to_owned())?;
-        spans.push(super::span(item, light, true));
+        let projection = if light {
+            super::SpanProjection::LightList
+        } else {
+            super::SpanProjection::FullTrace
+        };
+        spans.push(super::span(item, projection));
     }
     Ok((
         StatusCode::OK,

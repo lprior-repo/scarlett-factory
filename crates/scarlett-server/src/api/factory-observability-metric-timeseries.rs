@@ -9,7 +9,6 @@ use scarlett_runtime::observation::observe::observer_datetime::{
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgPool};
-use tokio::sync::Semaphore;
 
 use super::factory_hono_query::project;
 use super::factory_js_text::{js_number_string, json_type};
@@ -42,7 +41,6 @@ const DIMENSION_BUDGET: &str = "Metric time series dimension exceeds the maximum
 /// Sentinel emitted by the series cost-unit expression when a bucket groups
 /// rows with more than one distinct `costUnit`; surfaces as a null series
 /// `costUnit` instead of silently adopting one bucket's unit.
-const MIXED_COST_UNIT: &str = "__mixed_cost_unit__";
 const TRANSFER_BUDGET: &str = "Metric time series result exceeds the database transfer budget";
 const POINT_BUDGET: &str = "Metric time series result exceeds the point limit";
 const DATE_DOMAIN: &str = "Metric time series date is outside the supported range";
@@ -51,7 +49,7 @@ const DATE_LABEL_UNAVAILABLE: &str =
 
 static LIMITS: super::observability_analytics::TimeSeriesLimits =
     super::observability_analytics::TimeSeriesLimits {
-        admission: Semaphore::const_new(2),
+        admission: &super::observability_analytics::OBSERVABILITY_ADMISSION,
         busy: BUSY_MESSAGE,
         dimensions: GROUP_BY_BUDGET,
         response: RESPONSE_BUDGET,
@@ -121,13 +119,13 @@ pub(super) async fn handle(
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     let projection = project(query, &["groupBy"]);
-    if validated.group_by.is_empty() {
-        if let Some(values) = projection.get("groupBy") {
-            match values.as_slice() {
-                [single] if single.is_empty() => {}
-                [_] => validated.group_by_string = true,
-                _ => validated.group_by = values.clone(),
-            }
+    if validated.group_by.is_empty()
+        && let Some(values) = projection.get("groupBy")
+    {
+        match values.as_slice() {
+            [single] if single.is_empty() => {}
+            [_] => validated.group_by_string = true,
+            _ => validated.group_by = values.clone(),
         }
     }
 }
@@ -280,7 +278,10 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
         let (kind, expression) = if typed {
             match key.as_str() {
                 "metricId" => (DimKind::Text, "id".to_owned()),
-                "timestamp" => (DimKind::Timestamp, "timestamp".to_owned()),
+                "timestamp" => (
+                    DimKind::Timestamp,
+                    "date_trunc('milliseconds', timestamp)".to_owned(),
+                ),
                 "value" => (DimKind::Numeric, gated_measure("value")),
                 "estimatedCost" => (DimKind::Numeric, gated_measure("estimatedCost")),
                 "executionSource" => (DimKind::Text, EXECUTION_SOURCE_PROJECTION.to_owned()),
@@ -410,12 +411,13 @@ async fn fetch(
                 json!({"error": RESPONSE_BUDGET}),
             ));
         }
-        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
-            overall_cost_mixed = true;
-        } else if let Some(unit) = cost_unit.as_ref().filter(|unit| !unit.is_empty()) {
-            overall_cost_units.insert(unit.clone());
-        }
         if resolved.is_empty() {
+            record_cost_unit(
+                &mut overall_cost_units,
+                &mut overall_cost_mixed,
+                estimated_cost,
+                cost_unit.as_deref(),
+            );
             points.push(point);
             continue;
         }
@@ -446,17 +448,20 @@ async fn fetch(
                             ));
                         }
                     };
-                    name_parts.push(label);
+                    name_parts.push(timestamp_series_label(label, millis));
                     raw_tuple.push(json!(millis));
                 }
                 DimKind::Numeric => {
                     let number: Option<f64> = row.try_get(alias.as_str()).map_err(classify)?;
-                    name_parts.push(number.map_or_else(String::new, js_number_string));
+                    name_parts.push(number.map_or_else(|| "\\N".to_owned(), js_number_string));
                     raw_tuple.push(finite_or_null(number));
                 }
                 DimKind::Text | DimKind::Label => {
                     let text: Option<String> = row.try_get(alias.as_str()).map_err(classify)?;
-                    name_parts.push(text.clone().unwrap_or_default());
+                    name_parts.push(
+                        text.as_deref()
+                            .map_or_else(|| "\\N".to_owned(), escape_series_label),
+                    );
                     raw_tuple.push(text.map_or(Value::Null, |text| json!(text)));
                 }
             }
@@ -485,12 +490,14 @@ async fn fetch(
                 *entry.insert(index)
             }
         };
-        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
-            series[index].mixed = true;
-        } else if let Some(unit) = cost_unit.filter(|unit| !unit.is_empty()) {
-            series[index].cost_units.insert(unit);
-        }
-        series[index].points.push(point);
+        let acc = &mut series[index];
+        record_cost_unit(
+            &mut acc.cost_units,
+            &mut acc.mixed,
+            estimated_cost,
+            cost_unit.as_deref(),
+        );
+        acc.points.push(point);
     }
     let series = if resolved.is_empty() {
         let name = validated.names.join("|");
@@ -513,6 +520,80 @@ async fn fetch(
             .collect::<Vec<_>>()
     };
     Ok((StatusCode::OK, json!({"series": series})))
+}
+
+fn record_cost_unit(
+    units: &mut HashSet<String>,
+    mixed: &mut bool,
+    amount: Option<f64>,
+    unit: Option<&str>,
+) {
+    if amount.is_none() {
+        return;
+    }
+    match unit.filter(|unit| !unit.trim().is_empty()) {
+        Some(unit) => {
+            units.insert(unit.to_owned());
+        }
+        None => *mixed = true,
+    }
+}
+
+fn escape_series_label(label: &str) -> String {
+    label.replace('\\', "\\\\").replace('|', "\\|")
+}
+
+fn timestamp_series_label(label: String, millis: i64) -> String {
+    match millis.rem_euclid(1_000) {
+        0 => label,
+        fraction => format!("{label} [{fraction:03} ms]"),
+    }
+}
+
+#[cfg(test)]
+mod timestamp_series_label_tests {
+    use super::timestamp_series_label;
+    const LABEL: &str = "Tue Feb 10 2026 10:00:00 GMT+0000 (Coordinated Universal Time)";
+    #[test]
+    fn all_millisecond_offsets_have_unique_names() {
+        let names: std::collections::HashSet<_> = (0..1000)
+            .map(|ms| timestamp_series_label(LABEL.to_owned(), ms))
+            .collect();
+        assert_eq!(names.len(), 1000);
+    }
+    #[test]
+    fn whole_seconds_unchanged() {
+        assert_eq!(timestamp_series_label(LABEL.to_owned(), 0), LABEL);
+        assert_eq!(timestamp_series_label(LABEL.to_owned(), -1000), LABEL);
+    }
+    #[test]
+    fn exact_positive_and_negative_fraction() {
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), 1),
+            format!("{LABEL} [001 ms]")
+        );
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), -1),
+            format!("{LABEL} [999 ms]")
+        );
+        assert_eq!(
+            timestamp_series_label(LABEL.to_owned(), -999),
+            format!("{LABEL} [001 ms]")
+        );
+    }
+}
+
+#[cfg(test)]
+mod series_label_tests {
+    use super::escape_series_label;
+
+    #[test]
+    fn escapes_reserved_label_characters() {
+        assert_eq!(escape_series_label("gold"), "gold");
+        assert_eq!(escape_series_label(""), "");
+        assert_eq!(escape_series_label("east|blue"), r"east\|blue");
+        assert_eq!(escape_series_label(r"\N"), r"\\N");
+    }
 }
 
 fn single_cost_unit(units: &HashSet<String>, mixed: bool) -> Value {
@@ -540,11 +621,7 @@ fn grouped_query(
     });
     let extra_select = [
         format!("{COST_SUM_EXPRESSION} AS agg_estimatedcost"),
-        format!(
-            "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) > 1 \
-             THEN '{MIXED_COST_UNIT}' \
-             ELSE {COST_UNIT_EXPRESSION} END AS agg_costunit"
-        ),
+        format!("{COST_UNIT_EXPRESSION} AS agg_costunit"),
     ];
     let extra_projection = [
         "agg_estimatedcost".to_owned(),

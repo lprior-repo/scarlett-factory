@@ -53,7 +53,10 @@ async fn unsupported_browser_routes_reject_agents_even_when_runtime_is_enabled()
             Method::POST,
             "/api/agents/no-such-agent/browser/stream-ticket",
         ),
-        (Method::GET, "/browser/no-such-agent/stream?threadId=mounted-thread"),
+        (
+            Method::GET,
+            "/browser/no-such-agent/stream?threadId=mounted-thread",
+        ),
     ] {
         let body = (method == Method::POST).then(|| json!({"threadId":"mounted-thread"}));
         let (status, _, body) = raw(&router, method, path, body).await?;

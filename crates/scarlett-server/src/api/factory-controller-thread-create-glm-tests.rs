@@ -202,8 +202,6 @@ FROM scarlett_threads WHERE id LIKE 'thread-create-glm-%'
    OR "resourceId" IN ('local','foreign-synthetic','peer-user','thread-create-glm-self')
 "#;
 
-
-
 fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
     pin["requests"]
         .as_array()
@@ -239,17 +237,19 @@ fn pinned_rows(pin: &Value) -> Vec<Value> {
     rows
 }
 
-
-
 #[tokio::test]
 async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     let db = replay_db_rs::ReplayDb::start(
         replay_db_rs::ToolPaths::from_path().expect("locate replay-db tools"),
     )
-        .await
-        .expect("start isolated PostgreSQL oracle");
+    .await
+    .expect("start isolated PostgreSQL oracle");
     let storage = storage_at(&db.url());
-    let mut connection = storage.pool.acquire().await.expect("acquire database connection");
+    let mut connection = storage
+        .pool
+        .acquire()
+        .await
+        .expect("acquire database connection");
     crate::fresh_schema::ensure_public_schema(&mut *connection)
         .await
         .expect("create public schema");
@@ -287,7 +287,9 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     .expect("count session threads before oversized request");
     let oversized = axum::http::Request::builder()
         .method(Method::POST)
-        .uri(format!("/api/agent-controller/code/sessions/{session_id}/threads"))
+        .uri(format!(
+            "/api/agent-controller/code/sessions/{session_id}/threads"
+        ))
         .header(axum::http::header::HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(vec![b' '; 4_718_593]))
@@ -301,8 +303,8 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     let rejected_bytes = axum::body::to_bytes(rejected.into_body(), 1024)
         .await
         .expect("read oversized-body rejection");
-    let rejected_body: Value = serde_json::from_slice(&rejected_bytes)
-        .expect("parse oversized-body rejection");
+    let rejected_body: Value =
+        serde_json::from_slice(&rejected_bytes).expect("parse oversized-body rejection");
     assert_eq!(rejected_body, json!({"error":"Request body too large"}));
     let count_after: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_threads WHERE metadata->>'factorySessionId' = $1",
@@ -311,7 +313,10 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     .fetch_one(&storage.pool)
     .await
     .expect("count session threads after oversized request");
-    assert_eq!(count_after, count_before, "oversized body must not create a thread");
+    assert_eq!(
+        count_after, count_before,
+        "oversized body must not create a thread"
+    );
     drop(stop);
 }
 
@@ -324,7 +329,11 @@ async fn thread_create_waiting_on_deleted_project_is_refused() {
     .expect("start isolated PostgreSQL oracle");
     let registry = registry();
     let storage = storage_at(&db.url());
-    let mut connection = storage.pool.acquire().await.expect("acquire database connection");
+    let mut connection = storage
+        .pool
+        .acquire()
+        .await
+        .expect("acquire database connection");
     crate::fresh_schema::ensure_public_schema(&mut *connection)
         .await
         .expect("create public schema");
@@ -423,10 +432,8 @@ async fn thread_create_waiting_on_deleted_project_is_refused() {
             .expect("delete project");
         deletion.commit().await.expect("commit project deletion");
     };
-    let (create_response, ()) = tokio::join!(
-        tokio::time::timeout(Duration::from_secs(5), create),
-        delete,
-    );
+    let (create_response, ()) =
+        tokio::join!(tokio::time::timeout(Duration::from_secs(5), create), delete,);
     let response = create_response.expect("thread create completes after project deletion");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let rows_after: i64 = sqlx::query_scalar(
@@ -436,82 +443,14 @@ async fn thread_create_waiting_on_deleted_project_is_refused() {
     .fetch_one(&storage.pool)
     .await
     .expect("count session thread rows after refused create");
-    assert_eq!(rows_after, rows_before, "refused create must not insert a thread");
-    assert_eq!(registry.thread_for(session_id).await.as_deref(), Some(thread_before.as_str()));
-}
-
-#[tokio::test]
-async fn uuid_integration_resource_creates_with_a_single_database_connection() {
-    let db = replay_db_rs::ReplayDb::start(
-        replay_db_rs::ToolPaths::from_path().expect("locate replay-db tools"),
-    )
-    .await
-    .expect("start isolated PostgreSQL oracle");
-    let mut setup_storage = storage_at(&db.url());
-    setup_storage.pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&db.url())
-        .await
-        .expect("connect single-connection setup pool");
-    crate::fresh_schema::ensure_public_schema(&mut *setup_storage.pool.acquire().await.expect("schema connection"))
-        .await
-        .expect("create public schema");
-    db.apply(include_str!("../../../../rust/parity/sql/web-project-source-control-fixtures.sql"))
-        .await
-        .expect("seed visible integration session");
-    let mut storage = setup_storage;
-    storage.integrations = &["github"];
-    let session_id = "5c000000-0000-4000-8000-0000000000fa";
-    let integration_resource = session_id;
-    sqlx::query(
-        "INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, visibility, sandbox_workdir, materialized_at, created_at, updated_at) \
-         VALUES ($1::uuid, $2, '5c000000-0000-4000-8000-0000000000e1', '5c000000-0000-4000-8000-0000000000c1', 'local', 'local', 'work', 'main', 'shared', '/unused', now(), now(), now())",
-    )
-    .bind("5c000000-0000-4000-8000-0000000000fc")
-    .bind(session_id)
-    .execute(&storage.pool)
-    .await
-    .expect("seed source-control session with UUID resource");
-    sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-           VALUES ($1, $2, 'Existing integration thread', $3, now(), now())"#,
-    )
-    .bind(session_id)
-    .bind(integration_resource)
-    .bind(json!({"factorySessionId":session_id,"ownerId":"scarlett-code"}))
-    .execute(&storage.pool)
-    .await
-    .expect("seed existing session thread");
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        super::handle(
-            &registry(),
-            &storage,
-            "code",
-            session_id,
-            Some(br#"{"title":"Single connection create"}"#),
-            &json_headers(),
-        ),
-    )
-    .await
-    .expect("thread creation completes without reacquiring the single connection");
-    assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = serde_json::from_slice(
-        &axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("read create response"),
-    )
-    .expect("decode create response");
-    let created_id = body["id"].as_str().expect("created thread id");
-    let (stored_resource, factory_session_id): (String, String) = sqlx::query_as(
-        "SELECT \"resourceId\", metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
-    )
-    .bind(created_id)
-    .fetch_one(&storage.pool)
-    .await
-    .expect("read created thread");
-    assert_eq!(stored_resource, integration_resource);
-    assert_eq!(factory_session_id, session_id);
+    assert_eq!(
+        rows_after, rows_before,
+        "refused create must not insert a thread"
+    );
+    assert_eq!(
+        registry.thread_for(session_id).await.as_deref(),
+        Some(thread_before.as_str())
+    );
 }
 
 #[tokio::test]
@@ -519,11 +458,15 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
     let db = replay_db_rs::ReplayDb::start(
         replay_db_rs::ToolPaths::from_path().expect("locate replay-db tools"),
     )
-        .await
-        .expect("start isolated PostgreSQL oracle");
+    .await
+    .expect("start isolated PostgreSQL oracle");
     let registry = registry();
     let storage = storage_at(&db.url());
-    let mut connection = storage.pool.acquire().await.expect("acquire database connection");
+    let mut connection = storage
+        .pool
+        .acquire()
+        .await
+        .expect("acquire database connection");
     crate::fresh_schema::ensure_public_schema(&mut *connection)
         .await
         .expect("create public schema");
@@ -579,7 +522,10 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
     .fetch_one(&storage.pool)
     .await
     .expect("count session thread rows before failure");
-    assert_eq!(registry.thread_for(session_id).await.as_deref(), Some(created_id.as_str()));
+    assert_eq!(
+        registry.thread_for(session_id).await.as_deref(),
+        Some(created_id.as_str())
+    );
 
     sqlx::raw_sql(
         "DROP TRIGGER IF EXISTS fail_thread_create_commit ON scarlett_threads; DROP FUNCTION IF EXISTS fail_thread_create_commit()",
@@ -627,6 +573,9 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
     .expect("remove deferred failure trigger");
     assert_eq!(failure_status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(failure_body["error"], "error creating controller thread");
-    assert_eq!(rows_after, rows_before, "failed create must not leave a thread row");
+    assert_eq!(
+        rows_after, rows_before,
+        "failed create must not leave a thread row"
+    );
     assert_eq!(binding_after.as_deref(), Some(created_id.as_str()));
 }

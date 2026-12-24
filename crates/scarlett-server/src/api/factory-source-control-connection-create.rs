@@ -29,7 +29,7 @@ pub(super) async fn handle(storage: ProjectReads, project_id: &str, request: Req
     let input = serde_json::from_slice::<Value>(&bytes)
         .ok()
         .and_then(|value| parse_input(&value));
-    if !is_uuid(project_id) || !project_exists(&storage.pool, project_id).await {
+    if !is_uuid(project_id) {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Project not found"}),
@@ -46,23 +46,13 @@ pub(super) async fn handle(storage: ProjectReads, project_id: &str, request: Req
             &headers,
         );
     }
-    match installation_exists(&storage.pool, &integration_id, &installation_id).await {
-        Ok(true) => {}
-        Ok(false) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Source-control installation not found"}),
-                &headers,
-            );
-        }
-        Err(error) => return internal(&error, &headers),
-    }
     match insert_connection(&storage.pool, project_id, &integration_id, &installation_id).await {
-        Ok(row) => native_json(
+        Ok(Ok(row)) => native_json(
             StatusCode::CREATED,
             json!({"connection": connection_json(&row)}),
             &headers,
         ),
+        Ok(Err(missing)) => native_json(StatusCode::NOT_FOUND, json!({"error": missing}), &headers),
         Err(error) => internal(&error, &headers),
     }
 }
@@ -77,39 +67,42 @@ fn parse_input(value: &Value) -> Option<(String, String)> {
     Some((integration_id.to_owned(), installation_id.to_owned()))
 }
 
-async fn project_exists(pool: &PgPool, project_id: &str) -> bool {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+/// The connection, or what it needs that does not exist.
+async fn insert_connection(
+    pool: &PgPool,
+    project_id: &str,
+    integration_id: &str,
+    installation_id: &str,
+) -> Result<Result<ConnectionRow, &'static str>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *transaction)
+        .await?;
+    let project = sqlx::query_scalar::<_, String>(
+        "SELECT id::text FROM factory_projects \
+         WHERE org_id = $1 AND id = $2::uuid FOR UPDATE",
     )
     .bind(LOCAL_ORG)
     .bind(project_id)
-    .fetch_one(pool)
-    .await
-    .unwrap_or(false)
-}
-
-async fn installation_exists(
-    pool: &PgPool,
-    integration_id: &str,
-    installation_id: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if project.is_none() {
+        transaction.rollback().await?;
+        return Ok(Err("Project not found"));
+    }
+    let installed = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM source_control_installations \
          WHERE id = $1::uuid AND org_id = $2 AND integration_id = $3)",
     )
     .bind(installation_id)
     .bind(LOCAL_ORG)
     .bind(integration_id)
-    .fetch_one(pool)
-    .await
-}
-
-async fn insert_connection(
-    pool: &PgPool,
-    project_id: &str,
-    integration_id: &str,
-    installation_id: &str,
-) -> Result<ConnectionRow, sqlx::Error> {
+    .fetch_one(&mut *transaction)
+    .await?;
+    if !installed {
+        transaction.rollback().await?;
+        return Ok(Err("Source-control installation not found"));
+    }
     const COLUMNS: &str = "id::text AS id, factory_project_id, integration_id, \
         installation_id, created_by_user_id, created_at";
     let inserted = sqlx::query_as::<_, ConnectionRow>(&format!(
@@ -123,20 +116,23 @@ async fn insert_connection(
     .bind(integration_id)
     .bind(installation_id)
     .bind(LOCAL_USER)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await?;
     if let Some(row) = inserted {
-        return Ok(row);
+        transaction.commit().await?;
+        return Ok(Ok(row));
     }
-    sqlx::query_as::<_, ConnectionRow>(&format!(
+    let existing = sqlx::query_as::<_, ConnectionRow>(&format!(
         "SELECT {COLUMNS} FROM factory_project_source_control_connections \
          WHERE factory_project_id = $1 AND integration_id = $2 AND installation_id = $3"
     ))
     .bind(project_id)
     .bind(integration_id)
     .bind(installation_id)
-    .fetch_one(pool)
-    .await
+    .fetch_one(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Ok(existing))
 }
 
 fn connection_json(row: &ConnectionRow) -> Value {

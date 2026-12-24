@@ -21,6 +21,20 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
     evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192)
 );
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_telemetry_drain (
+    run_id text PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    started_at_ms bigint,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted'))
+);
+ALTER TABLE scarlett.kickoff_telemetry_drain ADD COLUMN IF NOT EXISTS started_at_ms bigint;
+CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
+    ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
+
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -69,10 +83,43 @@ END $$;
 CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
     ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
 
+DO $$
+BEGIN
+    IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = to_regclass('scarlett.event') AND conname = 'event_kind_check'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_enter''%'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_exit''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_start''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_end''%'
+          AND pg_get_constraintdef(oid) LIKE '%''publish''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_kind_check,
+            ADD CONSTRAINT event_kind_check
+                CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end', 'publish'));
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF to_regclass('scarlett.event') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = to_regclass('scarlett.event') AND conname = 'event_run_id_check'
+          AND pg_get_constraintdef(oid) LIKE '%''publish''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_run_id_check,
+            DROP CONSTRAINT IF EXISTS event_check3,
+            ADD CONSTRAINT event_run_id_check
+                CHECK ((kind IN ('run_start', 'run_end', 'publish')) = (run_id IS NOT NULL));
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,
-    kind text NOT NULL CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end')),
+    kind text NOT NULL CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end', 'publish')),
     at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT now(),
     org_id text NOT NULL,
@@ -85,7 +132,7 @@ CREATE TABLE IF NOT EXISTS scarlett.event (
     run_id text,
     role text,
     attempt bigint,
-    outcome text CHECK (outcome IN ('complete', 'error', 'interrupted')),
+    outcome text CHECK (outcome IN ('complete', 'error', 'interrupted', 'unknown')),
     failure_class text CHECK (failure_class IN (
         'contract_ambiguous', 'contract_wrong', 'model_capability', 'missing_context', 'flaky_test',
         'env_failure', 'merge_conflict', 'wrong_route', 'review_disagreement', 'hypothesis_refuted'
@@ -97,8 +144,41 @@ CREATE TABLE IF NOT EXISTS scarlett.event (
     CHECK ((kind = 'run_end') = (outcome IS NOT NULL)),
     CHECK (failure_class IS NULL OR outcome = 'error'),
     CHECK ((kind IN ('stage_enter', 'stage_exit')) = (phase IS NOT NULL)),
-    CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))
+    CONSTRAINT event_run_id_check
+        CHECK ((kind IN ('run_start', 'run_end', 'publish')) = (run_id IS NOT NULL))
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_kind_check'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_enter''%'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_exit''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_start''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_end''%'
+          AND pg_get_constraintdef(oid) LIKE '%''publish''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_kind_check,
+            ADD CONSTRAINT event_kind_check
+                CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end', 'publish'));
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_outcome_check'
+          AND pg_get_constraintdef(oid) LIKE '%''unknown''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_outcome_check,
+            ADD CONSTRAINT event_outcome_check
+                CHECK (outcome IN ('complete', 'error', 'interrupted', 'unknown'));
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS event_project_at ON scarlett.event (org_id, factory_project_id, at);
 CREATE INDEX IF NOT EXISTS event_work_item_at ON scarlett.event (work_item_id, at);
@@ -121,6 +201,11 @@ CREATE OR REPLACE TRIGGER event_no_truncate
 CREATE OR REPLACE FUNCTION scarlett.try_timestamptz(value text) RETURNS timestamptz
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
+    -- Only dated values: 'now', 'today' and 'infinity' also cast, and a row in
+    -- this append-only table can never be corrected.
+    IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]' THEN
+        RETURN NULL;
+    END IF;
     RETURN value::timestamptz;
 EXCEPTION WHEN others THEN
     RETURN NULL;

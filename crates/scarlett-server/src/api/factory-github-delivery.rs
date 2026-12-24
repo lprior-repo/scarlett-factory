@@ -117,37 +117,36 @@ pub(super) async fn dispatch(
         if !owns_subscription(&mut tx, row, &target_key, notification.action == "reopened").await? {
             continue;
         }
-        if *announce_merged {
-            if let Some(content) =
+        if *announce_merged
+            && let Some(content) =
                 merged_announcement(&notification, draft.kind.as_str(), &parsed.delivery_id)
-            {
-                let already_announced = sqlx::query_scalar::<_, bool>(
+        {
+            let already_announced = sqlx::query_scalar::<_, bool>(
                     r#"SELECT EXISTS (SELECT FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"=$2
-                       AND role='assistant' AND content::jsonb #>> '{metadata,deliveryId}'=$3)"#,
+                       AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$3)"#,
                 )
                 .bind(&row.thread_id)
                 .bind(&row.resource_id)
                 .bind(&parsed.delivery_id)
                 .fetch_one(&mut *tx)
                 .await?;
-                if !already_announced {
-                    let id = uuid::Uuid::new_v4().to_string();
-                    let body = content.to_string();
-                    scarlett_runtime::pg::scarlett_memory::append_turn_in(
-                        &mut tx,
-                        &[scarlett_runtime::pg::scarlett_memory::NewMessage {
-                            id: &id,
-                            role: "assistant",
-                            thread_id: &row.thread_id,
-                            resource_id: &row.resource_id,
-                            content: &body,
-                            created_at: None,
-                        }],
-                        None,
-                    )
-                    .await
-                    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-                }
+            if !already_announced {
+                let id = uuid::Uuid::new_v4().to_string();
+                let body = content.to_string();
+                scarlett_runtime::pg::scarlett_memory::append_turn_in(
+                    &mut tx,
+                    &[scarlett_runtime::pg::scarlett_memory::NewMessage {
+                        id: &id,
+                        role: "assistant",
+                        thread_id: &row.thread_id,
+                        resource_id: &row.resource_id,
+                        content: &body,
+                        created_at: None,
+                    }],
+                    None,
+                )
+                .await
+                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
             }
         }
         let signal = serde_json::json!({

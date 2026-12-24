@@ -150,14 +150,15 @@ fn contains_relation(root: &Value) -> bool {
 }
 
 fn allowed_dimension(path: &str) -> Option<()> {
-    Some(match path {
+    let _: () = match path {
         "status" | "executionSource" | "name" | "spanType" | "entityType" | "entityId"
         | "entityName" | "parentEntityType" | "parentEntityName" | "rootEntityType"
         | "rootEntityName" | "environment" | "outcome" | "stopReason" | "serviceName"
         | "threadId" | "resourceId" | "userId" | "sessionId" | "organizationId"
         | "experimentId" | "model" | "provider" => (),
         _ => return None,
-    })
+    };
+    Some(())
 }
 
 fn issue_from_predicate(issue: PredicateIssue) -> Value {
@@ -467,10 +468,10 @@ pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value
         }
     };
     for field in ["where", "having"] {
-        if let Some(tree) = root.get(field) {
-            if let Some(path) = check_complexity(tree, field) {
-                schema.push(issue("predicate_too_complex", path, COMPLEXITY));
-            }
+        if let Some(tree) = root.get(field)
+            && let Some(path) = check_complexity(tree, field)
+        {
+            schema.push(issue("predicate_too_complex", path, COMPLEXITY));
         }
     }
     let where_tree = match root.get("where") {
@@ -654,8 +655,8 @@ pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value
             let smallest = BUCKETS
                 .iter()
                 .find(|(_, seconds)| {
-                    (to_ms - 1).div_euclid(seconds * 1000) - from_ms.div_euclid(seconds * 1000) + 1
-                        <= 1000
+                    (to_ms - 1).div_euclid(seconds * 1000) - from_ms.div_euclid(seconds * 1000)
+                        < 1000
                 })
                 .map(|(name, _)| *name)
                 .unwrap_or("1d");
@@ -678,14 +679,15 @@ pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value
         }
     }
     for (index, measure) in measures.iter().enumerate() {
-        if let Some(field) = measure.strip_prefix("countDistinct.") {
-            if field != "traceId" && !SPAN_DIMENSIONS.contains(&field) {
-                planning.push(issue(
-                    "field_not_allowed",
-                    vec![json!("measures"), json!(index)],
-                    "The measure is not supported",
-                ));
-            }
+        if let Some(field) = measure.strip_prefix("countDistinct.")
+            && field != "traceId"
+            && !SPAN_DIMENSIONS.contains(&field)
+        {
+            planning.push(issue(
+                "field_not_allowed",
+                vec![json!("measures"), json!(index)],
+                "The measure is not supported",
+            ));
         }
     }
     if let Some(tree) = &having {

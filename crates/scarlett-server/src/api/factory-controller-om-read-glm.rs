@@ -220,19 +220,6 @@ pub(super) async fn handle_overview(
         }
         Err(error) => return failed(error.into(), &headers),
     };
-    let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
-        .bind(&thread)
-        .fetch_optional(&storage.pool)
-        .await;
-    let metadata = match stored_metadata {
-        Ok(row) => row.flatten(),
-        Err(error) => return storage_failure(error, &headers),
-    };
-    let metadata = metadata
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let model_id =
-        migrated_model_id(&metadata, "build").unwrap_or_else(|| registry.build_model.clone());
     let thread_id = requested_thread.clone().unwrap_or_else(|| thread.clone());
     if let Some(requested) = requested_thread.as_deref()
         && !requested.is_empty()
@@ -255,6 +242,19 @@ pub(super) async fn handle_overview(
             );
         }
     }
+    let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
+        .bind(&thread_id)
+        .fetch_optional(&storage.pool)
+        .await;
+    let metadata = match stored_metadata {
+        Ok(row) => row.flatten(),
+        Err(error) => return storage_failure(error, &headers),
+    };
+    let metadata = metadata
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let model_id =
+        migrated_model_id(&metadata, "build").unwrap_or_else(|| registry.build_model.clone());
     let tasks = match overview_tasks(&storage.pool, &thread_id).await {
         Ok(tasks) => tasks,
         Err(error) => return storage_failure(error, &headers),
@@ -628,10 +628,6 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
 
-    
-
-    
-
     async fn replay(
         controller_id: &str,
         session_id: &str,
@@ -655,10 +651,4 @@ mod tests {
         let value = serde_json::from_slice(&bytes).expect("json body");
         (status, value)
     }
-
-    
-
-    
-
-    
 }

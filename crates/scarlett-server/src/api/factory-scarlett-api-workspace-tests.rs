@@ -112,9 +112,12 @@ impl Fixture {
             repository_slug: "example/replay repo".to_owned(),
             org_id: "local".to_owned(),
             owner_id: owner.to_owned(),
+            pinned_revision: None,
         };
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         storage.sessions = sessions.clone();
         storage.integrations = &["github"];
         storage.bm25_search = bm25;

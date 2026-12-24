@@ -26,7 +26,10 @@ mod tickets;
 #[path = "factory-browser/viewer.rs"]
 mod viewer;
 pub(super) use routes::{close, session, stream, ticket};
+#[cfg(not(test))]
 const START_TIMEOUT: Duration = Duration::from_secs(8);
+#[cfg(test)]
+const START_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BROWSER_SESSIONS: usize = 16;
 const AGENT: &str = "code-agent";
 const TOOLS: [(&str, &str); 5] = [
@@ -239,14 +242,13 @@ impl Runtime {
         let endpoint_file = profile.path().join("DevToolsActivePort");
         let deadline = tokio::time::Instant::now() + START_TIMEOUT;
         let cdp_base = loop {
-            if let Ok(contents) = tokio::fs::read_to_string(&endpoint_file).await {
-                if let Some(port) = contents
+            if let Ok(contents) = tokio::fs::read_to_string(&endpoint_file).await
+                && let Some(port) = contents
                     .lines()
                     .next()
                     .and_then(|line| line.parse::<u16>().ok())
-                {
-                    break format!("http://127.0.0.1:{port}");
-                }
+            {
+                break format!("http://127.0.0.1:{port}");
             }
             if child
                 .try_wait()

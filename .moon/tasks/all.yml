@@ -12,7 +12,6 @@ fileGroups:
     - 'migrations/**/*'
     - 'assets/**/*'
   dependencies:
-    - '/rust/**/*'
     - '/crates/**/*'
     - '/Cargo.toml'
     - '/Cargo.lock'
@@ -40,51 +39,6 @@ tasks:
     options:
       cache: false
       runInCI: true
-  test-pg-dispatcher:
-    command: >-
-      cargo run --locked --manifest-path rust/tools/lab-runner/Cargo.toml --
-      pg-lab crates/scarlett-runtime --test dispatcher -- --include-ignored
-    inputs: *inputs
-    options:
-      cache: false
-      runInCI: false
-  test-pg-safety:
-    command: >-
-      cargo run --locked --manifest-path rust/tools/lab-runner/Cargo.toml --
-      pg-lab crates/scarlett-runtime --test pg -- --include-ignored
-      two_owners_never_claim_the_same_decision
-      expired_lease_is_reclaimed_and_old_owner_is_fenced
-      same_worker_reacquisition_fences_previous_deferred_and_pending_tokens
-      retryable_failure_waits_for_available_at_and_advances_generation
-      postpone_hands_back_without_counting_an_attempt
-      lane_predicates_agree_with_captured_original_lanes
-      wrong_owner_cannot_renew_or_settle_and_completion_is_recorded
-      proposed_decision_waits_for_approval_and_is_never_claimed
-      pending_start_claims_retry_and_complete
-      pending_start_defer_releases_lease_without_consuming_attempt
-      expired_pending_start_reclaim_fences_late_owner_and_settles_once
-      expired_owner_cannot_renew_past_deadline_without_takeover
-      lagging_clock_owner_cannot_renew_after_database_deadline
-      lagging_host_clock_never_stores_an_expired_lease_deadline
-      cycle_claims_each_lane_in_contract_order
-      supported_claims_are_scoped_and_exclude_other_workers
-      gitlab_authoring_claim_is_isolated_and_reclaims_retry
-      interactive_reserve_is_taken_before_run_slots
-      run_capacity_holds_across_cycles_without_double_claims
-      cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle
-      with_lease_keeps_a_claimed_decision_leased_while_it_runs
-      pending_store_fail_rejects_a_lost_lease_instead_of_reporting_success
-      later_stage_failure_rolls_back_every_earlier_stage_lease
-      boot_wake_on_empty_queue_runs_one_cycle_then_idles
-      wake_during_a_cycle_runs_one_more_and_later_wakes_start_fresh
-      repeated_wakes_during_cycles_coalesce_into_one_run_each
-      prepare_run_start_matches_the_original_capture
-    env:
-      SCARLETT_PARITY_DISPOSABLE_DB: 'yes'
-    inputs: *inputs
-    options:
-      cache: false
-      runInCI: false
   build:
     command: 'cargo build --locked --workspace'
     inputs: *inputs

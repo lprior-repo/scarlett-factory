@@ -37,7 +37,8 @@ async fn github_status_read_never_creates_installation_schema() -> TestResult {
         .execute(&fx.pool)
         .await?;
     let router = router_for(&fx).await?;
-    let mut configured = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let mut configured =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     configured.pool = fx.pool.clone();
     configured.github_configured = true;
     let configured_router = crate::units::test_app(configured);
@@ -45,20 +46,18 @@ async fn github_status_read_never_creates_installation_schema() -> TestResult {
     let (status, body) = send(&router, Method::GET, "/web/github/status", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["reason"], "missing_config");
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.source_control_installations') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.source_control_installations') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
     assert!(!table_exists);
 
     let (status, _) = send(&configured_router, Method::GET, "/web/github/status", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.source_control_installations') IS NOT NULL",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.source_control_installations') IS NOT NULL")
+            .fetch_one(&fx.pool)
+            .await?;
     assert!(!table_exists);
     Ok(())
 }
@@ -88,7 +87,14 @@ async fn github_status_startup_migration_is_idempotent_and_preserves_installatio
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(stored, ("987654".to_owned(), Some("fixture-org".to_owned()), Some("Organization".to_owned())));
+    assert_eq!(
+        stored,
+        (
+            "987654".to_owned(),
+            Some("fixture-org".to_owned()),
+            Some("Organization".to_owned())
+        )
+    );
     let unique_index: bool = sqlx::query_scalar(
         "SELECT to_regclass('public.source_control_installations_integration_org_external_unique') IS NOT NULL",
     )

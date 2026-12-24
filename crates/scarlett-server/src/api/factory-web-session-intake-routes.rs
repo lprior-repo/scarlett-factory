@@ -14,7 +14,9 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/web/user-sessions/{session_id}/title",
-            any(factory_route_registry::fallback).put(factory_session_title::handle),
+            any(factory_route_registry::fallback)
+                .post(factory_session_title::generate)
+                .put(factory_session_title::handle),
         )
         .route(
             "/web/user-sessions/{session_id}/parked-approval",
@@ -97,4 +99,12 @@ pub(super) fn router() -> Router<Original> {
             any(thresholds_or_original),
         )
         .route("/web/factory/projects/{id}/metrics", any(metrics_route))
+        .route(
+            "/web/factory/projects/{id}/goals",
+            any(factory_goals_route::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/daily",
+            any(factory_goals_route::daily),
+        )
 }

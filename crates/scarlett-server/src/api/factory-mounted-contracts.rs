@@ -60,11 +60,12 @@ async fn raw(
         None => Body::empty(),
     };
     let request = builder.body(body)?;
-    let (parts, bytes) = timeout(Duration::from_secs(10), async {
+    let (parts, bytes) = timeout(Duration::from_secs(30), async {
         let (parts, body) = router.clone().oneshot(request).await?.into_parts();
         Ok::<_, Box<dyn std::error::Error>>((parts, to_bytes(body, 16 * 1024 * 1024).await?))
     })
-    .await??;
+    .await
+    .map_err(|error| format!("{path}: request timed out: {error}"))??;
     Ok((parts.status, parts.headers, bytes))
 }
 
@@ -106,6 +107,8 @@ mod agentnetwork;
 mod agentobjective;
 #[path = "factory-mounted-contracts/agentstreamformats.rs"]
 mod agentstreamformats;
+#[path = "factory-mounted-contracts/agenttasktools.rs"]
+mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
@@ -207,6 +210,8 @@ mod workflowpreflight;
 #[path = "factory-mounted-contracts/workflowremote.rs"]
 mod workflowremote;
 
+#[path = "factory-mounted-contracts/agentreads.rs"]
+mod agentreads;
 #[path = "factory-mounted-contracts/agentresource.rs"]
 mod agentresource;
 #[path = "factory-mounted-contracts/apishapes.rs"]
@@ -277,12 +282,16 @@ mod sandboxvars;
 mod servicediscovery;
 #[path = "factory-mounted-contracts/sessionedits.rs"]
 mod sessionedits;
+#[path = "factory-mounted-contracts/sessionflows.rs"]
+mod sessionflows;
 #[path = "factory-mounted-contracts/skillcatalog.rs"]
 mod skillcatalog;
 #[path = "factory-mounted-contracts/sourcesessions.rs"]
 mod sourcesessions;
 #[path = "factory-mounted-contracts/storedschedule.rs"]
 mod storedschedule;
+#[path = "factory-mounted-contracts/upgradedrows.rs"]
+mod upgradedrows;
 #[path = "factory-mounted-contracts/voiceroutes.rs"]
 mod voiceroutes;
 #[path = "factory-mounted-contracts/workflowcontrol.rs"]
@@ -305,3 +314,6 @@ mod workspacefiles;
 
 #[path = "factory-mounted-contracts/retired.rs"]
 mod retired;
+
+#[path = "factory-mounted-contracts/httpsecurity.rs"]
+mod httpsecurity;

@@ -119,12 +119,14 @@ fn state_write_reset_default_unchanged_and_threshold_contracts()
             state_patch_bytes: u64::MAX,
             state_bytes: Some(5),
         }),
-        Some(scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite {
-            reset: false,
-            state_bytes: None,
-            patch_count: 1,
-            patch_bytes: 1,
-        }),
+        Some(
+            scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite {
+                reset: false,
+                state_bytes: None,
+                patch_count: 1,
+                patch_bytes: 1,
+            },
+        ),
         9,
     );
     assert_eq!(overflow.state_patch_count, u64::MAX);

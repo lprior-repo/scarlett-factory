@@ -30,13 +30,16 @@ const OBSERVATION_LIMIT: usize = 8;
 const TURN_DEADLINE: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// A session without a workspace may only ask the user or submit a plan.
+const CONVERSATION_TOOLS: [&str; 2] = ["ask_user", "submit_plan"];
+
 #[derive(Clone, Debug, Default)]
 struct Observations {
     model_list_requests: u64,
     inference_requests: u64,
     refusals_served: u64,
     models: Vec<Option<String>>,
-    tool_counts: Vec<Option<usize>>,
+    tools: Vec<Option<Vec<String>>>,
 }
 
 struct RefusalProvider {
@@ -123,7 +126,7 @@ async fn list_models(State(state): State<Arc<Mutex<Observations>>>) -> impl Into
                 "object": "list",
                 "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "acceptance"}]
             }))
-                .into_response()
+            .into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -138,9 +141,12 @@ async fn refuse_completion(
         .and_then(Value::as_str)
         .filter(|model| model.len() <= 256)
         .map(str::to_owned);
-    let tool_count = match request.get("tools") {
-        None | Some(Value::Null) => Some(0),
-        Some(Value::Array(tools)) => Some(tools.len()),
+    let tools = match request.get("tools") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(tools)) => tools
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+            .collect(),
         Some(_) => None,
     };
     match state.lock() {
@@ -149,7 +155,7 @@ async fn refuse_completion(
             observations.refusals_served = observations.refusals_served.saturating_add(1);
             if observations.models.len() < OBSERVATION_LIMIT {
                 observations.models.push(model.clone());
-                observations.tool_counts.push(tool_count);
+                observations.tools.push(tools);
             }
         }
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -173,17 +179,19 @@ async fn refuse_completion(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/event-stream"),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
 
 fn stream_events(lab: &Lab) -> Result<Vec<Value>> {
     let path = lab.file(&format!("events-{STREAM}"));
     let metadata = fs::metadata(&path).with_context(|| format!("read {STREAM} event stream"))?;
-    ensure!(metadata.len() <= EVENT_LIMIT, "oversized refusal event stream");
+    ensure!(
+        metadata.len() <= EVENT_LIMIT,
+        "oversized refusal event stream"
+    );
     let raw = fs::read_to_string(path)?;
     let completed = raw.rfind('\n').map_or(0, |index| index + 1);
     raw[..completed]
@@ -244,7 +252,9 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
     let models = lab
         .http(PORT, "/v1/models", None)
         .context("private model listing")?;
-    let listed = models["data"].as_array().context("model list has no data")?;
+    let listed = models["data"]
+        .as_array()
+        .context("model list has no data")?;
     ensure!(listed.len() == 1, "private model list is ambiguous");
     let model = listed[0]["id"]
         .as_str()
@@ -277,7 +287,10 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         &format!("{control}/{SESSION}/messages"),
         Some(&json!({"message": PRIVATE_PROMPT, "threadId": SESSION})),
     )?;
-    ensure!(submitted["ok"] == true, "native controller refused message submission");
+    ensure!(
+        submitted["ok"] == true,
+        "native controller refused message submission"
+    );
     let mut app = app;
     let mut stream = stream;
     let events = wait_for_terminal(lab, &mut app, &mut stream)?;
@@ -302,8 +315,9 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         "inference did not receive exactly one refusal for the listed model"
     );
     ensure!(
-        observations.tool_counts.as_slice() == [Some(0)],
-        "native controller exposed tools to refused inference"
+        matches!(observations.tools.as_slice(), [Some(tools)] if *tools == CONVERSATION_TOOLS),
+        "native controller offered more than conversation tools to refused inference: {:?}",
+        observations.tools
     );
 
     let refusal_events: Vec<&Value> = events
@@ -321,7 +335,9 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
     ensure!(
         endings.len() == 1
             && endings[0]["reason"] == "error"
-            && endings[0]["persistedErrorMessageId"].as_str().is_some_and(|id| !id.is_empty()),
+            && endings[0]["persistedErrorMessageId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()),
         "refused inference did not terminate with a persisted error"
     );
     let messages = transcript["messages"]
@@ -356,7 +372,10 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         .filter(|part| part["type"] == "text")
         .filter(|part| part["text"].as_str().is_some_and(|text| !text.is_empty()))
         .count();
-    ensure!(assistant_text == 0, "a fallback assistant reply was persisted");
+    ensure!(
+        assistant_text == 0,
+        "a fallback assistant reply was persisted"
+    );
 
     let artifacts = lab.file("artifacts");
     let receipts = lab.file("receipts");
@@ -377,7 +396,7 @@ pub(super) fn exercise(lab: &Lab, execution: &str) -> Result<Value> {
         "inference_requests": observations.inference_requests,
         "refusals_served": observations.refusals_served,
         "requested_models": observations.models,
-        "request_tool_counts": observations.tool_counts,
+        "request_tools": observations.tools,
         "provider_response_status": StatusCode::OK.as_u16(),
         "refusal_protocol": "openai-sse-content-filter",
         "refusal_failure_persisted": true,

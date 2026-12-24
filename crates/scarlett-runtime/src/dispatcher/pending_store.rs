@@ -47,7 +47,7 @@ impl PgPendingStartStore {
     async fn update_claim(
         &self,
         record: &PendingStart,
-        update: PendingClaimUpdate,
+        update: PendingClaimUpdate<'_>,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = begin_claim_transaction(&self.pool).await?;
         let updated = update_pending_claim(
@@ -79,11 +79,18 @@ impl PgPendingStartStore {
                 terminal: is_terminal_failure(record.attempts, code),
                 retry_at_ms: retry_at_ms(now_ms, record.attempts),
                 run_attempt: record.attempts,
+                failure_code: code.as_str(),
+                last_error: code.metadata().label,
             },
         )
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))
+        .map_err(storage_error)
     }
+}
+
+/// PostgreSQL's own text can quote stored values, so only its kind is kept.
+fn storage_error(error: sqlx::Error) -> crate::run_start::StartError {
+    crate::run_start::StartError::unknown(crate::turn::FactoryError::database(&error).0)
 }
 
 #[derive(sqlx::FromRow)]
@@ -130,7 +137,7 @@ impl PendingStartStore for PgPendingStartStore {
         .bind(&record.factory_project_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         let Some(binding) = binding else {
             return Ok(None);
         };
@@ -148,7 +155,7 @@ impl PendingStartStore for PgPendingStartStore {
         .bind(&binding.factory_project_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         let (title, started_by) = match card {
             Some(card) => {
                 let Some(session) = card.sessions.get(&binding.role) else {
@@ -200,7 +207,7 @@ impl PendingStartStore for PgPendingStartStore {
     ) -> Result<bool, crate::run_start::StartError> {
         let row = complete_pending_start(&self.pool, identity(self, record), SystemClock::now_ms())
             .await
-            .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+            .map_err(storage_error)?;
         Ok(row.is_some())
     }
 
@@ -215,11 +222,13 @@ impl PendingStartStore for PgPendingStartStore {
             PendingStartFailure {
                 terminal: failure.terminal,
                 available_at_ms: failure.available_at_ms,
+                failure_code: FailureCode::RunFailed.as_str(),
+                last_error: "Agent run ended in error",
                 now_ms: SystemClock::now_ms(),
             },
         )
         .await
-        .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
+        .map_err(storage_error)?;
         match settled {
             Some(_) => Ok(()),
             None => Err(crate::run_start::StartError::unknown(

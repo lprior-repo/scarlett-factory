@@ -84,9 +84,11 @@ mod tests {
             ),
         ];
         let content = generate_types_content(&models);
-        assert!(content.contains(
-            "| `mastra/${ProviderModelsMap['openrouter'][number]}`\n  | (string & {});"
-        ));
+        assert!(
+            content.contains(
+                "| `mastra/${ProviderModelsMap['openrouter'][number]}`\n  | (string & {});"
+            )
+        );
         let digest = Sha256::digest(content);
         assert_eq!(
             format!("{digest:x}"),
@@ -117,8 +119,4 @@ mod tests {
         .cloned()
         .unwrap_or_default()
     }
-
-    
-
-    
 }

@@ -18,7 +18,6 @@ fn json_value(node: &Yaml<'_>) -> Result<serde_json::Value, String> {
             .as_floating_point()
             .and_then(serde_json::Number::from_f64)
             .map(serde_json::Value::Number)
-
             .ok_or_else(|| "invalid floating point number".to_owned()),
         Yaml::Value(value) if value.is_string() => value
             .as_str()
@@ -102,10 +101,7 @@ fn main() {
             "assets/factory-scarlett-builder-graphs.yaml",
             "factory-scarlett-builder-graphs.json",
         ),
-        (
-            "assets/factory-openapi.yaml",
-            "factory-openapi.json",
-        ),
+        ("assets/factory-openapi.yaml", "factory-openapi.json"),
         (
             "assets/provider-registry-test-fixture.yaml",
             "provider-registry-test-fixture.json",

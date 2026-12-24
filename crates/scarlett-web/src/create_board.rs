@@ -246,7 +246,7 @@ fn CreateBoardForm(project_id: String) -> Element {
                     "Add phase" }
                 div { class: "create-board-actions",
                     Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Cancel" }
-                    button { r#type: "submit", "data-testid": "create-board-submit", disabled: busy(),
+                    crate::ui::Button { primary: true, submit: true, test_id: "create-board-submit", disabled: busy(),
                         "Create board" }
                 }
             }

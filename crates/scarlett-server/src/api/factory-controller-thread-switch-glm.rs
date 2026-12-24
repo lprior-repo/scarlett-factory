@@ -75,6 +75,28 @@ pub(in crate::units) async fn handle(
         }
         Err(_) => return storage_failure(headers),
     };
+    if headers.contains_key(super::THREAD_HEADER) {
+        let mut sessions = registry.shard(&session_id).lock().await;
+        if !sessions.contains_key(&*session_id) {
+            match super::lifecycle::resume_session(&mut sessions, storage, &session_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(CreateError::Denied | CreateError::Policy(_)) => {
+                    return native_json(
+                        StatusCode::NOT_FOUND,
+                        session_not_started(&session_id),
+                        headers,
+                    );
+                }
+                Err(_) => return storage_failure(headers),
+            }
+        }
+        if super::thread_header_mismatch(
+            headers,
+            sessions.get(&*session_id).map(|s| s.thread.as_str()),
+        ) {
+            return super::thread_conflict(headers);
+        }
+    }
     let mut target_guard = match storage.pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => return storage_failure(headers),
@@ -85,7 +107,7 @@ pub(in crate::units) async fn handle(
             &session_id,
             &authorized_resource,
             thread_id,
-            &mut *target_guard,
+            &mut target_guard,
         )
         .await
     {
@@ -165,7 +187,10 @@ fn storage_failure(headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{task::{Context, Poll, Waker}, time::Instant};
+    use std::{
+        task::{Context, Poll, Waker},
+        time::Instant,
+    };
 
     use super::super::test_support::{registry, storage};
     use super::*;
@@ -173,8 +198,6 @@ mod tests {
     use scarlett_runtime::stream::session_sse::{SessionSseSubscription, SseView};
     use serde_json::Value;
     use sqlx::PgPool;
-
-    
 
     fn json_headers() -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -196,10 +219,8 @@ mod tests {
     }
 
     async fn seed_thread(pool: &PgPool, id: &str, resource: &str, session: Option<&str>) {
-        let metadata = session.map_or_else(
-            || json!({}),
-            |session| json!({"factorySessionId":session}),
-        );
+        let metadata =
+            session.map_or_else(|| json!({}), |session| json!({"factorySessionId":session}));
         sqlx::query(
             r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
                VALUES ($1,$2,'synthetic switch',$3,now(),now())
@@ -245,13 +266,7 @@ mod tests {
             Some("thread-switch-recovered-old"),
         )
         .await;
-        seed_thread(
-            &storage.pool,
-            "thread-switch-recovered-next",
-            "local",
-            None,
-        )
-        .await;
+        seed_thread(&storage.pool, "thread-switch-recovered-next", "local", None).await;
         seed_thread(
             &storage.pool,
             "thread-switch-recovered-next-foreign-session",
@@ -288,7 +303,10 @@ mod tests {
             br#"{"ok":true}"#
         );
         assert_eq!(
-            registry.thread_for("thread-switch-recovered-old").await.as_deref(),
+            registry
+                .thread_for("thread-switch-recovered-old")
+                .await
+                .as_deref(),
             Some("thread-switch-recovered-next")
         );
         assert!(messages(&mut subscription).contains(&json!({
@@ -484,7 +502,13 @@ mod tests {
         let session = "thread-switch-unbound-session";
         let target = "thread-switch-unbound-target";
         seed_thread(&storage.pool, target, session, Some("another-session")).await;
-        seed_thread(&storage.pool, "thread-switch-unbound-foreign-session", "other-resource", None).await;
+        seed_thread(
+            &storage.pool,
+            "thread-switch-unbound-foreign-session",
+            "other-resource",
+            None,
+        )
+        .await;
         let registry = registry();
         let response = handle(
             &registry,
@@ -580,7 +604,10 @@ mod tests {
             .await
             .expect("recover current binding")
             .expect("session stream exists");
-        assert_eq!(live_registry.thread_for(session).await.as_deref(), Some(session));
+        assert_eq!(
+            live_registry.thread_for(session).await.as_deref(),
+            Some(session)
+        );
         let switched = handle(
             &live_registry,
             &storage,
@@ -591,8 +618,14 @@ mod tests {
         )
         .await;
         assert_eq!(switched.status(), StatusCode::OK);
-        assert_eq!(live_registry.thread_for(session).await.as_deref(), Some(target));
-        assert_eq!(persisted_state(&storage.pool, session, target).await, persisted_before);
+        assert_eq!(
+            live_registry.thread_for(session).await.as_deref(),
+            Some(target)
+        );
+        assert_eq!(
+            persisted_state(&storage.pool, session, target).await,
+            persisted_before
+        );
 
         let restarted_registry = registry();
         let resumed = restarted_registry
@@ -601,13 +634,18 @@ mod tests {
             .expect("resume after restart")
             .expect("persisted session remains resumable");
         assert_eq!(resumed.1, session);
-        assert_eq!(persisted_state(&storage.pool, session, target).await, persisted_before);
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM scarlett_messages WHERE thread_id=$1")
-                .bind(target)
-                .fetch_one(&storage.pool)
-                .await
-                .expect("count target transcript after restart"),
+            persisted_state(&storage.pool, session, target).await,
+            persisted_before
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM scarlett_messages WHERE thread_id=$1"
+            )
+            .bind(target)
+            .fetch_one(&storage.pool)
+            .await
+            .expect("count target transcript after restart"),
             1
         );
     }
@@ -650,6 +688,4 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(registry.thread_for(session).await.as_deref(), Some(session));
     }
-
-    
 }

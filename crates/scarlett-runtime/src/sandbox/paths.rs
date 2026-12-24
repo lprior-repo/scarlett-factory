@@ -92,8 +92,8 @@ impl Scope {
                 !entry.is_symlink() && entry.is_file()
             })
         {
-            return Err(SandboxError::Staging {
-                message: "Cargo directory must contain a regular Cargo.toml and Cargo.lock".into(),
+            return Err(SandboxError::NotCargoDirectory {
+                path: directory.into(),
             });
         }
         self.validate_cwd(&path)

@@ -1,4 +1,7 @@
-use axum::{Router, routing::{any, get}};
+use axum::{
+    Router,
+    routing::{any, get},
+};
 
 use super::*;
 
@@ -8,13 +11,19 @@ pub(super) fn router() -> Router<Original> {
             "/api/observability/{*path}",
             any(factory_scarlett_api_observability::handle),
         )
-        .route("/api/knowledge", any(factory_scarlett_api_knowledge::handle))
+        .route(
+            "/api/knowledge",
+            any(factory_scarlett_api_knowledge::handle),
+        )
         .route(
             "/api/knowledge/{*path}",
             any(factory_scarlett_api_knowledge::handle),
         )
         .route("/api/logs", any(factory_scarlett_api_logs::handle))
-        .route("/api/logs/transports", any(factory_scarlett_api_logs::handle))
+        .route(
+            "/api/logs/transports",
+            any(factory_scarlett_api_logs::handle),
+        )
         .route("/api/logs/{run_id}", any(factory_scarlett_api_logs::handle))
         .route("/api/datasets", any(factory_scarlett_api_datasets::handle))
         .route(
@@ -85,8 +94,14 @@ pub(super) fn router() -> Router<Original> {
             "/api/datasets/cluster-failures",
             any(factory_scarlett_api_datasets::handle),
         )
-        .route("/api/experiments", any(factory_scarlett_api_datasets::handle))
-        .route("/api/factory/fleet/status", get(factory_fleet_status::handle))
+        .route(
+            "/api/experiments",
+            any(factory_scarlett_api_datasets::handle),
+        )
+        .route(
+            "/api/factory/fleet/status",
+            get(factory_fleet_status::handle),
+        )
         .route(
             "/api/experiments/review-summary",
             any(factory_scarlett_api_datasets::handle),

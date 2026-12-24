@@ -75,6 +75,16 @@ pub(super) async fn handle(
             headers,
         );
     }
+    if let Some(rules) = updates.get("permissionRules")
+        && !super::turn::valid_permission_rules(rules)
+    {
+        return invalid_body(
+            "state.permissionRules",
+            "valid permissionRules",
+            json_kind(rules),
+            headers,
+        );
+    }
     let session = hono_decode_component(session_id);
     let _transition = registry.transition_guard(&session).await;
     let live_resource = match registry.resource_for(&session).await {

@@ -22,7 +22,8 @@ pub(super) async fn persist_result_review(
     .bind(dataset_id)
     .fetch_optional(&mut *transaction)
     .await?;
-    if !dataset_organization.is_some_and(|owner| owner.is_none_or(|owner| owner == organization_id)) {
+    if !dataset_organization.is_some_and(|owner| owner.is_none_or(|owner| owner == organization_id))
+    {
         transaction.rollback().await?;
         return Ok(ReviewMutation::Missing);
     }
@@ -33,7 +34,9 @@ pub(super) async fn persist_result_review(
     .bind(dataset_id)
     .fetch_optional(&mut *transaction)
     .await?;
-    if !experiment_organization.is_some_and(|owner| owner.is_none_or(|owner| owner == organization_id)) {
+    if !experiment_organization
+        .is_some_and(|owner| owner.is_none_or(|owner| owner == organization_id))
+    {
         transaction.rollback().await?;
         return Ok(ReviewMutation::Missing);
     }

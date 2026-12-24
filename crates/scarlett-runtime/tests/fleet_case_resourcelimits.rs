@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use scarlett_core::fleet::{
-    BlockReason, DecisionResult, FleetError, FleetPlan, FleetPolicy, FleetSnapshot,
-    ModelTier, OwnerId, RepoId, ResourceBudget, ResourceCharge, Role, Timestamp, WorkId, WorkItem,
+    BlockReason, DecisionResult, FleetError, FleetPlan, FleetPolicy, FleetSnapshot, ModelTier,
+    OwnerId, RepoId, ResourceBudget, ResourceCharge, Role, Timestamp, WorkId, WorkItem,
     WorkerRecord,
 };
 use scarlett_runtime::fleet_pressure::{
@@ -39,7 +39,8 @@ fn work(id: &str, resources: ResourceCharge) -> WorkItem {
 }
 
 #[test]
-fn live_host_pressure_budget_is_the_fleet_planners_hard_resource_limit() -> Result<(), Box<dyn std::error::Error>> {
+fn live_host_pressure_budget_is_the_fleet_planners_hard_resource_limit()
+-> Result<(), Box<dyn std::error::Error>> {
     let checkout = tempdir()?;
     let monitor = monitor(
         checkout.path(),
@@ -99,11 +100,18 @@ fn live_host_pressure_budget_is_the_fleet_planners_hard_resource_limit() -> Resu
         snapshot.backlog = vec![work("exact-fit", exact), work(over_id, overcharge)];
         let plan = FleetPlan::build(&snapshot, &policy)?;
         assert_eq!(plan.selected.len(), 1, "overage case {over_id}");
-        assert_eq!(plan.selected[0].work_id.as_str(), "exact-fit", "overage case {over_id}");
-        assert!(plan.decisions.iter().any(|decision| {
-            decision.work_id.as_str() == over_id
-                && decision.result == DecisionResult::Blocked(BlockReason::ResourceBudget)
-        }), "overage case {over_id}");
+        assert_eq!(
+            plan.selected[0].work_id.as_str(),
+            "exact-fit",
+            "overage case {over_id}"
+        );
+        assert!(
+            plan.decisions.iter().any(|decision| {
+                decision.work_id.as_str() == over_id
+                    && decision.result == DecisionResult::Blocked(BlockReason::ResourceBudget)
+            }),
+            "overage case {over_id}"
+        );
     }
 
     snapshot.backlog.clear();
@@ -132,7 +140,8 @@ fn live_host_pressure_budget_is_the_fleet_planners_hard_resource_limit() -> Resu
 }
 
 #[test]
-fn zero_residual_host_resources_reject_admission_and_cannot_authorize_work() -> Result<(), Box<dyn std::error::Error>> {
+fn zero_residual_host_resources_reject_admission_and_cannot_authorize_work()
+-> Result<(), Box<dyn std::error::Error>> {
     let checkout = tempdir()?;
     let monitor = monitor(
         checkout.path(),
@@ -148,12 +157,16 @@ fn zero_residual_host_resources_reject_admission_and_cannot_authorize_work() -> 
     ));
     assert_eq!(snapshot.budget.memory_bytes, 0);
     assert_eq!(snapshot.budget.disk_bytes, 0);
-    assert_eq!(monitor.admit(Instant::now()), Err(PressureError::BelowWatermark));
+    assert_eq!(
+        monitor.admit(Instant::now()),
+        Err(PressureError::BelowWatermark)
+    );
     Ok(())
 }
 
 #[test]
-fn stale_pressure_sample_is_rejected_even_when_its_cached_budget_was_ready() -> Result<(), Box<dyn std::error::Error>> {
+fn stale_pressure_sample_is_rejected_even_when_its_cached_budget_was_ready()
+-> Result<(), Box<dyn std::error::Error>> {
     let checkout = tempdir()?;
     let monitor = monitor(
         checkout.path(),
@@ -172,7 +185,8 @@ fn stale_pressure_sample_is_rejected_even_when_its_cached_budget_was_ready() -> 
 }
 
 #[test]
-fn unavailable_host_signal_fails_closed_with_zero_budget() -> Result<(), Box<dyn std::error::Error>> {
+fn unavailable_host_signal_fails_closed_with_zero_budget() -> Result<(), Box<dyn std::error::Error>>
+{
     let checkout = tempdir()?;
     let missing_checkout = checkout.path().join("does-not-exist");
     let monitor = monitor(

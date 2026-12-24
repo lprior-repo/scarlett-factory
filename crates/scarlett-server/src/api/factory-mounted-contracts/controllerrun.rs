@@ -2,10 +2,10 @@ use super::*;
 
 #[tokio::test]
 async fn mounted_abort_cancels_an_in_flight_controller_turn() -> TestResult {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
     use axum::{Extension, Router, routing::post};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
     let fx = fixture().await?;
     let session_id = "mounted-controller-abort-active";
     let thread_id = session_id;
@@ -33,14 +33,21 @@ async fn mounted_abort_cancels_an_in_flight_controller_turn() -> TestResult {
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let provider_url = format!("http://{}/v1", listener.local_addr()?);
-    let provider_server = tokio::spawn(async move { let _ = axum::serve(listener, provider).await; });
-    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let provider_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let mut dispatch = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown);
-    dispatch.turns = Arc::new(crate::units::factory_scarlett_api_agent_controller::TurnRuntime::for_test_provider(
-        fx.pool.clone(), Arc::clone(&dispatch.live_runs), provider_url,
-    ));
+    dispatch.turns = Arc::new(
+        crate::units::factory_scarlett_api_agent_controller::TurnRuntime::for_test_provider(
+            fx.pool.clone(),
+            Arc::clone(&dispatch.live_runs),
+            provider_url,
+        ),
+    );
     let live_runs = Arc::clone(&dispatch.live_runs);
     let router = crate::units::router(
         storage,
@@ -52,25 +59,36 @@ async fn mounted_abort_cancels_an_in_flight_controller_turn() -> TestResult {
     .layer(Extension(stop));
 
     let (status, created) = send(
-        &router, Method::POST, "/api/agent-controller/code/sessions",
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
         Some(json!({"sessionId":session_id,"resourceId":"local","threadId":thread_id})),
-    ).await?;
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     let (status, accepted) = send(
-        &router, Method::POST, &format!("/api/agent-controller/code/sessions/{session_id}/messages"),
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{session_id}/messages"),
         Some(json!({"message":"wait for provider"})),
-    ).await?;
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{accepted}");
     tokio::time::timeout(Duration::from_secs(2), entered_rx).await??;
     let (status, aborted) = send(
-        &router, Method::POST, &format!("/api/agent-controller/code/sessions/{session_id}/abort"), None,
-    ).await?;
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{session_id}/abort"),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{aborted}");
     tokio::time::timeout(Duration::from_secs(2), async {
         while live_runs.blocking_run_on(thread_id).is_some() {
             tokio::task::yield_now().await;
         }
-    }).await?;
+    })
+    .await?;
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     provider_server.abort();
     Ok(())
@@ -239,13 +257,48 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
     assert_eq!(event["displayState"]["isRunning"], false);
     assert_eq!(event["displayState"]["currentMessage"], Value::Null);
     drop(chunks);
+
+    let mut previous = None;
+    for _ in 0..2 {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "/api/agent-controller/code/sessions/{session_id}/stream?approvalInstance=true"
+            ))
+            .header(header::HOST, "localhost")
+            .body(Body::empty())?;
+        let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut chunks = response.into_body().into_data_stream();
+        let wire = timeout(Duration::from_secs(5), async {
+            let mut wire = String::new();
+            while !wire.contains("event: approval-instance\n") || !wire.ends_with("\n\n") {
+                let chunk = chunks.next().await.ok_or("missing approval instance")??;
+                wire.push_str(std::str::from_utf8(&chunk)?);
+            }
+            Ok::<_, Box<dyn std::error::Error>>(wire)
+        })
+        .await??;
+        let (snapshot, instance) = wire
+            .split_once("event: approval-instance\ndata: ")
+            .ok_or("missing approval instance frame")?;
+        assert!(snapshot.contains("\"type\":\"display_state_changed\""));
+        let id: String = serde_json::from_str(instance.trim())?;
+        uuid::Uuid::parse_str(&id)?;
+        if let Some(previous) = &previous {
+            assert_eq!(&id, previous);
+        } else {
+            previous = Some(id);
+        }
+    }
     Ok(())
 }
 
 #[tokio::test]
 async fn controller_abort_steer_and_follow_up_use_the_mounted_session_routes() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let (provider, _server) = super::agentreads::automatic_provider(0).await?;
+    let (router, _) = super::agentreads::controller_router(&fx.url, provider);
     let session_id = "mounted-controllerrun-mutations";
     let thread_id = "mounted-controllerrun-mutations-thread";
     let (status, created) = send(

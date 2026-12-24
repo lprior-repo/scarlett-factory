@@ -320,7 +320,7 @@ fn EditorActions(
 ) -> Element {
     rsx! {
         footer { class: "provider-actions",
-            button { r#type: "submit", disabled: pending, "Test & save" }
+            crate::ui::Button { primary: true, submit: true, disabled: pending, "Test & save" }
             if state.feedback.read().can_save_untested() {
                 button { r#type: "button", disabled: pending, onclick: move |_| action.call(Action::Save { checked: false }), "Save anyway" }
             }

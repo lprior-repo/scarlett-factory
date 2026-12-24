@@ -284,8 +284,4 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{Provider, closing_issue_numbers};
-
-    
-
-    
 }

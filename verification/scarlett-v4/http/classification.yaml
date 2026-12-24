@@ -13150,26 +13150,38 @@
 - id: get_auth_github_callback
   method: GET
   path: "/auth/github/callback"
-  kind: read
-  resource: github_callback
+  kind: action
+  resource: source_control_installation
   parent: root
-  mutates: false
-  scope: public
-  idempotency: safe
+  mutates: true
+  scope: owner
+  idempotency: none
   effects:
-  - none
+  - store_delete
+  - external_http
+  - store_update
   cascade: []
   availability: always
   stream: none
-  errors: []
+  errors:
+  - 401
   preconditions:
-  - Request reaches the callback route
+  - Request passes the local request gate
+  - Completion requires a form-encoded query of at most 8192 bytes with exactly one UUID state, one nonempty code, and one integer installation_id in 1..9007199254740991; any error parameter rejects the callback, and unrelated keys are ignored
+  - The GitHub App and OAuth client ID and secret must be configured, and the unexpired local GitHub authorization-code session must match the state, client ID and app slug
   postconditions:
-  - Responds with a redirect to /?github=connected
-  - Writes nothing; query values are ignored
-  handler: crates/scarlett-server/src/api/factory-legacy-api-auth.rs:321
+  - Non-local requests receive 401 with an unauthorized JSON error and no callback effects
+  - A missing, expired or mismatched OAuth session redirects to /?github=error without contacting GitHub
+  - Atomically deletes the matching OAuth session before exchanging the code for a GitHub user access token
+  - Uses that token to confirm the requested installation is visible to the user, belongs to the configured app, is not suspended, and has an account login and type; searches at most 50 pages of 100 installations
+  - Upserts the local source_control_installations row keyed by GitHub integration, local organization and installation ID, with the account login and type, local connecting user, empty provider metadata and refreshed created_at
+  - Returns an empty 302 to /?github=connected only after the upsert succeeds; all local failures return an empty 302 to /?github=error
+  - Failures before state consumption perform no writes; downstream failures do not restore the consumed state and do not confirm an installation write or store the user access token
+  - Replaying consumed state returns the error redirect without another code exchange or installation write; start a new connection flow instead
+  handler: crates/scarlett-server/src/api/factory-scarlett-api-auth.rs:428
+  handler_revision: 484ac54f2
   confidence: high
-  notes: Proposed kind list changed to read because it returns a redirect, not a collection.
+  notes: The one-time state prevents duplicate effects but does not replay a successful response. The model tracks the local gate and abstract update and external effects, not OAuth query or state transitions.
 - id: get_auth_github_connect
   method: GET
   path: "/auth/github/connect"

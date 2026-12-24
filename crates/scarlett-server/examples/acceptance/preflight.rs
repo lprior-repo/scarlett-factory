@@ -47,8 +47,7 @@ pub(super) enum Start {
 }
 
 fn executable(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.mode() & 0o111 != 0)
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.mode() & 0o111 != 0)
 }
 
 fn alternatives_chain_under(link: &Path, alternatives: &Path) -> Result<bool, String> {
@@ -75,7 +74,10 @@ fn alternatives_chain_under(link: &Path, alternatives: &Path) -> Result<bool, St
         };
         visited += 1;
         if visited > 40 {
-            return Err(format!("symlink chain from {} exceeds 40 links", link.display()));
+            return Err(format!(
+                "symlink chain from {} exceeds 40 links",
+                link.display()
+            ));
         }
     }
 }
@@ -91,7 +93,10 @@ pub(super) fn check() -> Preflight {
     if let Err(message) = namespace_probe() {
         unresolved.push(message);
     }
-    Preflight { missing, unresolved }
+    Preflight {
+        missing,
+        unresolved,
+    }
 }
 
 fn namespace_probe() -> Result<(), String> {
@@ -241,10 +246,7 @@ mod tests {
         fs::set_permissions(dir.join("gcc"), perms).unwrap();
         symlink(dir.join("gcc"), dir.join("cc")).unwrap();
         assert!(executable(&dir.join("cc")));
-        assert!(!alternatives_chain_under(
-            &dir.join("cc"),
-            Path::new(ALTERNATIVES)
-        ).unwrap());
+        assert!(!alternatives_chain_under(&dir.join("cc"), Path::new(ALTERNATIVES)).unwrap());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -266,20 +268,17 @@ mod tests {
         fs::write(dir.join("gcc"), "x").unwrap();
         symlink(dir.join("gcc"), dir.join("real")).unwrap();
         symlink(Path::new("real"), dir.join("cc")).unwrap();
-        assert!(!alternatives_chain_under(
-            &dir.join("cc"),
-            Path::new("/nonexistent/alternatives")
-        ).unwrap());
+        assert!(
+            !alternatives_chain_under(&dir.join("cc"), Path::new("/nonexistent/alternatives"))
+                .unwrap()
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn missing_link_is_not_a_chain() {
         let dir = scratch("missing");
-        assert!(alternatives_chain_under(
-            &dir.join("absent"),
-            Path::new(ALTERNATIVES)
-        ).is_err());
+        assert!(alternatives_chain_under(&dir.join("absent"), Path::new(ALTERNATIVES)).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -302,14 +301,18 @@ mod tests {
         let mut reexecuted = false;
         let result = start_with(
             &mut report,
-            Preflight { missing: vec![], unresolved: vec![] },
+            Preflight {
+                missing: vec![],
+                unresolved: vec![],
+            },
             uses_alternatives,
             false,
             || {
                 reexecuted = true;
                 Ok(ExitCode::from(23))
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert!(reexecuted);
         assert!(matches!(result, Start::Reexecuted(code) if code == ExitCode::from(23)));
         let _ = fs::remove_dir_all(dir);
@@ -367,14 +370,18 @@ mod tests {
         let mut reexecuted = false;
         let result = start_with(
             &mut report,
-            Preflight { missing: vec![], unresolved: vec![] },
+            Preflight {
+                missing: vec![],
+                unresolved: vec![],
+            },
             true,
             false,
             || {
                 reexecuted = true;
                 Ok(ExitCode::from(23))
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert!(reexecuted);
         assert!(matches!(result, Start::Reexecuted(code) if code == ExitCode::from(23)));
         assert_eq!(report, json!({}));
@@ -471,7 +478,10 @@ mod tests {
         let mut reexecuted = false;
         let error = match start_with(
             &mut report,
-            Preflight { missing: vec![], unresolved: vec![] },
+            Preflight {
+                missing: vec![],
+                unresolved: vec![],
+            },
             true,
             true,
             || {
@@ -483,8 +493,15 @@ mod tests {
             Ok(_) => panic!("an unresolved overlay must fail"),
         };
         assert!(!reexecuted);
-        assert!(error.to_string().contains("still resolves through /etc/alternatives"));
-        assert_eq!(report["preflight"]["unresolved"][0], "/usr/bin/cc still resolves through /etc/alternatives inside the compiler overlay");
+        assert!(
+            error
+                .to_string()
+                .contains("still resolves through /etc/alternatives")
+        );
+        assert_eq!(
+            report["preflight"]["unresolved"][0],
+            "/usr/bin/cc still resolves through /etc/alternatives inside the compiler overlay"
+        );
     }
 
     #[test]

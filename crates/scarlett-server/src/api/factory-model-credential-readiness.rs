@@ -224,14 +224,15 @@ mod tests {
             ensure_ready(&pool, &key).await.is_err(),
             "request readiness must not create credential tables"
         );
-        let credential_table_exists: bool = sqlx::query_scalar(
-            "SELECT to_regclass('model_provider_credentials') IS NOT NULL",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("inspect missing credential table");
+        let credential_table_exists: bool =
+            sqlx::query_scalar("SELECT to_regclass('model_provider_credentials') IS NOT NULL")
+                .fetch_one(&pool)
+                .await
+                .expect("inspect missing credential table");
         assert!(!credential_table_exists);
-        ensure_schema(&pool).await.expect("startup creates cold schemas");
+        ensure_schema(&pool)
+            .await
+            .expect("startup creates cold schemas");
         assert!(
             gate.ensure_ready_soft(&pool, &key)
                 .await
@@ -293,7 +294,9 @@ mod tests {
         .execute(&pool)
         .await
         .expect("remove duplicate before retry");
-        ensure_schema(&pool).await.expect("retry schema migration after repair");
+        ensure_schema(&pool)
+            .await
+            .expect("retry schema migration after repair");
         let (preserved_id, preserved_data): (String, Json<Value>) = sqlx::query_as(
             "SELECT id::text, data FROM model_provider_credentials WHERE id = $1::uuid",
         )
@@ -309,7 +312,9 @@ mod tests {
         ensure_schema(&pool)
             .await
             .expect("startup schema migration is repeatable");
-        ensure_ready(&pool, &key).await.expect("migrate credential data");
+        ensure_ready(&pool, &key)
+            .await
+            .expect("migrate credential data");
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS (

@@ -63,56 +63,69 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
 
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore =
+    &super::observability_analytics::OBSERVABILITY_ADMISSION;
 /// Resource caps surface as deterministic 503 failures after valid schema.
 /// Bounded output is capped by bucket rows times requested percentiles; excess
 /// returns an explicit 503 instead of silently truncating the series.
-
 pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, String), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok((status, encode(&payload)));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            status,
+            encode(&payload),
+        )));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, payload)) => return Ok((status, encode(&payload))),
+        Err((status, payload)) => {
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
+                status,
+                encode(&payload),
+            )));
+        }
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
-        ));
+        )));
     }
     // Resource guard after valid schema: pinned zod imposes no percentile-count
     // cap, so the native bound is an explicit 503 resource failure rather than a
     // fabricated 400 input issue.
     if request.percentiles.len() > MAX_PERCENTILES {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(
                 &json!({"error":"Score percentiles resource limit exceeded: too many percentiles"}),
             ),
-        ));
+        )));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
+    let Ok((_permit, deadline)) =
+        super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
+    else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Score percentiles is busy"})),
-        ));
+        )));
     };
     // Encode after the transaction closes and before the admission permit is
     // released: the point cap bounds the raw body, and js_json applies the same
     // JavaScript number semantics as the landed scalar route.
-    let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
         .await
         .map_err(|_| AggregateError::Deadline("percentiles"))??;
-    Ok((status, encode(&payload)))
+    Ok(super::observability_analytics::AdmissionReply::Complete((
+        status,
+        encode(&payload),
+    )))
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` with pickParams projection:
@@ -198,7 +211,6 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 /// Pinned INTERVAL_SECONDS (pg index.js:19939) with the `?? 3600` default arm;
 /// zod guarantees a valid enum member before this runs.
 /// Pinned bucketSql (pg index.js:19956): UTC floor to the interval boundary.
-
 async fn percentiles(
     pool: &PgPool,
     request: &Validated,
@@ -317,8 +329,6 @@ fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<Strin
         max_buckets + 1
     ))
 }
-
-/// Encodes with the same JavaScript number encoder as the landed scalar route.
 
 fn db_error(source: sqlx::Error) -> AggregateError {
     AggregateError::Database {

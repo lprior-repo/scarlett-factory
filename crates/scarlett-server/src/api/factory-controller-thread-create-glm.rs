@@ -58,7 +58,31 @@ pub(in crate::units) async fn handle(
         );
     }
     let mut sessions = registry.shard(&session_id).lock().await;
-    match create(registry, storage, &mut sessions, &session_id, &resource, &title).await {
+    if headers.contains_key(super::THREAD_HEADER) {
+        if !sessions.contains_key(&*session_id) {
+            match resume_session(&mut sessions, storage, &session_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(CreateError::Denied) => return not_started(&session_id, headers),
+                Err(error) => return failed(error, headers),
+            }
+        }
+        if super::thread_header_mismatch(
+            headers,
+            sessions.get(&*session_id).map(|s| s.thread.as_str()),
+        ) {
+            return super::thread_conflict(headers);
+        }
+    }
+    match create(
+        registry,
+        storage,
+        &mut sessions,
+        &session_id,
+        &resource,
+        &title,
+    )
+    .await
+    {
         Ok(body) => native_json(StatusCode::OK, body, headers),
         Err(CreateError::Denied) => not_started(&session_id, headers),
         Err(error) => failed(error, headers),
@@ -148,7 +172,7 @@ async fn create(
     let created = insert(
         pool,
         storage.integrations,
-        &resource,
+        resource,
         title,
         &metadata(registry, &tags, session_id),
     )
@@ -156,7 +180,7 @@ async fn create(
     if let Some(session) = sessions.get_mut(session_id) {
         session.thread = created.id.clone();
         if had_stream && let Some(events) = &session.stream {
-            match Snapshot::load(pool, &resource, &created.id).await {
+            match Snapshot::load(pool, resource, &created.id).await {
                 Ok(Some(snapshot)) => rebind(events, snapshot),
                 Ok(None) => {}
                 Err(error) => tracing::error!(%error, "controller stream thread rebind failed"),
@@ -201,7 +225,7 @@ async fn insert(
     let mut tx = pool.begin().await?;
     if crate::units::factory_projects::is_uuid(resource)
         && !crate::units::factory_session_reads::reaches_resource_for_create_on(
-            &mut *tx,
+            &mut tx,
             resource,
             integrations,
         )

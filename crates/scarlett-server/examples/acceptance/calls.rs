@@ -10,6 +10,10 @@ use std::{
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(100);
 
+/// The controller runs confined reads without asking. Every other fixture tool
+/// must stop for the operator.
+const UNGATED: usize = 1;
+
 fn events(lab: &Lab, port: u16) -> Result<String> {
     fs::read_to_string(lab.file(&format!("events-{port}")))
         .with_context(|| format!("missing event stream for port {port}"))
@@ -20,6 +24,34 @@ fn parse(raw: &str) -> Vec<Value> {
         .filter_map(|line| line.strip_prefix("data:").map(str::trim_start))
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
+}
+
+fn is_approval(event: &Value) -> bool {
+    event["type"] == "tool_approval_required"
+}
+
+/// The identity of the first tool call, which must be exactly the fixture's and
+/// must have run without an approval request.
+fn ungated_call(turn: &[Value], name: &str, fixture: &Value) -> Result<String> {
+    let start = turn
+        .iter()
+        .find(|event| event["type"] == "tool_start")
+        .with_context(|| format!("no tool call before {name}"))?;
+    ensure!(
+        start["toolName"] == name && start["args"] == *fixture,
+        "unexpected first call: expected {name} with exact fixture arguments"
+    );
+    let call = start["toolCallId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("missing tool call ID")?;
+    ensure!(
+        !turn
+            .iter()
+            .any(|event| is_approval(event) && event["toolCallId"] == call),
+        "{name} unexpectedly asked for approval"
+    );
+    Ok(call.to_owned())
 }
 
 fn branch_absent(lab: &Lab) -> Result<bool> {
@@ -43,19 +75,20 @@ pub(super) fn approve(
     let mode = lab.mode.as_str();
     let mut calls: Vec<String> = Vec::with_capacity(TOOLS.len());
     let mut args: Vec<Value> = Vec::with_capacity(TOOLS.len());
-    for i in 0..TOOLS.len() {
-        let name = TOOLS[i];
+    for (i, name) in TOOLS.into_iter().enumerate() {
         let fixture = lab.read_json(&format!("a{}", i + 1))?;
         let start = Instant::now();
         let raw;
         loop {
             let text = events(lab, port)?;
-            if text
-                .lines()
-                .filter(|line| line.contains("tool_approval_required"))
-                .count()
-                >= i + 1
-            {
+            let turn = parse(&text);
+            let ready = if i < UNGATED {
+                turn.iter()
+                    .any(|event| event["type"] == "tool_end" || is_approval(event))
+            } else {
+                turn.iter().filter(|event| is_approval(event)).count() > i - UNGATED
+            };
+            if ready {
                 raw = text;
                 break;
             }
@@ -72,15 +105,18 @@ pub(super) fn approve(
             sleep(POLL);
         }
         let turn = parse(&raw);
-        let approvals: Vec<&Value> = turn
+        if i < UNGATED {
+            let call = ungated_call(&turn, name, &fixture)?;
+            eprintln!("fixture ran {name} without approval");
+            calls.push(call);
+            args.push(fixture);
+            continue;
+        }
+        let approval = turn
             .iter()
-            .filter(|event| event["type"] == "tool_approval_required")
-            .collect();
-        ensure!(
-            approvals.len() >= i + 1,
-            "timed out awaiting {name} approval event"
-        );
-        let approval = approvals[i];
+            .filter(|event| is_approval(event))
+            .nth(i - UNGATED)
+            .with_context(|| format!("timed out awaiting {name} approval event"))?;
         let call = approval["toolCallId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -188,32 +224,36 @@ pub(super) fn approve(
         turn.iter().any(|event| event["type"] == "agent_end"),
         "{mode} turn ended without an agent_end event"
     );
-    let approvals: Vec<&Value> = turn
-        .iter()
-        .filter(|event| event["type"] == "tool_approval_required")
-        .collect();
+    let approvals: Vec<&Value> = turn.iter().filter(|event| is_approval(event)).collect();
     for i in 0..TOOLS.len() {
         let name = TOOLS[i];
-        let approval = approvals
-            .get(i)
-            .context(format!("tool approval identity changed for {name}"))?;
-        ensure!(
-            approval["toolCallId"] == json!(calls[i])
-                && approval["toolName"] == json!(name)
-                && approval["args"] == args[i],
-            "tool approval identity changed for {name}"
-        );
+        if i < UNGATED {
+            ensure!(
+                ungated_call(&turn, name, &args[i])? == calls[i],
+                "unapproved tool identity changed for {name}"
+            );
+        } else {
+            let approval = approvals
+                .get(i - UNGATED)
+                .context(format!("tool approval identity changed for {name}"))?;
+            ensure!(
+                approval["toolCallId"] == json!(calls[i])
+                    && approval["toolName"] == json!(name)
+                    && approval["args"] == args[i],
+                "tool approval identity changed for {name}"
+            );
+        }
         if i < 3 {
             ensure!(
                 turn.iter()
                     .any(|event| event["type"] == "tool_end"
                         && event["toolCallId"] == json!(calls[i])),
-                "missing result for approved {name}"
+                "missing result for {name}"
             );
         }
     }
     ensure!(
-        approvals.len() == TOOLS.len(),
+        approvals.len() == TOOLS.len() - UNGATED,
         "turn requested an unexpected number of tool approvals"
     );
     let publish = &calls[3];
@@ -273,7 +313,10 @@ pub(super) fn approve(
                 "{mode} did not persist the expected typed receipt rejection {code}"
             );
         }
-        if matches!(mode, "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy") {
+        if matches!(
+            mode,
+            "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy"
+        ) {
             let key = fs::read(lab.file("verifier.pub"))?;
             let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key);
             let tree = lab.read_json("evidence.json")?["tree"]

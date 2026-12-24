@@ -10,6 +10,8 @@ pub(super) const MAX_ANCHOR_BYTES: i64 = 16 * 1_048_576;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Metadata {
     pub agent_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_version: Option<String>,
     model: String,
     created_at: i64,
     completed_at: Option<i64>,
@@ -38,6 +40,16 @@ enum Status {
     Incomplete,
 }
 
+impl Status {
+    fn from_wire(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "completed" => Some(Self::Completed),
+            "incomplete" => Some(Self::Incomplete),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Record {
     pub id: String,
     pub thread: Option<String>,
@@ -51,38 +63,45 @@ impl Record {
         input: &Create<'_>,
         agent_id: &str,
         model: &str,
+        agent_version: &str,
         created_at: i64,
         response: &Value,
         parent: Option<&scarlett_runtime::pg::responses_lineage::StoredResponse>,
     ) -> Option<Self> {
         let status = response_status(response)?;
         let (text, refusal) = provider_text(response)?;
+        let message_status = response
+            .get("output")
+            .and_then(Value::as_array)
+            .and_then(|items| items.iter().find(|item| item["type"] != "reasoning"))
+            .and_then(|message| Status::from_wire(&message["status"]))
+            .unwrap_or(status);
+        let created_at = response["created_at"].as_i64().unwrap_or(created_at);
         let id = message_id();
-        let completed_at = if status == Status::Completed {
-            Some(chrono::Utc::now().timestamp().max(created_at))
-        } else {
-            None
-        };
+        let completed_at = response["completed_at"].as_i64().or_else(|| {
+            (status == Status::Completed).then(|| chrono::Utc::now().timestamp().max(created_at))
+        });
         let incomplete_details = incomplete_details(response);
         let metadata = Metadata {
             agent_id: agent_id.to_owned(),
-            model: format!("openai/{model}"),
+            agent_version: Some(agent_version.to_owned()),
+            model: response_model(response, model),
             created_at,
             completed_at,
             status,
             incomplete_details,
             refusal,
-            usage: usage(response),
+            usage: usage(&response["usage"]),
             instructions: input.instructions.map(str::to_owned),
             text: input.text.clone(),
             provider_options: response["id"]
                 .as_str()
-                .filter(|id| id.len() <= 256)
+                .filter(|id| id.len() <= 256 && model.starts_with("openai/"))
                 .map(|id| json!({"openai":{"responseId":id}})),
             tools: [],
             store: input.store,
             message_ids: [id.clone()],
-            output_items: [output_item(&id, status, &text, refusal)],
+            output_items: [output_item(&id, message_status, &text, refusal)],
         };
         let thread = parent
             .map(|parent| parent.conversation_id.clone())
@@ -111,10 +130,12 @@ impl Record {
             return None;
         }
         let text = take_text(content)?;
+        let message_status =
+            Status::from_wire(&metadata.output_items[0]["status"]).unwrap_or(metadata.status);
         if metadata.output_items
             != [output_item(
                 &row.response_id,
-                metadata.status,
+                message_status,
                 &text,
                 metadata.refusal,
             )]
@@ -174,6 +195,24 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// The model that answered, under the provider the caller asked for.
+fn response_model(response: &Value, requested: &str) -> String {
+    let provider = requested
+        .split_once('/')
+        .map_or("", |(provider, _)| provider);
+    match response["model"].as_str().filter(|model| !model.is_empty()) {
+        Some(model)
+            if model
+                .strip_prefix(provider)
+                .is_some_and(|rest| rest.starts_with('/')) =>
+        {
+            model.to_owned()
+        }
+        Some(model) => format!("{provider}/{model}"),
+        None => requested.to_owned(),
+    }
+}
+
 fn incomplete_details(response: &Value) -> Option<Value> {
     response
         .get("incomplete_details")
@@ -183,7 +222,11 @@ fn incomplete_details(response: &Value) -> Option<Value> {
 
 fn response_status(response: &Value) -> Option<Status> {
     match response["status"].as_str()? {
-        "completed" if response.get("incomplete_details").is_none_or(Value::is_null) => {
+        "completed"
+            if response
+                .get("incomplete_details")
+                .is_none_or(Value::is_null) =>
+        {
             Some(Status::Completed)
         }
         "completed" | "incomplete" => Some(Status::Incomplete),
@@ -220,7 +263,12 @@ mod tests {
         for status in ["completed", "incomplete"] {
             assert!(response_status(&json!({"status":status,"incomplete_details":null})).is_some());
         }
-        assert!(response_status(&json!({"status":"incomplete","incomplete_details":{"reason":"content_filter"}})).is_some());
+        assert!(
+            response_status(
+                &json!({"status":"incomplete","incomplete_details":{"reason":"content_filter"}})
+            )
+            .is_some()
+        );
         assert!(response_status(&json!({})).is_none());
     }
 
@@ -235,6 +283,7 @@ mod tests {
             request_context: None,
             messages: Vec::new(),
             store: true,
+            stream: false,
             text: None,
             text_format: None,
         };
@@ -245,20 +294,34 @@ mod tests {
                 "type":"refusal","refusal":"I cannot help with that request."
             }]}]
         });
-        let record = super::Record::new(&input, "agent_test", "test", 10, &response, None)
-            .expect("a terminal refusal is a usable response");
+        let record = super::Record::new(
+            &input,
+            "agent_test",
+            "openai/test",
+            "test-version",
+            10,
+            &response,
+            None,
+        )
+        .expect("a terminal refusal is a usable response");
 
         let public = record.public();
         assert_eq!(public["status"], "completed");
-        assert_eq!(public["output"][0]["content"], json!([{
-            "type":"refusal","refusal":"I cannot help with that request."
-        }]));
+        assert_eq!(
+            public["output"][0]["content"],
+            json!([{
+                "type":"refusal","refusal":"I cannot help with that request."
+            }])
+        );
         assert!(public["completed_at"].as_i64().is_some());
 
         let stored = record.content();
-        assert_eq!(stored["parts"], json!([{
-            "type":"text","text":"I cannot help with that request."
-        }]));
+        assert_eq!(
+            stored["parts"],
+            json!([{
+                "type":"text","text":"I cannot help with that request."
+            }])
+        );
         assert_eq!(stored["metadata"]["scarlett"]["response"]["refusal"], true);
     }
 
@@ -274,6 +337,7 @@ mod tests {
             request_context: None,
             messages: Vec::new(),
             store: true,
+            stream: false,
             text: None,
             text_format: None,
         };
@@ -286,8 +350,16 @@ mod tests {
                 "content":[{"type":"output_text","text":"partial answer"}]
             }]
         });
-        let record = super::Record::new(&input, "agent_test", "test", 10, &response, None)
-            .expect("incomplete response with text is recordable");
+        let record = super::Record::new(
+            &input,
+            "agent_test",
+            "openai/test",
+            "test-version",
+            10,
+            &response,
+            None,
+        )
+        .expect("incomplete response with text is recordable");
 
         let public = record.public();
         assert_eq!(public["status"], "incomplete");
@@ -296,11 +368,13 @@ mod tests {
         assert_eq!(public["output"][0]["status"], "incomplete");
 
         let stored = record.content();
-        assert_eq!(stored["metadata"]["scarlett"]["response"]["status"], "incomplete");
-        let metadata: super::Metadata = serde_json::from_value(
-            stored["metadata"]["scarlett"]["response"].clone(),
-        )
-        .expect("stored response metadata deserializes");
+        assert_eq!(
+            stored["metadata"]["scarlett"]["response"]["status"],
+            "incomplete"
+        );
+        let metadata: super::Metadata =
+            serde_json::from_value(stored["metadata"]["scarlett"]["response"].clone())
+                .expect("stored response metadata deserializes");
         assert!(matches!(metadata.status, Status::Incomplete));
         assert_eq!(metadata.output_items[0]["status"], "incomplete");
         assert_eq!(metadata.incomplete_details, Some(details.clone()));
@@ -327,6 +401,19 @@ fn output_item(id: &str, status: Status, text: &str, refusal: bool) -> Value {
     json!({"id":id,"type":"message","role":"assistant","status":status,"content":[part]})
 }
 
+/// The answer alone, for callers that keep no response record.
+pub(super) fn answer(response: &Value, model: &str) -> Option<Value> {
+    let status = response_status(response)?;
+    let (text, refusal) = provider_text(response)?;
+    Some(json!({
+        "text": text,
+        "refusal": refusal,
+        "status": status,
+        "model": response_model(response, model),
+        "usage": usage(&response["usage"]),
+    }))
+}
+
 fn provider_text(response: &Value) -> Option<(String, bool)> {
     let mut items = response
         .get("output")?
@@ -342,8 +429,7 @@ fn provider_text(response: &Value) -> Option<(String, bool)> {
         && part["type"] == "refusal"
     {
         let text = part["refusal"].as_str()?;
-        return (!text.is_empty() && text.len() <= MAX_TEXT_BYTES)
-            .then(|| (text.to_owned(), true));
+        return (!text.is_empty() && text.len() <= MAX_TEXT_BYTES).then(|| (text.to_owned(), true));
     }
     let text = content.iter().try_fold(String::new(), |mut text, part| {
         if part["type"] != "output_text" {
@@ -359,20 +445,26 @@ fn provider_text(response: &Value) -> Option<(String, bool)> {
     (!text.is_empty()).then_some((text, false))
 }
 
-fn usage(response: &Value) -> Value {
-    let usage = &response["usage"];
-    let Some(input) = usage["input_tokens"].as_u64() else {
+fn usage(wire: &Value) -> Value {
+    let (Some(input), Some(output), Some(total)) = (
+        wire["input_tokens"].as_u64(),
+        wire["output_tokens"].as_u64(),
+        wire["total_tokens"].as_u64(),
+    ) else {
         return Value::Null;
     };
-    let Some(output) = usage["output_tokens"].as_u64() else {
-        return Value::Null;
-    };
-    let total = usage["total_tokens"]
-        .as_u64()
-        .or_else(|| input.checked_add(output));
-    match total {
-        Some(total) => json!({"input_tokens":input,"output_tokens":output,"total_tokens":total,
-            "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}),
-        None => Value::Null,
+    let mut usage = json!({"input_tokens":input,"output_tokens":output,"total_tokens":total});
+    if let Some(cached) = wire
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+    {
+        usage["input_tokens_details"] = json!({"cached_tokens":cached});
     }
+    if let Some(reasoning) = wire
+        .pointer("/output_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64)
+    {
+        usage["output_tokens_details"] = json!({"reasoning_tokens":reasoning});
+    }
+    usage
 }

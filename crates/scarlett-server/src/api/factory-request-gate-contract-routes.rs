@@ -32,6 +32,14 @@
         methods: &["PUT", "PATCH", "DELETE"],
     },
     Route {
+        path: "/web/factory/projects/{id}/goals",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/daily",
+        methods: &["GET"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/metrics",
         methods: &["GET"],
     },

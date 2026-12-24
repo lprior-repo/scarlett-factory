@@ -52,15 +52,15 @@ const SHARED_PROVIDER_KEYS: &[&str] = &[
     "updatedAt",
 ];
 
-struct SourceRow {
+pub(super) struct SourceRow {
     provider: String,
     integration_id: String,
-    source_type: String,
+    pub(super) source_type: String,
     workspace_id: Option<String>,
     external_id: String,
     source_key: String,
     url: Option<String>,
-    key: Option<String>,
+    pub(super) key: Option<String>,
     state: Option<String>,
     labels: Value,
     author: Option<String>,
@@ -137,13 +137,13 @@ fn iso_millis(time: DateTime<Utc>) -> Value {
     Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
-fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceRow>> {
+pub(super) fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceRow>> {
     let Some(source) = source.filter(|source| !source.is_null()) else {
         return Some(None);
     };
-    let (source_type, integration_id, raw_external_id) = source_identity(source)?;
-    let source_type = source_type.to_owned();
-    let integration_id = integration_id.to_owned();
+    let source_type = text(source, "type")?.to_owned();
+    let integration_id = text(source, "integrationId")?.to_owned();
+    let raw_external_id = text(source, "externalId")?;
     let workspace_id = optional_text(source, "workspaceId");
     let workspace_prefix = workspace_id
         .as_deref()
@@ -590,14 +590,6 @@ fn stable_json(value: &Value, output: &mut String) -> Result<(), serde_json::Err
         }
     }
     Ok(())
-}
-
-pub(super) fn source_identity(source: &Value) -> Option<(&str, &str, &str)> {
-    Some((
-        text(source, "type")?,
-        text(source, "integrationId")?,
-        text(source, "externalId")?,
-    ))
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {

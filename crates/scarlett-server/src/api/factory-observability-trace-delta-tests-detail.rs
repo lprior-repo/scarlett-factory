@@ -245,16 +245,30 @@ async fn detail_full_keeps_private_payloads_while_light_strips_them() -> TestRes
         "createdAt",
         "updatedAt",
     ];
-    assert!(branch_spans.iter().all(|span| span.as_object().is_some_and(|fields| {
-        fields.keys().all(|key| branch_fields.contains(&key.as_str()))
-    })));
+    assert!(
+        branch_spans
+            .iter()
+            .all(|span| span.as_object().is_some_and(|fields| {
+                fields
+                    .keys()
+                    .all(|key| branch_fields.contains(&key.as_str()))
+            }))
+    );
 
     let (status, light) = get_json(&router, &format!("{TRACE_DETAIL}/TFL/light")).await?;
     assert_eq!(status, StatusCode::OK);
     let light_spans = light["spans"].as_array().ok_or("light spans missing")?;
     assert_eq!(light_spans.len(), 2);
     for (full_span, light_span) in full_spans.iter().zip(light_spans) {
-        for key in ["input", "output", "attributes", "metadata", "tags", "links", "requestContext"] {
+        for key in [
+            "input",
+            "output",
+            "attributes",
+            "metadata",
+            "tags",
+            "links",
+            "requestContext",
+        ] {
             assert!(
                 light_span.get(key).is_none(),
                 "light detail must strip {key}: {light_span}"
@@ -283,7 +297,9 @@ async fn detail_full_keeps_private_payloads_while_light_strips_them() -> TestRes
             "updatedAt",
         ];
         assert!(light_span.as_object().is_some_and(|fields| {
-            fields.keys().all(|key| light_fields.contains(&key.as_str()))
+            fields
+                .keys()
+                .all(|key| light_fields.contains(&key.as_str()))
         }));
         assert_eq!(light_span["spanId"], full_span["spanId"]);
         assert_eq!(light_span["status"], full_span["status"]);

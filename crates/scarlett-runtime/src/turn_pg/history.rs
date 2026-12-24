@@ -3,12 +3,16 @@ use serde_json::{Map, Value, json};
 use crate::pg::controller_turn_messages::{TurnScope, load_turn_messages};
 use crate::pg::memory_threads::MemoryThreadError;
 use crate::turn::FactoryError;
-use crate::turn::thread_history::{ThreadHistory, recent_chat, serialized_size};
+use crate::turn::state_signal::{StateSignal, signal_to_xml};
+use crate::turn::thread_history::{
+    ThreadHistory, rows_to_chat, select_stable_window_start, serialized_size,
+};
 use sqlx::PgPool;
 
 use crate::turn_pg::rows::stored_row;
 
-const PROMPT_BUDGET_BYTES: usize = 64 * 1024;
+pub const PROMPT_BUDGET_BYTES: usize = 64 * 1024;
+pub const PROMPT_HISTORY_ROW_LIMIT: i64 = 512;
 const INTERRUPTED_RESULT: &str = "Tool call was interrupted before its result was stored";
 const FAILED_RESULT: &str = "Tool execution failed";
 
@@ -31,7 +35,7 @@ impl OwnedThreadHistory {
 
 impl ThreadHistory for OwnedThreadHistory {
     fn prompt_messages(&self) -> Result<Vec<serde_json::Value>, FactoryError> {
-        project_prompt_rows(&self.rows, PROMPT_BUDGET_BYTES)
+        project_prompt_rows_stable(&self.rows, PROMPT_BUDGET_BYTES)
     }
     fn stored_rows(&self) -> Result<Vec<serde_json::Value>, FactoryError> {
         Ok(self.rows.clone())
@@ -43,9 +47,12 @@ pub async fn load_prompt_history(
     pool: &PgPool,
     scope: TurnScope<'_>,
 ) -> Result<OwnedThreadHistory, MemoryThreadError> {
-    let messages =
-        crate::pg::controller_turn_messages::load_recent_turn_messages(pool, scope, Some(128))
-            .await?;
+    let messages = crate::pg::controller_turn_messages::load_recent_turn_messages(
+        pool,
+        scope,
+        Some(PROMPT_HISTORY_ROW_LIMIT),
+    )
+    .await?;
     Ok(OwnedThreadHistory {
         rows: messages.iter().map(stored_row).collect(),
     })
@@ -61,29 +68,42 @@ pub async fn load_thread_history(
     })
 }
 
-/// Byte-bounded, exchange-safe prompt projection over stored turn rows.
+/// Byte-bounded, exchange-safe, prefix-stable prompt projection over stored turn rows.
 ///
-/// `recent_chat` bounds work by stored-row bytes, but the emitted chat
-/// re-embeds tool arguments/results as escaped JSON strings and
-/// `repair_tool_pairing` can synthesize results for interrupted calls. Enforce
-/// the budget again against final serialized chat bytes — escaping included —
-/// by dropping whole older exchanges, never mid-exchange. The full transcript
-/// stays intact for durable replay via `stored_rows`.
-pub fn project_prompt_rows(
+/// Normalizes stored rows, repairs tool call/result pairing, and enforces
+/// `budget_bytes` against final serialized chat bytes — escaping included —
+/// using deterministic forward-chunked hysteresis (evicting leading chunks of
+/// `budget_bytes / 2` bytes on overflow, minimum 1 exchange, never dropping the
+/// final exchange if it alone fits). Because eviction jumps in chunks rather
+/// than sliding by one exchange per turn, the leading prompt prefix stays
+/// byte-identical across consecutive turns for provider prefix caching.
+/// The full transcript stays intact for durable replay via `stored_rows`.
+pub fn project_prompt_rows_stable(
     rows: &[Value],
     budget_bytes: usize,
 ) -> Result<Vec<Value>, FactoryError> {
     let normalized = normalize_prompt_rows(rows);
-    let chat = recent_chat(&normalized, budget_bytes)?;
+    let chat = rows_to_chat(&normalized)?;
     let repaired = repair_tool_pairing(&chat);
-    enforce_serialized_budget(repaired, budget_bytes)
+    enforce_serialized_budget_stable(repaired, budget_bytes)
 }
 
-/// Drop whole leading exchanges until the serialized chat fits `budget_bytes`.
-/// `chat` begins at a user message after `repair_tool_pairing`; the next user
-/// marks the first message of the exchange to retain. Price the original array
-/// once, then subtract each removed exchange, including its JSON separators.
-fn enforce_serialized_budget(
+/// Byte-bounded, exchange-safe prompt projection over stored turn rows.
+/// Delegates to [`project_prompt_rows_stable`].
+pub fn project_prompt_rows(
+    rows: &[Value],
+    budget_bytes: usize,
+) -> Result<Vec<Value>, FactoryError> {
+    project_prompt_rows_stable(rows, budget_bytes)
+}
+
+/// Drop whole leading exchanges in deterministic forward chunks so the
+/// serialized chat fits `budget_bytes` while keeping the leading anchor stable
+/// across consecutive turns.
+///
+/// `chat` begins at a user message after `repair_tool_pairing`. Each JSON array
+/// `[m_0, ..., m_{k-1}]` has exact serialized size `1 + sum(len(m_j) + 1)`.
+fn enforce_serialized_budget_stable(
     mut chat: Vec<Value>,
     budget_bytes: usize,
 ) -> Result<Vec<Value>, FactoryError> {
@@ -93,36 +113,30 @@ fn enforce_serialized_budget(
             "prompt byte budget is smaller than an empty serialized chat",
         ));
     }
-
-    let mut start = 0;
-    let mut serialized_bytes = serialized_size(&chat)?;
-    while serialized_bytes > budget_bytes {
-        let Some(relative_next_user) = chat[start + 1..]
-            .iter()
-            .position(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-        else {
-            // Only the newest exchange remains and it still overflows: emit
-            // nothing rather than a projection that starts mid-exchange.
-            return Ok(Vec::new());
-        };
-        let next_user = start + relative_next_user + 1;
-        let removed_bytes = chat[start..next_user]
-            .iter()
-            .try_fold(0usize, |total, message| {
-                total
-                    .checked_add(serialized_size(message)?)
-                    .ok_or_else(|| FactoryError::new("serialized chat size overflow"))
-            })?;
-        // Removing k messages also removes k commas: the new array still has
-        // its brackets but has k fewer separators than the old array.
-        let removed_with_separators = removed_bytes
-            .checked_add(next_user - start)
-            .ok_or_else(|| FactoryError::new("serialized chat size overflow"))?;
-        serialized_bytes = serialized_bytes
-            .checked_sub(removed_with_separators)
-            .ok_or_else(|| FactoryError::new("serialized chat size underflow"))?;
-        start = next_user;
+    if chat.is_empty() {
+        return Ok(chat);
     }
+
+    let mut exchange_starts: Vec<usize> = Vec::new();
+    let mut exchange_costs: Vec<usize> = Vec::new();
+    for (idx, message) in chat.iter().enumerate() {
+        let message_cost = serialized_size(message)?
+            .checked_add(1)
+            .ok_or_else(|| FactoryError::new("serialized chat size overflow"))?;
+        if idx == 0 || message.get("role").and_then(Value::as_str) == Some("user") {
+            exchange_starts.push(idx);
+            exchange_costs.push(message_cost);
+        } else if let Some(last) = exchange_costs.last_mut() {
+            *last = last
+                .checked_add(message_cost)
+                .ok_or_else(|| FactoryError::new("serialized chat size overflow"))?;
+        }
+    }
+
+    let Some(start_exchange) = select_stable_window_start(&exchange_costs, budget_bytes, 1)? else {
+        return Ok(Vec::new());
+    };
+    let start = exchange_starts[start_exchange];
     chat.drain(..start);
     Ok(chat)
 }
@@ -148,6 +162,7 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
             let declared = if role == "signal" { "user" } else { "text" };
             row.as_object_mut()?
                 .insert("type".to_owned(), json!(declared));
+            let state = state_signal(&row["content"]["metadata"]["signal"]);
             let parts = row["content"]["parts"].as_array_mut()?;
             parts.retain(|part| {
                 matches!(
@@ -155,6 +170,12 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
                     Some("text" | "step-start")
                 )
             });
+            if let Some(mut signal) = state {
+                for part in parts.iter_mut().filter(|part| part["type"] == "text") {
+                    signal.contents = part["text"].as_str().unwrap_or_default().to_owned();
+                    part["text"] = json!(signal_to_xml(&signal).ok()?);
+                }
+            }
         }
         "assistant" => {
             let parts = row["content"]["parts"].as_array_mut()?;
@@ -173,6 +194,29 @@ fn normalize_prompt_row(row: &Value) -> Option<Value> {
         _ => return None,
     }
     Some(row)
+}
+
+fn state_signal(signal: &Value) -> Option<StateSignal> {
+    if signal["type"] != "state" {
+        return None;
+    }
+    let attributes = signal["attributes"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(key, value)| {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            (key.clone(), text)
+        })
+        .collect();
+    Some(StateSignal {
+        tag_name: signal["tagName"].as_str()?.to_owned(),
+        attributes,
+        contents: String::new(),
+    })
 }
 
 fn tool_invocation_portable(part: &Value) -> bool {
@@ -260,11 +304,25 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
                     .get_mut("tool_calls")
                     .and_then(Value::as_array_mut)
                 {
+                    // A repeated call stays with the message that made it first.
                     calls.retain(|call| {
-                        call.get("id")
-                            .and_then(Value::as_str)
-                            .is_some_and(|id| open.insert(id.to_owned(), index).is_none())
+                        call.get("id").and_then(Value::as_str).is_some_and(|id| {
+                            let first = !open.contains_key(id);
+                            if first {
+                                open.insert(id.to_owned(), index);
+                            }
+                            first
+                        })
                     });
+                    // Providers refuse an empty list, and a message with nothing in it.
+                    if calls.is_empty() {
+                        if assistant["content"].is_null() {
+                            continue;
+                        }
+                        if let Some(fields) = assistant.as_object_mut() {
+                            fields.remove("tool_calls");
+                        }
+                    }
                 }
                 repaired.push(assistant);
             }
@@ -281,7 +339,7 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
     }
     let mut dangling: Vec<(usize, String)> =
         open.into_iter().map(|(id, index)| (index, id)).collect();
-    dangling.sort_by(|left, right| right.0.cmp(&left.0));
+    dangling.sort_by_key(|&(index, _)| std::cmp::Reverse(index));
     for (index, id) in dangling {
         repaired.insert(
             index + 1,
@@ -289,4 +347,93 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
         );
     }
     repaired
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_tool_call_never_leaves_an_empty_call_list() {
+        let user = json!({"role": "user", "content": "go"});
+        let call = |content: Value| json!({"role": "assistant", "content": content, "tool_calls": [{"id": "a"}]});
+        let chat = [
+            user.clone(),
+            call(Value::Null),
+            call(Value::Null),
+            call(json!("still working")),
+        ];
+        assert_eq!(
+            repair_tool_pairing(&chat),
+            [
+                user,
+                call(Value::Null),
+                json!({"role": "tool", "tool_call_id": "a", "content": INTERRUPTED_RESULT}),
+                json!({"role": "assistant", "content": "still working"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn forward_chunked_hysteresis_keeps_anchor_stable_across_five_plus_turns() {
+        let mut rows = Vec::new();
+        for turn in 0..20 {
+            let text = format!("turn-{turn:02}-{}", "a".repeat(80));
+            rows.push(json!({
+                "id": format!("u-{turn:02}"),
+                "role": "signal",
+                "type": "user",
+                "createdAt": format!("2026-12-09T00:00:{turn:02}.000Z"),
+                "content": {"format": 2, "parts": [{"type": "text", "text": text}]},
+            }));
+            rows.push(json!({
+                "id": format!("a-{turn:02}"),
+                "role": "assistant",
+                "type": "v2",
+                "createdAt": format!("2026-12-09T00:00:{turn:02}.500Z"),
+                "content": {"format": 2, "parts": [{"type": "text", "text": format!("reply-{turn:02}-{}", "b".repeat(80))}]},
+            }));
+        }
+
+        // Each exchange serializes to ~240 bytes; a 2400-byte budget fits ~9 exchanges
+        // and evicts ~5 exchanges (~1200 bytes) per chunk drop, giving 5+ stable turns.
+        let budget = 2_400;
+        let mut first_drop_turn = None;
+        let mut snapshots: Vec<Vec<Value>> = Vec::new();
+        for exchanges in 1..=20 {
+            let projected = project_prompt_rows_stable(&rows[..exchanges * 2], budget)
+                .expect("stable projection succeeds");
+            assert!(
+                serde_json::to_string(&projected).expect("json").len() <= budget,
+                "turn {exchanges} exceeded budget"
+            );
+            if first_drop_turn.is_none()
+                && projected[0]["content"]
+                    .as_str()
+                    .is_some_and(|c| !c.starts_with("turn-00-"))
+            {
+                first_drop_turn = Some(exchanges - 1);
+            }
+            snapshots.push(projected);
+        }
+
+        let drop_idx = first_drop_turn.expect("budget must trigger at least one chunk drop");
+        let anchor_bytes = serde_json::to_vec(&snapshots[drop_idx][0]).expect("anchor serializes");
+        for offset in 0..5 {
+            let turn_chat = &snapshots[drop_idx + offset];
+            let head_bytes = serde_json::to_vec(&turn_chat[0]).expect("head serializes");
+            assert_eq!(
+                head_bytes, anchor_bytes,
+                "messages[0] drifted at offset {offset} after chunk drop"
+            );
+            if offset > 0 {
+                let prev = &snapshots[drop_idx + offset - 1];
+                assert_eq!(
+                    &turn_chat[..prev.len()],
+                    prev.as_slice(),
+                    "consecutive turns within a hysteresis plateau must be append-only"
+                );
+            }
+        }
+    }
 }

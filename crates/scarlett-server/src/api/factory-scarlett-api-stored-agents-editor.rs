@@ -24,7 +24,7 @@ const PATH_PREFIX_SETTING: &str = "SCARLETT_STORED_AGENT_CHANGE_REQUEST_PATH_PRE
 
 impl StoredAgentEditor {
     pub(super) fn from_process_env() -> Option<Self> {
-        Self::from_launch(|name| crate::launch_environment::var(name))
+        Self::from_launch(crate::launch_environment::var)
     }
 
     fn from_launch(get: impl Fn(&str) -> Option<String>) -> Option<Self> {

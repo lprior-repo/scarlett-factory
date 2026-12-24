@@ -12,15 +12,26 @@ use super::super::{
 use super::GOAL_STATE_TYPE;
 use crate::units::hono_decode_component;
 
+// Setting the objective a thread already has keeps that goal: its id, its usage and its start.
 const WRITE_GOAL_SQL: &str = r#"WITH owner AS (
     SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
 ), stamp AS (
     SELECT date_trunc('milliseconds', clock_timestamp()) AS at
 )
-INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+INSERT INTO scarlett_thread_state AS goal ("threadId", type, value, "createdAt", "updatedAt")
 SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
 ON CONFLICT ("threadId", type) DO UPDATE
-SET value = EXCLUDED.value, "updatedAt" = EXCLUDED."updatedAt"
+SET value = CASE
+        WHEN goal.value->'objective' = EXCLUDED.value->'objective'
+            AND jsonb_typeof(goal.value->'runsUsed') = 'number'
+            AND jsonb_typeof(goal.value->'startedAt') = 'number'
+        THEN EXCLUDED.value || (
+            SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{}'::jsonb)
+            FROM jsonb_each(goal.value) kept
+            WHERE kept.key IN ('id', 'runsUsed', 'activeDurationMs', 'startedAt')
+                AND jsonb_typeof(kept.value) <> 'null')
+        ELSE EXCLUDED.value
+    END, "updatedAt" = EXCLUDED."updatedAt"
 RETURNING value"#;
 const READ_GOAL_FOR_UPDATE_SQL: &str = r#"SELECT s.value FROM scarlett_thread_state s
 JOIN scarlett_threads t ON t.id = s."threadId" AND t."resourceId" = $2
@@ -60,23 +71,23 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
             return native_json(
                 StatusCode::NOT_FOUND,
                 session_not_started(&session),
-                &headers,
+                headers,
             );
         }
         Err(CreateError::Denied | CreateError::Policy(_)) => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
-                &headers,
+                headers,
             );
         }
-        Err(CreateError::Database(error)) => return failed(error, &method, &headers),
+        Err(CreateError::Database(error)) => return failed(error, &method, headers),
         Err(error) => {
             tracing::error!(%error, "controller goal session resolution failed");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":operation_error(&method)}),
-                &headers,
+                headers,
             );
         }
     };
@@ -84,7 +95,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"session has no active thread"}),
-            &headers,
+            headers,
         );
     }
     match method.clone() {
@@ -123,9 +134,8 @@ pub(in crate::units) fn validation_error(
         return None;
     }
     let Some(body) = body else {
-        return (method == Method::POST).then(|| {
-            invalid_body("objective", "string", "undefined", headers)
-        });
+        return (method == Method::POST)
+            .then(|| invalid_body("objective", "string", "undefined", headers));
     };
     let Value::Object(fields) = body else {
         return Some(invalid_body("root", "object", json_kind(body), headers));
@@ -217,7 +227,19 @@ fn validate_field(
 }
 
 fn valid_max_runs(value: &Value) -> bool {
-    value.as_u64().is_some_and(|runs| runs > 0)
+    normalized_max_runs(value).is_some()
+}
+
+fn normalized_max_runs(value: &Value) -> Option<u64> {
+    if let Some(runs) = value.as_u64() {
+        return (runs > 0).then_some(runs);
+    }
+    const MAX_SAFE_FLOAT_INTEGER: f64 = (1_u64 << 53) as f64 - 1.0;
+    let runs = value.as_f64()?;
+    if runs <= 0.0 || runs > MAX_SAFE_FLOAT_INTEGER || runs.fract() != 0.0 {
+        return None;
+    }
+    Some(runs as u64)
 }
 
 fn type_issue(field: &str, expected: &str, received: &str) -> Value {
@@ -264,9 +286,8 @@ pub(in crate::units) async fn set_goal(
     {
         goal.insert("judgeModelId".to_owned(), json!(model));
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-    {
-        goal.insert("maxRuns".to_owned(), max_runs.clone());
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs) {
+        goal.insert("maxRuns".to_owned(), json!(max_runs));
     }
     sqlx::query_scalar::<_, Value>(WRITE_GOAL_SQL)
         .bind(thread)
@@ -320,10 +341,10 @@ fn apply_goal_update(goal: &mut Value, fields: &Value) -> bool {
         goal["judgeModelId"] = model.clone();
         changed = true;
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-        && goal.get("maxRuns") != Some(max_runs)
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs)
+        && goal.get("maxRuns").and_then(Value::as_u64) != Some(max_runs)
     {
-        goal["maxRuns"] = max_runs.clone();
+        goal["maxRuns"] = json!(max_runs);
         changed = true;
     }
     if let Some(status) = fields.get("status").and_then(Value::as_str) {
@@ -431,9 +452,7 @@ mod tests {
                 "updatedAt":2,
                 "maxRuns":3,
                 "pausedReason":"approval"
-            }))[
-                "pausedReason"
-            ],
+            }))["pausedReason"],
             "approval"
         );
         assert_eq!(
@@ -445,9 +464,7 @@ mod tests {
                 "updatedAt":2,
                 "maxRuns":3,
                 "pausedReason":"approval"
-            }))[
-                "maxRuns"
-            ],
+            }))["maxRuns"],
             3
         );
     }
@@ -470,14 +487,58 @@ mod tests {
     fn max_runs_must_be_positive_for_goal_set_and_update() {
         let headers = HeaderMap::new();
         for method in [Method::POST, Method::PUT] {
-            for max_runs in [json!(0), json!(-1), json!(0.5), json!(2.5)] {
-                let body = json!({"objective":"ship","maxRuns":max_runs});
+            for max_runs in [
+                json!(0),
+                json!(-1),
+                json!(0.5),
+                json!(2.5),
+                json!(18_446_744_073_709_551_616.0),
+            ] {
+                let body = if method == Method::POST {
+                    json!({"objective":"ship","maxRuns":max_runs})
+                } else {
+                    json!({"maxRuns":max_runs})
+                };
                 let response = validation_error(method.clone(), Some(&body), &headers);
                 assert!(response.is_some());
             }
-            let body = json!({"objective":"ship","maxRuns":1});
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":1})
+            } else {
+                json!({"maxRuns":1})
+            };
+            assert!(validation_error(method.clone(), Some(&body), &headers).is_none());
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":7.0})
+            } else {
+                json!({"maxRuns":7.0})
+            };
             assert!(validation_error(method, Some(&body), &headers).is_none());
         }
+    }
+
+    #[test]
+    fn integral_float_max_runs_normalize_before_storage_and_update() {
+        let mut goal = json!({
+            "objective":"ship",
+            "status":"active",
+            "runsUsed":0,
+            "startedAt":10,
+            "updatedAt":20
+        });
+        let fields = json!({"maxRuns":7.0});
+        assert!(apply_goal_update(&mut goal, &fields));
+        assert_eq!(goal["maxRuns"], json!(7));
+        assert!(!apply_goal_update(&mut goal, &fields));
+
+        assert_eq!(super::normalized_max_runs(&json!(7.0)), Some(7));
+        assert_eq!(
+            super::normalized_max_runs(&json!(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
+        );
+        let rounded = serde_json::from_str("9007199254740993.0").expect("JSON number");
+        assert_eq!(super::normalized_max_runs(&rounded), None);
+        assert_eq!(super::normalized_max_runs(&json!(u64::MAX)), Some(u64::MAX));
     }
 
     #[test]

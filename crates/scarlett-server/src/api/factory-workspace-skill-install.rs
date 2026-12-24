@@ -1,7 +1,4 @@
-use super::super::{
-    SKILLS_SH_API_URL, SkillsRegistry,
-    skill_bundle::{Bundle, download, valid_name},
-};
+use super::super::skill_bundle::{Bundle, download_github, valid_name};
 use super::*;
 use rustix::io::Errno;
 use scarlett_runtime::session_runtime::{
@@ -166,22 +163,50 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
             Err(response) => response,
         };
     }
-    let base = parts
-        .extensions
-        .get::<SkillsRegistry>()
-        .map_or(SKILLS_SH_API_URL, |registry| registry.0.as_str());
+    let api = super::super::skills_github_api(&parts.extensions);
+    let raw = super::super::skills_github_raw(&parts.extensions);
     if updating {
+        let explicitly_requested = skill.is_some();
         let mut results = Vec::with_capacity(targets.len());
+        let mut successes = 0usize;
+        let mut upstream_failure = None;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         for (name, meta) in targets {
             let result = match meta {
-                Ok(meta) => update(&session, base, &name, meta, deadline).await,
-                Err(_) => Err("Missing or invalid registry metadata".to_owned()),
+                Ok(meta) => update(&session, api, raw, &name, meta, deadline).await,
+                Err(_) => Err(UpdateFailure::item("Missing or invalid registry metadata")),
             };
+            if explicitly_requested
+                && let Err(failure) = &result
+                && let Some(status) = failure.upstream_status
+            {
+                return error_parts(
+                    parts,
+                    status,
+                    format!("GitHub skill update failed: {}", failure.message),
+                );
+            }
+            if let Err(failure) = &result
+                && upstream_failure.is_none()
+            {
+                upstream_failure = failure.upstream_status.map(|_| failure.message.clone());
+            }
             results.push(match result {
-                Ok(count) => json!({"skillName":name,"success":true,"filesWritten":count}),
-                Err(message) => json!({"skillName":name,"success":false,"error":message}),
+                Ok(count) => {
+                    successes += 1;
+                    json!({"skillName":name,"success":true,"filesWritten":count})
+                }
+                Err(failure) => json!({"skillName":name,"success":false,"error":failure.message}),
             });
+        }
+        if successes == 0
+            && let Some(message) = upstream_failure
+        {
+            return error_parts(
+                parts,
+                StatusCode::BAD_GATEWAY,
+                format!("GitHub skill update failed: {message}"),
+            );
         }
         return ok_parts(json!({"updated":results}), parts);
     }
@@ -192,12 +217,16 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
     };
     let name = name.to_owned();
     let _skill_lock = session.lock_skill(&name).await;
-    let bundle = match download(base, owner, repo, &name).await {
+    let bundle = match download_github(api, raw, owner, repo, &name).await {
         Ok(bundle) => bundle,
         Err((status, message)) => return error_parts(parts, status, message),
     };
     if bundle.id != name {
-        return error_parts(parts, StatusCode::BAD_REQUEST, "Registry returned a different skill");
+        return error_parts(
+            parts,
+            StatusCode::BAD_REQUEST,
+            "Registry returned a different skill",
+        );
     }
     let meta = json!({"skillName":name,"owner":owner,"repo":repo});
     match session.write(move |writer| {
@@ -229,28 +258,61 @@ fn metadata(checkout: &Checkout, name: &str) -> Result<Value, FsError> {
     Ok(meta)
 }
 
+#[derive(Debug)]
+struct UpdateFailure {
+    message: String,
+    upstream_status: Option<StatusCode>,
+}
+
+impl UpdateFailure {
+    fn item(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            upstream_status: None,
+        }
+    }
+
+    fn upstream(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            upstream_status: Some(status),
+        }
+    }
+}
+
 async fn update(
     session: &Session<'_>,
-    base: &str,
+    api: &str,
+    raw: &str,
     name: &str,
     meta: Value,
     deadline: tokio::time::Instant,
-) -> Result<usize, String> {
-    let owner = meta["owner"].as_str().ok_or("Missing owner")?;
-    let repo = meta["repo"].as_str().ok_or("Missing repo")?;
-    let _skill_lock = session.lock_skill(name).await;
-    let bundle = tokio::time::timeout_at(deadline, download(base, owner, repo, name))
+) -> Result<usize, UpdateFailure> {
+    let owner = meta["owner"]
+        .as_str()
+        .ok_or_else(|| UpdateFailure::item("Missing owner"))?;
+    let repo = meta["repo"]
+        .as_str()
+        .ok_or_else(|| UpdateFailure::item("Missing repo"))?;
+    let _skill_lock = tokio::time::timeout_at(deadline, session.lock_skill(name))
         .await
-        .map_err(|_| "Registry update timed out")?
-        .map_err(|(_, message)| message)?;
+        .map_err(|_| {
+            UpdateFailure::item("Registry update timed out while waiting for the skill lock")
+        })?;
+    let bundle = tokio::time::timeout_at(deadline, download_github(api, raw, owner, repo, name))
+        .await
+        .map_err(|_| UpdateFailure::upstream(StatusCode::BAD_GATEWAY, "Registry update timed out"))?
+        .map_err(|(status, message)| UpdateFailure::upstream(status, message))?;
     if bundle.id != name {
-        return Err("Registry returned a different skill".into());
+        return Err(UpdateFailure::item("Registry returned a different skill"));
     }
     let path = format!("{SKILLS_ROOT}/{name}");
     session
         .write(move |writer| apply(writer, &path, bundle, meta, true))
         .await
-        .map_err(|response| format!("Cannot update skill: {}", response.status()))
+        .map_err(|response| {
+            UpdateFailure::item(format!("Cannot update skill: {}", response.status()))
+        })
 }
 
 fn apply(
@@ -345,7 +407,9 @@ fn apply(
         if files_match
             && (updating
                 || (existing_files.len() == bundle_paths.len()
-                    && existing_files.iter().all(|existing| bundle_paths.contains(existing.as_str()))))
+                    && existing_files
+                        .iter()
+                        .all(|existing| bundle_paths.contains(existing.as_str()))))
             && metadata_matches
         {
             return Ok(bundle_file_count + 1);
@@ -366,10 +430,7 @@ fn apply(
             .iter()
             .map(|(file, _)| file.clone())
             .collect::<HashSet<_>>();
-        for entry in writer
-            .checkout()
-            .list(&WorkspacePath::parse(path)?, true)?
-        {
+        for entry in writer.checkout().list(&WorkspacePath::parse(path)?, true)? {
             if entry.kind != EntryKind::File
                 || entry.name == ".meta.json"
                 || included.contains(&entry.name)

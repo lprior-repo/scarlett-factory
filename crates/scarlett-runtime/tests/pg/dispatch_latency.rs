@@ -289,8 +289,13 @@ async fn dropped_wake_fallback_keeps_claim_renewed_until_worker_finishes() -> Tr
         )
         .await?;
         claim_tx.commit().await?;
-        let row = rows.pop().ok_or("polling fallback did not claim the notified decision")?;
-        let owner_token = row.lease_owner.as_deref().ok_or("claim omitted lease token")?;
+        let row = rows
+            .pop()
+            .ok_or("polling fallback did not claim the notified decision")?;
+        let owner_token = row
+            .lease_owner
+            .as_deref()
+            .ok_or("claim omitted lease token")?;
         let identity = LeaseIdentity {
             id: &row.id,
             org_id: &row.org_id,
@@ -337,7 +342,10 @@ async fn dropped_wake_fallback_keeps_claim_renewed_until_worker_finishes() -> Tr
             Ok::<(), sqlx::Error>(())
         };
         let outcome = with_lease(LEASE_MS, renew, effect).await;
-        assert!(outcome.is_ok(), "lease renewal or worker execution failed: {outcome:?}");
+        assert!(
+            outcome.is_ok(),
+            "lease renewal or worker execution failed: {outcome:?}"
+        );
 
         let comfortably_unexpired: bool = sqlx::query_scalar(
             "SELECT lease_expires_at > clock_timestamp() + interval '100 milliseconds'
@@ -346,14 +354,13 @@ async fn dropped_wake_fallback_keeps_claim_renewed_until_worker_finishes() -> Tr
         .bind(&row.id)
         .fetch_one(&pool)
         .await?;
-        assert!(comfortably_unexpired, "renewed lease was not durably extended");
-        complete_deferred_decision(
-            &pool,
-            identity,
-            chrono::Utc::now().timestamp_millis(),
-        )
-        .await?
-        .ok_or("renewed worker could not settle its decision")?;
+        assert!(
+            comfortably_unexpired,
+            "renewed lease was not durably extended"
+        );
+        complete_deferred_decision(&pool, identity, chrono::Utc::now().timestamp_millis())
+            .await?
+            .ok_or("renewed worker could not settle its decision")?;
         Ok::<(), Box<dyn Error>>(())
     })
     .await?;

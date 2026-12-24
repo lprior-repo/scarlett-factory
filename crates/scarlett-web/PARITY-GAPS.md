@@ -1,6 +1,6 @@
 # Dioxus Client Parity Gaps
 
-Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA bundle
+Audit of the Dioxus browser client (`crates/scarlett-web`) against the original Factory SPA bundle
 (`node_modules/scarlett/dist/factory/assets`, route table in `index-BBQOjWxj.js`).
 
 ## Implemented (no gap)
@@ -58,7 +58,7 @@ switch_exact_thread, resume_by_thread, reuse_resource, mismatched_resource, unau
 malformed_fields, body/query scope removal, missing_ids, collision_foreign_thread, session_only_new_resource,
 existing_own_thread_keeps_tags, empty ids, non_object_tags, unknown_fields, both_scopes, bad_body_and_foreign_resource —
 replay the native implementation and match the captured original output. Fixture:
-`rust/parity/factory-controller-lifecycle-original.json`. `resourceId` is the factory project id.
+`verification/legacy-rust/parity/factory-controller-lifecycle-original.json`. `resourceId` is the factory project id.
 
 | Route | Client status | Gap |
 |---|---|---|

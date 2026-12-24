@@ -514,7 +514,7 @@ fn step_id(entry: &Value) -> &str {
         .unwrap_or("unknown")
 }
 
-fn predicate_path_value<'a>(root: Option<&'a Value>, path: &str) -> Option<Value> {
+fn predicate_path_value(root: Option<&Value>, path: &str) -> Option<Value> {
     let value = scarlett_core::contracts::workflow_mapping_template::traverse_mapping_path(
         root,
         path,

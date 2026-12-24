@@ -11,7 +11,6 @@ use scarlett_runtime::stream::event::{ControllerEvent, StreamError, decode};
 use scarlett_runtime::stream::feed_touch::touch_for_event;
 use scarlett_runtime::stream::hub::{SessionHub, SessionOwners};
 use scarlett_runtime::stream::reconnect::{Decision, decide};
-use scarlett_runtime::stream::sse::{SseDecoder, encode_frame};
 use scarlett_runtime::stream::transcript::{PersistedMessage, RunTranscript, Terminal};
 use serde_json::{Value, json};
 
@@ -37,23 +36,6 @@ fn reduce(records: &[Value], scenario: &str, session: &str) -> Result<RunTranscr
         transcript.apply(&decode(&event)?);
     }
     Ok(transcript)
-}
-
-#[test]
-fn every_captured_event_round_trips_through_sse() -> TestResult {
-    let records = load_fixture("stream.jsonl")?;
-    ensure_eq("record count", &records.len(), &97)?;
-    for record in &records {
-        let payload = json!({ "event": record["event"] });
-        let frame = encode_frame(&payload);
-        let mut decoder = SseDecoder::new();
-        let decoded = decoder.push(frame.as_bytes());
-        let decoded = decoded.into_iter().collect::<Result<Vec<_>, _>>()?;
-        ensure_eq("frames", &decoded, &vec![payload.clone()])?;
-        ensure_eq("EOF", &decoder.finish(), &Vec::new())?;
-        decode(&record["event"])?;
-    }
-    Ok(())
 }
 
 #[test]

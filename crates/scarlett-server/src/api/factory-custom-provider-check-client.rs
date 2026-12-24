@@ -410,12 +410,6 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    
-
-    
-
-    
-
     #[test]
     fn bad_port_follows_the_undici_block_list() {
         for port in BAD_PORTS {

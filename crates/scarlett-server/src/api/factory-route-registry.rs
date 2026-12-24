@@ -16,16 +16,38 @@ include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     (method == Method::GET
-        && (matches!(path, "/ready" | "/web/verification" | "/web/jira/status"
-            | "/web/jira/projects" | "/web/slack/status" | "/connect/slack"
-            | "/connect/slack/oidc/start" | "/connect/slack/oidc/callback")
-            || path_matches("/web/jira/issues/:identifier", path)
+        && (matches!(
+            path,
+            "/ready"
+                | "/web/verification"
+                | "/web/jira/status"
+                | "/web/jira/projects"
+                | "/web/slack/status"
+                | "/connect/slack"
+                | "/connect/slack/oidc/start"
+                | "/connect/slack/oidc/callback"
+        ) || path_matches("/web/jira/issues/:identifier", path)
             || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
         || (method == Method::DELETE && path == "/web/channel-accounts")
         || (method == Method::PATCH && path == "/web/channel-accounts/default-factory")
-        || (method == Method::POST && (path == "/web/verification/review"
-            || path_matches("/api/agents/:agentId/network/approval", path)
-            || path_matches("/api/agents/:agentId/stream/ui", path)))
+        || (method == Method::POST
+            && (path == "/web/verification/review"
+                || path_matches("/web/user-sessions/:id/title", path)
+                || path_matches("/api/agents/:agentId/network/approval", path)
+                || path_matches("/api/agents/:agentId/approve-tool-call", path)
+                || path_matches("/api/agents/:agentId/decline-tool-call", path)
+                || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
+                || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
+                || path_matches("/api/agents/:agentId/stream/ui", path)
+                || path_matches(
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs",
+                    path,
+                )
+                || path_matches(
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs-async",
+                    path,
+                )
+                || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
 
@@ -62,17 +84,13 @@ fn mcp_path(path: &str) -> bool {
 
 pub(super) async fn fallback(State(_original): State<Original>, request: Request) -> Response {
     let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    if matches!(*request.method(), Method::GET | Method::HEAD) && request.uri().path() == "/api" {
-        return api_root_html(request.headers());
-    }
     if *request.method() == Method::GET && request.uri().path() == "/api/openapi.json" {
         return openapi_json(request.headers());
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && request.uri().path() == "/swagger-ui"
-        && !explicitly_accepts_html(request.headers())
     {
-        return swagger_ui_html(request.headers());
+        return api_reference_html(request.headers());
     }
     if !registered_request(&request, &routed) {
         if request.method() == Method::OPTIONS {
@@ -96,47 +114,29 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     )
 }
 
-fn api_root_html(request_headers: &HeaderMap) -> Response {
-    let host = request_headers
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("localhost");
-    let html = include_str!("../../assets/factory-api-root-template.html")
-        .replace("${baseUrl}", &http_origin(host));
-    let mut response = (
-        StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        html,
-    )
-        .into_response();
-    super::factory_health::add_cors(request_headers, response.headers_mut());
-    response
-}
-
-fn http_origin(host: &str) -> String {
-    match url::Url::parse(&format!("http://{host}")) {
-        Ok(parsed) => parsed.origin().ascii_serialization(),
-        Err(_) => format!("http://{host}"),
-    }
-}
-
 fn openapi_json(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")).as_slice(),
-
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
     response
 }
 
-fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
+fn api_reference_html(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        include_str!("../../assets/factory-swagger-ui-template.html"),
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; \
+                 base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        super::factory_api_reference::page(),
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
@@ -147,7 +147,14 @@ pub(super) fn welcome_html(request_headers: &HeaderMap) -> Response {
     let html = include_str!("../../assets/factory-welcome-template.html");
     let mut response = (
         StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html")],
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; \
+                 img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
         html,
     )
         .into_response();
@@ -168,7 +175,9 @@ pub(super) fn should_serve_spa_fallback(
         && !is_api
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
-        && !(web_path && (!explicitly_accepts_html(request_headers) || explicitly_accepts_json(request_headers)))
+        && !(web_path
+            && (!explicitly_accepts_html(request_headers)
+                || explicitly_accepts_json(request_headers)))
         && !mcp_path(path)
         && !is_registered
 }
@@ -276,7 +285,7 @@ pub(super) fn preflight(request_headers: &HeaderMap) -> Response {
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
         axum::http::HeaderValue::from_static(
-            "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(

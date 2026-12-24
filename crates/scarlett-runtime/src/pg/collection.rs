@@ -12,6 +12,7 @@ pub enum ColumnType {
     Text,
     Bigint,
     Integer,
+    Numeric,
     Boolean,
     Json,
     Timestamp,
@@ -26,6 +27,7 @@ impl ColumnType {
             Self::Text => "TEXT",
             Self::Bigint => "BIGINT",
             Self::Integer => "INTEGER",
+            Self::Numeric => "NUMERIC",
             Self::Boolean => "BOOLEAN",
             Self::Json => "JSONB",
             Self::Timestamp => "TIMESTAMPTZ",
@@ -155,14 +157,14 @@ fn primary_key_columns(schema: &CollectionSchema) -> Vec<&'static str> {
         .collect()
 }
 
-fn unique_index_sql(schema: &CollectionSchema, index: &Index) -> String {
+fn index_sql(create: &str, schema: &CollectionSchema, index: &Index) -> String {
     let filter = match index.partial {
         Partial::All => String::new(),
         Partial::WhereNotNull(column) => format!(" WHERE \"{column}\" IS NOT NULL"),
         Partial::WhereNull(column) => format!(" WHERE \"{column}\" IS NULL"),
     };
     format!(
-        "CREATE UNIQUE INDEX IF NOT EXISTS \"{}\" ON \"{}\" ({}){filter}",
+        "{create} IF NOT EXISTS \"{}\" ON \"{}\" ({}){filter}",
         index.name,
         schema.name,
         quoted_columns(index.columns)
@@ -251,19 +253,14 @@ pub async fn ensure_collection(
         }
     }
     for index in schema.unique_indexes {
-        sqlx::query(&unique_index_sql(schema, index))
+        sqlx::query(&index_sql("CREATE UNIQUE INDEX", schema, index))
             .execute(pool)
             .await?;
     }
     for index in schema.indexes {
-        sqlx::query(&format!(
-            "CREATE INDEX IF NOT EXISTS \"{}\" ON \"{}\" ({})",
-            index.name,
-            schema.name,
-            quoted_columns(index.columns)
-        ))
-        .execute(pool)
-        .await?;
+        sqlx::query(&index_sql("CREATE INDEX", schema, index))
+            .execute(pool)
+            .await?;
     }
     Ok(())
 }
@@ -347,11 +344,15 @@ mod tests {
     }
 
     #[test]
-    fn partial_unique_index_matches_original() {
-        assert_eq!(
-            unique_index_sql(&SCHEMA, &SCHEMA.unique_indexes[0]),
-            "CREATE UNIQUE INDEX IF NOT EXISTS \"sample_org_key\" ON \"sample\" (\"org_id\", \"note\") WHERE \"note\" IS NOT NULL"
-        );
+    fn partial_index_keeps_its_filter() {
+        for create in ["CREATE UNIQUE INDEX", "CREATE INDEX"] {
+            assert_eq!(
+                index_sql(create, &SCHEMA, &SCHEMA.unique_indexes[0]),
+                format!(
+                    "{create} IF NOT EXISTS \"sample_org_key\" ON \"sample\" (\"org_id\", \"note\") WHERE \"note\" IS NOT NULL"
+                )
+            );
+        }
     }
 
     #[test]

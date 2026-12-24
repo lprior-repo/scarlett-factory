@@ -170,9 +170,11 @@ mod tests {
             .into_iter()
             .map(|worker| worker.join().unwrap_or_else(|_| panic!("worker panicked")))
             .collect();
-        assert!(sessions
-            .iter()
-            .all(|session| Arc::ptr_eq(&sessions[0], session)));
+        assert!(
+            sessions
+                .iter()
+                .all(|session| Arc::ptr_eq(&sessions[0], session))
+        );
         assert_eq!(sandbox_creations.load(Ordering::SeqCst), 1);
         assert_eq!(
             sessions[0].state().value("factoryOrgId"),
@@ -264,8 +266,6 @@ mod tests {
             Some(json!(0))
         );
     }
-
-    
 
     #[test]
     fn a_repeated_create_switches_to_the_requested_thread() {

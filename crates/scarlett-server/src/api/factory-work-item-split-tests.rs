@@ -23,17 +23,15 @@ async fn fixture() -> TestResult<(ReplayDb, units::ProjectReads)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    db.apply(include_str!(
-        "../../../../rust/parity/factory-work-item-split-fixture.sql"
-    ))
-    .await?;
+    db.apply(include_str!("factory-work-item-split-fixture.sql"))
+        .await?;
     Ok((db, storage))
 }
 
 async fn complete(storage: &units::ProjectReads) -> TestResult<Result<usize, Error>> {
     Ok(tokio::time::timeout(
         Duration::from_secs(20),
-        complete_legacy_split(&storage.pool),
+        complete_legacy_split(&storage.pool, &storage.split_window),
     )
     .await?)
 }
@@ -61,6 +59,7 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     let (db, storage) = fixture().await?;
     let result = complete(&storage).await?;
     assert!(matches!(result, Err(Error::SourceConflict { id, .. }) if id == CONFLICT));
+    assert!(storage.split_window.pending());
     let partial = state(&storage.pool).await?;
     let first_page: Vec<_> = std::iter::once(1)
         .chain(3..=202)
@@ -78,7 +77,14 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
         WHERE id = '35000000-0000-4000-8000-000000000203'",
     )
     .await?;
+    let units::factory_run_queue::Read::Found(unmigrated) =
+        units::factory_run_queue::read(&resumed.pool, "local", PROJECT, None).await?
+    else {
+        return Err("expected the queue before the split completes".into());
+    };
+    assert_queue(&unmigrated);
     assert_eq!(complete(&resumed).await??, 2);
+    assert!(!resumed.split_window.pending());
     let finished = state(&resumed.pool).await?;
     assert_eq!(
         finished.ids,
@@ -86,7 +92,7 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     );
     assert_eq!(finished.work_items, 203);
     assert_eq!(finished.sources, 2);
-    assert_eq!(finished.markers, ["work_item_split"]);
+    assert_eq!(finished.markers, ["work_item_split", "work_item_split_v2"]);
     assert_ne!(finished.version, partial.version);
     assert_eq!(complete(&resumed).await??, 0);
 
@@ -101,23 +107,21 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
         units::Original::Disabled,
         dispatch,
     );
-    let mut guard = resumed.pool.begin().await?;
-    sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *guard)
-        .await?;
     for _ in 0..2 {
-        let request = Request::builder()
-            .uri(format!("/web/factory/projects/{PROJECT}/run-queue"))
-            .header("host", "localhost")
-            .body(Body::empty())?;
-        let response =
-            tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/web/factory/projects/{PROJECT}/run-queue"))
+                    .header("host", "localhost")
+                    .body(Body::empty())?,
+            )
+            .await?;
         assert_eq!(response.status(), StatusCode::OK);
         let payload: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
         assert_queue(&payload);
     }
-    guard.rollback().await?;
     assert_eq!(state(&resumed.pool).await?, finished);
     drop(router);
     drop(resumed);
@@ -162,7 +166,9 @@ async fn final_reconciliation_rejects_new_rows_behind_the_cursor() -> TestResult
     let (db, storage) = fixture().await?;
     db.apply("UPDATE work_items SET external_source = NULL WHERE id = '35000000-0000-4000-8000-000000000203'").await?;
     let pool = &storage.pool;
-    let through = begin_split(pool).await?.ok_or("expected a pending split")?;
+    let through = begin_split_window(pool, &storage.split_window)
+        .await?
+        .ok_or("expected a pending split")?;
     let first = split_batch(pool, None, &through)
         .await?
         .ok_or("first batch")?;

@@ -29,7 +29,6 @@ fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
 
 const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
 
-
 const THREAD: &str = "thread-om";
 const RESOURCE: &str = "resource-om";
 const R1: &str = "om-r1";
@@ -362,8 +361,6 @@ async fn run_step(pool: &PgPool, name: &str, at_ms: i64) -> Result<Value, Box<dy
         other => return Err(format!("replay has no Rust step for {other}").into()),
     })
 }
-
-
 
 #[tokio::test]
 async fn commit_applies_only_when_the_expected_observations_still_match()

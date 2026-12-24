@@ -1,13 +1,6 @@
 use super::*;
 use serde_json::Value;
 
-
-
-
-
-
-
-
 fn status_of(row: &Value) -> StatusCode {
     StatusCode::from_u16(row["status"].as_u64().expect("status") as u16).expect("valid status")
 }
@@ -50,8 +43,6 @@ fn user_keys() -> Vec<ApiKey> {
     .collect()
 }
 
-
-
 #[test]
 fn accepted_settings_bodies_match_the_original() {
     assert_eq!(
@@ -69,12 +60,6 @@ fn accepted_settings_bodies_match_the_original() {
         Some(find_model("groq", "whisper-large-v3"))
     );
 }
-
-
-
-
-
-
 
 #[test]
 fn audio_filetypes_match_the_sdk_table() {
@@ -99,12 +84,6 @@ fn audio_filetypes_match_the_sdk_table() {
     assert_eq!(audio_filetype("application/octet-stream"), "webm");
 }
 
-
-
-
-
-
-
 #[test]
 fn retryable_provider_statuses_are_retried() {
     for (status, body) in [
@@ -124,10 +103,6 @@ fn retryable_provider_statuses_are_retried() {
     assert!(provider::status_error(500, "", None).is_none());
     assert!(provider::status_error(503, "", None).is_none());
 }
-
-
-
-
 
 #[test]
 fn rate_limiter_refuses_after_twenty_hits() {

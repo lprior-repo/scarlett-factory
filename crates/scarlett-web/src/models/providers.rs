@@ -95,18 +95,19 @@ pub(super) fn CustomProviders(
     };
     rsx! {
         section { class: "custom-providers", aria_label: "Custom endpoints",
-            h2 { "Custom endpoints" }
-            if !writable { p { class: "muted", "Only organization admins can manage org-wide providers." } }
-            if list.read().as_ref().is_some_and(Result::is_ok) {
-                button { r#type: "button", disabled, onclick: move |_| {
-                    if !disabled {
-                        removal.set(None);
-                        error.set(None);
-                        outcome.set(None);
-                        edit.set(Some(Edit::Add));
-                    }
-                }, "Add custom endpoint" }
+            crate::ui::SectionHeader { title: "Custom endpoints",
+                if list.read().as_ref().is_some_and(Result::is_ok) {
+                    crate::ui::Button { icon: crate::ui::Icon::Add, disabled, onclick: move |_| {
+                        if !disabled {
+                            removal.set(None);
+                            error.set(None);
+                            outcome.set(None);
+                            edit.set(Some(Edit::Add));
+                        }
+                    }, "Add custom endpoint" }
+                }
             }
+            if !writable { p { class: "muted", "Only organization admins can manage org-wide providers." } }
             if let Some(message) = error() { ErrorNotice { message } }
             if let Some(notice) = outcome() { ConnectionResult { notice } }
             {contents}
@@ -188,10 +189,12 @@ fn RemoveEndpoint(
     cancel: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "provider-actions", role: "group", aria_label: "Confirm endpoint removal",
+        div { class: "confirmation", role: "group", aria_label: "Confirm endpoint removal",
             p { "Remove {name}?" }
-            button { r#type: "button", disabled: busy, onclick: move |_| remove.call(id.clone()), "Remove endpoint" }
-            button { r#type: "button", disabled: busy, onclick: move |_| cancel.call(()), "Cancel" }
+            crate::ui::Actions {
+                button { class: "danger", r#type: "button", disabled: busy, onclick: move |_| remove.call(id.clone()), "Remove endpoint" }
+                button { r#type: "button", disabled: busy, onclick: move |_| cancel.call(()), "Cancel" }
+            }
         }
     }
 }

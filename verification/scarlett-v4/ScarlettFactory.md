@@ -216,7 +216,7 @@ The following are derived historical records from the source snapshot, not check
 - **Liveness covers every job.** `Recovered` quantified over jobs 1–3. It now covers 1–4.
 - **A15 covers two or more candidates.** Losers may end exhausted when their funded retries run out.
 - **More competitors and deeper retries are permanent checks.** The `deep` variant gives Parallel a budget of six and three generations. `ContentionSpec` runs three competitors through every contention driver and variant. `FourSpec` runs four.
-- **The catalog is generated.** The catalog block is rendered from the YAML. A separate historical equality record compares the rendered values with the YAML. `CatalogOK` records 548 generated base declarations, 7 conditional GitLab declarations, 4 wrapper checks, 456 path patterns, 41 manifests and 11 requirements in dependency order; those 559 declarations expand to 562 live method/path operations, plus one retired contract operation.
+- **The catalog is generated.** The catalog block is rendered from the YAML. A separate historical equality record compares the rendered values with the YAML. `CatalogOK` records 548 generated base declarations, 7 conditional GitLab declarations, 4 wrapper checks, 456 path patterns, 39 manifests and 11 requirements in dependency order; those 559 declarations expand to 562 live method/path operations, plus one retired contract operation.
 - **Action coverage is complete.** Every action and branch fires in some reachable state. The only never-evaluated expressions are caller and branch pairs that cannot meet by construction, each reached through another caller.
 
 ### How to read the bundle
@@ -418,7 +418,7 @@ The model's `ReleaseSafe`, `BudgetSafe`, `ToolSafety` and `Outcome` predicates c
 
 ## What Scarlett owns today
 
-**Present.** The baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds **3,547 tracked files**, including **2,375 Rust files** and **41 Cargo manifests**. One Cargo workspace with four members owns the application: `scarlett-core` holds deterministic decisions, `scarlett-runtime` holds adapters and workers, `scarlett-server` serves HTTP and `scarlett-web` builds the Dioxus interface. The workspace forbids unsafe code and shares one lockfile. `rust/` keeps tools, replay, Velvet workloads and the Verified Factory workspace outside it.
+**Present.** The baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds **3,547 tracked files**, including **2,375 Rust files** and **41 Cargo manifests**. One Cargo workspace with four members owns the application: `scarlett-core` holds deterministic decisions, `scarlett-runtime` holds adapters and workers, `scarlett-server` serves HTTP and `scarlett-web` builds the Dioxus interface. The workspace forbids unsafe code and shares one lockfile. `rust/` keeps tools, replay and the Verified Factory workspace outside it.
 
 | Area | Rust lines |
 |---|---:|
@@ -462,7 +462,7 @@ Paths are relative to the repository root. Former package names under rust/ map 
 | Review | rust/verified-factory, rust/review-approval-rs, scarlett-server/src/api/factory-verification.rs, scarlett-runtime/src/bin/scarlett-verify.rs | Keep the local review board. A standalone verifier holds the receipt signing key. |
 | Signals | scarlett-runtime/src/feed, scarlett-runtime/src/metrics, scarlett-runtime/src/events, scarlett-runtime/src/flow, scarlett-runtime/src/health | Derive dashboards from committed events. Keep analytical queries off the scheduler. |
 | Providers and integrations | scarlett-runtime/src/github, scarlett-runtime/src/gitlab, scarlett-runtime/src/linear, scarlett-runtime/src/slack, scarlett-runtime/src/auth | Retain provider-specific adapters. Resolve credentials in the active scope immediately before use. Jira is retired. |
-| Specialized workloads | rust/velvet-feeder-rs, rust/velvet-merge-rs, scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach | Preserve workload policies without creating a second writer for the same target reference. |
+| Specialized workloads | scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach | Preserve workload policies without creating a second writer for the same target reference. |
 
 > **Consolidation rule.** Inventory callers and replay fixtures before moving a function. Move the decision into its owner, keep a compatibility adapter, then remove the old decision only when an equivalent replacement has passed the same positive and negative cases.
 
@@ -1159,6 +1159,8 @@ Resources come from path structure. A node is an addressable resource (a path en
 ### How it is checked
 
 TLC checks one family at a time: a leaf node, its ancestors and every operation acting on them. Family 1 holds the operations on no addressable resource. There are 177 families. Callers are local, remote and, for webhooks, signed. Feature availability starts on or off. Each behavior gets enough calls to build the family's chain and then three more, which reaches every success, refusal, replay, full stream budget and busy external effect. Settings, registries and schema that belong to no addressable resource are tracked as the family root's state, so writes to them are visible to every invariant. In as-built mode the model also applies each recorded deviation: the router gate as coded, reads that run schema DDL, deletes that do not cascade and request keys kept only while active. Reachability uses TLC registers and a postcondition, so it needs one worker.
+
+The totals below are historical and use the pre-correction HTTP module. For the corrected GitHub callback, family 1 was rechecked separately: contract mode passed (93,096 generated, 1,439 distinct, depth 7); as-built mode stopped at the existing `HReadsPure` violation (119 generated, 6 distinct, depth 2). The model does not simulate GitHub or the consumption of stored OAuth state.
 
 | Mode | Families | Passed | Distinct states |
 |---|---:|---:|---:|
@@ -1908,7 +1910,7 @@ The specification stands alone offline. Source links point to 42db5275 and requi
 
 ### All Cargo manifest locations
 
-41 manifests at 42db5275: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.
+39 of the 41 manifests at 42db5275, omitting two retired worker crates: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.
 
     Cargo.toml
     crates/scarlett-core/Cargo.toml
@@ -1941,8 +1943,6 @@ The specification stands alone offline. Source links point to 42db5275 and requi
     rust/tools/parity-support/Cargo.toml
     rust/tools/replay-suite/Cargo.toml
     rust/tools/sql-fixture-loader/Cargo.toml
-    rust/velvet-feeder-rs/Cargo.toml
-    rust/velvet-merge-rs/Cargo.toml
     rust/verified-factory/Cargo.toml
     rust/verified-factory/crates/conformance/Cargo.toml
     rust/verified-factory/crates/engine/Cargo.toml
@@ -6164,13 +6164,13 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 
 #### `GET /auth/github/callback`
 
-- **Operation** `get_auth_github_callback` · read of `github_callback` · node `/` under `/`
-- **Access** gate local · handler scope public · availability always
-- **Effect** read-only · idempotency safe · effects none
-- **Requires** Request reaches the callback route
-- **Ensures** Responds with a redirect to /?github=connected; Writes nothing; query values are ignored
-- **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 1
-- **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-auth.rs:321`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-auth.rs#L321) (high confidence) · Proposed kind list changed to read because it returns a redirect, not a collection.
+- **Operation** `get_auth_github_callback` · action of `source_control_installation` · node `/` under `/`
+- **Access** gate local · handler scope owner · availability always
+- **Effect** mutates · idempotency none · effects store_delete, external_http, store_update · errors 401
+- **Requires** Request passes the local request gate; Completion requires a form-encoded query of at most 8192 bytes with exactly one UUID state, one nonempty code, and one integer installation_id in 1..9007199254740991; any error parameter rejects the callback, and unrelated keys are ignored; The GitHub App and OAuth client ID and secret must be configured, and the unexpired local GitHub authorization-code session must match the state, client ID and app slug
+- **Ensures** Non-local requests receive 401 with an unauthorized JSON error and no callback effects; A missing, expired or mismatched OAuth session redirects to /?github=error without contacting GitHub; Atomically deletes the matching OAuth session before exchanging the code for a GitHub user access token; Uses that token to confirm the requested installation is visible to the user, belongs to the configured app, is not suspended, and has an account login and type; searches at most 50 pages of 100 installations; Upserts the local source_control_installations row keyed by GitHub integration, local organization and installation ID, with the account login and type, local connecting user, empty provider metadata and refreshed created_at; Returns an empty 302 to /?github=connected only after the upsert succeeds; all local failures return an empty 302 to /?github=error; Failures before state consumption perform no writes; downstream failures do not restore the consumed state and do not confirm an installation write or store the user access token; Replaying consumed state returns the error redirect without another code exchange or installation write; start a new connection flow instead
+- **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HExternalAtMostOnce, HExternalResolves in families 1
+- **Handler** [`crates/scarlett-server/src/api/factory-scarlett-api-auth.rs:428`](historical-revision://484ac54f2/crates/scarlett-server/src/api/factory-scarlett-api-auth.rs#L428) (high confidence) · The one-time state prevents duplicate effects but does not replay a successful response. The model tracks the local gate and abstract update and external effects, not OAuth query or state transitions.
 
 #### `GET /auth/github/connect`
 
@@ -8299,7 +8299,7 @@ DocOverview ==
         scope |-> "Warm p99 from eligible work to worker acceptance in one region when capacity is available"]>>]
 DocBaseline ==
   [title |-> "What Scarlett owns today",
-    notes |-> <<"Present. The implementation baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds 3,547 tracked files, including 2,375 Rust files and 41 Cargo manifests. One Cargo workspace with four members owns the application: scarlett-core holds deterministic decisions, scarlett-runtime holds adapters and workers, scarlett-server serves HTTP and scarlett-web builds the Dioxus interface. rust/ keeps tools, replay, Velvet workloads and the Verified Factory workspace.",
+    notes |-> <<"Present. The implementation baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds 3,547 tracked files, including 2,375 Rust files and 41 Cargo manifests. One Cargo workspace with four members owns the application: scarlett-core holds deterministic decisions, scarlett-runtime holds adapters and workers, scarlett-server serves HTTP and scarlett-web builds the Dioxus interface. rust/ keeps tools, replay and the Verified Factory workspace.",
       "This is a repository-wide inventory and a focused review of execution, verification and storage paths. It does not establish line-by-line review, successful execution of every endpoint or passing tests for this revision.">>,
     changes_since_the_previous_integration |-> [notes |-> <<"The [44-commit change set](historical-revisions://f84e2533-42db5275) touched 2,997 files, adding 61,005 lines and removing 98,900. Most of the churn is the consolidation into four crates. Preserve these behaviors when moving ownership.">>,
       migration_guards |-> <<[area |-> "Model assignment",
@@ -8362,7 +8362,7 @@ DocBaseline ==
           source |-> "scarlett-runtime/src/github, scarlett-runtime/src/gitlab, scarlett-runtime/src/linear, scarlett-runtime/src/slack, scarlett-runtime/src/auth",
           decision |-> "Retain provider-specific adapters. Resolve credentials in the active scope immediately before use. Jira is retired."],
         [responsibility |-> "Specialized workloads",
-          source |-> "rust/velvet-feeder-rs, rust/velvet-merge-rs, scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
+          source |-> "scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
           decision |-> "Preserve workload policies without creating a second writer for the same target reference."]>>]]
 DocArchitecture ==
   [title |-> "A small core with explicit effects",
@@ -9779,7 +9779,7 @@ DocProvenance ==
           url |-> "historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/verification/tla/Scheduler.tla"],
         [path |-> "scripts/verified-one.sh",
           url |-> "historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/scripts/verified-one.sh"]>>],
-    all_cargo_manifest_locations |-> [notes |-> <<"41 manifests at 42db5275: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.">>,
+    all_cargo_manifest_locations |-> [notes |-> <<"39 of the 41 manifests at 42db5275, omitting two retired worker crates: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.">>,
       paths |-> <<"Cargo.toml",
         "crates/scarlett-core/Cargo.toml",
         "crates/scarlett-runtime/Cargo.toml",
@@ -9811,8 +9811,6 @@ DocProvenance ==
         "rust/tools/parity-support/Cargo.toml",
         "rust/tools/replay-suite/Cargo.toml",
         "rust/tools/sql-fixture-loader/Cargo.toml",
-        "rust/velvet-feeder-rs/Cargo.toml",
-        "rust/velvet-merge-rs/Cargo.toml",
         "rust/verified-factory/Cargo.toml",
         "rust/verified-factory/crates/conformance/Cargo.toml",
         "rust/verified-factory/crates/engine/Cargo.toml",
@@ -9920,7 +9918,7 @@ CatalogOK ==
     /\ Cardinality(Rows(Routes.base)) = 548
     /\ Cardinality(Rows(Routes.gitlab)) = 7
     /\ Cardinality(AllRoutes) = 559
-    /\ Cardinality(Values(DocProvenance.all_cargo_manifest_locations.paths)) = 41
+    /\ Cardinality(Values(DocProvenance.all_cargo_manifest_locations.paths)) = 39
     /\ Cardinality(Cases) = 20 /\ Cardinality(DOMAIN Roadmap) = 9
     /\ Cardinality(IDs) = Len(RequirementIndex)
     /\ UNION {Values(RequirementIndex[i].acceptance) :
@@ -11203,7 +11201,7 @@ Ops == <<
   [id |-> "get_api_workspaces_workspaceId_skills_skillName", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills/{skillName}", node |-> "/api/workspaces/{}/skills/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_workspaces_workspaceId_skills_skillName_references", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills/{skillName}/references", node |-> "/api/workspaces/{}/skills/{}/references/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_workspaces_workspaceId_skills_skillName_references_referencePath", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills/{skillName}/references/{referencePath}", node |-> "/api/workspaces/{}/skills/{}/references/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_auth_github_callback", method |-> "GET", path |-> "/auth/github/callback", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_auth_github_callback", method |-> "GET", path |-> "/auth/github/callback", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_auth_github_connect", method |-> "GET", path |-> "/auth/github/connect", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_auth_me", method |-> "GET", path |-> "/auth/me", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_browser_agentId_stream", method |-> "GET", path |-> "/browser/{agentId}/stream", node |-> "/browser/{}", kind |-> "stream", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],

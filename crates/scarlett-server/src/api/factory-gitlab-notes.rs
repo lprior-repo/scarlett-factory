@@ -1,0 +1,185 @@
+use super::*;
+
+/// GitLab pages 100 notes per page; 20 pages is a generous bound for review notes.
+const NOTE_PAGE_SIZE: &str = "100";
+const NOTE_PAGE_SIZE_N: usize = 100;
+const MAX_NOTE_PAGES: usize = 20;
+
+impl DirectGitLab {
+    /// The head commit of an open merge request; `None` when it is no longer open.
+    pub(in crate::units) async fn merge_request_head(
+        &self,
+        project: &str,
+        iid: u64,
+    ) -> Result<Option<String>, String> {
+        let mr = self
+            .read_required_project(project, &["merge_requests", &iid.to_string()], &[])
+            .await
+            .map_err(StatusResponse::message)?;
+        let Some(mr) = mr else {
+            return Err(format!("GitLab merge request {iid} returned no body"));
+        };
+        match mr.get("state").and_then(Value::as_str) {
+            Some("opened") => Ok(Some(
+                mr.get("sha")
+                    .and_then(Value::as_str)
+                    .filter(|sha| !sha.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("GitLab merge request {iid} is missing its head sha"))?,
+            )),
+            Some("closed" | "merged" | "locked") => Ok(None),
+            other => Err(format!(
+                "GitLab merge request {iid} has an unexpected state: {}",
+                other.unwrap_or("(missing)")
+            )),
+        }
+    }
+
+    /// Keeps exactly one note containing `marker`: updates ours or creates it.
+    pub(in crate::units) async fn upsert_note(
+        &self,
+        project: &str,
+        iid: u64,
+        marker: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        let username = self.current_username().await.ok_or_else(|| {
+            "GitLab token user lookup failed; refusing to post a review note".to_owned()
+        })?;
+        match self.find_own_note(project, iid, marker, &username).await? {
+            Some((note_id, existing)) => {
+                if existing == body {
+                    return Ok(());
+                }
+                self.write_note(project, iid, Some(note_id), &json!({"body": body}))
+                    .await
+            }
+            None => {
+                self.write_note(project, iid, None, &json!({"body": body}))
+                    .await
+            }
+        }
+    }
+
+    /// Pages through the MR notes for a non-system note containing `marker`
+    /// authored by the token's own user. Any listing failure is an `Err`, so a
+    /// caller retrying after a timed-out write can never POST a duplicate.
+    async fn find_own_note(
+        &self,
+        project: &str,
+        iid: u64,
+        marker: &str,
+        username: &str,
+    ) -> Result<Option<(u64, String)>, String> {
+        for page in 1..=MAX_NOTE_PAGES {
+            let notes = self
+                .read_required_project(
+                    project,
+                    &["merge_requests", &iid.to_string(), "notes"],
+                    &[("per_page", NOTE_PAGE_SIZE), ("page", &page.to_string())],
+                )
+                .await
+                .map_err(StatusResponse::message)?;
+            let Some(Value::Array(notes)) = notes else {
+                return Err(format!(
+                    "GitLab merge request {iid} notes response is not an array"
+                ));
+            };
+            let count = notes.len();
+            for note in notes {
+                if note.get("system").and_then(Value::as_bool).unwrap_or(false) {
+                    continue;
+                }
+                let Some(text) = note.get("body").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !text.contains(marker) {
+                    continue;
+                }
+                let author = note
+                    .get("author")
+                    .and_then(|author| author.get("username"))
+                    .and_then(Value::as_str);
+                let Some(author) = author else { continue };
+                if !usernames_match(author, username) {
+                    continue;
+                }
+                let Some(id) = note.get("id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                return Ok(Some((id, text.to_owned())));
+            }
+            if count < NOTE_PAGE_SIZE_N {
+                return Ok(None);
+            }
+        }
+        Err(format!(
+            "GitLab merge request {iid} has more than {} notes; refusing to guess \
+             whether our note already exists",
+            MAX_NOTE_PAGES * NOTE_PAGE_SIZE_N
+        ))
+    }
+
+    async fn write_note(
+        &self,
+        project: &str,
+        iid: u64,
+        note_id: Option<u64>,
+        payload: &Value,
+    ) -> Result<(), String> {
+        let iid = iid.to_string();
+        let mut url = self.projects_url.clone();
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|()| "GitLab project API URL is invalid".to_owned())?;
+            segments
+                .push(project)
+                .push("merge_requests")
+                .push(&iid)
+                .push("notes");
+            if let Some(note_id) = note_id {
+                segments.push(&note_id.to_string());
+            }
+        }
+        let payload = serde_json::to_vec(payload)
+            .map_err(|_| "GitLab review note payload could not be encoded".to_owned())?;
+        let response = self
+            .client
+            .request(
+                if note_id.is_some() {
+                    Method::PUT
+                } else {
+                    Method::POST
+                },
+                url,
+            )
+            .header(ACCEPT, "application/json")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("private-token", self.token.clone())
+            .body(payload)
+            .send()
+            .await
+            .map_err(|error| fetch_message(&error, "fetch failed").to_owned())?;
+        let status = response.status();
+        let mut response = response;
+        let bytes = match bounded_body(&mut response).await {
+            Ok(bytes) => bytes,
+            Err(_) if !status.is_success() => Vec::new(),
+            Err(message) => return Err(message.to_owned()),
+        };
+        if !status.is_success() {
+            let token = String::from_utf8_lossy(self.token.as_bytes());
+            let message = redact(extract_error(status, &bytes), &token);
+            return Err(format!(
+                "GitLab review note write failed ({}): {message}",
+                status.as_u16()
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "factory-gitlab-notes-tests.rs"]
+mod tests;

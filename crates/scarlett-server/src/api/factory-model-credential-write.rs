@@ -1,8 +1,9 @@
 use serde_json::Value;
-use sqlx::PgPool;
 use sqlx::types::Json;
+use sqlx::{PgPool, Postgres, Transaction};
 use thiserror::Error;
 
+use super::factory_model_projection::get_auth_provider_id;
 use super::factory_sandbox_env_input::{EncryptError, SecretKey};
 
 #[derive(Debug, Error)]
@@ -71,9 +72,23 @@ pub(super) async fn remove_oauth(
     pool: &PgPool,
     tenant: Tenant<'_>,
     provider: &str,
-    alias: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    remove_credential_in(&mut tx, tenant, provider).await?;
+    tx.commit().await
+}
+
+/// Deletes a provider's credential together with its pending logins, which could otherwise put
+/// one back. The logins go first: that waits for a login that is just finishing.
+pub(super) async fn remove_credential_in(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Tenant<'_>,
+    provider: &str,
+) -> Result<(), sqlx::Error> {
+    let provider = get_auth_provider_id(provider);
+    let alias = ["openai", "kimi-code-plan-cn"]
+        .into_iter()
+        .find(|alias| get_auth_provider_id(alias) == provider);
     sqlx::query(
         "DELETE FROM oauth_login_sessions
          WHERE org_id = $1 AND (provider = $2 OR provider = $4)
@@ -84,7 +99,7 @@ pub(super) async fn remove_oauth(
     .bind(provider)
     .bind(tenant.user_id)
     .bind(alias)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "DELETE FROM model_provider_credentials
@@ -93,7 +108,7 @@ pub(super) async fn remove_oauth(
     .bind(tenant.org_id)
     .bind(provider)
     .bind(tenant.user_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await
+    Ok(())
 }

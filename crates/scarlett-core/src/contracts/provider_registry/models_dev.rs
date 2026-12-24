@@ -101,6 +101,9 @@ fn top_level_entries(data: &Value) -> Result<Vec<(String, &Value)>, TransformErr
 }
 
 pub fn fetch_providers(data: &Value) -> Result<Gateway, TransformError> {
+    if !data.is_object() {
+        return Err(TransformError("models.dev response is not an object"));
+    }
     let mut gateway = Gateway {
         id: GATEWAY_ID,
         providers: Vec::new(),

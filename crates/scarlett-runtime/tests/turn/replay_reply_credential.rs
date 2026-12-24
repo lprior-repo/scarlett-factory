@@ -15,9 +15,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-
-
-
 struct Table {
     scope: &'static str,
 }
@@ -176,8 +173,6 @@ fn sample_messages() -> Vec<Value> {
     ]
 }
 
-
-
 #[test]
 fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResult {
     let (authority, user) =
@@ -213,16 +208,6 @@ fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResul
     Ok(())
 }
 
-
-
 fn effect_trace_json(events: &Rc<RefCell<Vec<String>>>) -> Value {
     Value::Array(events.borrow().iter().cloned().map(Value::String).collect())
 }
-
-
-
-
-
-
-
-

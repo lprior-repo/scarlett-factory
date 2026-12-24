@@ -46,10 +46,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    
-
-    
-
     #[test]
     fn factory_reflection_resolves_to_the_dumped_thresholds() {
         let resolved = resolve_reflect_config(FACTORY_REFLECTION);

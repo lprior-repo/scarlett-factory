@@ -1,4 +1,4 @@
-use super::{idempotency::*, *};
+use super::{idempotency::*, item_schemas::ItemSchemas, *};
 use sqlx::{Postgres, Transaction};
 
 const SINGLE_ERROR: &str = "Error adding item to dataset";
@@ -9,6 +9,7 @@ enum WriteFailure {
     Database(sqlx::Error),
     MissingDataset,
     Plan(PlanFailure),
+    Schema(String),
     Limit,
     InconsistentPlan,
     Allocation(std::collections::TryReserveError),
@@ -43,6 +44,9 @@ impl WriteFailure {
                     "Dataset item identities conflict"
                 );
                 identity_conflict_response(headers)
+            }
+            Self::Schema(message) => {
+                native_json(StatusCode::BAD_REQUEST, json!({"error":message}), headers)
             }
             Self::Limit | Self::Plan(PlanFailure::ProjectionLimit) => native_json(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -169,6 +173,10 @@ async fn write_single(
 ) -> Result<String, WriteFailure> {
     let mut tx = pool.begin().await?;
     let owner = lock_owner(&mut tx, dataset_id).await?;
+    ItemSchemas::load(&mut tx, dataset_id)
+        .await?
+        .check(item)
+        .map_err(WriteFailure::Schema)?;
     let (groups, plan) = prepare_items(
         &mut tx,
         dataset_id,
@@ -188,7 +196,7 @@ async fn write_single(
                 .get(*index)
                 .ok_or(WriteFailure::InconsistentPlan)?;
             let version = bump_version(&mut tx, dataset_id).await?;
-            let body = insert_planned_item(
+            let (body, _) = insert_planned_item(
                 &mut tx,
                 dataset_id,
                 version,
@@ -246,6 +254,10 @@ async fn write_batch(
     items: &[Value],
     owner: &DatasetOwner,
 ) -> Result<String, WriteFailure> {
+    ItemSchemas::load(&mut tx, dataset_id)
+        .await?
+        .check_batch(items)
+        .map_err(WriteFailure::Schema)?;
     let (groups, plan) = prepare_items(&mut tx, dataset_id, items, None).await?;
     let (mut response, copies) = plan_batch_response(&plan, &groups)?;
     let inserted = stage_batch(
@@ -270,7 +282,11 @@ fn plan_batch_response(
     for resolution in &plan.resolutions {
         match *resolution {
             ItemResolution::Replayed(index) => {
-                response.charge(replay_projection(groups, index)?.len(), 1)?
+                let bytes = groups
+                    .get(index)
+                    .and_then(|group| group.current_projection_bytes)
+                    .ok_or(WriteFailure::InconsistentPlan)?;
+                response.charge(bytes, replay_projection(groups, index)?.len(), 1)?;
             }
             ItemResolution::Inserted(index) => {
                 let copies = copies
@@ -300,7 +316,7 @@ async fn stage_batch<'a>(
             .remaining
             .checked_div(copies)
             .ok_or(WriteFailure::InconsistentPlan)?;
-        let body = insert_planned_item(
+        let (body, bytes) = insert_planned_item(
             tx,
             dataset_id,
             version,
@@ -311,7 +327,7 @@ async fn stage_batch<'a>(
         )
         .await?
         .ok_or(WriteFailure::Limit)?;
-        response.charge(body.len(), copies)?;
+        response.charge(bytes, body.len(), copies)?;
         inserted.push(body);
     }
     record_version(tx, dataset_id, version).await?;
@@ -321,6 +337,7 @@ async fn stage_batch<'a>(
 struct BatchResponse {
     prefix: String,
     remaining: usize,
+    wire_bytes: usize,
 }
 
 impl BatchResponse {
@@ -330,14 +347,23 @@ impl BatchResponse {
             .checked_sub(prefix.len() + 2)
             .and_then(|budget| budget.checked_sub(count.saturating_sub(1)))
             .ok_or(WriteFailure::Limit)?;
-        Ok(Self { prefix, remaining })
+        Ok(Self {
+            prefix,
+            remaining,
+            wire_bytes: count.saturating_sub(1) + 2,
+        })
     }
 
-    fn charge(&mut self, bytes: usize, copies: usize) -> Result<(), WriteFailure> {
+    fn charge(&mut self, bytes: i32, wire_bytes: usize, copies: usize) -> Result<(), WriteFailure> {
+        let bytes = usize::try_from(bytes).map_err(|_| WriteFailure::InconsistentPlan)?;
+        if wire_bytes > bytes {
+            return Err(WriteFailure::InconsistentPlan);
+        }
         self.remaining = bytes
             .checked_mul(copies)
             .and_then(|bytes| self.remaining.checked_sub(bytes))
             .ok_or(WriteFailure::Limit)?;
+        self.wire_bytes += wire_bytes * copies;
         Ok(())
     }
 
@@ -348,8 +374,7 @@ impl BatchResponse {
         inserted: &[String],
     ) -> Result<String, WriteFailure> {
         let mut body = self.prefix;
-        let trailing_bytes = ITEM_RESPONSE_LIMIT - self.remaining - body.len();
-        body.try_reserve_exact(trailing_bytes)
+        body.try_reserve_exact(self.wire_bytes)
             .map_err(WriteFailure::Allocation)?;
         for (position, resolution) in resolutions.iter().enumerate() {
             if position != 0 {

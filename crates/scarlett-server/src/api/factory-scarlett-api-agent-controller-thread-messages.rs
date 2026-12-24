@@ -233,9 +233,14 @@ fn parse_filter(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> Option<Messa
             return None;
         };
         if let Some(key) = range_map.keys().find(|key| {
-            !matches!(key.as_str(), "start" | "end" | "startExclusive" | "endExclusive")
+            !matches!(
+                key.as_str(),
+                "start" | "end" | "startExclusive" | "endExclusive"
+            )
         }) {
-            issues.push(json!({"field":format!("filter.dateRange.{key}"),"message":"Unrecognized key"}));
+            issues.push(
+                json!({"field":format!("filter.dateRange.{key}"),"message":"Unrecognized key"}),
+            );
             return None;
         }
         let mut range = DateRangeFilter::default();
@@ -649,8 +654,9 @@ mod tests {
         use tower::ServiceExt;
 
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            &db.url(),
+        );
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         let pool = storage.pool.clone();
         let session_id = "mtf-session";
@@ -745,26 +751,20 @@ mod tests {
         assert_eq!(ids(&body), vec!["m4", "m2"]);
         assert_eq!(body["hasMore"], false);
 
-        let (status, body) = get(
-            "perPage=1&page=0&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D",
-        )
-        .await?;
+        let (status, body) =
+            get("perPage=1&page=0&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(ids(&body), vec!["m4"]);
         assert_eq!(body["hasMore"], true);
-        let (status, body) = get(
-            "perPage=1&page=1&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D",
-        )
-        .await?;
+        let (status, body) =
+            get("perPage=1&page=1&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(ids(&body), vec!["m2"]);
         assert_eq!(body["hasMore"], false);
-        let (status, body) = get(
-            "perPage=1&page=2&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D",
-        )
-        .await?;
+        let (status, body) =
+            get("perPage=1&page=2&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(ids(&body), Vec::<String>::new());
@@ -779,18 +779,14 @@ mod tests {
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(body["issues"][0]["field"], "filter.unexpected");
         assert_eq!(body["issues"][0]["message"], "Unrecognized key");
-        let (status, body) = get(
-            "filter=%7B%22dateRange%22%3A%7B%22unexpected%22%3Atrue%7D%7D",
-        )
-        .await?;
+        let (status, body) =
+            get("filter=%7B%22dateRange%22%3A%7B%22unexpected%22%3Atrue%7D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(body["issues"][0]["field"], "filter.dateRange.unexpected");
         assert_eq!(body["issues"][0]["message"], "Unrecognized key");
 
-        let (status, body) = get(
-            "perPage=0&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D",
-        )
-        .await?;
+        let (status, body) =
+            get("perPage=0&filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(body["messages"], json!([]));
@@ -868,8 +864,18 @@ mod tests {
                 "2026-03-01T00:00:09.000Z",
             ),
             ("n8", "user", "{malformed JSON", "2026-03-01T00:00:10.000Z"),
-            ("n9", "user", r#"{"metadata":{"n":[1]}}"#, "2026-03-01T00:00:11.000Z"),
-            ("n10", "system", r#"{"metadata":{"channel":"internal"}}"#, "2026-03-01T00:00:12.000Z"),
+            (
+                "n9",
+                "user",
+                r#"{"metadata":{"n":[1]}}"#,
+                "2026-03-01T00:00:11.000Z",
+            ),
+            (
+                "n10",
+                "system",
+                r#"{"metadata":{"channel":"internal"}}"#,
+                "2026-03-01T00:00:12.000Z",
+            ),
         ];
         for (id, role, content, created) in meta_rows {
             sqlx::query(
@@ -915,22 +921,19 @@ mod tests {
                 .map(|message| message["id"].as_str().expect("id").to_owned())
                 .collect()
         };
-        let (status, body) = get_meta(
-            "filter=%7B%22roles%22%3A%5B%22system%22%5D%7D",
-        )
-        .await?;
+        let (status, body) = get_meta("filter=%7B%22roles%22%3A%5B%22system%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 0);
         assert!(meta_ids(&body).is_empty());
 
         let (status, body) = get_meta("perPage=1&page=0").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
-        assert_eq!(body["total"], 9);
+        assert_eq!(body["total"], 8);
         assert_eq!(meta_ids(&body), vec!["n9"]);
         assert_eq!(body["hasMore"], true);
         let (status, body) = get_meta("perPage=1&page=1").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
-        assert_eq!(body["total"], 9);
+        assert_eq!(body["total"], 8);
         assert_eq!(meta_ids(&body), vec!["n8"]);
         assert_eq!(body["hasMore"], true);
         let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
@@ -954,12 +957,12 @@ mod tests {
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 0);
         let (status, body) =
-            get_meta("perPage=1&page=2&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
+            get_meta("perPage=1&page=1&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(meta_ids(&body), vec!["n1"]);
         let (status, body) =
-            get_meta("perPage=1&page=3&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
+            get_meta("perPage=1&page=2&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(meta_ids(&body), Vec::<String>::new());

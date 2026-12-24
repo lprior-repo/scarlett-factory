@@ -3,9 +3,12 @@ use std::collections::HashSet;
 mod approvals;
 mod composer;
 mod model_picker;
+mod prose;
+mod thread_actions;
 mod title;
 #[cfg(test)]
 mod transcript_tests;
+mod workspace;
 
 use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
@@ -96,6 +99,8 @@ struct Message {
 struct Content {
     #[serde(default)]
     parts: Vec<Part>,
+    #[serde(default)]
+    metadata: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,7 +123,10 @@ enum Part {
         #[serde(rename = "toolInvocation")]
         invocation: Option<Invocation>,
     },
-    Error,
+    Error {
+        #[serde(default)]
+        error: Value,
+    },
     #[serde(other)]
     Other,
 }
@@ -137,7 +145,7 @@ struct Invocation {
 enum PartView<'a> {
     Text(&'a str),
     Reasoning(&'a str),
-    Error,
+    Error(&'static str),
     File {
         name: &'a str,
         mime: Option<&'a str>,
@@ -402,10 +410,15 @@ fn or_label<'a>(value: Option<&'a str>, fallback: &'a str) -> &'a str {
     }
 }
 
-fn transcript_session<'a>(workspace_id: Option<&'a str>, thread_id: &'a str) -> &'a str {
-    match workspace_id {
-        Some(workspace_id) => workspace_id,
-        None => thread_id,
+fn transcript_session<'a>(
+    workspace_id: Option<&'a str>,
+    session_id_override: Option<&'a str>,
+    thread_id: &'a str,
+) -> &'a str {
+    match (session_id_override.and_then(non_blank), workspace_id) {
+        (Some(session_id), _) => session_id,
+        (None, Some(workspace_id)) => workspace_id,
+        (None, None) => thread_id,
     }
 }
 
@@ -438,6 +451,7 @@ fn row_route(project_id: &str, row: &SessionRow) -> Option<Route> {
             workspace_id: session_id.to_owned(),
             thread_id: or_label(row.thread_id.as_deref().and_then(non_blank), session_id)
                 .to_owned(),
+            sessionId: None,
         }),
         Some("user") => Some(Route::UserSession {
             project_id: project_id.to_owned(),
@@ -447,8 +461,9 @@ fn row_route(project_id: &str, row: &SessionRow) -> Option<Route> {
     }
 }
 
-fn role_label(role: &str) -> &str {
-    match role {
+fn role_label(message: &Message) -> &str {
+    match message.role.as_str() {
+        "signal" if message.content.metadata["signal"]["type"] == "user" => "You",
         "user" => "You",
         "assistant" => "Assistant",
         "system" => "System",
@@ -482,11 +497,22 @@ fn tool_view(invocation: &Invocation) -> PartView<'_> {
     }
 }
 
+fn failure_text(error: &Value) -> &'static str {
+    match error["name"].as_str() {
+        Some("ToolRunError") => "A tool failed, so the run stopped before its next step.",
+        Some("ToolArgumentsError") => "The model called a tool with invalid arguments.",
+        Some("ApprovalGateError") => "The approval could not be completed, so the run stopped.",
+        Some("RequestBudgetError") => "The run reached its model request limit.",
+        Some("TurnCancelledError") => "The run was cancelled.",
+        _ => "The model provider could not return a reply.",
+    }
+}
+
 fn part_view(part: &Part) -> Option<PartView<'_>> {
     match part {
         Part::Text { text } => non_blank(text).map(PartView::Text),
         Part::Reasoning { reasoning } => non_blank(reasoning).map(PartView::Reasoning),
-        Part::Error => Some(PartView::Error),
+        Part::Error { error } => Some(PartView::Error(failure_text(error))),
         Part::File {
             filename,
             mime_type,
@@ -503,10 +529,8 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
 
 fn part_element(part: PartView<'_>) -> Element {
     match part {
-        PartView::Text(text) => rsx! { div { class: "message-text", "{text}" } },
-        PartView::Error => {
-            rsx! { p { class: "error", "The model provider could not return a reply." } }
-        }
+        PartView::Text(text) => prose::message(text),
+        PartView::Error(text) => rsx! { p { class: "error", "{text}" } },
         PartView::Reasoning(text) => rsx! {
             details { class: "message-reasoning",
                 summary { "Reasoning" }
@@ -540,7 +564,66 @@ fn part_element(part: PartView<'_>) -> Element {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SignalRow {
+    Hidden,
+    Shown(String),
+}
+
+fn signal_row(message: &Message) -> Option<SignalRow> {
+    if message.role != "signal" {
+        return None;
+    }
+    let signal = &message.content.metadata["signal"];
+    let tag = signal["tagName"].as_str();
+    let attribute = signal["attributes"]["type"].as_str();
+    let reminder = || {
+        let file = signal["attributes"]["path"]
+            .as_str()
+            .filter(|_| attribute == Some("dynamic-agents-md"));
+        SignalRow::Shown(file.map_or_else(
+            || "System reminder".to_owned(),
+            |path| format!("Project instructions · {path}"),
+        ))
+    };
+    match (signal["type"].as_str()?, tag) {
+        _ if attribute == Some("temporal-gap") => Some(SignalRow::Hidden),
+        ("state", _) => {
+            let state = &signal["metadata"]["state"];
+            let id = or_label(state["id"].as_str().or(tag), "state");
+            if matches!(id, "tasks" | "goal") {
+                return Some(SignalRow::Hidden);
+            }
+            let mode = if state["mode"] == "delta" {
+                "delta"
+            } else {
+                "snapshot"
+            };
+            Some(SignalRow::Shown(format!("{} · {mode}", sentence_case(id))))
+        }
+        ("system-reminder", _) | ("reactive", Some("system-reminder")) => Some(reminder()),
+        ("reactive", Some("github-subscribe-pr" | "github-unsubscribe-pr")) => {
+            Some(SignalRow::Hidden)
+        }
+        ("reactive", Some("factory-session-owner")) => None,
+        ("reactive", tag) => Some(SignalRow::Shown(sentence_case(or_label(tag, "signal")))),
+        _ => None,
+    }
+}
+
+fn sentence_case(id: &str) -> String {
+    let words = id.replace(['-', '_'], " ");
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 fn message_element(message: &Message) -> Option<Element> {
+    let signal = signal_row(message);
+    if signal == Some(SignalRow::Hidden) {
+        return None;
+    }
     let parts: Vec<Element> = message
         .content
         .parts
@@ -548,12 +631,23 @@ fn message_element(message: &Message) -> Option<Element> {
         .filter_map(part_view)
         .map(part_element)
         .collect();
-    (!parts.is_empty()).then(|| {
-        rsx! {
-            article { key: "{message.id}", class: "message message-{message.role}",
-                header { span { class: "message-role", "{role_label(&message.role)}" } }
-                {parts.into_iter()}
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(SignalRow::Shown(label)) = signal {
+        return Some(rsx! {
+            article { key: "{message.id}", class: "message message-signal",
+                details { class: "message-reasoning", aria_label: "Signal: {label}",
+                    summary { "{label}" }
+                    {parts.into_iter()}
+                }
             }
+        });
+    }
+    Some(rsx! {
+        article { key: "{message.id}", class: "message message-{message.role}",
+            header { span { class: "message-role", "{role_label(message)}" } }
+            {parts.into_iter()}
         }
     })
 }
@@ -604,13 +698,13 @@ fn show_turn_failure(failure: Option<&approvals::TurnFailure>, feed: Option<&Fee
                         .content
                         .parts
                         .iter()
-                        .any(|part| matches!(part, Part::Error))
+                        .any(|part| matches!(part, Part::Error { .. }))
             })
         }),
     }
 }
 
-fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
+fn transcript_body(feed: &Feed, on_older: EventHandler<()>, has_live_message: bool) -> Element {
     let messages: Vec<Element> = feed.messages.iter().filter_map(message_element).collect();
     let label = if feed.pending_pages.is_some_and(|pages| pages > feed.pages) {
         "Loading older messages…"
@@ -618,7 +712,11 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
         "Load older messages"
     };
     if messages.is_empty() && feed.next_page.is_none() {
-        rsx! { p { class: "muted", "No messages in this thread yet." } }
+        rsx! {
+            if !has_live_message {
+                p { class: "muted", "No messages in this thread yet." }
+            }
+        }
     } else {
         rsx! {
             if feed.next_page.is_some() {
@@ -630,7 +728,7 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
                     "{label}"
                 }
             } else {
-                p { class: "muted", "No older messages." }
+                p { class: "thread-start", "No older messages." }
             }
             if let Some(message) = &feed.older_error {
                 ErrorNotice { message: message.clone() }
@@ -667,7 +765,9 @@ fn session_row(project_id: &str, row: &SessionRow) -> Element {
                 span { class: "session-pr", "PR #{number}" }
             }
             if let Some(updated) = row.updated_at.as_deref().and_then(non_blank) {
-                span { class: "session-updated", "{updated}" }
+                time { class: "session-updated", datetime: "{updated}", title: "{updated}",
+                    {crate::dates::updated_time(updated, &js_sys::Date::new_0())}
+                }
             }
         }
     }
@@ -729,8 +829,15 @@ fn covers_loaded_history(snapshot: &MessagesResponse, loaded: &[Message]) -> boo
         .all(|message| fresh.contains(message.id.as_str()))
 }
 
+fn reconcile_live(live: &mut Vec<approvals::LiveMessage>, saved: &MessagesResponse) {
+    live.retain(|message| {
+        !message.settled && !saved.messages.iter().any(|row| row.id == message.id)
+    });
+}
+
 fn refresh_transcript(
     mut feed: Signal<Option<Result<Feed, String>>>,
+    mut live: Signal<Vec<approvals::LiveMessage>>,
     mut generation: Signal<u64>,
     session_id: String,
     thread_id: String,
@@ -775,7 +882,12 @@ fn refresh_transcript(
         };
         let mut state = feed.write();
         match result {
-            Ok(snapshot) => *state = Some(Ok(Feed::snapshot(snapshot, pages))),
+            Ok(snapshot) => {
+                if !live.peek().is_empty() {
+                    reconcile_live(&mut live.write(), &snapshot);
+                }
+                *state = Some(Ok(Feed::snapshot(snapshot, pages)));
+            }
             Err(error) => {
                 if !matches!(
                     &error,
@@ -829,7 +941,7 @@ pub(super) fn SessionSidebar(project_id: String) -> Element {
     };
     rsx! {
         aside { class: "session-sidebar",
-            h2 { "Sessions" }
+            h2 { class: "visually-hidden", "Sessions" }
             details { class: "session-filter-disclosure",
                 summary { "Filters" }
                 {filter_controls(filters)}
@@ -843,26 +955,43 @@ pub(super) fn SessionSidebar(project_id: String) -> Element {
 pub(super) fn SessionPage(
     project_id: String,
     workspace_id: Option<String>,
+    session_id_override: Option<String>,
     thread_id: String,
 ) -> Element {
     let feed = use_signal(|| None::<Result<Feed, String>>);
     let generation = use_signal(|| 0_u64);
     let mut revision = use_signal(|| 0_u64);
     let mut turn_failure = use_signal(|| None::<approvals::TurnFailure>);
+    let live = use_signal(Vec::<approvals::LiveMessage>::new);
+    let running = use_signal(|| false);
+    let mut threads_revision = use_signal(|| 0_u64);
 
-    use_effect(use_reactive!(|workspace_id, thread_id| {
+    use_effect(use_reactive!(|workspace_id,
+                              session_id_override,
+                              thread_id| {
         revision.read();
-        let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
-        refresh_transcript(feed, generation, session_id, thread_id, false);
+        let session_id = transcript_session(
+            workspace_id.as_deref(),
+            session_id_override.as_deref(),
+            &thread_id,
+        )
+        .to_owned();
+        refresh_transcript(feed, live, generation, session_id, thread_id, false);
     }));
 
-    let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
+    let session_id = transcript_session(
+        workspace_id.as_deref(),
+        session_id_override.as_deref(),
+        &thread_id,
+    )
+    .to_owned();
     let controller = session_id.clone();
     let mut models = model_picker::use_session_models(&controller, &thread_id);
     let older_thread = thread_id.clone();
     let on_older = EventHandler::new(move |()| {
         refresh_transcript(
             feed,
+            live,
             generation,
             session_id.clone(),
             older_thread.clone(),
@@ -878,26 +1007,59 @@ pub(super) fn SessionPage(
     let body = match &*state {
         None => rsx! { p { role: "status", "Loading transcript…" } },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
-        Some(Ok(current)) => transcript_body(current, on_older),
+        Some(Ok(current)) => transcript_body(
+            current,
+            on_older,
+            live.read().iter().any(|message| !message.text.is_empty()),
+        ),
     };
-    let share_url = match workspace_id.as_deref() {
-        Some(workspace_id) => {
+    let share_url = match (
+        workspace_id.as_deref(),
+        session_id_override.as_deref().and_then(non_blank),
+    ) {
+        (Some(workspace_id), Some(session_id)) => format!(
+            "/factories/{project_id}/workspaces/{workspace_id}/threads/{thread_id}?sessionId={}",
+            api::encode(session_id)
+        ),
+        (Some(workspace_id), None) => {
             format!("/factories/{project_id}/workspaces/{workspace_id}/threads/{thread_id}")
         }
-        None => format!("/factories/{project_id}/user/threads/{thread_id}"),
+        (None, Some(session_id)) => format!(
+            "/factories/{project_id}/user/threads/{thread_id}?sessionId={}",
+            api::encode(session_id)
+        ),
+        (None, None) => format!("/factories/{project_id}/user/threads/{thread_id}"),
     };
     rsx! {
         main { class: "session-page",
             header { class: "session-page-header",
                 nav { class: "session-page-nav",
-                    Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
+                    Link { to: Route::FactoryHome { project_id: project_id.clone() }, "← Back to factory" }
                     ui::SessionSharingPopover { share_url: share_url.clone() }
+                    thread_actions::ThreadActions {
+                        project_id: project_id.clone(),
+                        session_id: controller.clone(),
+                        thread_id: thread_id.clone(),
+                        workspace_id: workspace_id.clone(),
+                        running: running(),
+                        revision: threads_revision(),
+                    }
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
-            model_picker::SessionModelPicker {
-                key: "{controller}-{thread_id}",
-                data: models,
+            div { class: "thread-controls",
+                workspace::WakeWorkspace {
+                    key: "workspace-{controller}",
+                    session_id: controller.clone(),
+                    on_started: move |()| {
+                        models.restart();
+                        threads_revision += 1;
+                    },
+                }
+                model_picker::SessionModelPicker {
+                    key: "{controller}-{thread_id}",
+                    data: models,
+                }
             }
             approvals::ToolApprovals {
                 key: "{share_url}",
@@ -905,12 +1067,32 @@ pub(super) fn SessionPage(
                 thread_id: thread_id.clone(),
                 on_end: move |()| revision += 1,
                 on_failure: move |failure| turn_failure.set(failure),
-                on_binding: move |()| models.restart(),
+                on_binding: move |()| {
+                    models.restart();
+                    threads_revision += 1;
+                },
+                live,
+                running,
             }
             if show_failure {
                 p { class: "error", role: "alert", "The assistant could not complete the turn." }
             }
             {body}
+            for message in live.read().iter().filter(|message| {
+                !message.text.is_empty() && !state.as_ref().is_some_and(|result| {
+                    result.as_ref().is_ok_and(|feed| feed.messages.iter().any(|row| row.id == message.id))
+                })
+            }) {
+                article {
+                    key: "live-{message.id}",
+                    class: if message.user { "message message-user" } else { "message message-assistant" },
+                    "data-live-message": "true",
+                    header { class: "message-header",
+                        span { class: "message-role", if message.user { "You" } else { "Assistant" } }
+                    }
+                    {prose::message(&message.text)}
+                }
+            }
             if matches!(&*state, Some(Ok(_))) {
                 composer::Composer {
                     key: "{share_url}",
@@ -918,6 +1100,7 @@ pub(super) fn SessionPage(
                     thread_id,
                     active: model_picker::can_send(models),
                     on_sent: move |()| revision += 1,
+                    running: running(),
                 }
             }
         }

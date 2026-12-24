@@ -87,6 +87,21 @@ impl Fixture {
         Ok(())
     }
 
+    // Legacy instruction arrays can still be read but no longer pass create validation.
+    async fn seed_legacy_instructions(&self, mut agent: Value) -> TestResult {
+        let instructions = agent["instructions"].take();
+        agent["instructions"] = json!(CONFIGURED_INSTRUCTIONS);
+        let (status, body) = self.send(Method::POST, AGENTS, None, Some(agent)).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let result = sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id=$2")
+            .bind(instructions.to_string())
+            .bind(body["resolvedVersionId"].as_str())
+            .execute(&self.pool)
+            .await?;
+        assert_eq!(result.rows_affected(), 1);
+        Ok(())
+    }
+
     async fn counts(&self) -> TestResult<(i64, i64)> {
         Ok(sqlx::query_as("SELECT (SELECT count(*) FROM public.scarlett_threads), (SELECT count(*) FROM public.scarlett_messages)")
             .fetch_one(&self.pool).await?)
@@ -101,7 +116,7 @@ fn config(id: &str) -> Value {
 
 async fn check_rejections(fixture: &Fixture) -> TestResult {
     let mut processor = config("processor-agent");
-    processor["inputProcessors"] = json!([{"id":"configured-processor"}]);
+    processor["inputProcessors"] = json!({"steps":[{"type":"step","step":{"id":"configured-processor","providerId":"processor-provider","config":{},"enabledPhases":["processInput"]}}]});
     fixture.seed(processor).await?;
     let mut tools = config("tool-agent");
     tools["tools"] = json!({"registered-tool":{}});
@@ -163,10 +178,6 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         ),
         (
             StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"stream":true}),
-        ),
-        (
-            StatusCode::NOT_IMPLEMENTED,
             json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]}),
         ),
         (
@@ -190,7 +201,7 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":AGENT,"temperature":0}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::SERVICE_UNAVAILABLE,
             json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"}),
         ),
         (
@@ -221,9 +232,9 @@ async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &st
     );
     assert_eq!(
         response["usage"],
-        json!({"input_tokens":41,"output_tokens":8,"total_tokens":49,
-        "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}})
+        json!({"input_tokens":41,"output_tokens":8,"total_tokens":49})
     );
+    assert_eq!(response["completed_at"], json!(1_783_515_103));
     let (role, owner, thread_owner, content): (String, String, String, Value) = sqlx::query_as(
         r#"SELECT m.role, m."resourceId", t."resourceId", m.content::jsonb FROM public.scarlett_messages m
            JOIN public.scarlett_threads t ON m.thread_id=t.id WHERE m.id=$1 AND t.id=$2"#,
@@ -250,6 +261,153 @@ async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &st
     Ok(())
 }
 
+async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) -> TestResult {
+    let user_id: String = sqlx::query_scalar(
+        "SELECT id FROM public.scarlett_messages WHERE thread_id=$1 AND role='user'",
+    )
+    .bind(thread)
+    .fetch_one(&fixture.pool)
+    .await?;
+    let user_patch = json!({"parts":[{"type":"text","text":"changed prompt"}]});
+    let anchor_patch = json!({"parts":[{"type":"text","text":"changed answer"}]});
+    let updates = [
+        scarlett_runtime::pg::memory_message_write::MessageUpdate {
+            id: &user_id,
+            thread_id: None,
+            resource_id: None,
+            role: None,
+            content: Some(&user_patch),
+        },
+        scarlett_runtime::pg::memory_message_write::MessageUpdate {
+            id: anchor_id,
+            thread_id: None,
+            resource_id: None,
+            role: None,
+            content: Some(&anchor_patch),
+        },
+    ];
+    assert!(
+        scarlett_runtime::pg::memory_message_write::update_messages(&fixture.pool, &updates, None)
+            .await
+            .is_err()
+    );
+    let unchanged: (Value, Value) = sqlx::query_as(
+        "SELECT (SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1), \
+         (SELECT content::jsonb FROM public.scarlett_messages WHERE id=$2)",
+    )
+    .bind(&user_id)
+    .bind(anchor_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(unchanged.0["parts"][0]["text"], "First prompt.");
+    assert_eq!(unchanged.1["parts"][0]["text"], TEST_REPLY);
+
+    let child_id = format!("msg_{}", uuid::Uuid::new_v4());
+    let mut child: Value =
+        sqlx::query_scalar("SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1")
+            .bind(anchor_id)
+            .fetch_one(&fixture.pool)
+            .await?;
+    child["metadata"]["scarlett"]["response"]["messageIds"] = json!([child_id]);
+    child["metadata"]["scarlett"]["response"]["outputItems"][0]["id"] = json!(child_id);
+    child["metadata"]["scarlett"]["response"]["parentResponseId"] = json!(anchor_id);
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
+           VALUES ($1, $2, $3, 'assistant', 'v2', $4, now() AT TIME ZONE 'UTC', now())"#,
+    )
+    .bind(&child_id)
+    .bind(thread)
+    .bind(child.to_string())
+    .bind(OWNER)
+    .execute(&fixture.pool)
+    .await?;
+
+    let raw_child: String =
+        sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id=$1")
+            .bind(&child_id)
+            .fetch_one(&fixture.pool)
+            .await?;
+    let decoded_child: Value = serde_json::from_str(&raw_child)?;
+    assert_eq!(
+        decoded_child["metadata"]["scarlett"]["response"]["parentResponseId"],
+        anchor_id
+    );
+    let (child_is_anchor, child_parent): (bool, Option<String>) = sqlx::query_as(
+        "SELECT public.scarlett_responses_is_anchor(id, role, content), public.scarlett_responses_parent(content) FROM public.scarlett_messages WHERE id=$1",
+    )
+    .bind(&child_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(child_is_anchor);
+    assert_eq!(child_parent.as_deref(), Some(anchor_id));
+
+    let response_path = format!("{RESPONSES}/{anchor_id}");
+    let (status, error) = fixture
+        .send(Method::DELETE, &response_path, Some(OWNER), None)
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert!(
+        scarlett_runtime::pg::memory_message_write::delete_messages(
+            &fixture.pool,
+            &[anchor_id],
+            None
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        scarlett_runtime::pg::thread_transfer::update_thread_resource_id(
+            &fixture.pool,
+            thread,
+            "other-owner"
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId"='other-owner' WHERE id=$1"#)
+            .bind(thread)
+            .execute(&fixture.pool)
+            .await
+            .is_err()
+    );
+    assert!(
+        scarlett_runtime::pg::memory_threads::delete_thread(&fixture.pool, thread)
+            .await
+            .is_err()
+    );
+    let (still_there, child_there, thread_owner, parent_scope, child_scope): (
+        bool,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        r#"SELECT EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id=$1),
+                  EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id=$2),
+                  (SELECT "resourceId" FROM public.scarlett_threads WHERE id=$3),
+                  (SELECT "resourceId" FROM public.scarlett_messages WHERE id=$1),
+                  (SELECT "resourceId" FROM public.scarlett_messages WHERE id=$2)"#,
+    )
+    .bind(anchor_id)
+    .bind(&child_id)
+    .bind(thread)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(still_there);
+    assert!(child_there);
+    assert_eq!(thread_owner.as_deref(), Some(OWNER));
+    assert_eq!(parent_scope.as_deref(), Some(OWNER));
+    assert_eq!(child_scope.as_deref(), Some(OWNER));
+    scarlett_runtime::pg::memory_message_write::delete_messages(
+        &fixture.pool,
+        &[child_id.as_str()],
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
 async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":[{"role":"developer","content":"Context."},
@@ -272,6 +430,7 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     assert_eq!(response["store"], true);
     assert_eq!(fixture.counts().await?, (1, 2));
     check_anchor(fixture, &response, id, thread).await?;
+    check_lineage_guards(fixture, id, thread).await?;
     let conversation = format!("/api/v1/conversations/{thread}/items");
     let (status, items) = fixture
         .send(Method::GET, &conversation, Some(OWNER), None)
@@ -291,6 +450,11 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
             .await?;
     let edited =
         json!({"format":2,"parts":[{"type":"text","text":"Edited stored answer"}]}).to_string();
+    sqlx::query(
+        "ALTER TABLE public.scarlett_messages DISABLE TRIGGER scarlett_responses_message_guard",
+    )
+    .execute(&fixture.pool)
+    .await?;
     sqlx::query("UPDATE public.scarlett_messages SET content=$2 WHERE id=$1")
         .bind(id)
         .bind(edited)
@@ -300,6 +464,9 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     sqlx::query("UPDATE public.scarlett_messages SET content=$2 WHERE id=$1")
         .bind(id)
         .bind(original)
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("ALTER TABLE public.scarlett_messages ENABLE ALWAYS TRIGGER scarlett_responses_message_guard")
         .execute(&fixture.pool)
         .await?;
     let (status, frozen) = frozen_result?;
@@ -358,7 +525,10 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     assert_eq!(response["output"][0]["content"][0]["text"], TEST_REPLY);
     assert_eq!(response["store"], false);
     assert_eq!(response["status"], "incomplete");
-    assert_eq!(response["incomplete_details"], json!({"reason":"max_output_tokens"}));
+    assert_eq!(
+        response["incomplete_details"],
+        json!({"reason":"max_output_tokens"})
+    );
     assert_eq!(response["completed_at"], Value::Null);
     assert_eq!(response["output"][0]["status"], "incomplete");
     assert!(response["conversation_id"].is_null());
@@ -400,91 +570,151 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
             .0,
         StatusCode::NOT_FOUND
     );
-    let (status, stored_incomplete) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":AGENT,"input":"Second prompt.","store":true
-    }))).await?;
+    let (status, stored_incomplete) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({
+                "agent_id":AGENT,"input":"Second prompt.","store":true
+            })),
+        )
+        .await?;
     assert_eq!(status, StatusCode::OK, "{stored_incomplete}");
     assert_eq!(stored_incomplete["status"], "incomplete");
-    assert_eq!(stored_incomplete["incomplete_details"], json!({"reason":"max_output_tokens"}));
+    assert_eq!(
+        stored_incomplete["incomplete_details"],
+        json!({"reason":"max_output_tokens"})
+    );
     assert_eq!(stored_incomplete["completed_at"], Value::Null);
     assert_eq!(stored_incomplete["output"][0]["status"], "incomplete");
-    let stored_id = stored_incomplete["id"].as_str().ok_or("missing stored response id")?;
+    let stored_id = stored_incomplete["id"]
+        .as_str()
+        .ok_or("missing stored response id")?;
     let stored_path = format!("{RESPONSES}/{stored_id}");
     assert_eq!(
-        fixture.send(Method::GET, &stored_path, Some(OWNER), None).await?,
+        fixture
+            .send(Method::GET, &stored_path, Some(OWNER), None)
+            .await?,
         (StatusCode::OK, stored_incomplete.clone())
     );
-    let stored_content: Value = sqlx::query_scalar(
-        "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
-    )
-    .bind(stored_id)
-    .fetch_one(&fixture.pool)
-    .await?;
-    assert_eq!(stored_content["metadata"]["scarlett"]["response"]["status"], "incomplete");
-    assert_eq!(stored_content["metadata"]["scarlett"]["response"]["incompleteDetails"], json!({"reason":"max_output_tokens"}));
-    assert_eq!(stored_content["metadata"]["scarlett"]["response"]["outputItems"][0]["status"], "incomplete");
+    let stored_content: Value =
+        sqlx::query_scalar("SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1")
+            .bind(stored_id)
+            .fetch_one(&fixture.pool)
+            .await?;
     assert_eq!(
-        fixture.send(Method::DELETE, &stored_path, Some(OWNER), None).await?.0,
+        stored_content["metadata"]["scarlett"]["response"]["status"],
+        "incomplete"
+    );
+    assert_eq!(
+        stored_content["metadata"]["scarlett"]["response"]["incompleteDetails"],
+        json!({"reason":"max_output_tokens"})
+    );
+    assert_eq!(
+        stored_content["metadata"]["scarlett"]["response"]["outputItems"][0]["status"],
+        "incomplete"
+    );
+    assert_eq!(
+        fixture
+            .send(Method::DELETE, &stored_path, Some(OWNER), None)
+            .await?
+            .0,
         StatusCode::OK
     );
     assert_eq!(fixture.counts().await?, (before.0 + 1, before.1 + 1));
     assert_eq!(response_count(fixture).await?, persisted_before);
-    let (status, bare_incomplete) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":AGENT,"input":"Bare incomplete prompt.","store":true
-    }))).await?;
+    let (status, bare_incomplete) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({
+                "agent_id":AGENT,"input":"Bare incomplete prompt.","store":true
+            })),
+        )
+        .await?;
     assert_eq!(status, StatusCode::OK, "{bare_incomplete}");
     assert_eq!(bare_incomplete["status"], "incomplete");
     assert_eq!(bare_incomplete["incomplete_details"], Value::Null);
     assert_eq!(bare_incomplete["completed_at"], Value::Null);
     assert_eq!(bare_incomplete["output"][0]["status"], "incomplete");
-    let bare_id = bare_incomplete["id"].as_str().ok_or("missing bare incomplete id")?;
+    let bare_id = bare_incomplete["id"]
+        .as_str()
+        .ok_or("missing bare incomplete id")?;
     let bare_path = format!("{RESPONSES}/{bare_id}");
     assert_eq!(
-        fixture.send(Method::GET, &bare_path, Some(OWNER), None).await?,
+        fixture
+            .send(Method::GET, &bare_path, Some(OWNER), None)
+            .await?,
         (StatusCode::OK, bare_incomplete.clone())
     );
-    let bare_content: Value = sqlx::query_scalar(
-        "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
-    )
-    .bind(bare_id)
-    .fetch_one(&fixture.pool)
-    .await?;
+    let bare_content: Value =
+        sqlx::query_scalar("SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1")
+            .bind(bare_id)
+            .fetch_one(&fixture.pool)
+            .await?;
     let stored_metadata = &bare_content["metadata"]["scarlett"]["response"];
     assert_eq!(stored_metadata["status"], "incomplete");
     assert!(stored_metadata.get("incompleteDetails").is_none());
     assert_eq!(stored_metadata["outputItems"][0]["status"], "incomplete");
     assert_eq!(
-        fixture.send(Method::DELETE, &bare_path, Some(OWNER), None).await?.0,
+        fixture
+            .send(Method::DELETE, &bare_path, Some(OWNER), None)
+            .await?
+            .0,
         StatusCode::OK
     );
     assert_eq!(fixture.counts().await?, (before.0 + 2, before.1 + 2));
     assert_eq!(response_count(fixture).await?, persisted_before);
-    let (status, refusal) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":AGENT,"input":"Refusal only prompt.","store":true
-    }))).await?;
+    let (status, refusal) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({
+                "agent_id":AGENT,"input":"Refusal only prompt.","store":true
+            })),
+        )
+        .await?;
     assert_eq!(status, StatusCode::OK, "{refusal}");
     assert_eq!(refusal["status"], "completed");
-    assert_eq!(refusal["output"][0]["content"], json!([{
-        "type":"refusal","refusal":"I cannot help with that request."
-    }]));
-    let refusal_id = refusal["id"].as_str().ok_or("missing refusal response id")?;
+    assert_eq!(
+        refusal["output"][0]["content"],
+        json!([{
+            "type":"refusal","refusal":"I cannot help with that request."
+        }])
+    );
+    let refusal_id = refusal["id"]
+        .as_str()
+        .ok_or("missing refusal response id")?;
     let refusal_path = format!("{RESPONSES}/{refusal_id}");
     assert_eq!(
-        fixture.send(Method::GET, &refusal_path, Some(OWNER), None).await?,
+        fixture
+            .send(Method::GET, &refusal_path, Some(OWNER), None)
+            .await?,
         (StatusCode::OK, refusal.clone())
     );
-    let refusal_content: Value = sqlx::query_scalar(
-        "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
-    )
-    .bind(refusal_id)
-    .fetch_one(&fixture.pool)
-    .await?;
-    assert_eq!(refusal_content["parts"], json!([{
-        "type":"text","text":"I cannot help with that request."
-    }]));
-    assert_eq!(refusal_content["metadata"]["scarlett"]["response"]["refusal"], true);
+    let refusal_content: Value =
+        sqlx::query_scalar("SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1")
+            .bind(refusal_id)
+            .fetch_one(&fixture.pool)
+            .await?;
     assert_eq!(
-        fixture.send(Method::DELETE, &refusal_path, Some(OWNER), None).await?.0,
+        refusal_content["parts"],
+        json!([{
+            "type":"text","text":"I cannot help with that request."
+        }])
+    );
+    assert_eq!(
+        refusal_content["metadata"]["scarlett"]["response"]["refusal"],
+        true
+    );
+    assert_eq!(
+        fixture
+            .send(Method::DELETE, &refusal_path, Some(OWNER), None)
+            .await?
+            .0,
         StatusCode::OK
     );
     let retained = (before.0 + 3, before.1 + 3);
@@ -731,7 +961,9 @@ async fn check_prompt_scope_reads(fixture: &Fixture) -> TestResult {
                 .send(Method::PATCH, &item, Some("scope-a"), Some(edit.clone()))
                 .await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_edit}");
-            let (status, draft) = fixture.send(Method::PATCH, &item, Some(scope), Some(edit)).await?;
+            let (status, draft) = fixture
+                .send(Method::PATCH, &item, Some(scope), Some(edit))
+                .await?;
             assert_eq!(status, StatusCode::OK, "{draft}");
             assert_eq!(draft["metadata"]["scarlett.resourceId"], "scope-b");
             assert_eq!(draft["content"], "Edited within scope-b");
@@ -744,7 +976,12 @@ async fn check_prompt_scope_reads(fixture: &Fixture) -> TestResult {
                 .await?;
             assert_eq!(status, StatusCode::OK, "{restored}");
             assert_eq!(restored["content"], "Owned by scope-b");
-            Some(restored["id"].as_str().ok_or("missing restored version")?.to_owned())
+            Some(
+                restored["id"]
+                    .as_str()
+                    .ok_or("missing restored version")?
+                    .to_owned(),
+            )
         } else {
             None
         };
@@ -809,9 +1046,14 @@ async fn check_prompt_scope_reads(fixture: &Fixture) -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::OK, "{owned_versions}");
     assert_eq!(owned_versions["total"], 3);
-    let restored_id = restored_id.as_deref().ok_or("missing scope-b restored version")?;
+    let restored_id = restored_id
+        .as_deref()
+        .ok_or("missing scope-b restored version")?;
     assert_eq!(owned_versions["versions"][0]["id"], restored_id);
-    assert_eq!(owned_versions["versions"][1]["content"], "Edited within scope-b");
+    assert_eq!(
+        owned_versions["versions"][1]["content"],
+        "Edited within scope-b"
+    );
     assert_eq!(owned_versions["versions"][2]["id"], version_b.as_str());
     let version_b_path = format!("{version_list_b}/{version_b}");
     assert_eq!(
@@ -952,7 +1194,7 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
         {"type":"prompt_block","content":"Spoofed identity.","rules":{"operator":"AND","conditions":[{"field":"scarlett__resourceId","operator":"exists"}]}},
         {"type":"text","content":"Last"}
     ]);
-    fixture.seed(agent).await?;
+    fixture.seed_legacy_instructions(agent).await?;
     let mut context = json!({"city":"Montréal","count":5,"person":{"name":"Ada"},"enabled":false,
         "tags":[],"scarlett__resourceId":"not-a-trusted-scope"});
     let (status, response) = fixture
@@ -1119,7 +1361,7 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
     }
     let mut agent = config("prompt-over-budget");
     agent["instructions"] = json!([{"type":"prompt_block","content":"Never sent","rules":deep}]);
-    fixture.seed(agent).await?;
+    fixture.seed_legacy_instructions(agent).await?;
     let mut agent = config("prompt-over-output");
     agent["instructions"] = json!([{"type":"prompt_block","content":"{{word}}".repeat(12)}]);
     fixture.seed(agent).await?;
@@ -1172,7 +1414,78 @@ async fn child(url: &str) -> TestResult {
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await?;
     check_json_schema(&fixture).await?;
-    check_disabled_tools(&fixture).await
+    check_disabled_tools(&fixture).await?;
+    check_persisted_completion(&fixture).await
+}
+
+async fn check_persisted_completion(fixture: &Fixture) -> TestResult {
+    let agent = "mounted-completion-agent";
+    let (status, created) = fixture
+        .send(Method::POST, AGENTS, None, Some(config(agent)))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let version = created["resolvedVersionId"]
+        .as_str()
+        .ok_or("no published version")?;
+    let (status, response) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({
+                "agent_id":agent,"input":"Persist partial completion.","store":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let id = response["id"].as_str().ok_or("no stored response id")?;
+
+    let (status, updated) = fixture
+        .send(
+            Method::PATCH,
+            &format!("{AGENTS}/{agent}"),
+            None,
+            Some(json!({"instructions":"Instructions after execution.","autoPublish":true})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_ne!(
+        updated["activeVersionId"]
+            .as_str()
+            .ok_or("no new active version")?,
+        version
+    );
+
+    let (status, stored) = fixture
+        .send(Method::GET, &format!("{RESPONSES}/{id}"), Some(OWNER), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["status"], "incomplete");
+    assert_eq!(
+        stored["incomplete_details"],
+        json!({"reason":"max_output_tokens"})
+    );
+    assert_eq!(
+        stored["output"],
+        json!([{"id":id,"type":"message","role":"assistant","status":"completed",
+        "content":[{"type":"output_text","text":"Partial answer.","annotations":[],"logprobs":[]}]}])
+    );
+    assert_eq!(
+        stored["usage"],
+        json!({"input_tokens":73,"output_tokens":19,"total_tokens":92,
+        "input_tokens_details":{"cached_tokens":32},"output_tokens_details":{"reasoning_tokens":7}})
+    );
+    assert_eq!(stored["model"], "openai/gpt-4o-mini-2024-07-18");
+    assert_eq!(stored["created_at"], 1_783_515_101);
+    assert_eq!(stored.get("completed_at"), Some(&Value::Null));
+    assert!(stored.get("agentVersion").is_none());
+    assert_eq!(stored, response);
+
+    let stored_version: Option<String> = sqlx::query_scalar(
+        "SELECT content::jsonb #>> '{metadata,scarlett,response,agentVersion}' FROM public.scarlett_messages WHERE id=$1",
+    ).bind(id).fetch_one(&fixture.pool).await?;
+    assert_eq!(stored_version.as_deref(), Some(version));
+    Ok(())
 }
 
 async fn check_disabled_tools(fixture: &Fixture) -> TestResult {
@@ -1345,24 +1658,27 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
         let captured = Arc::clone(&captured);
         let pool = pool.clone();
         async move {
-            let prompt = body["input"].as_array().and_then(|input| input.last())
-                .and_then(|message| message.pointer("/content/0/text")).and_then(Value::as_str);
-            let (status, incomplete_details) = if prompt == Some("Second prompt.") {
+            let prompt: Option<String> = body["input"].as_array().and_then(|input| input.last())
+                .and_then(|message| message.pointer("/content/0/text")).and_then(Value::as_str)
+                .map(str::to_owned);
+            let prompt_ref = prompt.as_deref();
+            let persisted_partial = prompt_ref == Some("Persist partial completion.");
+            let (status, incomplete_details) = if persisted_partial || prompt_ref == Some("Second prompt.") {
                 ("incomplete", Some(json!({"reason":"max_output_tokens"})))
-            } else if prompt == Some("Bare incomplete prompt.") {
+            } else if prompt_ref == Some("Bare incomplete prompt.") {
                 ("incomplete", None)
             } else {
                 ("completed", None)
             };
-            let fail = prompt == Some("Provider failure.");
-            let tool = match prompt {
+            let fail = prompt_ref == Some("Provider failure.");
+            let tool = match prompt_ref {
                 Some("Unexpected disabled tool.") => Some("list-available-agents"),
                 Some("Unexpected tool.") => Some("unexpected"),
                 _ => None,
             };
-            let revoke_access = prompt == Some("Publication race.");
-            let delete_inflight_parent = prompt == Some("Delete during provider call.");
-            let content = match prompt {
+            let revoke_access = prompt_ref == Some("Publication race.");
+            let delete_inflight_parent = prompt_ref == Some("Delete during provider call.");
+            let content = match prompt_ref {
                 Some("Refusal only prompt.") => json!([{"type":"refusal","refusal":"I cannot help with that request."}]),
                 Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
@@ -1372,6 +1688,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 Some("Freeform schema prompt.") => json!([{"type":"output_text","text":"{\"freeform\":true}"}]),
                 Some("Lax schema prompt.") => json!([{"type":"output_text","text":"{\"n\":42}"}]),
                 Some("Implicit schema prompt.") => json!([{"type":"output_text","text":"{\"v\":\"hello\"}"}]),
+                Some("Persist partial completion.") => json!([{"type":"output_text","text":"Partial answer."}]),
                 Some("Compose via generate.") => json!([{"type":"output_text","text":TEST_REPLY}]),
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
@@ -1411,6 +1728,24 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
             if let Some(details) = incomplete_details {
                 response["incomplete_details"] = details;
             }
+            match prompt_ref {
+                Some("First prompt.") => {
+                    response["created_at"] = json!(1_783_515_101);
+                    response["completed_at"] = json!(1_783_515_103);
+                }
+                Some("Persist partial completion.") => {
+                    response["model"] = json!("gpt-4o-mini-2024-07-18");
+                    response["created_at"] = json!(1_783_515_101);
+                    response["output"][0]["status"] = json!("completed");
+                    response["usage"] = json!({"input_tokens":73,"output_tokens":19,"total_tokens":92,
+                        "input_tokens_details":{"cached_tokens":32},"output_tokens_details":{"reasoning_tokens":7}});
+                }
+                Some("Second prompt.") => {
+                    response["output"][0]["status"] = json!("incomplete");
+                    response["usage"] = json!({"input_tokens":41,"output_tokens":8});
+                }
+                _ => {}
+            }
             Json(response).into_response()
         }
     }))
@@ -1420,7 +1755,7 @@ fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
     assert_eq!(
         requests.len(),
-        31,
+        32,
         "all requests that reach a provider use the real loopback fixture"
     );
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
@@ -1455,6 +1790,7 @@ fn assert_provider_calls(captured: &Captured) {
         (MODEL, CONFIGURED_INSTRUCTIONS, "Implicit schema prompt.", false, Some(json!({"type":"json_schema","strict":true,"name":"implicit","schema":{"type":"object","properties":{"v":{"type":"string"}},"required":["v"],"additionalProperties":false}}))),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Tools disabled.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected disabled tool.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Persist partial completion.", false, None),
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);

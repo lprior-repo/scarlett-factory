@@ -21,7 +21,10 @@ fn parse(relative: &str) -> Result<Value, Box<dyn Error>> {
 fn assert_json_matches_fixture(actual: &str, fixture: &str) -> TestResult {
     let actual: Value = serde_json::from_str(actual)?;
     let expected: Value = parse(fixture)?;
-    assert_eq!(serde_json::to_string(&actual)?, serde_json::to_string(&expected)?);
+    assert_eq!(
+        serde_json::to_string(&actual)?,
+        serde_json::to_string(&expected)?
+    );
     Ok(())
 }
 
@@ -72,7 +75,10 @@ fn capability_files_match_original_values() -> TestResult {
     for (name, body) in &files {
         assert_json_matches_fixture(
             body,
-            &format!("expected/capabilities/{}.yaml", name.trim_end_matches(".json")),
+            &format!(
+                "expected/capabilities/{}.yaml",
+                name.trim_end_matches(".json")
+            ),
         )?;
     }
     Ok(())

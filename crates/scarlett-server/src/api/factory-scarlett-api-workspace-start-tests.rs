@@ -1,8 +1,11 @@
 use std::path::Path;
 use std::process::Command;
 
+use super::super::registrations;
 use super::*;
-use crate::units::{ProjectReads, factory_session_workspace::Mappings};
+use crate::units::{
+    ProjectReads, factory_request_auth::RequestAuth, factory_session_workspace::Mappings,
+};
 
 #[path = "factory-mounted-contracts/githubpublish.rs"]
 mod githubpublish;
@@ -24,7 +27,9 @@ impl Native {
         let root = temp.path().join("sandboxes");
         fs::create_dir(&root)?;
         let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+                &db.url(),
+            );
         storage.sessions = Self::registry(&root)?;
         storage.integrations = &["github"];
         storage.pool = sqlx::postgres::PgPoolOptions::new()
@@ -72,13 +77,29 @@ impl Native {
     }
 
     fn mapping_repo(&mut self, mirror: &Path, revision: &str, row: &str, slug: &str) -> TestResult {
+        self.mapping_repo_with_write(mirror, revision, row, slug, false)
+    }
+
+    fn mapping_repo_with_write(
+        &mut self,
+        mirror: &Path,
+        revision: &str,
+        row: &str,
+        slug: &str,
+        writable: bool,
+    ) -> TestResult {
         let path = self.temp.path().join("operator-map.json");
         fs::write(&path, json!([{
             "session_id": PUBLIC, "session_row_id": row, "org_id": "local", "owner_id": "local",
             "factory_project_id": PROJECT, "project_repository_id": LINK, "repository_id": REPOSITORY,
-            "repository_slug": slug, "mirror_path": mirror, "revision": revision,
+            "repository_slug": slug, "mirror_path": mirror, "revision": revision, "writable": writable,
         }]).to_string())?;
-        self.storage.session_workspace_map = Some(Arc::new(Mappings::load(&path)?));
+        let mappings = if writable {
+            Mappings::load_with_policy(&path, true, Some("yes"))?
+        } else {
+            Mappings::load(&path)?
+        };
+        self.storage.session_workspace_map = Some(Arc::new(mappings));
         Ok(())
     }
 }
@@ -153,6 +174,102 @@ fn seed_git(parent: &Path) -> TestResult<(PathBuf, String)> {
 }
 
 #[tokio::test]
+async fn mounted_workspace_refuses_foreign_private_session_data() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+
+    assert_eq!(
+        start(&router).await?,
+        (StatusCode::OK, json!({"started":true}))
+    );
+    let detail = format!("/web/user-sessions/{PUBLIC}");
+    let files = format!("/web/workspace/files?workspacePath={PUBLIC}");
+    let content = format!("/web/workspace/file?workspacePath={PUBLIC}&path=proof%2Ftext.txt");
+    assert_eq!(
+        request(&router, Method::GET, &detail, None).await?.0,
+        StatusCode::OK
+    );
+    let (status, index) = request(&router, Method::GET, &files, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        index["paths"]
+            .as_array()
+            .ok_or("file index missing")?
+            .contains(&json!("proof/text.txt"))
+    );
+    let (status, body) = request(&router, Method::GET, &content, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.to_string().contains("snapshot λ"));
+
+    for (org, owner) in [
+        ("local", "fixture-peer"),
+        ("fixture-foreign-org", "fixture-peer"),
+    ] {
+        let before = sqlx::query_scalar::<_, Value>(
+            "UPDATE source_control_sessions SET org_id=$2, user_id=$3, title='Private fixture title' \
+             WHERE id=$1::uuid RETURNING to_jsonb(source_control_sessions)",
+        )
+        .bind(ROW)
+        .bind(org)
+        .bind(owner)
+        .fetch_one(&native.storage.pool)
+        .await?;
+        for (method, path) in [
+            (Method::POST, format!("{detail}/sandbox/start")),
+            (Method::POST, format!("{detail}/sandbox/recreate")),
+            (Method::DELETE, detail.clone()),
+            (Method::GET, detail.clone()),
+            (Method::GET, files.clone()),
+            (Method::GET, content.clone()),
+        ] {
+            let (status, body) = request(&router, method.clone(), &path, None).await?;
+            assert!(
+                matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+                "{method} {path}: {status} {body}"
+            );
+            let text = body.to_string();
+            for private in [
+                PUBLIC,
+                ROW,
+                owner,
+                "fixture-foreign-org",
+                "Private fixture title",
+                "snapshot λ",
+                "proof/text.txt",
+            ] {
+                assert!(!text.contains(private), "{method} {path} exposed {private}");
+            }
+            let sep = if path.contains('?') { '&' } else { '?' };
+            let claimed = Request::builder()
+                .method(method)
+                .uri(format!("{path}{sep}orgId={org}&userId={owner}"))
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("content-type", "application/json")
+                .header("x-org-id", org)
+                .header("x-user-id", owner)
+                .body(Body::from(json!({"orgId":org,"userId":owner}).to_string()))?;
+            assert_eq!(request_json(&router, claimed).await?, (status, body));
+        }
+        let after = sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(s) FROM source_control_sessions s WHERE id=$1::uuid",
+        )
+        .bind(ROW)
+        .fetch_one(&native.storage.pool)
+        .await?;
+        assert_eq!(after, before);
+        assert_eq!(git(&native.checkout(), &["rev-parse", "HEAD"])?, pin);
+        assert_eq!(
+            fs::read_to_string(native.checkout().join("proof/text.txt"))?,
+            "snapshot λ\n"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
@@ -175,7 +292,10 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
             .len(),
         1
     );
-    assert_eq!(discovery["workspaces"][0]["id"], KEY);
+    let discovered_workspace = &discovery["workspaces"][0];
+    assert_eq!(discovered_workspace["id"], KEY);
+    assert_eq!(discovered_workspace["source"], "legacy");
+    assert!(discovered_workspace.get("agentId").is_none());
     let detail = format!("{PREFIX}/{KEY}");
     let (status, body) = request(&router, Method::GET, &detail, None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -202,6 +322,107 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
     absent(&router).await?;
     assert!(native.storage.sessions.registered_workspace(KEY).is_none());
     assert!(!native.checkout().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_revision_identity_fences_recycled_registration() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let first = native.router();
+    assert_eq!(
+        start(&first).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
+    let auth = RequestAuth {
+        user_id: "local".to_owned(),
+        org_id: "local".to_owned(),
+    };
+    let (captured_revision, captured) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("pinned workspace read was not authorized")?;
+    assert_eq!(captured_revision, pin);
+    assert_eq!(captured.pinned_revision(), pin);
+    let initial_lease = registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+        .await?
+        .ok_or("current registration did not admit publication")?;
+    assert_eq!(initial_lease.pinned_revision(), pin);
+    initial_lease.release().await?;
+
+    let old_session = native
+        .storage
+        .sessions
+        .get_session(PUBLIC)
+        .ok_or("session missing")?;
+    native
+        .storage
+        .sessions
+        .retire_materialized_checkout(&old_session)
+        .await?;
+    native.restart_registry()?;
+    let recycled_revision = git(&mirror, &["rev-parse", "HEAD"])?;
+    assert_ne!(recycled_revision, pin);
+    native.mapping(&mirror, &recycled_revision, ROW)?;
+    let recycled = native.router();
+    assert_eq!(
+        start(&recycled).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
+    let (recycled_revision, current) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("recycled pinned workspace read was not authorized")?;
+    assert_eq!(current.pinned_revision(), recycled_revision);
+    assert_ne!(current.pinned_revision(), captured.pinned_revision());
+    assert!(!current.same_registration(&captured));
+    assert!(
+        registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+            .await?
+            .is_none(),
+        "recycled registration must not publish for the staged old identity"
+    );
+    let current_lease = registrations::publication_lease(&native.storage, &auth, KEY, &current)
+        .await?
+        .ok_or("current registration did not admit publication")?;
+    assert_eq!(current_lease.pinned_revision(), recycled_revision);
+    current_lease.release().await?;
+
+    let recycled_session = native
+        .storage
+        .sessions
+        .get_session(PUBLIC)
+        .ok_or("recycled session missing")?;
+    native
+        .storage
+        .sessions
+        .retire_materialized_checkout(&recycled_session)
+        .await?;
+    native.restart_registry()?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let same_revision = native.router();
+    assert_eq!(
+        start(&same_revision).await?,
+        (StatusCode::OK, json!({"started": true}))
+    );
+    let (_, same_revision_identity) =
+        registrations::read_with_identity(&native.storage, &auth, KEY, |_, revision| {
+            revision.to_owned()
+        })
+        .await?
+        .ok_or("same-revision registration read was not authorized")?;
+    assert_eq!(same_revision_identity.pinned_revision(), pin);
+    assert!(
+        registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+            .await?
+            .is_none(),
+        "a recycled registration must reject the original registration identity"
+    );
     Ok(())
 }
 

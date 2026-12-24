@@ -423,19 +423,39 @@ pub(super) fn SlackSettingsPage(project_id: String) -> Element {
 
 #[component]
 fn SettingsShell(project_id: String, current: Option<Section>, children: Element) -> Element {
+    let selected = match current {
+        Some(Section::NewSkill) => Some(Section::Skills),
+        other => other,
+    };
+    let navigator = use_navigator();
+    let factory = project_id.clone();
     rsx! {
         div { class: "settings",
             nav { class: "settings-nav", aria_label: "Settings sections",
+                Link { to: Route::Home {}, class: "brand",
+                    img { src: asset!("/assets/favicon.svg"), alt: "", width: "28", height: "28" }
+                    "Scarlett"
+                }
                 Link {
                     to: Route::FactoryHome { project_id: project_id.clone() },
                     class: "settings-return",
                     "Back to factory"
                 }
+                select {
+                    aria_label: "Settings section",
+                    onchange: move |event| {
+                        navigator.push(Route::Settings { project_id: factory.clone(), section: event.value() });
+                    },
+                    if selected.is_none() { option { value: "", disabled: true, "Choose section" } }
+                    for entry in SECTIONS {
+                        option { key: "{entry.key()}", value: entry.key(), selected: selected == Some(entry), "{entry.label()}" }
+                    }
+                }
                 for entry in SECTIONS {
                     Link {
                         key: "{entry.key()}",
                         to: Route::Settings { project_id: project_id.clone(), section: entry.key().into() },
-                        class: if Some(entry) == current || (entry == Section::Skills && current == Some(Section::NewSkill)) { "active" } else { "" },
+                        aria_current: if Some(entry) == selected { "page" } else { "false" },
                         "{entry.label()}"
                     }
                 }
@@ -475,7 +495,7 @@ fn ProfileView(session: Session) -> Element {
         section { class: "settings-group", "aria-labelledby": "settings-profile",
             h1 { id: "settings-profile", "Profile" }
             p { class: "muted", "Your signed-in identity for this Scarlett deployment." }
-            dl {
+            dl { class: "facts",
                 dt { "Name" }
                 dd { "{user.name.as_deref().unwrap_or(\"Not provided\")}" }
                 dt { "Email" }
@@ -502,11 +522,12 @@ fn PreferenceSettings() -> Element {
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-preferences",
             h1 { id: "settings-preferences", "Preferences" }
-            p { class: "muted", "Stored in this browser." }
+            p { id: "settings-theme-storage", class: "muted", "Saved in this browser when local storage is available." }
             label { r#for: "settings-theme", "Theme" }
-            p { class: "muted", "Color scheme for the interface." }
+            p { id: "settings-theme-help", class: "muted", "Color scheme for the interface. System uses your device’s current color preference." }
             select {
                 id: "settings-theme",
+                aria_describedby: "settings-theme-storage settings-theme-help",
                 onchange: move |event| {
                     if let Some(choice) = Theme::parse(&event.value()) {
                         store_theme(choice);

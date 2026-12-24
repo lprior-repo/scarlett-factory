@@ -95,7 +95,7 @@ pub fn terminal_event(
     let username = pull_request
         .get("author")
         .and_then(Value::as_str)
-        .map(|author| crate::domain::js_text::js_trim(author))
+        .map(crate::domain::js_text::js_trim)
         .filter(|author| !author.is_empty())
         .unwrap_or("factory-reconciler");
     let mut project = Map::new();

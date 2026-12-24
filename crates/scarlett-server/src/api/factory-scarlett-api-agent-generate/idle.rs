@@ -149,7 +149,7 @@ pub(super) async fn handle(mut job: Generation) -> Response {
         body.shift_remove("maxIdleMs");
         body.shift_remove("untilIdle");
     }
-    let response = execute(job, None).await;
+    let response = execute(job, None, None).await;
     if response.status() != StatusCode::OK
         || !response
             .headers()
@@ -414,9 +414,7 @@ impl Relay {
                 "Agent continuation limit exceeded",
             ))));
         }
-        let Some(template) = self.continuation.as_ref() else {
-            return None;
-        };
+        let template = self.continuation.as_ref()?;
         let mut job = clone_generation(template);
         let directive = Value::Array(ready.iter().map(|task| json!({"toolCallId":task.tool_call_id,"result":task.result,"error":task.error})).collect()).to_string();
         append_instruction(&mut job.input, &job.agent, continuation_directive(&ready));
@@ -424,7 +422,7 @@ impl Relay {
         job.is_stream = true;
         job.run_id = Uuid::new_v4().to_string();
         let next_run_id = job.run_id.clone();
-        let response = execute(job, None).await;
+        let response = execute(job, None, None).await;
         if response.status() != StatusCode::OK
             || !response
                 .headers()
@@ -664,30 +662,30 @@ fn validate_idle_body(input: &Value, headers: &HeaderMap) -> Result<Duration, Re
     let invalid =
         |field: &str, message: &str| super::completion::invalid_request(headers, field, message);
     for field in ["maxIdleMs"] {
-        if let Some(value) = input.get(field) {
-            if !value.as_f64().is_some_and(|value| {
+        if let Some(value) = input.get(field)
+            && !value.as_f64().is_some_and(|value| {
                 value.is_finite() && value > 0.0 && value.fract() == 0.0 && value <= u64::MAX as f64
-            }) {
-                return Err(invalid(field, "Expected a positive integer"));
-            }
+            })
+        {
+            return Err(invalid(field, "Expected a positive integer"));
         }
     }
     if let Some(value) = input.get("untilIdle") {
         match value {
             Value::Bool(_) => {}
             Value::Object(options) => {
-                if let Some(value) = options.get("maxIdleMs") {
-                    if !value.as_f64().is_some_and(|value| {
+                if let Some(value) = options.get("maxIdleMs")
+                    && !value.as_f64().is_some_and(|value| {
                         value.is_finite()
                             && value > 0.0
                             && value.fract() == 0.0
                             && value <= u64::MAX as f64
-                    }) {
-                        return Err(invalid(
-                            "untilIdle",
-                            "Expected a positive integer maxIdleMs",
-                        ));
-                    }
+                    })
+                {
+                    return Err(invalid(
+                        "untilIdle",
+                        "Expected a positive integer maxIdleMs",
+                    ));
                 }
             }
             _ => return Err(invalid("untilIdle", "Expected boolean or options object")),

@@ -289,7 +289,8 @@ pub fn joined_card_wire(
                 .iter()
                 .map(|entry| {
                     let mut entry = entry.clone();
-                    if let Some(map) = entry.as_object_mut().filter(|map| map["stage"] == "review")
+                    if let Some(map) = entry.as_object_mut()
+                        && map.get("stage").and_then(Value::as_str) == Some("review")
                     {
                         map.insert("stage".into(), Value::String("pr-review".into()));
                     }

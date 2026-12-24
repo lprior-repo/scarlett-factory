@@ -113,12 +113,17 @@ async fn responses(
     Json(body): Json<Value>,
 ) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
-    let emit_call = body["input"]
-        .as_array()
-        .and_then(|input| input.last())
-        .and_then(|item| item.pointer("/content/0/text"))
-        .and_then(Value::as_str)
-        == Some(REQUEST_TOOL);
+    let emit_call = body["input"].as_array().is_some_and(|input| {
+        !input
+            .iter()
+            .any(|item| item["type"] == "function_call_output")
+            && input.iter().any(|item| {
+                item["role"] == "user"
+                    && item["content"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(|part| part["text"] == REQUEST_TOOL))
+            })
+    });
     let stream = body["stream"] == true;
     captured.lock().unwrap().push(body);
     let mut reply = json!({
@@ -177,7 +182,7 @@ async fn generate(
     agent_id: &str,
     extra: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
-    let mut body = json!({"messages": PROMPT, "runId": format!("stored-run-{agent_id}")});
+    let mut body = json!({"messages": PROMPT, "runId": format!("stored-run-{agent_id}-{}", uuid::Uuid::new_v4())});
     if let Some(object) = extra.as_object() {
         for (key, value) in object {
             body[key.clone()] = value.clone();

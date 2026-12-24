@@ -6,10 +6,6 @@ use scarlett_runtime::memory::om::reflector::{
 };
 use serde_json::Value;
 
-
-
-
-
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture(source: &str) -> Result<Vec<Value>, serde_json::Error> {
@@ -29,8 +25,6 @@ fn extractor_set(name: &str) -> Result<ExtractorSet, io::Error> {
         other => Err(io::Error::other(format!("unknown extractor set {other:?}"))),
     }
 }
-
-
 
 #[test]
 fn compression_guidance_levels_match_original() {
@@ -52,7 +46,3 @@ fn compression_guidance_levels_match_original() {
         include_str!("parity/om/prompts/compression-guidance-4.txt")
     );
 }
-
-
-
-

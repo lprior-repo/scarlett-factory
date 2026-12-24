@@ -1,6 +1,13 @@
 [Unit]
 Description=Scarlett native Rust server on 127.0.0.1:4112
 After=network-online.target
+# Ride out a database outage of at least 30 minutes, then stop a service that
+# never starts. Every start counts, also a manual one. A server that cannot start
+# exits within about 30 s and restarts 30 s later: 80 such starts take 40 to 80
+# minutes, well inside the window. A server that hangs without exiting is stopped
+# by TimeoutStartSec instead and is retried without end.
+StartLimitIntervalSec=10800
+StartLimitBurst=80
 
 [Service]
 Type=exec
@@ -16,13 +23,37 @@ Environment=PORT=4112
 Environment=SCARLETT_LISTEN_ADDRESS=127.0.0.1
 Environment=SCARLETT_UI_DIST=ui
 Environment=SCARLETT_DIOXUS_UI_DIST=ui
+Environment=SCARLETT_ARTIFACT_STORE=%h/.local/state/scarlett/artifacts
+Environment=SCARLETT_VERIFICATION_REQUESTS=%h/.local/state/scarlett/verification/requests
+Environment=SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/receipts
+Environment=SCARLETT_VERIFIER_PUBLIC_KEY=%h/.config/scarlett/verifier/verifier.pub
+Environment=SCARLETT_VERIFIER_POLICY=%h/.config/scarlett/verifier/policy.json
 UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
-ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 120 --retry-connrefused --retry-delay 1 --retry-max-time 120 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready
-TimeoutStartSec=130
+# Wait for readiness as long as the server lives: a first upgrade can take
+# minutes. When the server has died, fail at once so that Restart= takes over.
+ExecStartPost=/bin/sh -c 'until curl --disable --noproxy "*" --fail --silent --max-time 4 --output /dev/null http://127.0.0.1:4112/ready; do kill -0 "$MAINPID" 2>/dev/null || { echo "The server exited before it was ready." >&2; exit 1; }; sleep 1; done'
+TimeoutStartSec=630
 Restart=on-failure
-RestartSec=10
+RestartSec=30
 TimeoutStopSec=60
+# Never add RestrictSUIDSGID: its filter fails every openat2 call, which the
+# server needs to start and every workspace needs to be read. NoNewPrivileges
+# already stops setuid gain. Never add RestrictNamespaces, PrivateUsers or the
+# Protect*/Private* mount directives either: they break or change the user
+# namespaces that bubblewrap needs.
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+# The sandbox limits each process; these cap the server and all jobs together.
+# Four concurrent jobs at the default 1024 tasks fit under TasksMax. Jobs mark
+# themselves as the first victims of an out-of-memory kill, and OOMPolicy keeps
+# such a kill from stopping the whole service.
+MemoryHigh=70%
+MemoryMax=80%
+TasksMax=6144
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

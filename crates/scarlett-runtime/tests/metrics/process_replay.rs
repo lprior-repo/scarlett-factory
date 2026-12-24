@@ -11,8 +11,6 @@ use scarlett_runtime::metrics::{
 };
 use serde_json::Value;
 
-
-
 type TestResult = Result<(), Box<dyn Error>>;
 type Record = (String, f64, BTreeMap<String, String>);
 
@@ -147,8 +145,6 @@ impl ProcessSource for ReplaySource {
             .ok_or_else(|| "process replay exhausted".to_owned())?
     }
 }
-
-
 
 #[test]
 fn cpu_limit_cores_caps_quota_and_falls_back_when_unavailable() {

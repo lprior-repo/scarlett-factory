@@ -337,6 +337,100 @@ async fn spec_207_every_failure_class_fits_the_table(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn an_existing_event_table_is_upgraded_to_accept_unknown_run_ends(pool: PgPool) {
+    installed(&pool).await;
+    sqlx::raw_sql(
+        "ALTER TABLE scarlett.event DROP CONSTRAINT event_outcome_check, \
+         ADD CONSTRAINT event_outcome_check CHECK (outcome IN ('complete', 'error', 'interrupted'))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let id = "factory-kickoff:k1:1";
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+
+    ensure_schema(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000)
+        .await
+        .unwrap();
+    assert!(matches!(
+        audit_unknown_run_end(&mut tx, &run(id), 1_797_210_000_000).await,
+        Err(EventError::AuditConflict(_))
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(count(&pool).await, 1);
+
+    let error = sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, run_id, outcome) \
+         VALUES ('x', 'run_end', now(), 'org', 'p1', 'r', 'lost')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("event_outcome_check"), "{error}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn an_existing_event_table_is_upgraded_to_accept_run_events_and_publishes(pool: PgPool) {
+    installed(&pool).await;
+    sqlx::raw_sql(
+        "ALTER TABLE scarlett.event DROP CONSTRAINT event_kind_check, DROP CONSTRAINT event_run_id_check, \
+         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit')), \
+         ADD CONSTRAINT event_check3 CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let publish = Publish {
+        kind: "candidate_branch",
+        repository: "https://example.invalid/r.git",
+        branch: "scarlett/x",
+        commit: "c1",
+        tree: "t1",
+    };
+    let at = 1_797_210_000_000;
+    let id = "factory-kickoff:legacy-kind:1";
+    assert!(record_run_start(&pool, &run(id), at, None).await.is_err());
+    assert!(
+        record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .is_err()
+    );
+
+    ensure_schema(&pool).await.unwrap();
+    ensure_schema(&pool).await.unwrap();
+    assert!(record_run_start(&pool, &run(id), at, None).await.unwrap());
+    assert!(record_run_start(&pool, &run("r1"), at, None).await.unwrap());
+    assert!(
+        record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .unwrap()
+    );
+    let commit: String =
+        sqlx::query_scalar("SELECT detail->>'commit' FROM scarlett.event WHERE kind = 'publish'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(commit, "c1");
+    assert_eq!(count(&pool).await, 3);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn spec_208_invalid_run_ends_are_refused_before_the_database(pool: PgPool) {
     installed(&pool).await;
     let end = RunEnd {
@@ -354,4 +448,96 @@ async fn spec_208_invalid_run_ends_are_refused_before_the_database(pool: PgPool)
         Err(EventError::InvalidTime(_))
     ));
     assert_eq!(count(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn a_cost_the_event_store_cannot_hold_is_refused_before_anything_is_saved(pool: PgPool) {
+    installed(&pool).await;
+    let at = 1_797_210_000_000;
+    for cost in [f64::INFINITY, 100_000_000.0, 99_999_999.999_999_9] {
+        let end = RunEnd {
+            outcome: RunOutcome::Complete,
+            failure: None,
+            model: None,
+            usage: Some(Usage {
+                tokens: Some(1),
+                cost_usd: Some(cost),
+            }),
+        };
+        let mut tx = pool.begin().await.unwrap();
+        assert!(
+            matches!(
+                save_run_completion(&mut tx, "r1", "owner", at, &end).await,
+                Err(EventError::UnstorableCost)
+            ),
+            "a receipt was accepted for {cost}"
+        );
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            record_run_end(&pool, &run("r1"), at, &end).await,
+            Err(EventError::UnstorableCost)
+        ));
+    }
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett.kickoff_completion")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(receipts, 0);
+
+    let end = RunEnd {
+        outcome: RunOutcome::Complete,
+        failure: None,
+        model: None,
+        usage: Some(Usage {
+            tokens: None,
+            cost_usd: Some(99_999_999.999_999),
+        }),
+    };
+    assert!(record_run_end(&pool, &run("r1"), at, &end).await.unwrap());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn stay_times_that_are_not_dates_never_reach_the_append_only_log(pool: PgPool) {
+    installed(&pool).await;
+    let id = card(
+        &pool,
+        json!([
+            {"stage": "a", "enteredAt": "-infinity"},
+            {"stage": "b", "enteredAt": "infinity"},
+            {"stage": "c", "enteredAt": "now"},
+            {"stage": "d", "enteredAt": "yesterday", "exitedAt": "tomorrow"},
+            {"stage": "e", "enteredAt": "2026-12-01T10:00:00Z", "exitedAt": "infinity"},
+            {"stage": "f", "enteredAt": "2026-12-01t11:00:00+02:00"}
+        ]),
+    )
+    .await;
+    assert_eq!(
+        stage_events(&pool, &id).await,
+        vec![
+            ev("stage_enter", "f", "2026-12-01T09:00:00.000", None),
+            ev("stage_enter", "e", "2026-12-01T10:00:00.000", None),
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn a_fresh_database_gets_every_table_the_run_settlement_writes(pool: PgPool) {
+    installed(&pool).await;
+    ensure_schema(&pool).await.unwrap();
+    for table in [
+        "kickoff_completion",
+        "kickoff_completion_telemetry",
+        "kickoff_telemetry_drain",
+        "event",
+    ] {
+        let present: bool = sqlx::query_scalar("SELECT to_regclass('scarlett.' || $1) IS NOT NULL")
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(present, "scarlett.{table} was not created");
+    }
 }

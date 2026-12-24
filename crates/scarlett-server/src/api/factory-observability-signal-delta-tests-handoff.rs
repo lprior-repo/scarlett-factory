@@ -71,9 +71,15 @@ async fn feedback_review_route_denials_leave_cursor_unchanged_then_patch_is_visi
     );
     let (status, detail) = get_json(&router, "/api/observability/feedback/fb-local").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["feedback"], updated);
+    let expected_get = json!({
+        "feedbackId": "fb-local",
+        "reviewStatus": "reviewed",
+        "comment": "keep",
+        "timestamp": "2026-01-01T10:00:00.000Z",
+    });
+    assert_eq!(detail["feedback"], expected_get);
     let delta = get_delta(&router, "feedback", &format!("mode=delta&after={before}")).await?;
-    assert_eq!(delta["feedback"], json!([updated]));
+    assert_eq!(delta["feedback"], json!([expected_get]));
     assert_eq!(delta["delta"]["hasMore"], false);
     Ok(())
 }

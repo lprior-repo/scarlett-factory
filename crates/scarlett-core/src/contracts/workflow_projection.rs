@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::contracts::js_json::array_index;
 use crate::contracts::workflow_journal::{
     WorkflowJournalError, WorkflowRunEntry, materialize_state,
 };
 use crate::contracts::workflow_steps::{WorkflowStepsError, latest_step_results};
-use crate::contracts::js_json::array_index;
 
 pub const STEP_RESULT_SUMMARY_FIELDS: [&str; 6] = [
     "status",

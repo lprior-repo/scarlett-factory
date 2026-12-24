@@ -8,16 +8,18 @@
 //! wins, never overwritten) and clears the live slot, so mutated bytes are
 //! never served and the content address can be re-ingested with verified bytes.
 
-use std::fs::{self, File};
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests {
-    use super::{read_bounded, ArtifactStore, MAX_ARTIFACT_BYTES};
     use super::access::{ArtifactAccessScope, AuthorizedAccess};
+    use super::{ArtifactStore, MAX_ARTIFACT_BYTES, read_bounded};
     use ring::signature::KeyPair;
     use std::fs;
     use std::io;
@@ -30,10 +32,18 @@ mod tests {
         fs::write(&file, b"proof")?;
 
         assert_eq!(read_bounded(&file, 5)?, b"proof");
-        assert_eq!(read_bounded(&file, 4).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&file, 4).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
         fs::write(&file, b"")?;
         assert_eq!(read_bounded(&file, 0)?, b"");
-        assert_eq!(read_bounded(&directory.path().join("missing"), 5).err().map(|error| error.kind()), Some(io::ErrorKind::NotFound));
+        assert_eq!(
+            read_bounded(&directory.path().join("missing"), 5)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
         Ok(())
     }
 
@@ -45,8 +55,16 @@ mod tests {
         fs::write(&regular, b"contents")?;
         let link = directory.path().join("link");
         std::os::unix::fs::symlink(&regular, &link)?;
-        assert_eq!(read_bounded(&link, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
-        assert_eq!(read_bounded(directory.path(), 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&link, 64).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert_eq!(
+            read_bounded(directory.path(), 64)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
 
         let fifo = directory.path().join("pipe");
         rustix::fs::mkfifoat(
@@ -54,7 +72,74 @@ mod tests {
             &fifo,
             rustix::fs::Mode::from_bits_retain(0o600),
         )?;
-        assert_eq!(read_bounded(&fifo, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            read_bounded(&fifo, 64).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artifact_object_and_index_shard_symlinks_cannot_escape_store() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let store = test_store(directory.path())?;
+        let access = test_access(&store)?;
+        let payload = b"confined artifact bytes";
+        let digest = blake3::hash(payload).to_hex().to_string();
+        let shard = &digest[..2];
+
+        let object_shard = directory.path().join("objects").join(shard);
+        std::os::unix::fs::symlink(outside.path(), &object_shard)?;
+        assert_eq!(
+            store
+                .put_scoped(&access, payload)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!outside.path().join(&digest).exists());
+        fs::remove_file(&object_shard)?;
+
+        let index_shard = directory.path().join("indexes").join(shard);
+        fs::remove_dir(&index_shard)?;
+        std::os::unix::fs::symlink(outside.path(), &index_shard)?;
+        assert_eq!(
+            store
+                .put_scoped(&access, payload)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!outside.path().join(format!("{digest}.rkyv")).exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artifact_reads_do_not_follow_symlinked_shard_directories() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let store = test_store(directory.path())?;
+        let access = test_access(&store)?;
+        let payload = b"read must stay in store";
+        let digest = store.put_scoped(&access, payload)?;
+        let shard = &digest[..2];
+
+        let object_shard = directory.path().join("objects").join(shard);
+        let saved_object_shard = directory.path().join("objects").join("saved-shard");
+        fs::rename(&object_shard, &saved_object_shard)?;
+        fs::write(outside.path().join(&digest), payload)?;
+        std::os::unix::fs::symlink(outside.path(), &object_shard)?;
+        assert_eq!(
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert_eq!(fs::read(outside.path().join(&digest))?, payload);
         Ok(())
     }
 
@@ -72,7 +157,10 @@ mod tests {
     fn test_store(directory: &Path) -> io::Result<ArtifactStore> {
         let authority = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .map_err(|_| io::Error::other("invalid test signing seed"))?;
-        ArtifactStore::initialize_with_trusted_caller_authority(directory, authority.public_key().as_ref())
+        ArtifactStore::initialize_with_trusted_caller_authority(
+            directory,
+            authority.public_key().as_ref(),
+        )
     }
 
     #[test]
@@ -126,21 +214,30 @@ mod tests {
         let store = test_store(directory.path())?;
         let access = test_access(&store)?;
         assert_eq!(
-            store.get_scoped("../escape", &access).err().map(|error| error.kind()),
+            store
+                .get_scoped("../escape", &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidInput)
         );
 
         let digest = store.put_scoped(&access, b"verified bytes")?;
         fs::write(store.object_path(&digest), b"altered bytes")?;
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
 
         let corrupt = store.put_scoped(&access, b"another artifact")?;
         fs::write(store.index_path(&corrupt), b"not an rkyv archive")?;
         assert_eq!(
-            store.get_scoped(&corrupt, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&corrupt, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         Ok(())
@@ -163,14 +260,23 @@ mod tests {
         fs::write(&second_index, &first_bytes)?;
 
         assert_eq!(
-            store.get_scoped(&first, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&first, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert_eq!(
-            store.get_scoped(&second, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&second, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
-        assert_eq!(store.get_scoped(&unaffected, &access)?, b"unaffected artifact");
+        assert_eq!(
+            store.get_scoped(&unaffected, &access)?,
+            b"unaffected artifact"
+        );
         Ok(())
     }
     #[test]
@@ -180,7 +286,10 @@ mod tests {
         let access = test_access(&store)?;
         let oversized = vec![0; MAX_ARTIFACT_BYTES + 1];
         assert_eq!(
-            store.put_scoped(&access, &oversized).err().map(|error| error.kind()),
+            store
+                .put_scoped(&access, &oversized)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidInput)
         );
         Ok(())
@@ -237,7 +346,10 @@ mod tests {
         fs::write(&object_path, b"mutated evidence")?;
 
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert!(!object_path.exists());
@@ -258,7 +370,10 @@ mod tests {
         let digest = store.put_scoped(&access, b"repairable evidence")?;
         fs::write(store.object_path(&digest), b"mutated evidence")?;
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
 
@@ -440,7 +555,10 @@ mod tests {
         fs::write(&index_path, b"corrupted index bytes")?;
 
         assert_eq!(
-            store.get_scoped(&digest, &access).err().map(|error| error.kind()),
+            store
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::InvalidData)
         );
         assert!(!index_path.exists());
@@ -463,9 +581,9 @@ mod verification;
 pub use verification::{CachedEvidence, VerificationCache, VerificationInputs};
 pub mod access;
 pub mod action_key;
-pub mod tree;
 pub mod flight;
 pub mod rejection;
+pub mod tree;
 
 /// Largest accepted artifact. The limit is enforced before any disk writes and
 /// again while reading, including if a file grows after its metadata is read.
@@ -488,16 +606,39 @@ struct ArtifactIndex {
 /// and `get` checks both the bounded rkyv index and the object's BLAKE3 digest.
 pub struct ArtifactStore {
     root: PathBuf,
+    #[cfg(unix)]
+    root_dir: Arc<File>,
 }
 
 impl ArtifactStore {
     /// Opens (creating as needed) a store under `root`.
     pub fn open(root: &Path) -> io::Result<Self> {
-        fs::create_dir_all(root.join("objects"))?;
-        fs::create_dir_all(root.join("indexes"))?;
-        fs::create_dir_all(root.join(QUARANTINE_DIR))?;
+        fs::create_dir_all(root)?;
+        let root = fs::canonicalize(root)?;
+        #[cfg(unix)]
+        let root_dir = {
+            use rustix::fs::{Mode, OFlags, open};
+            let descriptor = open(
+                &root,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            Arc::new(File::from(descriptor))
+        };
+        #[cfg(unix)]
+        for name in ["objects", "indexes", QUARANTINE_DIR, "access"] {
+            let _ = open_directory_at(&root_dir, name, true)?;
+        }
+        #[cfg(not(unix))]
+        {
+            for name in ["objects", "indexes", QUARANTINE_DIR, "access"] {
+                fs::create_dir_all(root.join(name))?;
+            }
+        }
         Ok(Self {
-            root: fs::canonicalize(root)?,
+            root,
+            #[cfg(unix)]
+            root_dir,
         })
     }
 
@@ -509,12 +650,24 @@ impl ArtifactStore {
 
         let digest = blake3::hash(bytes).to_hex().to_string();
         let _writer = self.lock_shard(&digest, true)?;
-        let object_path = self.object_path(&digest);
-        let index_path = self.index_path(&digest);
-        create_parent(&object_path)?;
-        create_parent(&index_path)?;
+        #[cfg(unix)]
+        let (object_dir, index_dir) = (
+            self.open_shard_dir("objects", &digest[..2], true)?,
+            self.open_shard_dir("indexes", &digest[..2], true)?,
+        );
+        #[cfg(not(unix))]
+        let (object_path, index_path) = (self.object_path(&digest), self.index_path(&digest));
+        #[cfg(not(unix))]
+        {
+            create_parent(&object_path)?;
+            create_parent(&index_path)?;
+        }
 
-        if !publish_immutable(&object_path, bytes)? {
+        #[cfg(unix)]
+        let object_published = publish_immutable_at(&object_dir, &digest, bytes)?;
+        #[cfg(not(unix))]
+        let object_published = publish_immutable(&object_path, bytes)?;
+        if !object_published {
             self.reconcile_object(&digest, bytes)?;
         }
 
@@ -525,7 +678,12 @@ impl ArtifactStore {
                 .map_err(|_| invalid_input("artifact length is not representable"))?,
         };
         let encoded = encode_index(&index)?;
-        if !publish_immutable(&index_path, &encoded)? {
+        #[cfg(unix)]
+        let index_published =
+            publish_immutable_at(&index_dir, &format!("{digest}.rkyv"), &encoded)?;
+        #[cfg(not(unix))]
+        let index_published = publish_immutable(&index_path, &encoded)?;
+        if !index_published {
             self.reconcile_index(&digest, &encoded, index.length)?;
         }
 
@@ -544,63 +702,105 @@ impl ArtifactStore {
     }
 
     fn pin(&self, digest: &str) -> io::Result<ArtifactPin> {
+        self.pin_with_lock(digest, false, false)
+    }
+
+    fn pin_with_lock(
+        &self,
+        digest: &str,
+        exclusive: bool,
+        nonblocking: bool,
+    ) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
-        let reader = self.lock_shard(digest, false)?;
-        let index_path = self.index_path(digest);
-        let index = match read_artifact_index(&index_path) {
+        let reader = if nonblocking {
+            self.try_lock_shard(digest, exclusive)?
+        } else {
+            self.lock_shard(digest, exclusive)?
+        };
+        #[cfg(unix)]
+        let index = match read_artifact_index_at(
+            &self.open_shard_dir("indexes", &digest[..2], false)?,
+            &format!("{digest}.rkyv"),
+        ) {
             Ok(index) => index,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
+                return Err(error);
+            }
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
+            Err(error) => {
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
+                return Err(error);
+            }
+        };
+        #[cfg(not(unix))]
+        let index = match read_artifact_index(&self.index_path(digest)) {
+            Ok(index) => index,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
             Err(error) if error.kind() != io::ErrorKind::InvalidData => {
                 return Err(error);
             }
             Err(error) => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
         };
         if let Err(error) = validate_artifact_index(&index, digest) {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(error);
         }
 
-        let object_path = self.object_path(digest);
-        let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
+        #[cfg(unix)]
+        let bytes = match read_bounded_at(
+            &self.open_shard_dir("objects", &digest[..2], false)?,
+            digest,
+            MAX_ARTIFACT_BYTES,
+        ) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
             Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
             Err(error) => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
+                return Err(error);
+            }
+        };
+        #[cfg(not(unix))]
+        let bytes = match read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
+                return Err(error);
+            }
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
+            Err(error) => {
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
         };
         if blake3::hash(&bytes).to_hex().as_str() != digest {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(invalid_data(
                 "artifact content failed integrity verification",
             ));
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(invalid_data("artifact index length mismatch"));
         }
         Ok(ArtifactPin {
             root: self.root.clone(),
+            #[cfg(unix)]
+            root_dir: Arc::clone(&self.root_dir),
             digest: digest.to_owned(),
             bytes,
             reader: Some(reader),
+            exclusive,
             completed: false,
         })
     }
@@ -608,17 +808,91 @@ impl ArtifactStore {
     // Keep a stale reader from unlinking a replacement after quarantine.
     // Shard directories are stable across processes and never replaced by repair.
     fn lock_shard(&self, digest: &str, write: bool) -> io::Result<fs::File> {
+        #[cfg(unix)]
+        let shard = self.open_shard_dir("indexes", &digest[..2], write)?;
+        #[cfg(unix)]
+        let shard = {
+            if write {
+                shard.lock()?
+            } else {
+                shard.lock_shared()?;
+            }
+            return Ok(shard);
+        };
+        #[cfg(not(unix))]
         let path = self.root.join("indexes").join(&digest[..2]);
+        #[cfg(not(unix))]
         if write {
             fs::create_dir_all(&path)?;
         }
+        #[cfg(not(unix))]
         let shard = fs::File::open(path)?;
+        #[cfg(not(unix))]
         if write {
             shard.lock()?;
         } else {
             shard.lock_shared()?;
         }
         Ok(shard)
+    }
+    fn try_lock_shard(&self, digest: &str, write: bool) -> io::Result<fs::File> {
+        #[cfg(unix)]
+        let shard = self.open_shard_dir("indexes", &digest[..2], write)?;
+        #[cfg(unix)]
+        {
+            if write {
+                shard.try_lock().map_err(|error| match error {
+                    std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                    std::fs::TryLockError::Error(error) => error,
+                })?;
+            } else {
+                shard.try_lock_shared().map_err(|error| match error {
+                    std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                    std::fs::TryLockError::Error(error) => error,
+                })?;
+            }
+            return Ok(shard);
+        }
+        #[cfg(not(unix))]
+        let path = self.root.join("indexes").join(&digest[..2]);
+        #[cfg(not(unix))]
+        if write {
+            fs::create_dir_all(&path)?;
+        }
+        #[cfg(not(unix))]
+        let shard = fs::File::open(path)?;
+        #[cfg(not(unix))]
+        if write {
+            shard.try_lock().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                std::fs::TryLockError::Error(error) => error,
+            })?;
+        } else {
+            shard.try_lock_shared().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                std::fs::TryLockError::Error(error) => error,
+            })?;
+        }
+        Ok(shard)
+    }
+
+    #[cfg(unix)]
+    fn open_shard_dir(&self, area: &str, shard: &str, create: bool) -> io::Result<File> {
+        let area = open_directory_at(&self.root_dir, area, false)?;
+        open_directory_at(&area, shard, create)
+    }
+
+    #[cfg(unix)]
+    fn open_shard_dir_under(
+        &self,
+        parent_name: &str,
+        area: &str,
+        shard: &str,
+        create: bool,
+    ) -> io::Result<File> {
+        let parent = open_directory_at(&self.root_dir, parent_name, false)?;
+        let area = open_directory_at(&parent, area, create)?;
+        open_directory_at(&area, shard, create)
     }
 
     fn object_path(&self, digest: &str) -> PathBuf {
@@ -636,21 +910,39 @@ impl ArtifactStore {
     /// conflicting, malformed, or unreadable entry is quarantined as evidence
     /// and replaced by the verified bytes under the same content address.
     fn reconcile_object(&self, digest: &str, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(unix)]
+        let dir = self.open_shard_dir("objects", &digest[..2], false)?;
+        #[cfg(unix)]
+        let existing = read_bounded_at(&dir, digest, MAX_ARTIFACT_BYTES);
+        #[cfg(not(unix))]
         let path = self.object_path(digest);
-        match read_bounded(&path, MAX_ARTIFACT_BYTES) {
+        #[cfg(not(unix))]
+        let existing = read_bounded(&path, MAX_ARTIFACT_BYTES);
+        match existing {
             Ok(existing) if existing == bytes => return Ok(()),
             Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(e),
             _ => self.quarantine_object(digest)?,
         }
-        if !publish_immutable(&path, bytes)? {
+        #[cfg(unix)]
+        let published = publish_immutable_at(&dir, digest, bytes)?;
+        #[cfg(not(unix))]
+        let published = publish_immutable(&path, bytes)?;
+        if !published {
             return Err(invalid_data("artifact changed during repair"));
         }
         Ok(())
     }
 
     fn reconcile_index(&self, digest: &str, encoded: &[u8], length: u64) -> io::Result<()> {
+        #[cfg(unix)]
+        let dir = self.open_shard_dir("indexes", &digest[..2], false)?;
+        #[cfg(unix)]
+        let existing = read_artifact_index_at(&dir, &format!("{digest}.rkyv"));
+        #[cfg(not(unix))]
         let path = self.index_path(digest);
-        match read_artifact_index(&path) {
+        #[cfg(not(unix))]
+        let existing = read_artifact_index(&path);
+        match existing {
             Ok(index)
                 if validate_artifact_index(&index, digest).is_ok() && index.length == length =>
             {
@@ -659,81 +951,130 @@ impl ArtifactStore {
             Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(e),
             _ => self.quarantine_index(digest)?,
         }
-        if !publish_immutable(&path, encoded)? {
+        #[cfg(unix)]
+        let published = publish_immutable_at(&dir, &format!("{digest}.rkyv"), encoded)?;
+        #[cfg(not(unix))]
+        let published = publish_immutable(&path, encoded)?;
+        if !published {
             return Err(invalid_data("index changed during repair"));
         }
         Ok(())
     }
 
     fn quarantine_object(&self, digest: &str) -> io::Result<()> {
-        let destination = self
-            .root
-            .join(QUARANTINE_DIR)
-            .join("objects")
-            .join(&digest[..2])
-            .join(digest);
-        quarantine_no_clobber(&self.object_path(digest), &destination)
+        #[cfg(unix)]
+        {
+            let source = self.open_shard_dir("objects", &digest[..2], false)?;
+            let destination =
+                self.open_shard_dir_under(QUARANTINE_DIR, "objects", &digest[..2], true)?;
+            return quarantine_no_clobber_at(&source, digest, &destination, digest);
+        }
+        #[cfg(not(unix))]
+        {
+            let destination = self
+                .root
+                .join(QUARANTINE_DIR)
+                .join("objects")
+                .join(&digest[..2])
+                .join(digest);
+            quarantine_no_clobber(&self.object_path(digest), &destination)
+        }
     }
 
     /// Moves a corrupt index out of the live slot, preserving it as
     /// quarantine evidence under the same content address.
-    fn finish_pin(&self, digest: &str, reader: File) -> io::Result<()> {
-        drop(reader);
-        let _writer = self.lock_shard(digest, true)?;
-        let index_path = self.index_path(digest);
-        let index = match read_artifact_index(&index_path) {
+    fn finish_pin(&self, digest: &str, reader: File, exclusive: bool) -> io::Result<()> {
+        let _writer = if exclusive {
+            reader
+        } else {
+            drop(reader);
+            self.lock_shard(digest, true)?
+        };
+        #[cfg(unix)]
+        let index_result = read_artifact_index_at(
+            &self.open_shard_dir("indexes", &digest[..2], false)?,
+            &format!("{digest}.rkyv"),
+        );
+        #[cfg(not(unix))]
+        let index_result = read_artifact_index(&self.index_path(digest));
+        let index = match index_result {
             Ok(index) => index,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(invalid_data("pinned artifact index disappeared"));
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
         if let Err(error) = validate_artifact_index(&index, digest) {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_failed_pin_locked(digest)?;
             return Err(error);
         }
 
-        let object_path = self.object_path(digest);
-        let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
+        #[cfg(unix)]
+        let object_result = read_bounded_at(
+            &self.open_shard_dir("objects", &digest[..2], false)?,
+            digest,
+            MAX_ARTIFACT_BYTES,
+        );
+        #[cfg(not(unix))]
+        let object_result = read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES);
+        let bytes = match object_result {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(invalid_data("pinned artifact object disappeared"));
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
         if blake3::hash(&bytes).to_hex().as_str() != digest {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_failed_pin_locked(digest)?;
             return Err(invalid_data("pinned artifact changed during its lifetime"));
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
-            return Err(invalid_data("pinned artifact index changed during its lifetime"));
+            self.quarantine_failed_pin_locked(digest)?;
+            return Err(invalid_data(
+                "pinned artifact index changed during its lifetime",
+            ));
         }
         drop(_writer);
         Ok(())
     }
 
-    fn quarantine_failed_pin(&self, digest: &str) -> io::Result<()> {
-        let _writer = self.lock_shard(digest, true)?;
+    fn quarantine_after_failed_pin(
+        &self,
+        digest: &str,
+        reader: File,
+        exclusive: bool,
+    ) -> io::Result<()> {
+        if exclusive {
+            let result = self.quarantine_failed_pin_locked(digest);
+            drop(reader);
+            result
+        } else {
+            drop(reader);
+            self.quarantine_failed_pin(digest)
+        }
+    }
+
+    fn quarantine_failed_pin_locked(&self, digest: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        let index_result = read_artifact_index_at(
+            &self.open_shard_dir("indexes", &digest[..2], false)?,
+            &format!("{digest}.rkyv"),
+        );
+        #[cfg(not(unix))]
         let index_path = self.index_path(digest);
-        let index = match read_artifact_index(&index_path) {
+        #[cfg(not(unix))]
+        let index_result = read_artifact_index(&index_path);
+        let index = match index_result {
             Ok(index) => index,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
@@ -744,12 +1085,20 @@ impl ArtifactStore {
         if validate_artifact_index(&index, digest).is_err() {
             return self.quarantine_index(digest);
         }
-        let bytes = match read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES) {
+        #[cfg(unix)]
+        let object_result = read_bounded_at(
+            &self.open_shard_dir("objects", &digest[..2], false)?,
+            digest,
+            MAX_ARTIFACT_BYTES,
+        );
+        #[cfg(not(unix))]
+        let object_result = read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES);
+        let bytes = match object_result {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return self.quarantine_object(digest);
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    || error.kind() == io::ErrorKind::InvalidData =>
+            {
                 return self.quarantine_object(digest);
             }
             Err(error) => return Err(error),
@@ -762,24 +1111,42 @@ impl ArtifactStore {
         }
         Ok(())
     }
+    fn quarantine_failed_pin(&self, digest: &str) -> io::Result<()> {
+        let _writer = self.lock_shard(digest, true)?;
+        self.quarantine_failed_pin_locked(digest)
+    }
 
     fn quarantine_index(&self, digest: &str) -> io::Result<()> {
-        let destination = self
-            .root
-            .join(QUARANTINE_DIR)
-            .join("indexes")
-            .join(&digest[..2])
-            .join(format!("{digest}.rkyv"));
-        quarantine_no_clobber(&self.index_path(digest), &destination)
+        #[cfg(unix)]
+        {
+            let source = self.open_shard_dir("indexes", &digest[..2], false)?;
+            let destination =
+                self.open_shard_dir_under(QUARANTINE_DIR, "indexes", &digest[..2], true)?;
+            let name = format!("{digest}.rkyv");
+            return quarantine_no_clobber_at(&source, &name, &destination, &name);
+        }
+        #[cfg(not(unix))]
+        {
+            let destination = self
+                .root
+                .join(QUARANTINE_DIR)
+                .join("indexes")
+                .join(&digest[..2])
+                .join(format!("{digest}.rkyv"));
+            quarantine_no_clobber(&self.index_path(digest), &destination)
+        }
     }
 }
 
 #[must_use = "an artifact pin revalidates its live entry when released"]
 pub struct ArtifactPin {
     root: PathBuf,
+    #[cfg(unix)]
+    root_dir: Arc<File>,
     digest: String,
     bytes: Vec<u8>,
     reader: Option<File>,
+    exclusive: bool,
     completed: bool,
 }
 
@@ -798,20 +1165,38 @@ impl ArtifactPin {
         }
         let store = ArtifactStore {
             root: self.root.clone(),
+            #[cfg(unix)]
+            root_dir: Arc::clone(&self.root_dir),
         };
         let result = (|| {
+            #[cfg(unix)]
+            let index = read_artifact_index_at(
+                &store.open_shard_dir("indexes", &self.digest[..2], false)?,
+                &format!("{}.rkyv", self.digest),
+            )?;
+            #[cfg(not(unix))]
             let index = read_artifact_index(&store.index_path(&self.digest))?;
             validate_artifact_index(&index, &self.digest)?;
+            #[cfg(unix)]
+            let bytes = read_bounded_at(
+                &store.open_shard_dir("objects", &self.digest[..2], false)?,
+                &self.digest,
+                MAX_ARTIFACT_BYTES,
+            )?;
+            #[cfg(not(unix))]
             let bytes = read_bounded(&store.object_path(&self.digest), MAX_ARTIFACT_BYTES)?;
             if blake3::hash(&bytes).to_hex().as_str() != self.digest {
                 return Err(invalid_data("pinned artifact changed during its lifetime"));
             }
             if u64::try_from(bytes.len()).ok() != Some(index.length) {
-                return Err(invalid_data("pinned artifact index changed during its lifetime"));
+                return Err(invalid_data(
+                    "pinned artifact index changed during its lifetime",
+                ));
             }
             Ok(())
         })();
-        if result.is_err() {
+        if let Err(ref error) = result {
+            tracing::error!(digest = %self.digest, %error, "artifact pin verification failed");
             let _ = self.verify_and_release();
         }
         result
@@ -820,6 +1205,15 @@ impl ArtifactPin {
     pub fn finish(mut self) -> io::Result<Vec<u8>> {
         self.verify_and_release()?;
         Ok(std::mem::take(&mut self.bytes))
+    }
+
+    pub(crate) fn release_without_verifying(mut self) {
+        self.release_pin();
+    }
+
+    fn release_pin(&mut self) {
+        self.reader.take();
+        self.completed = true;
     }
 
     fn verify_and_release(&mut self) -> io::Result<()> {
@@ -833,8 +1227,10 @@ impl ArtifactPin {
         let reader = self.reader.take().expect("pin checked above");
         let result = ArtifactStore {
             root: self.root.clone(),
+            #[cfg(unix)]
+            root_dir: Arc::clone(&self.root_dir),
         }
-        .finish_pin(&self.digest, reader);
+        .finish_pin(&self.digest, reader, self.exclusive);
         self.completed = true;
         result
     }
@@ -842,7 +1238,13 @@ impl ArtifactPin {
 
 impl Drop for ArtifactPin {
     fn drop(&mut self) {
-        let _ = self.verify_and_release();
+        if self.exclusive {
+            self.release_pin();
+            return;
+        }
+        if let Err(error) = self.verify_and_release() {
+            tracing::error!(digest = %self.digest, %error, "artifact verification failed on drop");
+        }
     }
 }
 
@@ -919,12 +1321,155 @@ fn create_parent(path: &Path) -> io::Result<()> {
     fs::create_dir_all(parent)
 }
 
+#[cfg(unix)]
+fn open_directory_at(parent: &File, name: &str, create: bool) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
+    use rustix::io::Errno;
+
+    if create {
+        match mkdirat(parent, name, Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(Errno::EXIST) => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let descriptor = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| match error {
+        Errno::LOOP | Errno::NOTDIR => invalid_data("artifact store path is not a real directory"),
+        _ => error.into(),
+    })?;
+    Ok(File::from(descriptor))
+}
+
+#[cfg(unix)]
+fn publish_immutable_at(parent: &File, name: &str, bytes: &[u8]) -> io::Result<bool> {
+    use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, unlinkat};
+    use rustix::io::Errno;
+
+    let staged_name = format!(".stage-{}", uuid::Uuid::new_v4());
+    let descriptor = openat(
+        parent,
+        staged_name.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut staged = File::from(descriptor);
+    let result = (|| {
+        staged.write_all(bytes)?;
+        staged.sync_all()?;
+        drop(staged);
+        match linkat(parent, staged_name.as_str(), parent, name, AtFlags::empty()) {
+            Ok(()) => {
+                parent.sync_all()?;
+                Ok(true)
+            }
+            Err(Errno::EXIST) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    })();
+    let cleanup = unlinkat(parent, staged_name.as_str(), AtFlags::empty());
+    if let Err(error) = cleanup {
+        if error != Errno::NOENT && result.is_ok() {
+            return Err(error.into());
+        }
+    }
+    result
+}
+
+#[cfg(unix)]
+fn read_bounded_at(parent: &File, name: &str, limit: usize) -> io::Result<Vec<u8>> {
+    use rustix::fs::{FileType, Mode, OFlags, fstat, openat};
+    use rustix::io::Errno;
+
+    let maximum =
+        u64::try_from(limit).map_err(|_| invalid_input("read limit is not representable"))?;
+    let descriptor = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| match error {
+        Errno::NOENT => io::Error::from(error),
+        Errno::LOOP => invalid_data("store entry is a symbolic link"),
+        _ => error.into(),
+    })?;
+    let metadata = fstat(&descriptor)?;
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+        return Err(invalid_data("store entry is not a regular file"));
+    }
+    let length = u64::try_from(metadata.st_size)
+        .map_err(|_| invalid_data("store entry length is not representable"))?;
+    if length > maximum {
+        return Err(invalid_data(
+            "store entry exceeds its configured size limit",
+        ));
+    }
+    let capacity = usize::try_from(length)
+        .map_err(|_| invalid_data("store entry length is not representable"))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve(capacity)
+        .map_err(|_| io::Error::other("could not reserve bounded read buffer"))?;
+    let read_limit = maximum
+        .checked_add(1)
+        .ok_or_else(|| invalid_input("read limit is not representable"))?;
+    File::from(descriptor)
+        .take(read_limit)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(invalid_data(
+            "store entry grew beyond its configured size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn read_artifact_index_at(parent: &File, name: &str) -> io::Result<ArtifactIndex> {
+    let bytes = read_bounded_at(parent, name, MAX_INDEX_BYTES)?;
+    rkyv::from_bytes::<ArtifactIndex, rkyv::rancor::Error>(&bytes)
+        .map_err(|_| invalid_data("artifact index failed rkyv validation"))
+}
+
+#[cfg(unix)]
+fn quarantine_no_clobber_at(
+    source_parent: &File,
+    source_name: &str,
+    destination_parent: &File,
+    destination_name: &str,
+) -> io::Result<()> {
+    use rustix::fs::{AtFlags, linkat, unlinkat};
+    use rustix::io::Errno;
+
+    match linkat(
+        source_parent,
+        source_name,
+        destination_parent,
+        destination_name,
+        AtFlags::empty(),
+    ) {
+        Ok(()) | Err(Errno::EXIST) => {
+            match unlinkat(source_parent, source_name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        }
+        Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let maximum =
         u64::try_from(limit).map_err(|_| invalid_input("read limit is not representable"))?;
     #[cfg(unix)]
     let (file, length) = {
-        use rustix::fs::{fstat, open, FileType, Mode, OFlags};
+        use rustix::fs::{FileType, Mode, OFlags, fstat, open};
         use rustix::io::Errno;
 
         let descriptor = open(

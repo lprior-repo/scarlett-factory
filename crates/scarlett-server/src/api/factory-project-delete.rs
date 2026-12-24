@@ -46,14 +46,14 @@ pub(super) async fn handle(
     if !is_uuid(&project_id) {
         return not_found(headers);
     }
+    let deletion = match begin_project_delete(&storage.pool, &project_id).await {
+        Ok(Some(deletion)) => deletion,
+        Ok(None) => return not_found(headers),
+        Err(error) => return internal(&error, headers),
+    };
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
         Ok(Preflight::Ready(connections)) => {
-            let deletion = match begin_project_delete(&storage.pool, &project_id).await {
-                Ok(Some(deletion)) => deletion,
-                Ok(None) => return not_found(headers),
-                Err(error) => return internal(&error, headers),
-            };
             if let Err(error) = delete_connections(&storage, &connections).await {
                 return internal(&error, headers);
             }
@@ -161,7 +161,7 @@ async fn begin_project_delete(
     project_id: &str,
 ) -> Result<Option<Transaction<'static, Postgres>>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
     let project: Option<String> = sqlx::query_scalar(
@@ -181,7 +181,9 @@ async fn delete_project(
     mut tx: Transaction<'static, Postgres>,
     project_id: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2")
+    sqlx::query(
+        "DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2",
+    )
     .bind(LOCAL)
     .bind(project_id)
     .execute(&mut *tx)

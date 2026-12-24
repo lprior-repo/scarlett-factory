@@ -39,7 +39,6 @@ mod tests {
     use serde_json::Value;
     use std::sync::Arc;
 
-    
     const LIVE_ACTIVE: &str = "/api/agent-controller/code/sessions/active-run-glm-live/active";
     const LIVE_ACTIVE_SCOPE: &str =
         "/api/agent-controller/code/sessions/active-run-glm-live/active?sessionScope=retired";
@@ -47,8 +46,6 @@ mod tests {
     const NEVER_ACTIVE: &str = "/api/agent-controller/code/sessions/active-run-glm-never/active";
     const UNKNOWN_ACTIVE: &str =
         "/api/agent-controller/unknown/sessions/active-run-glm-never/active";
-
-    
 
     async fn replay(
         live_runs: &Arc<LiveRunRegistry>,
@@ -86,6 +83,4 @@ mod tests {
             .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
         (status, content_type, value)
     }
-
-    
 }

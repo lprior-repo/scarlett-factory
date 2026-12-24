@@ -126,10 +126,11 @@ async fn deleting_and_recreating_a_schedule_keeps_both_runs_at_the_same_slot()
     let target = serde_json::json!({"type":"workflow","workflowId":"code-agent-input-processor","inputData":{"phase":"input","messages":[]}});
     schedule(&pool, "recreated", target.clone(), true).await?;
     assert!(tick(&pool, FIRST).await?);
-    let previous: String =
-        sqlx::query_scalar("SELECT last_run_id FROM public.scarlett_schedules WHERE id='recreated'")
-            .fetch_one(&pool)
-            .await?;
+    let previous: String = sqlx::query_scalar(
+        "SELECT last_run_id FROM public.scarlett_schedules WHERE id='recreated'",
+    )
+    .fetch_one(&pool)
+    .await?;
     let response = super::super::delete_schedule(
         &pool,
         "/api/schedules/recreated",
@@ -140,10 +141,11 @@ async fn deleting_and_recreating_a_schedule_keeps_both_runs_at_the_same_slot()
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     schedule(&pool, "recreated", target, true).await?;
     assert!(tick(&pool, FIRST).await?);
-    let current: String =
-        sqlx::query_scalar("SELECT last_run_id FROM public.scarlett_schedules WHERE id='recreated'")
-            .fetch_one(&pool)
-            .await?;
+    let current: String = sqlx::query_scalar(
+        "SELECT last_run_id FROM public.scarlett_schedules WHERE id='recreated'",
+    )
+    .fetch_one(&pool)
+    .await?;
     assert_ne!(current, previous);
     let checkpoints: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_runs WHERE run_id IN ($1, $2)",
@@ -269,10 +271,11 @@ async fn unsupported_target_is_recorded_without_a_run_and_does_not_block_next_sc
             .await?;
     assert!(saved_run.is_some());
     assert_eq!(good.2, saved_run);
-    let states: Vec<(String, String, Option<i64>)> =
-        sqlx::query_as("SELECT id, status, last_fire_at FROM public.scarlett_schedules ORDER BY id")
-            .fetch_all(&pool)
-            .await?;
+    let states: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT id, status, last_fire_at FROM public.scarlett_schedules ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await?;
     assert_eq!(
         states,
         vec![

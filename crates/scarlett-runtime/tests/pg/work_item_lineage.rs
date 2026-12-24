@@ -27,6 +27,7 @@ async fn schema_setup(pool: &PgPool) -> TestResult {
             binding_id text NOT NULL, kickoff_key text NOT NULL, message text, status text NOT NULL,
             attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
             available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+            failure_code text, last_error text,
             work_item_generation bigint, observed_parent text, attempt_ordinal bigint,
             created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
         )",
@@ -47,7 +48,11 @@ async fn schema_setup(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
-fn identity(pending_id: &str, binding_owner: &str, claim_generation: i64) -> PendingAttemptIdentity {
+fn identity(
+    pending_id: &str,
+    binding_owner: &str,
+    claim_generation: i64,
+) -> PendingAttemptIdentity {
     PendingAttemptIdentity {
         pending_start_id: pending_id.to_owned(),
         org_id: ORG.to_owned(),
@@ -108,7 +113,9 @@ async fn binds_actual_parent_and_locks_only_the_fenced_durable_generation() -> T
 
         let mut tx = begin(&pool).await?;
         assert!(bind_initial_attempt(&mut tx, &identity, PARENT, 1).await?);
-        let lineage = lock_pending_attempt(&mut tx, &identity).await?.ok_or("lease lost")?;
+        let lineage = lock_pending_attempt(&mut tx, &identity)
+            .await?
+            .ok_or("lease lost")?;
         assert_eq!(lineage.work_item_generation, 1);
         assert_eq!(lineage.observed_parent, PARENT);
         assert_eq!(lineage.attempt_ordinal, 1);

@@ -17,7 +17,10 @@ async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -
     assert_eq!(document["openapi"], "3.1.0");
     assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
-    assert_eq!(document["paths"].as_object().map(serde_json::Map::len), Some(314));
+    assert_eq!(
+        document["paths"].as_object().map(serde_json::Map::len),
+        Some(314)
+    );
     assert_eq!(
         document["paths"]["/agents"]["get"]["summary"],
         "List all agents"
@@ -32,8 +35,9 @@ async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -
         Some("text/html; charset=UTF-8")
     );
     let html = std::str::from_utf8(&body)?;
-    assert!(html.contains("<title>SwaggerUI</title>"), "{html}");
-    assert!(html.contains("id=\"swagger-ui\""), "{html}");
-    assert!(html.contains("url: '/api/openapi.json'"), "{html}");
+    assert!(html.contains("<h2>Agents</h2>"), "{html}");
+    assert!(html.contains("List all agents"), "{html}");
+    assert!(html.contains("href=\"/api/openapi.json\""), "{html}");
+    assert!(!html.to_ascii_lowercase().contains("<script"), "{html}");
     Ok(())
 }

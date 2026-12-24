@@ -5,7 +5,7 @@ use serde_json::Value;
 #[path = "../fixture_yaml.rs"]
 mod fixture_yaml;
 
- type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
@@ -30,15 +30,36 @@ fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {
 fn chunking_obeys_limits_whitespace_and_surrogate_boundaries() {
     assert!(chunk_message_text(&[], 4).is_empty());
     assert_eq!(
-        chunk_message_text(&[b'a' as u16, b'b' as u16, b'c' as u16, b'd' as u16, b'e' as u16], 2),
-        vec![vec![b'a' as u16, b'b' as u16], vec![b'c' as u16, b'd' as u16], vec![b'e' as u16]]
+        chunk_message_text(
+            &[
+                b'a' as u16,
+                b'b' as u16,
+                b'c' as u16,
+                b'd' as u16,
+                b'e' as u16
+            ],
+            2
+        ),
+        vec![
+            vec![b'a' as u16, b'b' as u16],
+            vec![b'c' as u16, b'd' as u16],
+            vec![b'e' as u16]
+        ]
     );
     assert_eq!(
-        chunk_message_text(&[b'a' as u16, 0x09, 0x20, b'b' as u16, 0x0A, b'c' as u16], 3),
+        chunk_message_text(
+            &[b'a' as u16, 0x09, 0x20, b'b' as u16, 0x0A, b'c' as u16],
+            3
+        ),
         vec![vec![b'a' as u16, 0x20, b'b' as u16], vec![b'c' as u16]]
     );
     assert_eq!(
-        chunk_message_text(&[0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00], 5),
+        chunk_message_text(
+            &[
+                0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00
+            ],
+            5
+        ),
         vec![
             vec![0xD83D, 0xDE00, 0xD83D, 0xDE00],
             vec![0xD83D, 0xDE00, 0xD83D, 0xDE00],

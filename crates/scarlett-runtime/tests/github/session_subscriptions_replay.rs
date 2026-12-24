@@ -13,8 +13,6 @@ use scarlett_runtime::github::subscriptions::{
 };
 use serde_json::{Value, json};
 
-
-
 type TestResult = Result<(), String>;
 
 fn js_value(value: &Value) -> Value {
@@ -466,8 +464,6 @@ async fn run_case(case: &Value) -> TestResult {
     }
     Ok(())
 }
-
-
 
 struct KickoffGate {
     started: Vec<String>,

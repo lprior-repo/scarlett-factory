@@ -169,7 +169,7 @@ fn audience_matches(audience: Option<&Value>, resource: &str) -> bool {
                 && audiences
                     .iter()
                     .any(|audience| audience.as_str() == Some(resource))
-        },
+        }
         Some(audience) => audience.as_str() == Some(resource),
         None => false,
     }

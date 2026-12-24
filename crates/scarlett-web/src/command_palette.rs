@@ -1,6 +1,8 @@
 use dioxus::html::input_data::keyboard_types::Key;
 use dioxus::prelude::*;
-use web_sys::KeyboardEvent;
+use std::rc::Rc;
+use wasm_bindgen::{JsCast, closure::Closure};
+use web_sys::{HtmlDialogElement, KeyboardEvent};
 
 use crate::{Route, api};
 use api::Project;
@@ -105,6 +107,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     let route = use_route::<Route>();
     let mut query = use_signal(String::new);
     let mut active = use_signal(|| 0usize);
+    let mut dialog = use_signal(|| None::<HtmlDialogElement>);
     let factories = use_resource(move || async move {
         if is_open() {
             Some(api::projects().await)
@@ -139,49 +142,55 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     };
 
     let mut close = move || {
+        if let Some(element) = dialog.write().take() {
+            element.close();
+        }
         is_open.set(false);
         query.set(String::new());
         active.set(0);
     };
-    let run = {
-        let filtered = filtered.clone();
-        move |index: usize| {
-            if let Some(cmd) = filtered.get(index) {
-                let route = cmd.route.clone();
-                close();
-                navigator.push(route);
-            }
-        }
+    let mut run = move |route: Route| {
+        close();
+        navigator.push(route);
     };
+    let selection = filtered.get(selected).map(|cmd| cmd.route.clone());
 
     rsx! {
-        div {
+        dialog {
             class: "command-palette-backdrop",
+            aria_label: "Command palette",
+            onmounted: move |event: MountedEvent| {
+                if let Some(element) = event.downcast::<web_sys::Element>()
+                    .and_then(|node| node.dyn_ref::<HtmlDialogElement>())
+                    && element.show_modal().is_ok()
+                {
+                    dialog.set(Some(element.clone()));
+                } else {
+                    tracing::warn!("Could not open the command palette");
+                    close();
+                }
+            },
             onclick: move |_| close(),
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-label": "Command palette",
+            oncancel: move |event| { event.prevent_default(); close(); },
             div {
                 class: "command-palette",
                 onclick: |e| e.stop_propagation(),
                 form {
-                    onsubmit: {
-                        let mut run = run.clone();
-                        move |e: FormEvent| {
-                            e.prevent_default();
-                            run(selected);
-                        }
+                    onsubmit: move |e: FormEvent| {
+                        e.prevent_default();
+                        if let Some(route) = &selection { run(route.clone()); }
                     },
                     input {
                         id: "command-input",
                         r#type: "text",
                         placeholder: "Type a command or search...",
                         value: query(),
-                        onmounted: move |event: MountedEvent| async move {
-                            if let Err(error) = event.data().set_focus(true).await {
-                                tracing::warn!(?error, "Could not focus command search");
-                            }
-                        },
+                        autofocus: true,
+                        role: "combobox",
+                        aria_label: "Find a command",
+                        aria_controls: "command-list",
+                        aria_expanded: true,
+                        aria_activedescendant: (count > 0).then(|| format!("command-{selected}")),
                         oninput: move |e| {
                             query.set(e.value());
                             active.set(0);
@@ -196,25 +205,23 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
                                     e.prevent_default();
                                     active.set((selected + count - 1) % count);
                                 }
-                                Key::Escape => close(),
                                 _ => {}
                             }
                         },
                     }
                 }
-                ul { class: "command-list",
+                ul { class: "command-list", id: "command-list", role: "listbox", aria_label: "Commands",
                     if filtered.is_empty() {
                         li { class: "command-empty", "No matching commands" }
                     } else {
                         for (index, cmd) in filtered.into_iter().enumerate() {
                             li {
-                                key: "{index}",
+                                key: "{cmd.route}",
+                                id: "command-{index}",
+                                role: "option",
                                 class: if index == selected { "command-item active" } else { "command-item" },
                                 "aria-selected": "{index == selected}",
-                                onclick: {
-                                    let mut run = run.clone();
-                                    move |_| run(index)
-                                },
+                                onclick: move |_| run(cmd.route.clone()),
                                 onmouseenter: move |_| active.set(index),
                                 div { class: "command-label", "{cmd.label}" }
                                 span { class: "command-category", "{cmd.category}" }
@@ -228,21 +235,37 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 }
 
-pub(super) fn register_shortcuts(mut is_open: Signal<bool>) {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
+struct Shortcut {
+    window: web_sys::Window,
+    handler: Closure<dyn FnMut(KeyboardEvent)>,
+}
 
-    let on_key = Closure::wrap(Box::new(move |e: KeyboardEvent| {
-        if (e.meta_key() || e.ctrl_key()) && e.key().eq_ignore_ascii_case("k") {
-            e.prevent_default();
-            is_open.set(true);
+impl Drop for Shortcut {
+    fn drop(&mut self) {
+        if let Err(error) = self
+            .window
+            .remove_event_listener_with_callback("keydown", self.handler.as_ref().unchecked_ref())
+        {
+            tracing::warn!(?error, "Could not remove command shortcut");
         }
-    }) as Box<dyn FnMut(KeyboardEvent)>);
-
-    if let Some(window) = web_sys::window() {
-        let _ = window.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
     }
-    on_key.forget();
+}
+
+pub(super) fn use_shortcuts(mut is_open: Signal<bool>) {
+    use_hook(move || {
+        let window = web_sys::window()?;
+        let handler = Closure::wrap(Box::new(move |e: KeyboardEvent| {
+            if (e.meta_key() || e.ctrl_key()) && e.key().eq_ignore_ascii_case("k") {
+                e.prevent_default();
+                is_open.set(true);
+            }
+        }) as Box<dyn FnMut(KeyboardEvent)>);
+        window
+            .add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref())
+            .map_err(|error| tracing::warn!(?error, "Could not register command shortcut"))
+            .ok()?;
+        Some(Rc::new(Shortcut { window, handler }))
+    });
 }
 
 #[cfg(test)]

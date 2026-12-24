@@ -102,6 +102,7 @@ pub(super) struct ParsedQuery {
     labels: Option<Value>,
     names: Option<Vec<String>>,
     levels: Option<Vec<String>>,
+    feedback_review_status: Option<String>,
 }
 
 /// Read locally stored observability events. Supported routes are GET collection
@@ -183,6 +184,7 @@ pub(super) async fn transport_logs(
         labels: None,
         names: None,
         levels: None,
+        feedback_review_status: None,
     };
     read_page(client, "log", None, &parsed, (page - 1) * per_page).await
 }
@@ -260,10 +262,19 @@ pub(super) fn parse_query(
     let mut labels: Option<Value> = None;
     let mut names: Option<Vec<String>> = None;
     let mut levels: Option<Vec<String>> = None;
+    let mut feedback_review_status = None;
 
     let log = kind == "log";
     let log_keys: &[&str] = if log { &LOG_EQ_KEYS } else { &[] };
     for key in EQ_KEYS.into_iter().chain(log_keys.iter().copied()) {
+        if key == "reviewStatus" && kind == "feedback" {
+            match collect(pairs, key).as_slice() {
+                [] => {}
+                [single] => feedback_review_status = Some((*single).to_owned()),
+                _ => issues.push((key.to_owned(), STRING_ARRAY.to_owned())),
+            }
+            continue;
+        }
         if key == "level" && log {
             parse_log_level(pairs, &mut filters, &mut levels, issues);
             continue;
@@ -313,10 +324,10 @@ pub(super) fn parse_query(
 
     let mode_values = collect(pairs, "mode");
     let delta = matches!(mode_values.as_slice(), ["delta"]);
-    if let [single] = mode_values.as_slice() {
-        if !matches!(*single, "page" | "delta") {
-            issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
-        }
+    if let [single] = mode_values.as_slice()
+        && !matches!(*single, "page" | "delta")
+    {
+        issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
     }
     let order_dir = parse_direction(pairs, issues);
     // Primary logs-query semantics: an empty cursor fails the length rule AND,
@@ -355,6 +366,7 @@ pub(super) fn parse_query(
         labels,
         names,
         levels,
+        feedback_review_status,
     }
 }
 
@@ -411,9 +423,11 @@ fn parse_direction(pairs: &[(String, String)], issues: &mut Vec<(String, String)
     }
 }
 
+type TimestampRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 pub(super) fn parse_timestamps(
     pairs: &[(String, String)],
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), (StatusCode, Value)> {
+) -> Result<TimestampRange, (StatusCode, Value)> {
     let parse = |key: &str| -> Result<Option<DateTime<Utc>>, (StatusCode, Value)> {
         match get(pairs, key)
             .map(chrono::DateTime::parse_from_rfc3339)
@@ -456,6 +470,12 @@ pub(super) fn signal_conditions(
         Bind::Range(parsed.time_range),
     ];
     let mut next = start + 3;
+    if let Some(review_status) = &parsed.feedback_review_status {
+        let projection = feedback_review_status_projection(&format!("{col}payload"));
+        conditions.push(format!("{projection} = ${next}::text"));
+        binds.push(Bind::Text(review_status.clone()));
+        next += 1;
+    }
     if !parsed.filters.is_empty() {
         conditions.push(format!("{col}payload @> ${next}::jsonb"));
         binds.push(Bind::Json(
@@ -499,8 +519,13 @@ fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec
     let (shared, shared_binds, next) = signal_conditions(parsed, 2, "");
     conditions.extend(shared);
     binds.extend(shared_binds);
+    let projection = if kind == "feedback" {
+        feedback_projection("payload", "timestamp")
+    } else {
+        "payload".to_owned()
+    };
     let sql = format!(
-        "WITH filtered AS (SELECT payload, timestamp, id FROM scarlett_observability_events WHERE {}), page AS (SELECT payload, timestamp, id FROM filtered ORDER BY timestamp {order}, id {order} LIMIT ${next} OFFSET ${offset_ph}) SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(payload ORDER BY timestamp {order}, id {order}),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page",
+        "WITH filtered AS (SELECT payload, timestamp, id FROM scarlett_observability_events WHERE {}), page AS (SELECT payload, timestamp, id FROM filtered ORDER BY timestamp {order}, id {order} LIMIT ${next} OFFSET ${offset_ph}) SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg({projection} ORDER BY timestamp {order}, id {order}),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page",
         conditions.join(" AND "),
         order = parsed.order_dir,
         offset_ph = next + 1,
@@ -518,17 +543,33 @@ fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<
         "COALESCE(payload->>'userId','local')='local'".to_owned(),
     ];
     let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned()), Bind::Text(id.to_owned())];
-    let mut next: i32 = 3;
-    for (key, value) in &parsed.scope {
+    for (next, (key, value)) in (3_i32..).zip(&parsed.scope) {
         conditions.push(format!("payload->>'{key}' = ${next}::text"));
         binds.push(Bind::Text(value.clone()));
-        next += 1;
     }
+    let projection = if kind == "feedback" {
+        feedback_projection("payload", "timestamp")
+    } else {
+        "payload".to_owned()
+    };
     let sql = format!(
-        "SELECT payload FROM scarlett_observability_events WHERE {}",
+        "SELECT {projection} FROM scarlett_observability_events WHERE {}",
         conditions.join(" AND ")
     );
     (sql, binds)
+}
+
+fn feedback_review_status_projection(payload: &str) -> String {
+    format!(
+        "CASE WHEN {payload}->>'reviewStatus' = 'reviewed' THEN 'reviewed' ELSE 'needs-review' END"
+    )
+}
+
+pub(super) fn feedback_projection(payload: &str, timestamp: &str) -> String {
+    let review_status = feedback_review_status_projection(payload);
+    format!(
+        "({payload} || jsonb_build_object('timestamp', to_char({timestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'reviewStatus', {review_status}))"
+    )
 }
 
 pub(super) fn validation_body(issues: &[(String, String)]) -> Value {

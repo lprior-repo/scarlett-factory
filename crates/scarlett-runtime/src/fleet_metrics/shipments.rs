@@ -55,7 +55,11 @@ pub fn verified_shipments_in_window(
     let mut count = 0_u64;
     let mut configured = false;
 
-    for lane in config.lanes().iter().filter(|lane| lane.publication().is_some()) {
+    for lane in config
+        .lanes()
+        .iter()
+        .filter(|lane| lane.publication().is_some())
+    {
         configured = true;
         let publication = lane.publication()?;
         let path = lane.state_file().with_extension("merge.json");
@@ -75,7 +79,13 @@ pub fn verified_shipments_in_window(
             return None;
         }
         for (key, receipt) in merges {
-            if !valid_receipt(&key, &receipt, lane, publication.target(), publication.base()) {
+            if !valid_receipt(
+                &key,
+                &receipt,
+                lane,
+                publication.target(),
+                publication.base(),
+            ) {
                 return None;
             }
             let timestamp_ms = parse_timestamp(&receipt.verified_at)?.timestamp_millis();
@@ -108,7 +118,9 @@ fn read_receipts(path: &Path) -> Option<ReceiptFile> {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(MAX_RECEIPT_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    file.take(MAX_RECEIPT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.len() as u64 > MAX_RECEIPT_FILE_BYTES {
         return None;
     }
@@ -141,7 +153,9 @@ fn valid_receipt(
 
 fn valid_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
-        && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn valid_text(value: &str) -> bool {
@@ -151,7 +165,9 @@ fn valid_text(value: &str) -> bool {
 }
 
 fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
-    let timestamp = DateTime::parse_from_rfc3339(value).ok()?.with_timezone(&Utc);
+    let timestamp = DateTime::parse_from_rfc3339(value)
+        .ok()?
+        .with_timezone(&Utc);
     (timestamp.to_rfc3339_opts(SecondsFormat::Millis, true) == value).then_some(timestamp)
 }
 

@@ -10,6 +10,7 @@ use super::{Checkout, FsError};
 pub enum Query<'a> {
     Files,
     Ignored(&'a [u8]),
+    SearchIgnored(&'a [u8]),
     Head,
     Base(&'a str),
     Status,
@@ -88,6 +89,12 @@ impl Inspection<'_> {
                 command
                     .stdin(Stdio::piped())
                     .args(["check-ignore", "--stdin", "-z"])
+            }
+            Query::SearchIgnored(bytes) => {
+                input = Some(bytes);
+                command
+                    .stdin(Stdio::piped())
+                    .args(["check-ignore", "--no-index", "--stdin", "-z"])
             }
             Query::Head => command.args(["rev-parse", "--verify", "HEAD^{commit}"]),
             Query::Base(branch) => {

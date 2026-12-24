@@ -1,16 +1,22 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
 use scarlett_runtime::pg::memory_threads::delete_thread_locked;
 use scarlett_runtime::pg::responses_lineage::{
     LineageError, NewResponse, StoredResponse, append_in, check_turn_in, content_in, delete_in,
     ensure_schema_in, get_in, lock_in, previous_in, turn_in,
 };
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
 use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resource_id};
 use sqlx::PgPool;
 
-const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
+fn ddl() -> String {
+    format!(
+        "{}{}",
+        support::MEMORY_THREADS_SCHEMA,
+        support::THREAD_STATE_DDL
+    )
+}
 const BODY: &str = r#"{"format":2,"metadata":{"scarlett":{"response":{"agentId":"claimed"}}}}"#;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -37,7 +43,7 @@ async fn install(pool: &PgPool) -> TestResult<()> {
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL lab"]
 async fn schema_install_accepts_fresh_and_complete_states() -> TestResult<()> {
-    support::with_scratch_database(DDL, |pool| async move {
+    support::with_scratch_database(&ddl(), |pool| async move {
         let mut tx = pool.begin().await?;
         ensure_schema_in(&mut tx).await?;
         ensure_schema_in(&mut tx).await?;
@@ -61,7 +67,7 @@ async fn schema_install_accepts_fresh_and_complete_states() -> TestResult<()> {
     })
     .await?;
 
-    support::with_scratch_database(DDL, |pool| async move {
+    support::with_scratch_database(&ddl(), |pool| async move {
         sqlx::query("CREATE TABLE public.scarlett_responses (response_id text PRIMARY KEY)")
             .execute(&pool)
             .await?;
@@ -113,7 +119,7 @@ async fn store(
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL lab"]
 async fn deletion_does_not_reattach_reused_members_or_reparent_descendants() -> TestResult<()> {
-    support::with_scratch_database(DDL, |pool| async move {
+    support::with_scratch_database(&ddl(), |pool| async move {
         assert!(ensure_thread(&pool, "thread", "owner").await?);
         let unrelated = row("unrelated", "assistant");
         raw::save_messages(&pool, &[unrelated]).await?;
@@ -226,7 +232,7 @@ async fn deletion_does_not_reattach_reused_members_or_reparent_descendants() -> 
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL lab"]
 async fn transfer_changes_authority_without_rewriting_native_content() -> TestResult<()> {
-    support::with_scratch_database(DDL, |pool| async move {
+    support::with_scratch_database(&ddl(), |pool| async move {
         assert!(ensure_thread(&pool, "thread", "owner").await?);
         install(&pool).await?;
         let root = store(
@@ -301,7 +307,7 @@ async fn transfer_changes_authority_without_rewriting_native_content() -> TestRe
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL lab"]
 async fn a_generic_rehome_cannot_reattach_a_member_and_failed_append_is_atomic() -> TestResult<()> {
-    support::with_scratch_database(DDL, |pool| async move {
+    support::with_scratch_database(&ddl(), |pool| async move {
         for thread in ["thread", "different"] {
             assert!(ensure_thread(&pool, thread, "owner").await?);
         }

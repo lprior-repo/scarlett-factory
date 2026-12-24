@@ -287,8 +287,14 @@ mod tests {
             Err(_) => panic!("maximum limit must be accepted"),
         };
         assert_eq!(limit, 100);
-        assert!(matches!(validate(Some("0"), None), Err(Validation::Shape(_))));
-        assert!(matches!(validate(Some("101"), None), Err(Validation::Shape(_))));
+        assert!(matches!(
+            validate(Some("0"), None),
+            Err(Validation::Shape(_))
+        ));
+        assert!(matches!(
+            validate(Some("101"), None),
+            Err(Validation::Shape(_))
+        ));
     }
 
     #[test]
@@ -296,8 +302,14 @@ mod tests {
         let prefix = "2026-01-02T00:00:00.012Z_";
         let at_limit = format!("{prefix}{}", "a".repeat(200 - prefix.chars().count()));
         let over_limit = format!("{at_limit}a");
-        assert!(matches!(validate(None, Some(&at_limit)), Err(Validation::Cursor)));
-        assert!(matches!(validate(None, Some(&over_limit)), Err(Validation::Shape(_))));
+        assert!(matches!(
+            validate(None, Some(&at_limit)),
+            Err(Validation::Cursor)
+        ));
+        assert!(matches!(
+            validate(None, Some(&over_limit)),
+            Err(Validation::Shape(_))
+        ));
     }
 }
 fn coerce_number(value: &str) -> f64 {

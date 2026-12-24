@@ -3,24 +3,28 @@ mod catalog_environment;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
+mod logging;
 
 #[path = "api/factory-spa.rs"]
 mod factory_spa;
 #[path = "api/factory-host-gate.rs"]
 mod host_gate;
+#[path = "api/factory-input-guard.rs"]
+mod input_guard;
 #[path = "api/factory-units.rs"]
 mod units;
 pub(crate) use units::original;
 use units::original as delegation;
 
+#[path = "api/factory-boot.rs"]
+mod boot;
 #[path = "api/factory-fresh-schema.rs"]
 mod fresh_schema;
 mod http1_front;
 mod http1_serve;
+mod model_router;
 mod studio_assets;
 mod workflow_import_boot;
-#[path = "api/factory-boot.rs"]
-mod boot;
 
 use std::error::Error;
 use std::future::Future;
@@ -60,10 +64,7 @@ fn database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
-fn listener_address(
-    configured: Option<&str>,
-    port: u16,
-) -> Result<SocketAddr, std::io::Error> {
+fn listener_address(configured: Option<&str>, port: u16) -> Result<SocketAddr, std::io::Error> {
     let address = match configured {
         Some(value) => value.parse::<std::net::IpAddr>().map_err(|error| {
             std::io::Error::new(
@@ -415,7 +416,6 @@ fn is_js_whitespace(character: char) -> bool {
 
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
 
-
 fn configured_project_matches(
     expected_id: &str,
     expected_name: &str,
@@ -441,7 +441,9 @@ async fn validate_fleet_catalog(
         if !configured_project_matches(
             lane.project_id(),
             lane.project_name(),
-            actual.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+            actual
+                .as_ref()
+                .map(|(id, name)| (id.as_str(), name.as_str())),
         ) {
             return Err(std::io::Error::other(format!(
                 "Fleet startup failed: configured project {} is missing from the trusted local Factory catalog or its name does not match",
@@ -474,32 +476,61 @@ mod fleet_catalog_startup_tests {
             Some(("other-id", "Trusted project")),
         ));
     }
-
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    logging::install();
+    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
+        return serve_health_only(address).await;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
         println!("{BUILD_MODE}");
         return Ok(());
     }
-    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
-        return serve_health_only(address).await;
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("verify") => {
+            return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await;
+        }
+        Some("fleet-control") => {
+            if let Err(error) =
+                scarlett_runtime::cli::fleet_control::run(std::env::args_os().skip(2)).await
+            {
+                eprintln!("fleet control failed: {error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        _ => {}
     }
     launch_environment::load(launch_root::root())?;
+    let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
+        launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
+    )?;
+    let funding_policy = scarlett_runtime::funding_policy::FundingPolicy::load_from_env()
+        .map_err(|error| {
+            std::io::Error::other(format!("SCARLETT_FUNDING_POLICY cannot be used: {error}"))
+        })?
+        .map(Arc::new);
     let port = match launch_environment::var("PORT") {
         Some(port) => port.parse()?,
         None => 8080,
     };
     let address = listener_address(
         launch_environment::var("SCARLETT_LISTEN_ADDRESS")
-            .or_else(|| launch_environment::var("HOST").map(|host| {
-                if host.eq_ignore_ascii_case("localhost") {
-                    Ipv4Addr::LOCALHOST.to_string()
-                } else {
-                    host
-                }
-            }))
+            .or_else(|| {
+                launch_environment::var("HOST").map(|host| {
+                    if host.eq_ignore_ascii_case("localhost") {
+                        Ipv4Addr::LOCALHOST.to_string()
+                    } else {
+                        host
+                    }
+                })
+            })
             .as_deref(),
         port,
     )?;
@@ -565,7 +596,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let interactive = capacity("SCARLETT_INTERACTIVE_SLOTS", 2, 1)?;
     let pool = PgPoolOptions::new()
         .max_connections(capacity("SCARLETT_DB_CONNECTIONS", 4, 4)?)
-        .connect(&database_url)
+        .connect_with(scarlett_runtime::pg::native_database::connect_options(
+            &database_url,
+        )?)
         .await?;
     let mut connection = pool.acquire().await?;
     let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
@@ -576,16 +609,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     eprintln!("public schema startup: {schema_outcome:?}");
-    let altered = fresh_schema::reconcile_scarlett_tables(&pool).await?;
+    let ddl = fresh_schema::startup_ddl_pool(&pool).await?;
+    let altered = fresh_schema::reconcile_scarlett_tables(&ddl).await?;
     eprintln!("reconciled {altered} existing scarlett table(s) to expected columns");
-    boot::initialize(&pool)
+    boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
     let mcp_configuration = units::mcp_metadata::discover();
-    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?
-        .map(Arc::new);
-    units::observability_store::ensure_schema(&pool).await?;
-    match scarlett_runtime::events::ensure_schema(&pool).await {
+    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
+    units::observability_store::ensure_schema(&ddl).await?;
+    match scarlett_runtime::events::ensure_schema(&ddl).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) => {
             return Err(
@@ -595,7 +628,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     validate_fleet_catalog(&pool, fleet_config.as_deref()).await?;
     if let Some(config) = fleet_config.as_ref() {
-        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&pool, "public", config.policy())
+        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&ddl, "public", config.policy())
             .await
             .map_err(|error| {
                 let detail = match error {
@@ -607,6 +640,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 std::io::Error::other(format!("Fleet startup failed: {detail}"))
             })?;
     }
+    ddl.close().await;
     drop(connection);
     let vector_store = match units::factory_scarlett_api_vector_pg::VectorPgConfig::from_env(
         launch_environment::var,
@@ -630,15 +664,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let gitlab = if launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some() {
         None
     } else {
-        let base = source_control_config.gitlab.as_ref()
+        let base = source_control_config
+            .gitlab
+            .as_ref()
             .and_then(|auth| auth.base_url.as_deref())
             .map(str::trim)
             .filter(|base| !base.is_empty())
             .map(str::to_owned)
-            .or_else(|| launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty()))
+            .or_else(|| {
+                launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty())
+            })
             .unwrap_or_else(|| "https://gitlab.com".to_owned());
-        let token = source_control_config.gitlab.as_ref().map(|auth| auth.access_token.clone()).or(oauth_gitlab_token);
-        token.map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new)).transpose()?
+        let token = source_control_config
+            .gitlab
+            .as_ref()
+            .map(|auth| auth.access_token.clone())
+            .or(oauth_gitlab_token);
+        token
+            .map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new))
+            .transpose()?
     };
     let gitlab_oauth_configured = launch_environment::var("GITLAB_OAUTH_CLIENT_ID").is_some()
         && launch_environment::var("GITLAB_OAUTH_CLIENT_SECRET").is_some();
@@ -651,15 +695,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM integration_connections WHERE integration_id='linear' AND org_id='local' AND user_id='local')")
             .fetch_one(&pool).await?;
     let integrations: &'static [&'static str] = match (linear, integrations) {
-        (true, ["github"]) => &["github","linear"],
-        (true, ["gitlab"]) => &["gitlab","linear"],
-        (true, _) => &["github","gitlab","linear"],
+        (true, ["github"]) => &["github", "linear"],
+        (true, ["gitlab"]) => &["gitlab", "linear"],
+        (true, _) => &["github", "gitlab", "linear"],
         (false, ids) => ids,
     };
     let version_control_configured = source_control_config.github.is_some() || gitlab.is_some();
-    let copied = units::complete_legacy_split(&pool).await?;
-    eprintln!("work item split copied {copied} legacy card(s)");
+    let split_dry_run =
+        launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
+    let split_window = units::SplitWindow::default();
+    if !split_dry_run {
+        let copied = units::complete_legacy_split(&pool, &split_window).await?;
+        eprintln!("work item split copied {copied} legacy card(s)");
+    }
     units::preload_boards(&pool).await;
+    units::run_boot_source_migrations(&pool).await;
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
@@ -682,14 +732,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
+    let model_router = model_router::start().await?;
+    let router_failure = model_router.as_ref().map(|router| router.failure());
+    let router_failure = async {
+        match router_failure {
+            Some(failure) => failure.await,
+            None => std::future::pending().await,
+        }
+    };
     let runtime = units::DispatchRuntime::with_fleet_config(
         pool.clone(),
         stop.subscribe(),
         fleet_config.clone(),
+        funding_policy,
     );
     let http_shutdown = stop.subscribe();
     let signal = async {
-        shutdown_signal().await;
+        tokio::select! {
+            () = shutdown_signal() => {}
+            // Every turn would fail without it, so let the supervisor restart us.
+            () = router_failure => {}
+        }
         stop.send_replace(true);
     };
     tokio::pin!(signal);
@@ -759,7 +822,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         sessions: Arc::new(scarlett_runtime::session_runtime::SessionRegistry::new(
             sandboxes,
         )),
-        cold_model_catalog: std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
+        cold_model_catalog: std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref()
+            == Ok("yes")
             && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none(),
         bm25_search: std::env::var("SCARLETT_PARITY_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
@@ -805,13 +869,43 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .build()?,
         run_slots: dispatch_ledger,
         dispatch_limits,
+        dispatch_pause,
         vector_store,
+        split_window,
     };
+    let offline = matches!(
+        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+        Some("1" | "true")
+    );
+    let gitlab_backlog = (projects.gitlab.is_some()
+        && projects.integrations.contains(&"gitlab")
+        && !offline)
+        .then(|| {
+            tokio::spawn(units::run_gitlab_backlog(
+                projects.clone(),
+                Arc::clone(&feed),
+                stop.subscribe(),
+            ))
+        });
+    let review_comments = (!offline).then(|| {
+        tokio::spawn(units::run_review_comments(
+            projects.clone(),
+            stop.subscribe(),
+        ))
+    });
     let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
         && projects.integrations.contains(&"github")
-        && !matches!(launch_environment::var("SCARLETT_OFFLINE").as_deref(), Some("1" | "true")))
-        .then(|| tokio::spawn(units::run_github_backlog(projects.clone(), Arc::clone(&feed), stop.subscribe())));
-    let notifications = projects.gitlab.is_some()
+        && !offline)
+        .then(|| {
+            tokio::spawn(units::run_github_backlog(
+                projects.clone(),
+                Arc::clone(&feed),
+                stop.subscribe(),
+            ))
+        });
+    let notifications = projects
+        .gitlab
+        .is_some()
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
     let stored_judge = units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env();
     let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
@@ -820,20 +914,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .clone()
             .run(projects.pool.clone(), stop.subscribe()),
     );
-    let managed_dataset_runs = tokio::spawn(
-        units::ManagedDatasetRuntime::new().run(projects.pool.clone(), stop.subscribe()),
-    );
+    let managed_dataset_runs =
+        tokio::spawn(units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
     let schedule_wake = units::ScheduleWake::default();
     let schedules = tokio::spawn(units::run_schedules(
         projects.clone(),
         stop.subscribe(),
         schedule_wake.clone(),
     ));
-    let dispatcher = tokio::spawn(
-        runtime
-            .clone()
-            .run(projects.clone(), feed.clone(), stop.subscribe()),
-    );
+    let dispatcher = tokio::spawn(runtime.clone().run(
+        projects.clone(),
+        feed.clone(),
+        stop.subscribe(),
+    ));
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
@@ -868,18 +961,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = tower::ServiceBuilder::new()
         .map_request(|request: Request<Incoming>| request.map(Body::new))
         .layer(middleware::from_fn(host_gate::host_gate))
+        .layer(middleware::from_fn(input_guard::input_guard))
         .map_request(units::route_on_hono_path)
         .service(app);
     let serving = http1_serve::serve(listener, app, async move {
         let mut shutdown = http_shutdown;
         drop(shutdown.wait_for(|stopped| *stopped).await);
     });
-    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10))
-    .await;
+    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10)).await;
     stop.send_replace(true);
     let (
         notification_result,
         backlog_result,
+        gitlab_backlog_result,
+        review_comments_result,
         schedule_result,
         experiment_scoring_result,
         managed_dataset_result,
@@ -888,6 +983,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
         drain_dispatch_worker(
             "experiment-scoring",
@@ -902,14 +999,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
     );
+    // Turns call the router, so it stops after the workers.
+    let router_result = match model_router {
+        Some(router) => router.shutdown().await,
+        None => Ok(()),
+    };
     result?;
     notification_result?;
     backlog_result?;
+    gitlab_backlog_result?;
+    review_comments_result?;
     schedule_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
+    router_result?;
     Ok(())
 }
 

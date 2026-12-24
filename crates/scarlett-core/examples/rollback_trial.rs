@@ -74,7 +74,9 @@ struct EvidenceEnvelope {
 
 fn read_report(path: &Path) -> Result<(Value, String)> {
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_REPORT + 1).read_to_end(&mut bytes)?;
+    File::open(path)?
+        .take(MAX_REPORT + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_REPORT {
         return Err("oversized trial report".into());
     }
@@ -140,7 +142,8 @@ fn compare(baseline: &Value, shadow: &Value) -> Result<()> {
         let grants = number(a, "commands_granted")?;
         let total = |keys: &[&str]| -> Result<u64> {
             keys.iter().try_fold(0_u64, |sum, key| {
-                sum.checked_add(number(a, key)?).ok_or_else(|| "count overflow".into())
+                sum.checked_add(number(a, key)?)
+                    .ok_or_else(|| "count overflow".into())
             })
         };
         if total(&[
@@ -179,7 +182,10 @@ fn compare_shadow_scheduler_reports(baseline: &Value, shadow: &Value, agents: us
         || result["matches"].as_bool() != Some(true)
         || result != &shadow["shadow_scheduler_comparison"]
     {
-        return Err(format!("tier {agents} shadow scheduler comparison is missing, divergent, or failed").into());
+        return Err(format!(
+            "tier {agents} shadow scheduler comparison is missing, divergent, or failed"
+        )
+        .into());
     }
     Ok(())
 }
@@ -249,12 +255,21 @@ fn injected_observation(regression: Regression) -> ObservedMetrics {
 fn rehearse(regression: Regression) -> Result<TrialEvidence> {
     let observed = injected_observation(regression);
     let mut cohort = Cohort::default();
-    let old = cohort.leases.acquire(INCUMBENT).map_err(|_| "incumbent unavailable")?;
+    let old = cohort
+        .leases
+        .acquire(INCUMBENT)
+        .map_err(|_| "incumbent unavailable")?;
     if cohort.grant(CANDIDATE, old, 0) {
         return Err("stale candidate epoch granted work".into());
     }
-    cohort.leases.release(INCUMBENT).map_err(|_| "handoff failed")?;
-    let trial = cohort.leases.acquire(CANDIDATE).map_err(|_| "candidate unavailable")?;
+    cohort
+        .leases
+        .release(INCUMBENT)
+        .map_err(|_| "handoff failed")?;
+    let trial = cohort
+        .leases
+        .acquire(CANDIDATE)
+        .map_err(|_| "candidate unavailable")?;
     if !cohort.grant(CANDIDATE, trial, 0) {
         return Err("candidate grant was not observed".into());
     }
@@ -294,10 +309,18 @@ fn rehearse(regression: Regression) -> Result<TrialEvidence> {
     })
 }
 
-fn build_evidence(base_hash: String, shadow_hash: String, shadow_matches: bool) -> Result<Evidence> {
+fn build_evidence(
+    base_hash: String,
+    shadow_hash: String,
+    shadow_matches: bool,
+) -> Result<Evidence> {
     let mut trials = Vec::new();
     if shadow_matches {
-        for regression in [Regression::Correctness, Regression::Cost, Regression::UnknownCost] {
+        for regression in [
+            Regression::Correctness,
+            Regression::Cost,
+            Regression::UnknownCost,
+        ] {
             trials.push(rehearse(regression)?);
         }
     }
@@ -325,7 +348,11 @@ fn replay(evidence: &Evidence) -> Result<()> {
         return Err("evidence report digest is malformed".into());
     }
     let expected = if evidence.shadow_matches {
-        [Some(Regression::Correctness), Some(Regression::Cost), Some(Regression::UnknownCost)]
+        [
+            Some(Regression::Correctness),
+            Some(Regression::Cost),
+            Some(Regression::UnknownCost),
+        ]
     } else {
         [None, None, None]
     };
@@ -360,7 +387,9 @@ fn evidence_bytes(evidence: &Evidence) -> Result<Vec<u8>> {
 
 fn load_evidence(path: &Path) -> Result<Evidence> {
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_REPORT + 1).read_to_end(&mut bytes)?;
+    File::open(path)?
+        .take(MAX_REPORT + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_REPORT {
         return Err("oversized retained evidence".into());
     }
@@ -408,7 +437,9 @@ fn ensure_distinct_evidence_path(evidence: &Path, inputs: &[&Path]) -> Result<()
     Ok(())
 }
 fn temp_path(path: &Path) -> Result<PathBuf> {
-    let name = path.file_name().ok_or("evidence destination has no filename")?;
+    let name = path
+        .file_name()
+        .ok_or("evidence destination has no filename")?;
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let mut temp_name = name.to_os_string();
     temp_name.push(format!(".{}.{}.tmp", std::process::id(), sequence));
@@ -419,7 +450,10 @@ fn persist_evidence(path: &Path, evidence: &Evidence) -> Result<()> {
     let bytes = evidence_bytes(evidence)?;
     let temp = temp_path(path)?;
     let write_result = (|| -> Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&temp, path)?;
@@ -477,10 +511,7 @@ fn run(args: &[std::ffi::OsString]) -> Result<Option<Evidence>> {
     if iter.next().is_some() {
         return Err(usage().into());
     }
-    ensure_distinct_evidence_path(
-        &evidence_path,
-        &[Path::new(base), Path::new(candidate)],
-    )?;
+    ensure_distinct_evidence_path(&evidence_path, &[Path::new(base), Path::new(candidate)])?;
     let (baseline, base_hash) = read_report(Path::new(base))?;
     let (shadow, shadow_hash) = read_report(Path::new(candidate))?;
     let matches = compare(&baseline, &shadow).is_ok();
@@ -497,7 +528,11 @@ fn main() -> ExitCode {
         {
             Ok(output) => {
                 println!("{output}");
-                if evidence.shadow_matches { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+                if evidence.shadow_matches {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
             }
             Err(error) => {
                 eprintln!("rollback_trial: {error}");
@@ -521,7 +556,10 @@ mod tests {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
-        env::temp_dir().join(format!("scarlett-rollback-{}-{nonce}.json", std::process::id()))
+        env::temp_dir().join(format!(
+            "scarlett-rollback-{}-{nonce}.json",
+            std::process::id()
+        ))
     }
 
     fn matching_evidence() -> Evidence {
@@ -536,16 +574,19 @@ mod tests {
         let loaded = load_evidence(&path).expect("retained evidence replays");
         assert_eq!(loaded, evidence);
         assert_eq!(loaded.trials[1].observed.observed_cost_units, Some(101));
-        let mut envelope: serde_json::Value = serde_json::from_slice(
-            &fs::read(&path).expect("read retained evidence"),
-        )
-        .expect("parse retained evidence");
+        let mut envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("read retained evidence"))
+                .expect("parse retained evidence");
         envelope["evidence"]["trials"][1]["observed"]["observed_cost_units"] =
             serde_json::json!(99);
-        let modified = serde_json::to_vec(&envelope["evidence"]).expect("serialize modified evidence");
+        let modified =
+            serde_json::to_vec(&envelope["evidence"]).expect("serialize modified evidence");
         envelope["evidence_sha256"] = serde_json::json!(sha256(&modified));
-        fs::write(&path, serde_json::to_vec(&envelope).expect("serialize modified envelope"))
-            .expect("tamper retained evidence and recompute unkeyed digest");
+        fs::write(
+            &path,
+            serde_json::to_vec(&envelope).expect("serialize modified envelope"),
+        )
+        .expect("tamper retained evidence and recompute unkeyed digest");
         assert!(load_evidence(&path).is_err());
         fs::remove_file(path).expect("remove scratch evidence");
     }
@@ -557,12 +598,8 @@ mod tests {
         let shadow_path = scratch_file();
         fs::write(&baseline_path, br#"{}"#).expect("write baseline");
         fs::write(&shadow_path, br#"{}"#).expect("write shadow");
-        let evidence = build_evidence(
-            sha256(br#"{}"#),
-            sha256(br#"{}"#),
-            false,
-        )
-        .expect("build replay evidence");
+        let evidence = build_evidence(sha256(br#"{}"#), sha256(br#"{}"#), false)
+            .expect("build replay evidence");
         persist_evidence(&evidence_path, &evidence).expect("retain replay evidence");
         assert_eq!(
             recheck_evidence(&evidence_path, &baseline_path, &shadow_path)
@@ -579,7 +616,11 @@ mod tests {
     #[test]
     fn rehearsal_metrics_keep_correctness_cost_and_unknown_distinct() {
         let evidence = matching_evidence();
-        let observed = evidence.trials.iter().map(|trial| &trial.observed).collect::<Vec<_>>();
+        let observed = evidence
+            .trials
+            .iter()
+            .map(|trial| &trial.observed)
+            .collect::<Vec<_>>();
         assert!(!observed[0].correctness_passed);
         assert_eq!(observed[0].observed_cost_units, Some(80));
         assert!(observed[1].correctness_passed);
@@ -594,7 +635,10 @@ mod tests {
         assert!(compare(&baseline, &baseline).is_ok());
 
         let mut missing = baseline.clone();
-        missing["tiers"][0].as_object_mut().expect("tier object").remove("shadow_scheduler_comparison");
+        missing["tiers"][0]
+            .as_object_mut()
+            .expect("tier object")
+            .remove("shadow_scheduler_comparison");
         assert!(compare(&baseline, &missing).is_err());
 
         let mut mismatch = baseline.clone();
@@ -603,11 +647,13 @@ mod tests {
         assert!(compare(&baseline, &mismatch).is_err());
 
         let mut too_few_samples = baseline.clone();
-        too_few_samples["tiers"][0]["shadow_scheduler_comparison"]["samples"] = serde_json::json!(399);
+        too_few_samples["tiers"][0]["shadow_scheduler_comparison"]["samples"] =
+            serde_json::json!(399);
         assert!(compare(&baseline, &too_few_samples).is_err());
 
         let mut divergent_candidate = baseline.clone();
-        divergent_candidate["tiers"][0]["shadow_scheduler_comparison"]["samples"] = serde_json::json!(401);
+        divergent_candidate["tiers"][0]["shadow_scheduler_comparison"]["samples"] =
+            serde_json::json!(401);
         assert!(compare(&baseline, &divergent_candidate).is_err());
     }
 

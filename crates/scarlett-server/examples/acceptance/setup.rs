@@ -35,7 +35,7 @@ fn verifier_policy() -> Value {
 
 fn review_cmd(lab: &Lab) -> std::process::Command {
     let mut cmd = lab.bin_cmd("factory-cli");
-    cmd.current_dir(lab.root.join("rust/verified-factory"))
+    cmd.current_dir(lab.root.join("verification/legacy-rust/verified-factory"))
         .env_clear();
     cmd
 }
@@ -299,7 +299,10 @@ pub(super) fn write_funding_policy(
             }
         }]
     });
-    fs::write(lab.file("funding-policy.json"), serde_json::to_vec(&policy)?)?;
+    fs::write(
+        lab.file("funding-policy.json"),
+        serde_json::to_vec(&policy)?,
+    )?;
     Ok(())
 }
 

@@ -9,15 +9,18 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
-use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
-const SCORERS: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-scores-registry.json"));
+const SCORERS: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/factory-scarlett-api-scores-registry.json"
+));
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
@@ -545,7 +548,7 @@ async fn list_scoped(
         page_query = page_query.bind(value);
     }
     let rows: Vec<ScoreRow> = match page_query
-        .bind(per_page as i64)
+        .bind(per_page)
         .bind(offset)
         .fetch_all(&mut *transaction)
         .await
@@ -563,7 +566,7 @@ async fn list_scoped(
             Value::Object(projected)
         })
         .collect();
-    let has_more = offset + per_page < total;
+    let has_more = offset.saturating_add(per_page) < total;
     if let Err(error) = transaction.rollback().await {
         eprintln!("Native score read transaction cleanup failed: {error}");
         return internal_error(headers);
@@ -655,6 +658,16 @@ async fn entity_error(
         }
         "WORKFLOW" => {
             if workflow_is_registered(entity_id) {
+                return Ok(None);
+            }
+            let stored: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active')",
+            )
+            .bind(entity_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| error.to_string())?;
+            if stored {
                 Ok(None)
             } else {
                 Ok(Some((

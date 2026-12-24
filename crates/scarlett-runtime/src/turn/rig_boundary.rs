@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use rig_core::catalog::Catalog;
 use rig_core::completion::CompletionRequest;
 use rig_core::completion::message::{Message as RigMessage, UserContent};
 use rig_core::operation::Completion;
@@ -9,6 +10,7 @@ use rig_core::providers::openai::OpenAIConfig;
 use rig_core::providers::openai::responses_api::streaming::{ResponsesDecoder, ResponsesEvent};
 use rig_core::providers::openai::responses_api::wire::Responses;
 use rig_core::providers::openai::wire::{self as chat, Dialect};
+use rig_core::providers::registry::{Format, ProviderId};
 use rig_core::wire::{Decoder, Framing, Mode, WireEvent};
 use serde_json::{Value, json};
 
@@ -150,6 +152,9 @@ pub enum ChatProvider {
     DeepInfra,
     Together,
     OpenRouter,
+    /// An OpenAI-compatible endpoint saved by a user. It has no built-in id, so
+    /// `from_id` never returns it.
+    Custom,
 }
 
 impl ChatProvider {
@@ -176,6 +181,7 @@ impl ChatProvider {
             Self::DeepInfra => "deepinfra",
             Self::Together => "togetherai",
             Self::OpenRouter => "openrouter",
+            Self::Custom => "custom",
         }
     }
 
@@ -186,7 +192,7 @@ impl ChatProvider {
             Self::Groq => &chat::GROQ,
             Self::Together => &chat::TOGETHER,
             Self::OpenRouter => &chat::OPENROUTER,
-            Self::Cerebras | Self::DeepInfra => &chat::OPENAI,
+            Self::Cerebras | Self::DeepInfra | Self::Custom => &chat::OPENAI,
         }
     }
 }
@@ -215,7 +221,10 @@ pub fn chat_body(
     let mut request = encode_request(&wire, request, mode, |body| {
         if provider != ChatProvider::Mistral {
             if mode == Mode::Streaming
-                && matches!(provider, ChatProvider::DeepSeek | ChatProvider::Together)
+                && matches!(
+                    provider,
+                    ChatProvider::DeepSeek | ChatProvider::Together | ChatProvider::Custom
+                )
             {
                 body["stream_options"] = json!({"include_usage":true});
             } else if let Some(fields) = body.as_object_mut() {
@@ -497,6 +506,12 @@ fn restore_responses_items(body: &mut Value) {
 }
 
 pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+    if let Some(provider) = ProviderId::new("anthropic", Format::Anthropic)
+        && let Some(resolved) = Catalog::builtin().get(provider, model_id)
+        && let Some(limit) = resolved.spec.output_limit()
+    {
+        return Some(u64::from(limit));
+    }
     const LIMITS: &[(&[&str], u64)] = &[
         (
             &[
@@ -532,6 +547,39 @@ pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
 #[cfg(test)]
 mod chat_tests {
     use super::*;
+
+    #[test]
+    fn anthropic_max_output_tokens_uses_builtin_catalog_and_fallbacks() {
+        // Built-in catalog models (including models absent from legacy substring list
+        // and dated snapshots resolved by rig-core's catalog).
+        assert_eq!(
+            anthropic_max_output_tokens("claude-fable-5-2"),
+            Some(128_000)
+        );
+        assert_eq!(
+            anthropic_max_output_tokens("claude-sonnet-4-6-20260501"),
+            Some(128_000)
+        );
+        assert_eq!(anthropic_max_output_tokens("claude-opus-4-0"), Some(32_000));
+        assert_eq!(
+            anthropic_max_output_tokens("claude-haiku-4-5-20251001"),
+            Some(64_000)
+        );
+        // Models absent from the built-in catalog still resolve via fallback rules.
+        assert_eq!(
+            anthropic_max_output_tokens("claude-sonnet-4@20250514"),
+            Some(64_000)
+        );
+        assert_eq!(
+            anthropic_max_output_tokens("region/claude-opus-4@20250514"),
+            Some(32_000)
+        );
+        assert_eq!(
+            anthropic_max_output_tokens("claude-3-haiku-20240307"),
+            Some(4_096)
+        );
+        assert_eq!(anthropic_max_output_tokens("claude-unknown-9"), None);
+    }
 
     #[test]
     fn captured_generate_and_stream_requests_match_chat_wire() -> Result<(), FactoryError> {

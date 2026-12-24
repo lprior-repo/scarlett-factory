@@ -3,12 +3,12 @@ mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in,     get_reservation, observe_provider_running, promote, reconcile,
-    recover_expired, renew_worker_lease, reserve, summary, FleetReservation, ObservedWorker,
-    PromotionOutcome, ReconcileRequest, ReserveOutcome, ReserveRequest, ReservationState,
-    TerminalOutcome, MAX_LEASE_MS,
+    FleetReservation, MAX_LEASE_MS, ObservedWorker, PromotionOutcome, ReconcileRequest,
+    ReservationState, ReserveOutcome, ReserveRequest, TerminalOutcome, ensure_fleet_schema_in,
+    get_reservation, observe_provider_running, promote, reconcile, recover_expired,
+    renew_worker_lease, reserve, summary,
 };
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{error::Error, time::Duration};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -58,10 +58,11 @@ async fn start_worker(
     worker_id: &str,
     run_id: &str,
 ) -> Result<FleetReservation, Box<dyn Error>> {
-    let reservation = match reserve(pool, schema, request(reservation_id, work_id, owner_id)).await? {
-        ReserveOutcome::Granted(reservation) => reservation,
-        outcome => return Err(format!("expected worker reservation, got {outcome:?}").into()),
-    };
+    let reservation =
+        match reserve(pool, schema, request(reservation_id, work_id, owner_id)).await? {
+            ReserveOutcome::Granted(reservation) => reservation,
+            outcome => return Err(format!("expected worker reservation, got {outcome:?}").into()),
+        };
     match promote(pool, schema, &reservation.fence, worker_id, run_id).await? {
         PromotionOutcome::Promoted(running) => Ok(running),
         outcome => Err(format!("expected worker promotion, got {outcome:?}").into()),
@@ -70,7 +71,10 @@ async fn start_worker(
 
 async fn independent_pool() -> Result<PgPool, Box<dyn Error>> {
     let url = factory_schema::disposable_test_url()?;
-    Ok(PgPoolOptions::new().max_connections(2).connect(&url).await?)
+    Ok(PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?)
 }
 
 async fn database_now_ms(pool: &PgPool) -> Result<i64, sqlx::Error> {
@@ -81,8 +85,8 @@ async fn database_now_ms(pool: &PgPool) -> Result<i64, sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn independent_replicas_observe_multiple_workers_without_retiring_missing_heartbeat_peers(
-) -> TestResult {
+async fn independent_replicas_observe_multiple_workers_without_retiring_missing_heartbeat_peers()
+-> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetcensusreplica").await?;
     let pool_b = match independent_pool().await {
         Ok(pool) => pool,
@@ -294,7 +298,12 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         .await?;
 
         let prior_epoch_workers = [
-            observed_worker("census-worker", "census-work", "census-owner", "census-run-one"),
+            observed_worker(
+                "census-worker",
+                "census-work",
+                "census-owner",
+                "census-run-one",
+            ),
             observed_worker(
                 "census-peer-worker",
                 "census-peer-work",
@@ -315,7 +324,10 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         )
         .await?;
         assert!(accepted.accepted);
-        assert_eq!(accepted.workers_seen, 2, "the census contains both running workers");
+        assert_eq!(
+            accepted.workers_seen, 2,
+            "the census contains both running workers"
+        );
 
         assert!(matches!(
             scarlett_runtime::pg::fleet::release(
@@ -380,7 +392,10 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         )
         .await?;
         assert!(!delayed.accepted);
-        assert!(delayed.stale, "an older complete census cannot replace the newer epoch");
+        assert!(
+            delayed.stale,
+            "an older complete census cannot replace the newer epoch"
+        );
         let current = get_reservation(&pool, &schema, "census-generation")
             .await?
             .ok_or("new generation disappeared")?;

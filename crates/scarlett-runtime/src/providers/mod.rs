@@ -8,21 +8,24 @@ use std::time::SystemTime;
 
 use rig_core::catalog::ModelFacts;
 use rig_core::completion::message::ToolChoice;
-use rig_core::http_client::{
-    self, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
-    StreamingResponse,
-};
 use rig_core::completion::{
-    CompletionRequest, CompletionResponse, Effort, FinishReason, GenerationOptions, Reasoning,
+    CachePoint, CacheRetention, CompletionRequest, CompletionResponse, Effort, FinishReason,
+    GenerationOptions, OnUnsupported, Reasoning,
+};
+use rig_core::http_client::{
+    self, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response, StreamingResponse,
 };
 use rig_core::prelude::{Message, ProviderError, Tool};
-use rig_core::providers::anthropic::AnthropicConfig;
+use rig_core::providers::anthropic::{
+    AnthropicConfig, completion::CacheTtl, wire::Messages as AnthropicMessagesWire,
+};
 use rig_core::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig_core::providers::openai::{OpenAIConfig, wire::Auth};
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
 use rig_reqwest::ReqwestClient;
 use rig_reqwest::reqwest::{self, header::HeaderMap};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::sandbox::AllowedRoots;
 use crate::turn::FactoryError;
@@ -32,28 +35,67 @@ use crate::turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
 
 type ErrorRedactor = Arc<dyn Fn(&str) -> String + Send + Sync>;
 type StreamRedactorFactory = Arc<dyn Fn() -> Box<dyn StreamingTextRedactor> + Send + Sync>;
+type CapturedUsage = Arc<Mutex<serde_json::Map<String, Value>>>;
 
-#[derive(Default)]
-struct CapturedResponse {
-    model: Option<String>,
-    usage: serde_json::Map<String, Value>,
-}
+const ROUTER_SESSION_HEADER: &str = "x-ai-deals-session";
+const PROMPT_CACHE_KEY_PREFIX: &str = "scarlett:";
+const PROMPT_CACHE_KEY_HASH_PREFIX: &str = "scarlett:sha256:";
+const PROMPT_CACHE_KEY_MAX_LEN: usize = 64;
 
-type CapturedModel = Arc<Mutex<CapturedResponse>>;
-
+/// A transport wrapper that injects the unique `x-ai-deals-session` header
+/// on chat-route requests. Anthropic requests can also retain numeric usage
+/// counters as a fallback for rig-core partial responses on cancellation.
 #[derive(Clone)]
-struct ModelCaptureClient<C> {
+struct SessionHeaderClient<C> {
     inner: C,
-    model: CapturedModel,
+    router_session_id: Option<String>,
+    captured_usage: Option<CapturedUsage>,
 }
 
-impl<C> ModelCaptureClient<C> {
-    fn new(inner: C, model: CapturedModel) -> Self {
-        Self { inner, model }
+impl<C> SessionHeaderClient<C> {
+    fn new(inner: C) -> Self {
+        Self {
+            inner,
+            router_session_id: None,
+            captured_usage: None,
+        }
+    }
+
+    fn with_usage_capture(mut self, captured_usage: CapturedUsage) -> Self {
+        self.captured_usage = Some(captured_usage);
+        self
+    }
+
+    fn with_router_session_id(mut self, router_session_id: Option<String>) -> Self {
+        self.router_session_id = router_session_id;
+        self
+    }
+
+    fn apply_router_session_header<T>(&self, mut request: Request<T>) -> Request<T> {
+        if let Some(session_id) = self.router_session_id.as_deref()
+            && !request.headers().contains_key(ROUTER_SESSION_HEADER)
+            && let Some(value) = router_session_header_value(session_id)
+        {
+            request.headers_mut().insert(
+                http::header::HeaderName::from_static(ROUTER_SESSION_HEADER),
+                value,
+            );
+        }
+        request
     }
 }
 
-impl<C> HttpClientExt for ModelCaptureClient<C>
+fn router_session_header_value(session_id: &str) -> Option<http::HeaderValue> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    http::HeaderValue::from_str(trimmed)
+        .ok()
+        .or_else(|| http::HeaderValue::from_str(&prompt_cache_key(trimmed)).ok())
+}
+
+impl<C> HttpClientExt for SessionHeaderClient<C>
 where
     C: HttpClientExt + Clone + 'static,
 {
@@ -61,36 +103,43 @@ where
         &self,
         request: Request<Bytes>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner.send(request)
+        self.inner.send(self.apply_router_session_header(request))
     }
 
     fn send_multipart(
         &self,
         request: Request<MultipartForm>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner.send_multipart(request)
+        self.inner
+            .send_multipart(self.apply_router_session_header(request))
     }
 
     async fn send_streaming(
         &self,
         request: Request<Bytes>,
     ) -> http_client::Result<StreamingResponse> {
-        if request
-            .headers()
-            .get("anthropic-version")
-            .is_none()
-        {
+        let request = self.apply_router_session_header(request);
+        let Some(captured_usage) = self.captured_usage.clone() else {
+            return self.inner.send_streaming(request).await;
+        };
+        if request.headers().get("anthropic-version").is_none() {
             return self.inner.send_streaming(request).await;
         }
         let response = self.inner.send_streaming(request).await?;
-        let parser = Arc::new(Mutex::new(SSEModelParser::new(Arc::clone(&self.model))));
+        let parser = Arc::new(Mutex::new(SseUsageParser::new(captured_usage)));
         let (parts, mut body) = response.into_parts();
         let mut prefetched = Vec::new();
         let Some(first) = futures::StreamExt::next(&mut body).await else {
-            return Ok(Response::from_parts(parts, Box::pin(futures::stream::empty())));
+            return Ok(Response::from_parts(
+                parts,
+                Box::pin(futures::stream::empty()),
+            ));
         };
         if let Ok(bytes) = &first {
-            parser.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(bytes);
+            parser
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(bytes);
         }
         prefetched.push(first);
         let parser_for_stream = Arc::clone(&parser);
@@ -108,16 +157,19 @@ where
     }
 }
 
-fn apply_captured_response(response: &mut CompletionResponse, captured: &CapturedModel) {
-    let captured = captured
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(model) = &captured.model {
-        response.origin.response_model = Some(model.clone());
-    }
+fn partial_response(streamed: &CompletionStream, captured: &CapturedUsage) -> CompletionResponse {
+    let mut response = streamed.partial();
     if response.origin.api.as_str() == "anthropic.messages" {
-        let mut usage = response.raw.get("usage").and_then(Value::as_object).cloned().unwrap_or_default();
-        for (field, value) in &captured.usage {
+        let mut usage = response
+            .raw
+            .get("usage")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let captured = captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (field, value) in captured.iter() {
             if usage.get(field).and_then(Value::as_u64).is_none() {
                 usage.insert(field.clone(), value.clone());
             }
@@ -126,17 +178,18 @@ fn apply_captured_response(response: &mut CompletionResponse, captured: &Capture
             response.raw["usage"] = Value::Object(usage);
         }
     }
+    response
 }
 
-struct SSEModelParser {
-    target: CapturedModel,
+struct SseUsageParser {
+    target: CapturedUsage,
     line: Vec<u8>,
     event: Vec<u8>,
     data: Vec<u8>,
 }
 
-impl SSEModelParser {
-    fn new(target: CapturedModel) -> Self {
+impl SseUsageParser {
+    fn new(target: CapturedUsage) -> Self {
         Self {
             target,
             line: Vec::new(),
@@ -168,17 +221,22 @@ impl SSEModelParser {
             if matches!(self.event.as_slice(), b"message_start" | b"message_delta")
                 && let Ok(value) = serde_json::from_slice::<Value>(&self.data)
             {
-                if self.event == b"message_start"
-                    && let Some(model) = value.pointer("/message/model").and_then(Value::as_str)
-                    && !model.is_empty()
-                    && model.len() <= 512
-                {
-                    self.target
+                let usage = match self.event.as_slice() {
+                    b"message_start" => value.pointer("/message/usage"),
+                    b"message_delta" => value.get("usage"),
+                    _ => None,
+                };
+                if let Some(usage) = usage.and_then(Value::as_object) {
+                    let mut captured = self
+                        .target
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .model = Some(model.to_owned());
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for (key, value) in usage {
+                        if matches!(value, Value::Number(number) if number.as_u64().is_some()) {
+                            captured.insert(key.clone(), value.clone());
+                        }
+                    }
                 }
-                self.capture_usage(&value);
             }
             self.event.clear();
             self.data.clear();
@@ -197,26 +255,6 @@ impl SSEModelParser {
             } else {
                 self.data.clear();
                 self.event.clear();
-            }
-        }
-    }
-
-    fn capture_usage(&self, value: &Value) {
-        let usage = match self.event.as_slice() {
-            b"message_start" => value.pointer("/message/usage"),
-            b"message_delta" => value.get("usage"),
-            _ => None,
-        };
-        let Some(usage) = usage.and_then(Value::as_object) else {
-            return;
-        };
-        let mut captured = self
-            .target
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (key, value) in usage {
-            if matches!(value, Value::Number(number) if number.as_u64().is_some()) {
-                captured.usage.insert(key.clone(), value.clone());
             }
         }
     }
@@ -276,8 +314,8 @@ impl Tool for RunCargoTestTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let encoded = serde_json::to_value(&args)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let encoded =
+            serde_json::to_value(&args).map_err(|error| FactoryError::new(error.to_string()))?;
         self.runner.lock().await.run(Self::NAME, &encoded).await
     }
 }
@@ -381,10 +419,10 @@ use rig_core::completion::message::{
 use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 
 mod completed_usage;
-pub use completed_usage::{CompletedUsage, PartialUsage};
+pub use completed_usage::{BillableTokens, CompletedUsage, PartialUsage};
 use completed_usage::{CompletionObserver, InterruptedCompletionObserver, ObservedInvocation};
-pub mod provider_usage;
 pub mod funded_controller;
+pub mod provider_usage;
 pub use provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
 
 pub struct RigChatProvider {
@@ -392,6 +430,7 @@ pub struct RigChatProvider {
     api_key: String,
     client: reqwest::Client,
     route: RigChatRoute,
+    session_id: Option<String>,
     completion_observer: Option<CompletionObserver>,
     interrupted_completion_observer: Option<InterruptedCompletionObserver>,
 }
@@ -427,8 +466,14 @@ fn configured_provider(route: &RigChatRoute) -> Option<&'static str> {
     match route {
         RigChatRoute::Chat | RigChatRoute::DedicatedResponsesLow => None,
         RigChatRoute::Custom { .. } => None,
-        RigChatRoute::Selected { kind: WireKind::OpenAi, .. } => Some("openai"),
-        RigChatRoute::Selected { kind: WireKind::Anthropic, .. } => Some("anthropic"),
+        RigChatRoute::Selected {
+            kind: WireKind::OpenAi,
+            ..
+        } => Some("openai"),
+        RigChatRoute::Selected {
+            kind: WireKind::Anthropic,
+            ..
+        } => Some("anthropic"),
     }
 }
 
@@ -445,7 +490,7 @@ impl RigChatProvider {
         let base_url = normalize_base_url(base_url)?;
         let client = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::limited(20))
+            .redirect(crate::turn::rig_http::same_origin_redirects())
             .retry(reqwest::retry::never())
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
@@ -454,34 +499,7 @@ impl RigChatProvider {
             api_key: api_key.to_owned(),
             client,
             route,
-            completion_observer: None,
-            interrupted_completion_observer: None,
-        })
-    }
-
-    pub fn scoped(
-        base_url: &str,
-        api_key: &str,
-        tenant: &str,
-        policy: &str,
-        build_client: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
-    ) -> Result<Self, FactoryError> {
-        let base_url = normalize_base_url(base_url)?;
-        let client = crate::turn::rig_http::pooled_transport_client(
-            &base_url,
-            tenant,
-            api_key,
-            policy,
-            "rig-chat-v1:no-proxy:limited-redirects:never-retry",
-            build_client,
-        )?
-        .as_ref()
-        .clone();
-        Ok(Self {
-            base_url,
-            api_key: api_key.to_owned(),
-            client,
-            route: RigChatRoute::Chat,
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -501,12 +519,14 @@ impl RigChatProvider {
             api_key,
             policy,
             "rig-chat-v1:no-proxy:limited-redirects:never-retry",
-            || reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::limited(20))
-                .retry(reqwest::retry::never())
-                .build()
-                .map_err(|error| FactoryError::new(error.to_string())),
+            || {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(crate::turn::rig_http::same_origin_redirects())
+                    .retry(reqwest::retry::never())
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))
+            },
         )?
         .as_ref()
         .clone();
@@ -515,6 +535,7 @@ impl RigChatProvider {
             api_key: api_key.to_owned(),
             client,
             route,
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -565,10 +586,7 @@ impl RigChatProvider {
         )
     }
 
-    pub fn dedicated_responses_low(
-        base_url: &str,
-        api_key: &str,
-    ) -> Result<Self, FactoryError> {
+    pub fn dedicated_responses_low(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
         Self::build_unpooled(base_url, api_key, RigChatRoute::DedicatedResponsesLow)
     }
 
@@ -604,6 +622,7 @@ impl RigChatProvider {
                 redactor: None,
                 stream_redactor: None,
             },
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -637,13 +656,15 @@ impl RigChatProvider {
             credential.to_hex().as_str(),
             policy,
             "rig-chat-custom-v1:no-proxy:no-redirect:never-retry",
-            || reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .default_headers(headers)
-                .build()
-                .map_err(|error| FactoryError::new(error.to_string())),
+            || {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .default_headers(headers)
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))
+            },
         )?
         .as_ref()
         .clone();
@@ -655,6 +676,7 @@ impl RigChatProvider {
                 redactor: None,
                 stream_redactor: None,
             },
+            session_id: None,
             completion_observer: None,
             interrupted_completion_observer: None,
         })
@@ -700,8 +722,96 @@ impl RigChatProvider {
         Ok(provider)
     }
 
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        let session_id = session_id.into();
+        let trimmed = session_id.trim();
+        self.session_id = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
+
     fn configured_provider(&self) -> Option<&'static str> {
         configured_provider(&self.route)
+    }
+
+    fn open_stream(
+        &self,
+        request: CompletionRequest,
+        model_name: &str,
+    ) -> Result<OpenedStream, FactoryError> {
+        let error_redactor = match &self.route {
+            RigChatRoute::Custom { redactor, .. } => redactor.clone(),
+            _ => None,
+        };
+        let stream_redactor = match &self.route {
+            RigChatRoute::Custom {
+                stream_redactor, ..
+            } => stream_redactor.as_ref().map(|factory| factory()),
+            _ => None,
+        };
+        let router_session_id = matches!(self.route, RigChatRoute::Chat)
+            .then(|| self.session_id.clone())
+            .flatten();
+        let captured_usage = CapturedUsage::default();
+        let model_client = || {
+            SessionHeaderClient::new(ReqwestClient::from(self.client.clone()))
+                .with_router_session_id(router_session_id.clone())
+        };
+        let openai = || {
+            OpenAIConfig::new(self.api_key.clone())
+                .with_base_url(self.base_url.clone())
+                .connect(model_client())
+        };
+        let streamed = match &self.route {
+            RigChatRoute::Chat => {
+                let request = chat_session_request(request, self.session_id.as_deref());
+                openai().chat(model_name).stream(request)
+            }
+            RigChatRoute::Custom { .. } => OpenAIConfig::new("")
+                .with_auth(Auth::OptionalBearer)
+                .with_base_url(self.base_url.clone())
+                .connect(model_client())
+                .chat(model_name)
+                .stream(request),
+            RigChatRoute::DedicatedResponsesLow => {
+                let request = dedicated_responses_low_request(
+                    request,
+                    model_name,
+                    self.session_id.as_deref(),
+                );
+                openai().responses(model_name).stream(request)
+            }
+            RigChatRoute::Selected {
+                kind: WireKind::OpenAi,
+                thinking,
+            } => {
+                let request = openai_session_request(
+                    request,
+                    model_name,
+                    thinking.as_deref(),
+                    self.session_id.as_deref(),
+                );
+                openai().responses(model_name).stream(request)
+            }
+            RigChatRoute::Selected {
+                kind: WireKind::Anthropic,
+                thinking,
+            } => {
+                let request = anthropic_session_request(request, model_name, thinking.as_deref());
+                let mut model = AnthropicConfig::new(self.api_key.clone())
+                    .with_base_url(&self.base_url)
+                    .connect(model_client().with_usage_capture(captured_usage.clone()))
+                    .completion(model_name);
+                model.wire = configure_anthropic_wire(model.wire);
+                model.stream(request)
+            }
+        }
+        .map_err(|error| provider_error(&error_redactor, &error))?;
+        Ok(OpenedStream {
+            streamed,
+            captured_usage,
+            error_redactor,
+            stream_redactor,
+        })
     }
 
     pub fn observe_completions(
@@ -722,6 +832,13 @@ impl RigChatProvider {
             Some(InterruptedCompletionObserver::new(provider, observe));
         self
     }
+}
+
+struct OpenedStream {
+    streamed: CompletionStream,
+    captured_usage: CapturedUsage,
+    error_redactor: Option<ErrorRedactor>,
+    stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
 }
 
 impl AsyncChatProvider for RigChatProvider {
@@ -746,76 +863,24 @@ impl FundableAsyncChatProvider for RigChatProvider {
         Box::pin(async move {
             if cancel.load(Ordering::Relaxed) {
                 let handle = UsageHandle::default();
-                handle.missing();
-                return Ok((AsyncChatReply::Stream(Box::pin(futures::stream::empty())), handle));
+                handle.not_sent();
+                return Ok((
+                    AsyncChatReply::Stream(Box::pin(futures::stream::empty())),
+                    handle,
+                ));
             }
             let (request, model_name) = rig_request(body)?;
-            let error_redactor = match &self.route {
-                RigChatRoute::Custom { redactor, .. } => redactor.clone(),
-                _ => None,
-            };
-            let stream_redactor = match &self.route {
-                RigChatRoute::Custom { stream_redactor, .. } => {
-                    stream_redactor.as_ref().map(|factory| factory())
-                }
-                _ => None,
-            };
-            let reported_model = Arc::new(Mutex::new(CapturedResponse::default()));
-            let model_client = || {
-                ModelCaptureClient::new(
-                    ReqwestClient::from(self.client.clone()),
-                    Arc::clone(&reported_model),
-                )
-            };
-            let openai = || {
-                OpenAIConfig::new(self.api_key.clone())
-                    .with_base_url(self.base_url.clone())
-                    .connect(model_client())
-            };
-            let streamed = match &self.route {
-                RigChatRoute::Chat => openai().chat(model_name).stream(request),
-                RigChatRoute::Custom { .. } => OpenAIConfig::new("")
-                    .with_auth(Auth::OptionalBearer)
-                    .with_base_url(self.base_url.clone())
-                    .connect(model_client())
-                    .chat(model_name)
-                    .stream(request),
-                RigChatRoute::DedicatedResponsesLow => {
-                    let request = request.options(
-                        GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)),
-                    );
-                    openai().responses(model_name).stream(request)
-                }
-                RigChatRoute::Selected {
-                    kind: WireKind::OpenAi,
-                    thinking,
-                } => {
-                    let request = openai_session_request(request, model_name, thinking.as_deref());
-                    openai().responses(model_name).stream(request)
-                }
-                RigChatRoute::Selected {
-                    kind: WireKind::Anthropic,
-                    thinking,
-                } => {
-                    let request = anthropic_session_request(request, model_name, thinking.as_deref());
-                    AnthropicConfig::new(self.api_key.clone())
-                        .with_base_url(&self.base_url)
-                        .connect(model_client())
-                        .completion(model_name)
-                        .stream(request)
-                }
-            }
-            .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
+            let opened = self.open_stream(request, model_name)?;
             let handle = UsageHandle::default();
             let stream = RigAsyncChatStream::new(
-                streamed,
+                opened.streamed,
+                opened.captured_usage,
                 Arc::clone(cancel),
                 self.completion_observer.clone(),
                 self.interrupted_completion_observer.clone(),
                 self.configured_provider(),
-                reported_model,
-                error_redactor,
-                stream_redactor,
+                opened.error_redactor,
+                opened.stream_redactor,
                 handle.clone(),
             );
             let stream: ChatChunkStream = Box::pin(stream);
@@ -851,126 +916,179 @@ impl ChatProvider for RigChatProvider {
                 .handle()
                 .clone(),
         };
-        let error_redactor = match &self.route {
-            RigChatRoute::Custom { redactor, .. } => redactor.clone(),
-            _ => None,
-        };
-        let stream_redactor = match &self.route {
-            RigChatRoute::Custom {
-                stream_redactor, ..
-            } => stream_redactor.as_ref().map(|factory| factory()),
-            _ => None,
-        };
-        let reported_model = Arc::new(Mutex::new(CapturedResponse::default()));
-        let model_client = || {
-            ModelCaptureClient::new(
-                ReqwestClient::from(self.client.clone()),
-                Arc::clone(&reported_model),
-            )
-        };
-        let openai = || {
-            OpenAIConfig::new(self.api_key.clone())
-                .with_base_url(self.base_url.clone())
-                .connect(model_client())
-        };
-        let streamed = match &self.route {
-            RigChatRoute::Chat => openai().chat(model_name).stream(request),
-            RigChatRoute::Custom { .. } => OpenAIConfig::new("")
-                .with_auth(Auth::OptionalBearer)
-                .with_base_url(self.base_url.clone())
-                .connect(model_client())
-                .chat(model_name)
-                .stream(request),
-            RigChatRoute::DedicatedResponsesLow => {
-                let request = request.options(
-                    GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)),
-                );
-                openai().responses(model_name).stream(request)
-            }
-            RigChatRoute::Selected {
-                kind: WireKind::OpenAi,
-                thinking,
-            } => {
-                let request = openai_session_request(request, model_name, thinking.as_deref());
-                openai().responses(model_name).stream(request)
-            }
-            RigChatRoute::Selected {
-                kind: WireKind::Anthropic,
-                thinking,
-            } => {
-                let request = anthropic_session_request(request, model_name, thinking.as_deref());
-                AnthropicConfig::new(self.api_key.clone())
-                    .with_base_url(&self.base_url)
-                    .connect(model_client())
-                    .completion(model_name)
-                    .stream(request)
-            }
-        }
-        .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
+        let opened = self.open_stream(request, model_name)?;
         Ok(ChatReply::Stream(Box::new(RigChatStream::new(
             runtime,
-            streamed,
+            opened.streamed,
+            opened.captured_usage,
             Arc::clone(cancel),
             self.completion_observer.clone(),
             self.interrupted_completion_observer.clone(),
-            reported_model,
-            error_redactor,
-            stream_redactor,
+            opened.error_redactor,
+            opened.stream_redactor,
         ))))
     }
 }
 
+fn prompt_cache_key(session_id: &str) -> String {
+    let trimmed = session_id.trim();
+    let max_raw_len = PROMPT_CACHE_KEY_MAX_LEN - PROMPT_CACHE_KEY_PREFIX.len();
+    if !trimmed.is_empty()
+        && trimmed.len() <= max_raw_len
+        && !trimmed.starts_with("sha256:")
+        && trimmed.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return format!("{PROMPT_CACHE_KEY_PREFIX}{trimmed}");
+    }
+    let digest = Sha256::digest(trimmed.as_bytes());
+    let mut key = String::with_capacity(PROMPT_CACHE_KEY_MAX_LEN);
+    key.push_str(PROMPT_CACHE_KEY_HASH_PREFIX);
+    for byte in &digest[..24] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+
+fn configure_anthropic_wire(wire: AnthropicMessagesWire) -> AnthropicMessagesWire {
+    wire.with_prompt_caching()
+        .with_static_prefix_cache_ttl(CacheTtl::OneHour)
+}
+
 fn anthropic_session_request(
-    request: CompletionRequest,
+    mut request: CompletionRequest,
     model: &str,
     thinking: Option<&str>,
 ) -> CompletionRequest {
-    let Some(level) = thinking else {
-        return request;
-    };
-    let facts = ModelFacts::default();
-    let spec = facts.for_model("anthropic", model);
-    let option = match spec.map(|s| &s.reasoning) {
-        Some(support) if !support.supported() => return request,
-        Some(support)
-            if support.budget().is_some() && support.levels().is_some_and(<[_]>::is_empty) =>
-        {
-            let tokens = match level {
-                "low" => 4096,
-                "medium" => 8192,
-                "high" => 16384,
-                "xhigh" | "max" => 24576,
-                _ => return request,
-            };
-            Reasoning::Budget { tokens }
+    let mut options = std::mem::take(&mut request.options)
+        .cache(CacheRetention::Short)
+        .on_unsupported(OnUnsupported::Ignore);
+    if let Some(level) = thinking {
+        let facts = ModelFacts::default();
+        let spec = facts.for_model("anthropic", model);
+        let option = match spec.map(|s| &s.reasoning) {
+            Some(support) if !support.supported() => None,
+            Some(support)
+                if support.budget().is_some()
+                    && support.levels().is_some_and(<[_]>::is_empty) =>
+            {
+                let tokens = match level {
+                    "low" => Some(4096),
+                    "medium" => Some(8192),
+                    "high" => Some(16384),
+                    "xhigh" | "max" => Some(24576),
+                    _ => None,
+                };
+                tokens.map(|tokens| Reasoning::Budget { tokens })
+            }
+            _ => reasoning(level),
+        };
+        if let Some(option) = option {
+            options = options.reasoning(option);
         }
-        _ => match reasoning(level) {
-            Some(value) => value,
-            None => return request,
-        },
-    };
-    request.options(GenerationOptions::new().reasoning(option))
+    }
+    request.options(options)
+}
+
+/// Keys a Chat Completions request by its session, so the provider routes every round of a turn
+/// to the cache that holds its prefix.
+fn chat_session_request(
+    mut request: CompletionRequest,
+    session_id: Option<&str>,
+) -> CompletionRequest {
+    if let Some(session_id) = session_id {
+        request.options = std::mem::take(&mut request.options)
+            .cache_key(prompt_cache_key(session_id))
+            .on_unsupported(OnUnsupported::Ignore);
+    }
+    request
+}
+
+fn openai_cache_retention(model_name: &str) -> Option<CacheRetention> {
+    let lookup_name = model_name.rsplit('/').next().unwrap_or(model_name);
+    let facts = ModelFacts::default();
+    let spec = facts.for_model("openai", lookup_name)?;
+    if spec.caching.retention.contains(&CacheRetention::Long) {
+        Some(CacheRetention::Long)
+    } else if spec.caching.retention.contains(&CacheRetention::Short) {
+        Some(CacheRetention::Short)
+    } else {
+        None
+    }
+}
+
+fn populate_openai_cache_points(request: &mut CompletionRequest) {
+    let has_system = request
+        .chat_history
+        .iter()
+        .any(|message| matches!(message.as_ref(), Message::System { .. }));
+    let non_system_count = request
+        .chat_history
+        .iter()
+        .filter(|message| !matches!(message.as_ref(), Message::System { .. }))
+        .count();
+    if has_system && !request.cache_points.contains(&CachePoint::System) {
+        request.cache_points.push(CachePoint::System);
+    }
+    if non_system_count > 0 {
+        let last_message = CachePoint::Messages(non_system_count);
+        if !request.cache_points.contains(&last_message) {
+            request.cache_points.push(last_message);
+        }
+    }
+}
+
+fn apply_openai_responses_caching(
+    request: &mut CompletionRequest,
+    model_name: &str,
+    session_id: Option<&str>,
+    mut options: GenerationOptions,
+) -> GenerationOptions {
+    options = options.on_unsupported(OnUnsupported::Ignore);
+    if let Some(retention) = openai_cache_retention(model_name) {
+        options = options.cache(retention);
+    }
+    if let Some(session_id) = session_id {
+        options = options.cache_key(prompt_cache_key(session_id));
+    }
+    populate_openai_cache_points(request);
+    options
+}
+
+fn dedicated_responses_low_request(
+    mut request: CompletionRequest,
+    model_name: &str,
+    session_id: Option<&str>,
+) -> CompletionRequest {
+    let options = std::mem::take(&mut request.options).reasoning(Reasoning::Effort(Effort::Low));
+    let options = apply_openai_responses_caching(&mut request, model_name, session_id, options);
+    request.options(options)
 }
 
 fn openai_session_request(
-    request: CompletionRequest,
+    mut request: CompletionRequest,
     model_name: &str,
     thinking: Option<&str>,
+    session_id: Option<&str>,
 ) -> CompletionRequest {
-    let Some(value) = thinking.and_then(reasoning) else {
-        return request;
-    };
-    let supported = ModelFacts::default()
-        .for_model("openai", model_name)
-        .map_or_else(
-            || model_name.starts_with("gpt-5"),
-            |spec| spec.reasoning.supported(),
-        );
-    if !supported {
-        return request;
+    let mut options = std::mem::take(&mut request.options);
+    let mut detailed_summary = false;
+    if let Some(value) = thinking.and_then(reasoning) {
+        let lookup_name = model_name.rsplit('/').next().unwrap_or(model_name);
+        let supported = ModelFacts::default()
+            .for_model("openai", lookup_name)
+            .map_or_else(
+                || model_name.starts_with("gpt-5"),
+                |spec| spec.reasoning.supported(),
+            );
+        if supported {
+            options = options.reasoning(value);
+            detailed_summary = thinking == Some("high");
+        }
     }
-    let request = request.options(GenerationOptions::new().reasoning(value));
-    if thinking == Some("high") {
+    let options = apply_openai_responses_caching(&mut request, model_name, session_id, options);
+    let request = request.options(options);
+    if detailed_summary {
         request.provider_option(OpenAiOptions::new().reasoning_summary(ReasoningSummary::Detailed))
     } else {
         request
@@ -990,13 +1108,18 @@ fn reasoning(level: &str) -> Option<Reasoning> {
 
 struct RigAsyncChatStream {
     streamed: Option<CompletionStream>,
+    captured_usage: CapturedUsage,
     cancel: CancelFlag,
-    reported_model: CapturedModel,
     invocation: Option<ObservedInvocation>,
     error_redactor: Option<ErrorRedactor>,
     stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
     pending_output: std::collections::VecDeque<Value>,
-    finishing: Option<std::pin::Pin<Box<dyn Future<Output = Result<CompletionResponse, ProviderError>> + Send>>>,
+    finishing: Option<
+        crate::turn::controller_chat::TurnFuture<
+            'static,
+            Result<CompletionResponse, ProviderError>,
+        >,
+    >,
     pending_partial: Option<CompletionResponse>,
     cancel_wake: std::pin::Pin<Box<tokio::time::Sleep>>,
     usage: UsageHandle,
@@ -1004,14 +1127,15 @@ struct RigAsyncChatStream {
 }
 
 impl RigAsyncChatStream {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         streamed: CompletionStream,
+        captured_usage: CapturedUsage,
         cancel: CancelFlag,
         observer: Option<CompletionObserver>,
-    interrupted_observer: Option<InterruptedCompletionObserver>,
-    configured_provider: Option<&str>,
-    reported_model: CapturedModel,
-    error_redactor: Option<ErrorRedactor>,
+        interrupted_observer: Option<InterruptedCompletionObserver>,
+        configured_provider: Option<&str>,
+        error_redactor: Option<ErrorRedactor>,
         stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
         usage: UsageHandle,
     ) -> Self {
@@ -1022,8 +1146,8 @@ impl RigAsyncChatStream {
         ));
         Self {
             streamed: Some(streamed),
+            captured_usage,
             cancel,
-            reported_model,
             invocation,
             error_redactor,
             stream_redactor,
@@ -1039,7 +1163,8 @@ impl RigAsyncChatStream {
     fn finish(&mut self, response: &CompletionResponse) -> Option<Result<Value, FactoryError>> {
         self.terminal = true;
         if let Some(invocation) = self.invocation.take() {
-            let completed = invocation.complete(response, SystemTime::now(), self.error_redactor.as_ref());
+            let completed =
+                invocation.complete(response, SystemTime::now(), self.error_redactor.as_ref());
             self.usage.completed(completed);
         } else {
             self.usage.missing();
@@ -1084,10 +1209,9 @@ impl RigAsyncChatStream {
         if let Some(finishing) = self.finishing.take() {
             drop(finishing);
         }
-        if let Some(mut partial) = self.pending_partial.take()
+        if let Some(partial) = self.pending_partial.take()
             && let Some(invocation) = self.invocation.take()
         {
-            apply_captured_response(&mut partial, &self.reported_model);
             self.usage.partial(invocation.interrupt(
                 &partial,
                 SystemTime::now(),
@@ -1095,8 +1219,7 @@ impl RigAsyncChatStream {
             ));
         }
         if let Some(streamed) = self.streamed.as_ref() {
-            let mut partial = streamed.partial();
-            apply_captured_response(&mut partial, &self.reported_model);
+            let partial = partial_response(streamed, &self.captured_usage);
             if let Some(invocation) = self.invocation.take() {
                 self.usage.partial(invocation.interrupt(
                     &partial,
@@ -1134,7 +1257,9 @@ impl futures::Stream for RigAsyncChatStream {
             }
             if self.cancel.load(Ordering::Relaxed) {
                 self.abort();
-                return std::task::Poll::Ready(Some(Err(FactoryError::new("chat stream cancelled"))));
+                return std::task::Poll::Ready(Some(Err(FactoryError::new(
+                    "chat stream cancelled",
+                ))));
             }
             if let Some(output) = self.pending_output.pop_front() {
                 return std::task::Poll::Ready(Some(Ok(output)));
@@ -1153,10 +1278,9 @@ impl futures::Stream for RigAsyncChatStream {
                     std::task::Poll::Ready(Err(error)) => {
                         self.finishing = None;
                         self.terminal = true;
-                        if let (Some(invocation), Some(mut partial)) =
+                        if let (Some(invocation), Some(partial)) =
                             (self.invocation.take(), self.pending_partial.take())
                         {
-                            apply_captured_response(&mut partial, &self.reported_model);
                             self.usage.partial(invocation.interrupt(
                                 &partial,
                                 SystemTime::now(),
@@ -1165,8 +1289,9 @@ impl futures::Stream for RigAsyncChatStream {
                         } else {
                             self.usage.missing();
                         }
-                        return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                            sanitize_error(&self.error_redactor, &error.to_string()),
+                        return std::task::Poll::Ready(Some(Err(provider_error(
+                            &self.error_redactor,
+                            &error,
                         ))));
                     }
                 }
@@ -1176,7 +1301,9 @@ impl futures::Stream for RigAsyncChatStream {
             }
             if self.cancel.load(Ordering::Relaxed) {
                 self.abort();
-                return std::task::Poll::Ready(Some(Err(FactoryError::new("chat stream cancelled"))));
+                return std::task::Poll::Ready(Some(Err(FactoryError::new(
+                    "chat stream cancelled",
+                ))));
             }
             let Some(streamed) = self.streamed.as_mut() else {
                 return std::task::Poll::Ready(None);
@@ -1188,20 +1315,25 @@ impl futures::Stream for RigAsyncChatStream {
                         self.usage.missing();
                         return std::task::Poll::Ready(None);
                     };
-                    let mut partial = streamed.partial();
-                    apply_captured_response(&mut partial, &self.reported_model);
+                    let partial = partial_response(&streamed, &self.captured_usage);
                     self.pending_partial = Some(partial);
                     self.finishing = Some(Box::pin(streamed.finish()));
                 }
                 std::task::Poll::Ready(Some(Err(error))) => {
-                    let mut partial = self.streamed.as_ref().map(CompletionStream::partial);
-                    if let Some(partial) = partial.as_mut() {
-                        apply_captured_response(partial, &self.reported_model);
+                    // The transport's own status, never a code from the body.
+                    // Outcomes are set once, so this outranks partial usage.
+                    if let Some(status) = error.provider_response_status()
+                        && !status.is_success()
+                    {
+                        self.usage.http_failure(status.as_u16());
                     }
+                    let partial = self
+                        .streamed
+                        .as_ref()
+                        .map(|streamed| partial_response(streamed, &self.captured_usage));
                     self.streamed = None;
                     self.terminal = true;
-                    if let (Some(invocation), Some(mut partial)) = (self.invocation.take(), partial) {
-                        apply_captured_response(&mut partial, &self.reported_model);
+                    if let (Some(invocation), Some(partial)) = (self.invocation.take(), partial) {
                         self.usage.partial(invocation.interrupt(
                             &partial,
                             SystemTime::now(),
@@ -1210,8 +1342,9 @@ impl futures::Stream for RigAsyncChatStream {
                     } else {
                         self.usage.missing();
                     }
-                    return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                        sanitize_error(&self.error_redactor, &error.to_string()),
+                    return std::task::Poll::Ready(Some(Err(provider_error(
+                        &self.error_redactor,
+                        &error,
                     ))));
                 }
                 std::task::Poll::Ready(Some(Ok(Item::Event(event)))) => {
@@ -1220,29 +1353,39 @@ impl futures::Stream for RigAsyncChatStream {
                             if let Some(redactor) = &mut self.stream_redactor {
                                 match redactor.push(text, false) {
                                     Ok(text) if !text.is_empty() => {
-                                        return std::task::Poll::Ready(Some(Ok(chunk(json!({"content": text})))));
+                                        return std::task::Poll::Ready(Some(Ok(chunk(
+                                            json!({"content": text}),
+                                        ))));
                                     }
                                     Ok(_) => continue,
                                     Err(error) => {
                                         self.abort();
-                                        return std::task::Poll::Ready(Some(Err(FactoryError::new(error))));
+                                        return std::task::Poll::Ready(Some(Err(
+                                            FactoryError::new(error),
+                                        )));
                                     }
                                 }
                             }
                         } else if let Some(redactor) = &mut self.stream_redactor {
                             match redactor.push("", true) {
                                 Ok(text) if !text.is_empty() => {
-                                    if let Err(error) = sanitize_value(&self.error_redactor, &mut delta) {
+                                    if let Err(error) =
+                                        sanitize_value(&self.error_redactor, &mut delta)
+                                    {
                                         self.abort();
                                         return std::task::Poll::Ready(Some(Err(error)));
                                     }
                                     self.pending_output.push_back(chunk(delta));
-                                    return std::task::Poll::Ready(Some(Ok(chunk(json!({"content": text})))));
+                                    return std::task::Poll::Ready(Some(Ok(chunk(
+                                        json!({"content": text}),
+                                    ))));
                                 }
                                 Ok(_) => {}
                                 Err(error) => {
                                     self.abort();
-                                    return std::task::Poll::Ready(Some(Err(FactoryError::new(error))));
+                                    return std::task::Poll::Ready(Some(Err(FactoryError::new(
+                                        error,
+                                    ))));
                                 }
                             }
                         }
@@ -1263,8 +1406,7 @@ impl Drop for RigAsyncChatStream {
     fn drop(&mut self) {
         if !self.terminal {
             self.cancel.store(true, Ordering::Relaxed);
-            if let Some(mut partial) = self.pending_partial.take() {
-                apply_captured_response(&mut partial, &self.reported_model);
+            if let Some(partial) = self.pending_partial.take() {
                 if let Some(invocation) = self.invocation.take() {
                     self.usage.partial(invocation.interrupt(
                         &partial,
@@ -1276,8 +1418,7 @@ impl Drop for RigAsyncChatStream {
                 }
             } else if let Some(streamed) = self.streamed.as_ref() {
                 if let Some(invocation) = self.invocation.take() {
-                    let mut partial = streamed.partial();
-                    apply_captured_response(&mut partial, &self.reported_model);
+                    let partial = partial_response(streamed, &self.captured_usage);
                     self.usage.partial(invocation.interrupt(
                         &partial,
                         SystemTime::now(),
@@ -1294,8 +1435,8 @@ impl Drop for RigAsyncChatStream {
 struct RigChatStream {
     runtime: tokio::runtime::Handle,
     streamed: Option<CompletionStream>,
+    captured_usage: CapturedUsage,
     cancel: CancelFlag,
-    reported_model: CapturedModel,
     observer: Option<CompletionObserver>,
     interrupted_observer: Option<InterruptedCompletionObserver>,
     invocation: Option<ObservedInvocation>,
@@ -1305,21 +1446,22 @@ struct RigChatStream {
 }
 
 impl RigChatStream {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         runtime: tokio::runtime::Handle,
         streamed: CompletionStream,
+        captured_usage: CapturedUsage,
         cancel: CancelFlag,
         observer: Option<CompletionObserver>,
         interrupted_observer: Option<InterruptedCompletionObserver>,
-        reported_model: CapturedModel,
         error_redactor: Option<ErrorRedactor>,
         stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
     ) -> Self {
         Self {
             runtime,
             streamed: Some(streamed),
+            captured_usage,
             cancel,
-            reported_model,
             observer,
             interrupted_observer,
             invocation: None,
@@ -1332,19 +1474,15 @@ impl RigChatStream {
     fn finish(&mut self) -> Option<Result<Value, FactoryError>> {
         let streamed = self.streamed.take()?;
         let observed = self.invocation.take();
-        let mut partial = observed
+        let partial = observed
             .as_ref()
             .filter(|invocation| invocation.observes_interruption())
-            .map(|_| streamed.partial());
-        if let Some(partial) = partial.as_mut() {
-            apply_captured_response(partial, &self.reported_model);
-        }
+            .map(|_| partial_response(&streamed, &self.captured_usage));
         let result = self.runtime.block_on(streamed.finish());
         let response = match result {
             Ok(response) => response,
             Err(error) => {
-                if let (Some(invocation), Some(mut partial)) = (observed, partial) {
-                    apply_captured_response(&mut partial, &self.reported_model);
+                if let (Some(invocation), Some(partial)) = (observed, partial) {
                     invocation.interrupt(&partial, SystemTime::now(), self.error_redactor.as_ref());
                 }
                 return Some(Err(self.provider_error(error)));
@@ -1409,13 +1547,12 @@ impl RigChatStream {
         let Some(streamed) = self.streamed.as_ref() else {
             return;
         };
-        let mut partial = streamed.partial();
-        apply_captured_response(&mut partial, &self.reported_model);
+        let partial = partial_response(streamed, &self.captured_usage);
         invocation.interrupt(&partial, SystemTime::now(), self.error_redactor.as_ref());
     }
 
     fn provider_error(&self, error: ProviderError) -> FactoryError {
-        FactoryError::new(sanitize_error(&self.error_redactor, &error.to_string()))
+        provider_error(&self.error_redactor, &error)
     }
 }
 
@@ -1500,6 +1637,67 @@ impl Iterator for RigChatStream {
                 Some(Some(Ok(Item::Unknown(_)))) => {}
             }
         }
+    }
+}
+
+/// Every reason [`provider_error_text`] can append.
+const TRANSPORT_FAILURES: [&str; 6] = [
+    "DNS lookup failed",
+    "TLS failed",
+    "connection refused",
+    "connection reset",
+    "timed out",
+    "unreachable",
+];
+
+/// The reason [`provider_error_text`] appended to `text`, if it appended one.
+pub fn named_transport_failure(text: &str) -> Option<&'static str> {
+    let text = text.strip_suffix(']')?;
+    TRANSPORT_FAILURES.into_iter().find(|reason| {
+        text.strip_suffix(reason)
+            .is_some_and(|text| text.ends_with(" ["))
+    })
+}
+
+/// Why a request got no reply, from the causes beneath the client's own error,
+/// whose text stops at the URL.
+fn transport_failure(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    use std::io::ErrorKind;
+
+    let [dns, tls, refused, reset, timed_out, unreachable] = TRANSPORT_FAILURES;
+    std::iter::successors(Some(error), |cause| cause.source()).find_map(|cause| {
+        let text = cause.to_string();
+        if text.starts_with("dns error") {
+            return Some(dns);
+        }
+        if text.starts_with("invalid peer certificate") || text.starts_with("received fatal alert")
+        {
+            return Some(tls);
+        }
+        match cause.downcast_ref::<std::io::Error>()?.kind() {
+            ErrorKind::ConnectionRefused => Some(refused),
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => {
+                Some(reset)
+            }
+            ErrorKind::TimedOut => Some(timed_out),
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => Some(unreachable),
+            _ => None,
+        }
+    })
+}
+
+fn provider_error(redactor: &Option<ErrorRedactor>, error: &ProviderError) -> FactoryError {
+    let text = sanitize_error(redactor, &error.to_string());
+    match error {
+        ProviderError::Http(cause) => FactoryError::new(match transport_failure(&**cause) {
+            Some(reason) => format!("{text} [{reason}]"),
+            None => text,
+        }),
+        ProviderError::ProviderResponse(response)
+        | ProviderError::InvalidAuthentication(response) => {
+            FactoryError::answered(text, response.status.map(|status| status.as_u16()))
+        }
+        _ => FactoryError::new(text),
     }
 }
 
@@ -1727,11 +1925,30 @@ fn rig_tools(
 }
 
 #[cfg(test)]
+mod caching_tests;
+#[cfg(test)]
 mod completion_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_status_a_provider_answered_with_is_kept() {
+        use rig_core::ProviderResponseError;
+
+        let busy = http::StatusCode::SERVICE_UNAVAILABLE;
+        let quoted = ProviderResponseError::without_status("status 503 Service Unavailable");
+        for (error, status) in [
+            (
+                ProviderError::ProviderResponse(ProviderResponseError::new(busy, "busy")),
+                Some(503),
+            ),
+            (ProviderError::ProviderResponse(quoted), None),
+        ] {
+            assert_eq!(provider_error(&None, &error).answered_status(), status);
+        }
+    }
 
     #[test]
     fn openai_thinking_uses_rig_capabilities_before_the_unknown_model_fallback() {
@@ -1741,8 +1958,12 @@ mod tests {
             ("gpt-5-private-deployment", true),
             ("private-deployment", false),
         ] {
-            let request =
-                openai_session_request(CompletionRequest::new("hello"), model, Some("high"));
+            let request = openai_session_request(
+                CompletionRequest::new("hello"),
+                model,
+                Some("high"),
+                None,
+            );
             assert_eq!(
                 request.options.reasoning,
                 supported.then_some(Reasoning::Effort(Effort::High)),
@@ -1794,10 +2015,7 @@ mod tests {
             };
             assert_ne!(count, 0);
             request.extend_from_slice(&buffer[..count]);
-            let Some(head_end) = request
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
-            else {
+            let Some(head_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
                 continue;
             };
             let head = String::from_utf8_lossy(&request[..head_end]);

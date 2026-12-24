@@ -1,6 +1,7 @@
 use scarlett_core::contracts::factory_dispatch_errors::{
     FailureCode, is_terminal_failure, retry_at_ms,
 };
+use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
 use scarlett_runtime::pg::factory_dispatch_leases::{
     LeaseIdentity, PendingClaimUpdate, begin_claim_transaction, update_pending_claim,
@@ -45,6 +46,10 @@ pub(super) enum Recovery {
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
+
+const fn run_failed() -> &'static str {
+    FailureCode::RunFailed.metadata().label
+}
 
 impl Attempt<'_> {
     pub(super) fn run_id(&self) -> String {
@@ -108,6 +113,24 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         let mut tx = self.begin(pool).await?;
+        let active = sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM factory_run_bindings
+             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+               AND work_item_id = $4 AND role = $5 AND session_id = $6 AND thread_id = $7
+               AND status = 'active' AND stop_requested_at IS NULL FOR SHARE",
+        )
+        .bind(&run.binding_id)
+        .bind(&run.org_id)
+        .bind(&run.factory_project_id)
+        .bind(&run.work_item_id)
+        .bind(&run.role)
+        .bind(&run.session_id)
+        .bind(&run.thread_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if active.is_none() {
+            return Err(Error::OwnershipLost);
+        }
         runs::open_kickoff_run(&mut tx, run, now).await?;
         scarlett_runtime::events::audit_run_start(
             &mut tx,
@@ -115,6 +138,7 @@ impl Attempt<'_> {
             now,
         )
         .await?;
+        scarlett_runtime::events::record_run_history(&mut tx, run, now, None).await?;
         self.verify_claim(&mut tx).await?;
         tx.commit().await?;
         Ok(())
@@ -155,13 +179,61 @@ impl Attempt<'_> {
         Ok(())
     }
 
+    /// Ends an attempt that never reached a model, so its failure says nothing
+    /// about the model or the card's contract.
+    pub(super) async fn refuse_before_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        code: FailureCode,
+        message: &str,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin(pool).await?;
+        let run = self
+            .latest(&mut tx)
+            .await?
+            .filter(|run| run.attempt == self.record.attempts && is_open(run));
+        if let Some(run) = &run {
+            if run.run.owner_id.as_deref() != Some(self.owner) {
+                return Err(Error::OwnershipLost);
+            }
+            lock_settling_binding(&mut tx, run).await?;
+            let end = failed_end(FailureClass::EnvFailure);
+            record_unmetered_end(&mut tx, run, now, history_reason(end.outcome)).await?;
+            apply_end(&mut tx, run, self.record.attempts, now, &end).await?;
+        }
+        self.acknowledge_failure(&mut tx, self.record.attempts, now, true, code, message)
+            .await?;
+        if let Some(run) = &run {
+            retire_stopped_run(&mut tx, run).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn manual_consent_consumed(&self, tx: &mut Tx<'_>) -> Result<bool, Error> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_manual_run_consents \
+             WHERE org_id = $1 AND factory_project_id = $2 \
+               AND consumed_pending_start_id = $3::uuid AND consumed_at IS NOT NULL)",
+        )
+        .bind(&self.record.org_id)
+        .bind(&self.record.factory_project_id)
+        .bind(&self.record.id)
+        .fetch_one(&mut **tx)
+        .await?)
+    }
+
     async fn acknowledge_failure(
         &self,
         tx: &mut Tx<'_>,
         run_attempt: i64,
         now: i64,
         terminal: bool,
+        code: FailureCode,
+        message: &str,
     ) -> Result<Recovery, Error> {
+        let terminal = terminal || self.manual_consent_consumed(tx).await?;
         if !update_pending_claim(
             tx,
             self.lease(),
@@ -171,6 +243,8 @@ impl Attempt<'_> {
                 terminal,
                 retry_at_ms: retry_at_ms(now, run_attempt),
                 run_attempt,
+                failure_code: code.as_str(),
+                last_error: message,
             },
         )
         .await?
@@ -178,6 +252,19 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         Ok(Recovery::Settled)
+    }
+
+    async fn acknowledge_run_failure(
+        &self,
+        tx: &mut Tx<'_>,
+        run_attempt: i64,
+        now: i64,
+        terminal: bool,
+        message: &str,
+    ) -> Result<Recovery, Error> {
+        let code = FailureCode::RunFailed;
+        self.acknowledge_failure(tx, run_attempt, now, terminal, code, message)
+            .await
     }
 
     pub(super) async fn resume<'a>(
@@ -198,7 +285,10 @@ impl Attempt<'_> {
                     self.settle_receipt(&mut tx, &run, &receipt, now, observability_enabled)
                         .await?
                 }
-                None => self.settle_without_receipt(&mut tx, &run, now).await?,
+                None => {
+                    self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed())
+                        .await?
+                }
             };
         Ok((tx, disposition))
     }
@@ -217,19 +307,58 @@ impl Attempt<'_> {
         {
             return Err(Error::OwnershipLost);
         }
-        telemetry_settlement::settle(tx, &run.run, run.attempt, receipt, observability_enabled)
-            .await?;
+        lock_settling_binding(tx, run).await?;
+        let usage =
+            telemetry_settlement::settle(tx, &run.run, run.attempt, receipt, observability_enabled)
+                .await?;
+        scarlett_runtime::events::record_run_history(
+            tx,
+            &run.run,
+            receipt.at_ms,
+            Some((history_reason(receipt.end().outcome), usage)),
+        )
+        .await?;
         if !scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await? {
             return Err(Error::OwnershipLost);
         }
         let end = receipt.end();
         apply_end(tx, run, run.attempt, receipt.at_ms, &end).await?;
+        if retire_stopped_run(tx, run).await? {
+            return Ok(Recovery::Settled);
+        }
         if end.outcome == RunOutcome::Complete {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
         let terminal = end.outcome == RunOutcome::Interrupted || terminal_failure(run.attempt);
-        self.acknowledge_failure(tx, run.attempt, now, terminal)
+        self.acknowledge_run_failure(tx, run.attempt, now, terminal, run_failed())
             .await
+    }
+
+    pub(super) async fn settle_unconfirmed_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        interrupted: bool,
+        message: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin(pool).await?;
+        let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
+        if run.attempt != self.record.attempts
+            || run.run.owner_id.as_deref() != Some(self.owner)
+            || !is_open(&run)
+        {
+            return Err(Error::OwnershipLost);
+        }
+        let reason = if interrupted { "aborted" } else { "error" };
+        if self
+            .settle_without_receipt(&mut tx, &run, now, reason, message.unwrap_or(run_failed()))
+            .await?
+            != Recovery::Settled
+        {
+            return Err(Error::Unsettled);
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn settle_without_receipt(
@@ -237,29 +366,84 @@ impl Attempt<'_> {
         tx: &mut Tx<'_>,
         run: &KickoffRun,
         now: i64,
+        unknown_reason: &str,
+        message: &str,
     ) -> Result<Recovery, Error> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
+        if native {
+            lock_settling_binding(tx, run).await?;
+        }
         let outcome = recover_without_receipt(tx, run, now, native).await?;
+        if native {
+            if outcome.is_none() && is_open(run) {
+                record_unmetered_end(tx, run, now, unknown_reason).await?;
+                runs::detach_unknown_kickoff(tx, run, now).await?;
+                scarlett_runtime::events::audit_unknown_run_end(
+                    tx,
+                    &event_run(&run.run, attempt),
+                    now,
+                )
+                .await?;
+            }
+            if retire_stopped_run(tx, run).await? {
+                return Ok(Recovery::Settled);
+            }
+        }
         match outcome {
             Some(RunOutcome::Complete) if native => {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Complete) => Ok(Recovery::LegacyComplete),
-            Some(RunOutcome::Interrupted) => self.acknowledge_failure(tx, attempt, now, true).await,
-            Some(_) if terminal_failure(attempt) || attempt == self.record.attempts => {
-                self.acknowledge_failure(tx, attempt, now, terminal_failure(attempt))
+            Some(RunOutcome::Interrupted) => {
+                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                    .await
+            }
+            Some(_)
+                if terminal_failure(attempt)
+                    || attempt == self.record.attempts
+                    || self.manual_consent_consumed(tx).await? =>
+            {
+                self.acknowledge_run_failure(tx, attempt, now, terminal_failure(attempt), message)
                     .await
             }
             Some(_) => Ok(Recovery::Start),
             None => {
-                if is_open(run) && native {
-                    runs::detach_unknown_kickoff(tx, run, now).await?;
-                }
-                self.acknowledge_failure(tx, attempt, now, true).await
+                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                    .await
             }
         }
     }
+}
+
+/// Ends the run of an attempt retired in this transaction. Its worker no longer
+/// holds the start, so nobody else can: left open, the run would fail the
+/// successor as a call of unknown outcome, or hold its card for good. Attempts
+/// are retired only because the branch they were built on moved.
+pub(in crate::units) async fn end_retired_run(
+    tx: &mut Tx<'_>,
+    attempt: &crate::units::factory_run_outcome::AttemptIdentity,
+    at: i64,
+) -> Result<(), Error> {
+    let (prefix, _) = attempt.run_id.rsplit_once(':').ok_or(Error::Unsettled)?;
+    let lease = LeaseIdentity {
+        id: &attempt.pending_start_id,
+        org_id: &attempt.org_id,
+        factory_project_id: &attempt.factory_project_id,
+        owner_id: &attempt.lease_owner,
+    };
+    let run = runs::lock_kickoff_run(
+        tx,
+        lease,
+        &attempt.binding_id,
+        prefix,
+        attempt.attempt_ordinal,
+    )
+    .await?
+    .filter(|run| run.run.kickoff_id == attempt.run_id)
+    .ok_or(Error::OwnershipLost)?;
+    let end = failed_end(FailureClass::MergeConflict);
+    apply_end(tx, &run, run.attempt, at, &end).await
 }
 
 pub(super) async fn persist_kickoff_completion(
@@ -341,6 +525,32 @@ pub(super) fn event_run(run: &FactoryOpenRun, attempt: i64) -> Run<'_> {
     }
 }
 
+async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
+           AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
+    )
+    .bind(&run.run.binding_id)
+    .bind(&run.run.org_id)
+    .bind(&run.run.factory_project_id)
+    .bind(&run.run.work_item_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn retire_stopped_run(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
+    let run = &run.run;
+    super::super::factory_work_item_transition_store::retire_stopped_bindings(
+        tx,
+        &run.org_id,
+        &run.factory_project_id,
+        &run.work_item_id,
+        &[&run.binding_id],
+    )
+    .await
+}
+
 async fn apply_end(
     tx: &mut Tx<'_>,
     run: &KickoffRun,
@@ -362,6 +572,30 @@ async fn apply_end(
     Ok(())
 }
 
+fn history_reason(outcome: RunOutcome) -> &'static str {
+    match outcome {
+        RunOutcome::Complete => "completed",
+        RunOutcome::Error => "error",
+        RunOutcome::Interrupted => "aborted",
+    }
+}
+
+async fn record_unmetered_end(
+    tx: &mut Tx<'_>,
+    run: &KickoffRun,
+    at: i64,
+    reason: &str,
+) -> Result<(), Error> {
+    scarlett_runtime::events::record_run_history(
+        tx,
+        &run.run,
+        at,
+        Some((reason, serde_json::json!({"status": "unreported"}))),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn recover_without_receipt(
     tx: &mut Tx<'_>,
     run: &KickoffRun,
@@ -375,6 +609,7 @@ async fn recover_without_receipt(
         return Ok(None);
     };
     if native {
+        record_unmetered_end(tx, run, at, history_reason(outcome)).await?;
         if run.closed_at.is_none() && !runs::close_kickoff_run(tx, run, now).await? {
             return Err(Error::OwnershipLost);
         }
@@ -429,7 +664,7 @@ impl Attempt<'_> {
             return false;
         };
         native_owner(&run.run, run.attempt, claim_generation)
-            && native_generation(&run.run).map_or(true, |generation| {
+            && native_generation(&run.run).is_none_or(|generation| {
                 generation < claim_generation || run.run.owner_id.as_deref() == Some(self.owner)
             })
     }
@@ -472,6 +707,13 @@ fn parse_positive_counter(value: &str) -> Option<i64> {
         return None;
     }
     value.parse::<i64>().ok().filter(|number| *number > 0)
+}
+
+fn failed_end(class: FailureClass) -> RunEnd<'static> {
+    RunEnd {
+        failure: Some(class),
+        ..bare_end(RunOutcome::Error)
+    }
 }
 
 fn bare_end(outcome: RunOutcome) -> RunEnd<'static> {

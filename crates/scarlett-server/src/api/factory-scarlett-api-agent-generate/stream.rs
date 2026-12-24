@@ -10,7 +10,7 @@ use rig_core::providers::openai::responses_api::streaming::{
 };
 use rig_core::wire::WireEvent;
 use scarlett_core::contracts::js_json::write_js_value;
-use scarlett_runtime::turn::anthropic_stream::{self, Message as AnthropicState};
+use scarlett_runtime::turn::anthropic_stream::Message as AnthropicState;
 use scarlett_runtime::turn::{
     provider::WireRequest,
     rig_http::{BodyStream, RigHttp, StreamReply},
@@ -374,18 +374,17 @@ impl ProviderDecoder {
             Self::Responses(state) => {
                 state.event(classify_responses_payload(&data), projection, out)
             }
-            Self::Messages(state) => match anthropic_stream::classify(data) {
-                WireEvent::Known(event) => {
-                    if event.fields["content_block"]["type"] == "tool_use"
+            Self::Messages(state) => match serde_json::from_str::<Value>(&data) {
+                Ok(event) => {
+                    if event["content_block"]["type"] == "tool_use"
                         && let Some(turn) = &mut projection.tasks
                     {
                         turn.tool_positions.push(state.text_len());
                     }
-                    if projection.tool_frame(&event.fields, out).is_err() {
+                    if projection.tool_frame(&event, out).is_err() {
                         return invalid();
                     }
-                    match state.event(event.fields, |text| projection.text(out, STABLE_UUID, text))
-                    {
+                    match state.event(event, |text| projection.text(out, STABLE_UUID, text)) {
                         Ok(Some((response, text))) => {
                             ControlFlow::Break(End::Complete(Completion::Messages {
                                 response,
@@ -438,7 +437,10 @@ impl ChatState {
             return invalid();
         };
         let delta = &choice["delta"];
-        if self.finish_reason.is_some() || !delta.is_object() || !delta["tool_calls"].is_null() {
+        if self.finish_reason.is_some()
+            || !delta.is_object()
+            || text_completion::has_tool_calls(delta)
+        {
             return invalid();
         }
         let offset = self.text.len();
@@ -583,6 +585,7 @@ enum Delivery {
     More,
     Suspended,
     Complete,
+    ProviderFailed,
     Failed,
     Aborted,
 }
@@ -608,7 +611,7 @@ impl Relay {
             Delivery::More => "running",
             Delivery::Suspended => "suspended",
             Delivery::Complete => "success",
-            Delivery::Failed => "failed",
+            Delivery::ProviderFailed | Delivery::Failed => "failed",
             Delivery::Aborted => "aborted",
         };
         if let Some(journal) = &mut self.journal {
@@ -624,15 +627,17 @@ impl Relay {
                 return (Err(StreamFailure::Storage), None);
             }
         }
-        if matches!(delivery, Delivery::Complete)
+        if matches!(delivery, Delivery::Complete | Delivery::ProviderFailed)
             && let Some(approval) = &self.approval
             && let Err(error) = approval.release_checkpoint().await
         {
-            tracing::warn!(%error, "Agent approval completion could not be persisted");
-            result = self
-                .projection
-                .failure(String::new(), StreamFailure::Storage);
-            delivery = Delivery::Failed;
+            tracing::warn!(%error, "Agent approval settlement could not be persisted");
+            if matches!(delivery, Delivery::Complete) {
+                result = self
+                    .projection
+                    .failure(String::new(), StreamFailure::Storage);
+                delivery = Delivery::Failed;
+            }
         }
         if matches!(delivery, Delivery::More) {
             return (result, Some(self));
@@ -650,7 +655,7 @@ impl Relay {
     async fn advance(&mut self) -> (Result<String, StreamFailure>, Delivery) {
         let mut out = String::new();
         if let Err(error) = self.restart_pending().await {
-            return (self.projection.failure(out, error), Delivery::Failed);
+            return self.fail_provider(out, error).await;
         }
         let progress = if let Some(state) = self.resume.take() {
             self.projection.start(&mut out);
@@ -764,12 +769,31 @@ impl Relay {
                         Delivery::Failed,
                     );
                 }
-                (Ok(out), Delivery::Failed)
+                (Ok(out), Delivery::ProviderFailed)
             }
-            ControlFlow::Break(End::Failure(error)) => {
-                (self.projection.failure(out, error), Delivery::Failed)
-            }
+            ControlFlow::Break(End::Failure(StreamFailure::Storage)) => (
+                self.projection.failure(out, StreamFailure::Storage),
+                Delivery::Failed,
+            ),
+            ControlFlow::Break(End::Failure(error)) => self.fail_provider(out, error).await,
         }
+    }
+
+    async fn fail_provider(
+        &mut self,
+        out: String,
+        error: StreamFailure,
+    ) -> (Result<String, StreamFailure>, Delivery) {
+        let memory = self
+            .memory
+            .as_ref()
+            .filter(|memory| memory.has_recorded_tools());
+        let delivery = if Self::persist(memory, StreamOutcome::Tools).await.is_ok() {
+            Delivery::ProviderFailed
+        } else {
+            Delivery::Failed
+        };
+        (self.projection.failure(out, error), delivery)
     }
 
     async fn restart_pending(&mut self) -> Result<(), StreamFailure> {
@@ -973,6 +997,34 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn slow_receiver_does_not_stop_the_relay() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let processed = std::cell::Cell::new(0);
+    let chunks = stream::iter(0..4).inspect(|_| processed.set(processed.get() + 1));
+    drain_relay(chunks, tx, std::time::Duration::ZERO).await;
+    assert_eq!(processed.get(), 4);
+    assert_eq!(rx.recv().await, Some(0));
+    assert_eq!(rx.recv().await, None);
+}
+
+async fn drain_relay<T>(
+    mut chunks: impl futures_util::Stream<Item = T> + Unpin,
+    tx: tokio::sync::mpsc::Sender<T>,
+    idle: std::time::Duration,
+) {
+    let mut output = Some(tx);
+    while let Ok(Some(chunk)) = tokio::time::timeout(idle, chunks.next()).await {
+        if let Some(tx) = &output
+            && (tx.is_closed()
+                || !matches!(tokio::time::timeout(idle, tx.send(chunk)).await, Ok(Ok(()))))
+        {
+            output = None;
+        }
+    }
+}
+
 pub(super) async fn relay(input: RelayInput<'_>) -> Response {
     let headers = input.headers;
     let relay = start_relay(input);
@@ -998,14 +1050,7 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
         }
     };
     let (tx, rx) = tokio::sync::mpsc::channel(8);
-    tokio::spawn(async move {
-        let idle = std::time::Duration::from_secs(300);
-        while let Ok(Some(chunk)) = tokio::time::timeout(idle, chunks.next()).await {
-            if !tx.is_closed() && tokio::time::timeout(idle, tx.send(chunk)).await.is_err() {
-                break;
-            }
-        }
-    });
+    tokio::spawn(drain_relay(chunks, tx, std::time::Duration::from_secs(300)));
     let remaining = stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
     let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(remaining).map(
         |chunk| {

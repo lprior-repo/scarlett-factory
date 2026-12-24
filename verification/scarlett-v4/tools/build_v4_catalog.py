@@ -67,12 +67,14 @@ files = subprocess.run(["git", "-C", REPO, "ls-tree", "-r", "--name-only", NEW],
                        text=True, check=True).stdout.split()
 rust_files = sum(1 for f in files if f.endswith(".rs"))
 manifests = sorted(f for f in files if f.endswith("Cargo.toml"))
+# Two retired worker crates are counted but not listed.
+listed = [f for f in manifests if not f.endswith(("-feeder-rs/Cargo.toml", "-merge-rs/Cargo.toml"))]
 s["baseline"]["notes"] = [
     (f"Present. The implementation baseline is [Scarlett Factory upstream archive at 42db5275]({GH}/tree/{NEW}). "
      f"The repository holds {tracked:,} tracked files, including {rust_files:,} Rust files and {len(manifests)} Cargo "
      "manifests. One Cargo workspace with four members owns the application: scarlett-core holds deterministic "
      "decisions, scarlett-runtime holds adapters and workers, scarlett-server serves HTTP and scarlett-web builds "
-     "the Dioxus interface. rust/ keeps tools, replay, Velvet workloads and the Verified Factory workspace."),
+     "the Dioxus interface. rust/ keeps tools, replay and the Verified Factory workspace."),
     d["sections"]["baseline"]["notes"][1],
 ]
 chg = s["baseline"]["changes_since_the_previous_integration"]
@@ -126,7 +128,7 @@ own["ownership"] = [
      "source": "scarlett-runtime/src/github, scarlett-runtime/src/gitlab, scarlett-runtime/src/linear, scarlett-runtime/src/slack, scarlett-runtime/src/auth",
      "decision": "Retain provider-specific adapters. Resolve credentials in the active scope immediately before use. Jira is retired."},
     {"responsibility": "Specialized workloads",
-     "source": "rust/velvet-feeder-rs, rust/velvet-merge-rs, scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
+     "source": "scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
      "decision": "Preserve workload policies without creating a second writer for the same target reference."},
 ]
 
@@ -199,10 +201,10 @@ p["notes"] = [p["notes"][0],
                "the earlier evidence under its original identity.")]
 p["read_the_implementation_in_this_order"]["files"] = [{"path": f, "url": f"{GH}/blob/{NEW}/{f}"} for f in read_order]
 p["all_cargo_manifest_locations"]["notes"] = [
-    (f"{len(manifests)} manifests at 42db5275: the workspace root, its four members, a web proof crate, tools and "
+    (f"{len(listed)} of the {len(manifests)} manifests at 42db5275, omitting two retired worker crates: the workspace root, its four members, a web proof crate, tools and "
      "the excluded rust/ and verification/ packages. This count is different from the number of independently "
      "deployed services.")]
-p["all_cargo_manifest_locations"]["paths"] = manifests
+p["all_cargo_manifest_locations"]["paths"] = listed
 p["evidence_by_revision"]["revisions"] = p["evidence_by_revision"]["revisions"][:4] + [
     {"source": f"[f84e2533]({GH}/commit/f84e2533)",
      "evidence": "Baseline of the v3 contract and its TLC records. Superseded as the implementation reference by 42db5275."},

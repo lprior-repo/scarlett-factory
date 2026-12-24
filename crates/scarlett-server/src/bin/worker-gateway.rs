@@ -25,12 +25,17 @@ use tokio::{
 };
 use tokio_rustls::{
     TlsAcceptor,
-    rustls::{self, pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject}},
+    rustls::{
+        self,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+    },
 };
 use tokio_util::sync::CancellationToken;
 use tower::Service;
 
 const MAX_CONNECTIONS: usize = 128;
+// Accepting fails while file descriptors are exhausted; wait for connections to close.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
 const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
@@ -47,7 +52,8 @@ struct RequestService {
 impl Service<hyper::Request<hyper::body::Incoming>> for RequestService {
     type Response = axum::response::Response;
     type Error = std::convert::Infallible;
-    type Future = std::pin::Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+    type Future =
+        std::pin::Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
     fn poll_ready(
         &mut self,
@@ -83,13 +89,20 @@ impl Service<hyper::Request<hyper::body::Incoming>> for RequestService {
     }
 }
 
-
 async fn read_bounded_file(path: &Path) -> Result<Vec<u8>> {
     let metadata = fs::metadata(path)
         .await
         .with_context(|| format!("reading metadata for {}", path.display()))?;
-    ensure!(metadata.is_file(), "{} is not a regular file", path.display());
-    ensure!(metadata.len() <= MAX_CONFIG_BYTES, "{} exceeds the configuration size limit", path.display());
+    ensure!(
+        metadata.is_file(),
+        "{} is not a regular file",
+        path.display()
+    );
+    ensure!(
+        metadata.len() <= MAX_CONFIG_BYTES,
+        "{} exceeds the configuration size limit",
+        path.display()
+    );
     let file = fs::File::open(path)
         .await
         .with_context(|| format!("opening {}", path.display()))?;
@@ -98,7 +111,11 @@ async fn read_bounded_file(path: &Path) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)
         .await
         .with_context(|| format!("reading {}", path.display()))?;
-    ensure!(bytes.len() as u64 <= MAX_CONFIG_BYTES, "{} exceeds the configuration size limit", path.display());
+    ensure!(
+        bytes.len() as u64 <= MAX_CONFIG_BYTES,
+        "{} exceeds the configuration size limit",
+        path.display()
+    );
     Ok(bytes)
 }
 
@@ -113,7 +130,11 @@ fn tls_acceptor(
     certificates: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> Result<TlsAcceptor> {
-    ensure!(!roots.is_empty(), "gateway CA file contains no certificates");
+    ensure!(
+        !roots.is_empty(),
+        "gateway CA file contains no certificates"
+    );
+    #[expect(deprecated, reason = "the worker TLS link is built on ring only")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
         Arc::new(roots),
@@ -139,7 +160,8 @@ fn peer_fingerprint(certificates: Option<&[CertificateDer<'_>]>) -> Result<Strin
     let mut fingerprint = String::with_capacity(64);
     for byte in digest {
         use std::fmt::Write;
-        write!(&mut fingerprint, "{byte:02x}").context("formatting client certificate fingerprint")?;
+        write!(&mut fingerprint, "{byte:02x}")
+            .context("formatting client certificate fingerprint")?;
     }
     Ok(fingerprint)
 }
@@ -147,8 +169,9 @@ fn peer_fingerprint(certificates: Option<&[CertificateDer<'_>]>) -> Result<Strin
 async fn shutdown_signal() -> Result<()> {
     #[cfg(unix)]
     {
-        let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .context("registering gateway termination signal")?;
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .context("registering gateway termination signal")?;
         tokio::select! {
             result = tokio::signal::ctrl_c() => result.context("waiting for gateway interrupt signal"),
             _ = terminate.recv() => Ok(()),
@@ -213,7 +236,8 @@ async fn run() -> Result<()> {
     let key_bytes = read_bounded_file(&key_path).await?;
     let mut roots = rustls::RootCertStore::empty();
     for certificate in CertificateDer::pem_slice_iter(&ca_bytes) {
-        roots.add(certificate.context("parsing gateway CA certificate")?)
+        roots
+            .add(certificate.context("parsing gateway CA certificate")?)
             .context("adding gateway CA certificate")?;
     }
     let certificates = CertificateDer::pem_slice_iter(&cert_bytes)
@@ -221,10 +245,12 @@ async fn run() -> Result<()> {
         .context("parsing gateway certificate chain")?;
     let key = PrivateKeyDer::from_pem_slice(&key_bytes).context("parsing gateway private key")?;
     let acceptor = tls_acceptor(roots, certificates, key)?;
+    let options = scarlett_runtime::pg::native_database::connect_options(&database_url)
+        .context("reading gateway database URL")?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(DATABASE_CONNECTIONS)
         .acquire_timeout(Duration::from_secs(5))
-        .connect(&database_url)
+        .connect_with(options)
         .await
         .context("connecting gateway database")?;
     let router = access::router(pool, &manifest, artifact_root)?;
@@ -245,7 +271,14 @@ async fn run() -> Result<()> {
                 break;
             }
             accepted = listener.accept() => {
-                let (stream, _) = accepted.context("accepting gateway connection")?;
+                let stream = match accepted {
+                    Ok((stream, _)) => stream,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "could not accept gateway connection");
+                        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                        continue;
+                    }
+                };
                 let permit = match Arc::clone(&semaphore).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(_) => {

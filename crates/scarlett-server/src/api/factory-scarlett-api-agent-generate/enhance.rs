@@ -1,12 +1,15 @@
+use super::super::ProjectReads;
 use super::response_text::invalid_response;
-use super::{
-    AgentProvider, native_json, provider, provider_transport_error, request, response_text,
-};
+use super::route::Route;
+use super::{AgentProvider, native_json, provider_transport_error, request, response_text};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use scarlett_runtime::turn::rig_boundary::ChatProvider;
+use scarlett_runtime::turn::FactoryError;
+use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
+
+const ENHANCE_PROMPT_CACHE_KEY: &str = "scarlett:enhance";
 
 const SYSTEM_PROMPT: &str = r#"You are an expert system prompt engineer, specialized in analyzing and enhancing instructions to create clear, effective, and comprehensive system prompts. Your goal is to help users transform their basic instructions into well-structured system prompts that will guide AI behavior effectively.
 
@@ -76,7 +79,66 @@ fn missing_provider(headers: &HeaderMap) -> Response {
     )
 }
 
+fn build_request(
+    provider: AgentProvider,
+    model_id: &str,
+    instructions: &str,
+    comment: &str,
+    api_key: Option<&str>,
+) -> Result<WireRequest, FactoryError> {
+    let user = if comment.is_empty() {
+        format!("We need to improve the system prompt.\nCurrent: {instructions}")
+    } else {
+        format!(
+            "We need to improve the system prompt.\nCurrent: {instructions}\nUser feedback: {comment}"
+        )
+    };
+    let system = [SYSTEM_PROMPT];
+    let turns = [request::Turn::from_text("user", &user)];
+    let mut wire = match api_key {
+        Some(key) => {
+            request::provider_request_with_key(provider, model_id, &system, &turns, false, &[], key)
+        }
+        None => request::provider_request(provider, model_id, &system, &turns, false, &[], None),
+    }?;
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
+        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
+        wire.body["store"] = json!(false);
+        wire.body["text"] = json!({"format":{
+            "type":"json_schema",
+            "strict":true,
+            "name":"enhance_instructions",
+            "schema":response_schema()
+        }});
+        request::apply_openai_cache(model_id, Some(ENHANCE_PROMPT_CACHE_KEY), &mut wire.body);
+    } else if matches!(provider, AgentProvider::Native(WireKind::Anthropic)) {
+        wire.body["output_config"] = json!({"format":{
+            "type":"json_schema",
+            "schema":response_schema()
+        }});
+        if let Some(block) = wire
+            .body
+            .get_mut("system")
+            .and_then(Value::as_array_mut)
+            .and_then(|blocks| blocks.last_mut())
+            .filter(|block| block.is_object())
+        {
+            block["cache_control"] = json!({"type": "ephemeral"});
+        }
+    } else {
+        wire.body["response_format"] = json!({"type":"json_schema","json_schema":{
+            "name":"enhance_instructions",
+            "strict":true,
+            "schema":response_schema()
+        }});
+    }
+    Ok(wire)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(in crate::units) async fn execute(
+    storage: &ProjectReads,
+    owner: &str,
     model: &str,
     instructions: &str,
     comment: &str,
@@ -88,61 +150,17 @@ pub(in crate::units) async fn execute(
         .split_once('/')
         .filter(|(_, id)| !id.is_empty())
         .ok_or_else(|| missing_provider(headers))?;
-    let provider = match provider_id {
-        "openai" => AgentProvider::Native(WireKind::OpenAi),
-        "anthropic" => AgentProvider::Native(WireKind::Anthropic),
-        name => {
-            if let Some(error) = provider::unsafe_gateway_override() {
-                return Err(provider_transport_error(error, headers));
-            }
-            let chat = ChatProvider::from_id(name).ok_or_else(|| missing_provider(headers))?;
-            if scarlett_runtime::turn::models_dev::api_key(name).is_none() {
-                return Err(missing_provider(headers));
-            }
-            AgentProvider::Chat(chat)
-        }
-    };
-    let user = if comment.is_empty() {
-        format!("We need to improve the system prompt.\nCurrent: {instructions}")
-    } else {
-        format!(
-            "We need to improve the system prompt.\nCurrent: {instructions}\nUser feedback: {comment}"
-        )
-    };
-    let system = [SYSTEM_PROMPT];
-    let turns = [request::Turn::from_text("user", &user)];
-    let mut wire = request::provider_request(provider, model_id, &system, &turns, false, &[], None)
+    let route = Route::resolve(storage, owner, provider_id, false, headers)
+        .await?
+        .ok_or_else(|| missing_provider(headers))?;
+    let provider = route.provider();
+    let mut wire = build_request(provider, model_id, instructions, comment, None)
         .map_err(|error| provider_transport_error(&error, headers))?;
-    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
-        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
-        wire.body["store"] = json!(false);
-        wire.body["text"] = json!({"format":{
-            "type":"json_schema",
-            "strict":true,
-            "name":"enhance_instructions",
-            "schema":response_schema()
-        }});
-    } else if matches!(provider, AgentProvider::Native(WireKind::Anthropic)) {
-        wire.body["output_config"] = json!({"format":{
-            "type":"json_schema",
-            "schema":response_schema()
-        }});
-    } else {
-        wire.body["response_format"] = json!({"type":"json_schema","json_schema":{
-            "name":"enhance_instructions",
-            "strict":true,
-            "schema":response_schema()
-        }});
-    }
 
-    let http = match provider {
-        AgentProvider::Native(kind) => {
-            provider::provider_http_scoped(kind, &mut wire, tenant, policy)
-                .ok_or_else(|| missing_provider(headers))?
-        }
-        AgentProvider::Chat(chat) => provider::chat_http_scoped(chat, &mut wire, tenant, policy),
-    }
-    .map_err(|error| provider_transport_error(&error, headers))?;
+    let http = route
+        .http(&mut wire, tenant, policy)
+        .ok_or_else(|| missing_provider(headers))?
+        .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, response) = response_text::send(&http, &wire, headers).await?;
     parse_enhancement(provider, &response, headers)
 }
@@ -198,5 +216,46 @@ mod tests {
                 .status(),
             StatusCode::BAD_GATEWAY
         );
+    }
+
+    #[test]
+    fn enhance_request_enables_anthropic_system_cache_control() {
+        let wire = build_request(
+            AgentProvider::Native(WireKind::Anthropic),
+            "claude-sonnet-4-5",
+            "Be helpful.",
+            "Keep it brief.",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(
+            wire.body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn enhance_request_sets_openai_prompt_cache_key_and_retention() {
+        let wire = build_request(
+            AgentProvider::Native(WireKind::OpenAi),
+            "gpt-5.4",
+            "Be helpful.",
+            "",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(wire.body["prompt_cache_key"], json!("scarlett:enhance"));
+        assert_eq!(wire.body["prompt_cache_retention"], json!("24h"));
+
+        let wire_new = build_request(
+            AgentProvider::Native(WireKind::OpenAi),
+            "gpt-5.6",
+            "Be helpful.",
+            "",
+            Some("test-key"),
+        )
+        .unwrap();
+        assert_eq!(wire_new.body["prompt_cache_key"], json!("scarlett:enhance"));
+        assert_eq!(wire_new.body["prompt_cache_options"], json!({"ttl": "12h"}));
     }
 }

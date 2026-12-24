@@ -26,7 +26,11 @@ fn run() -> Result<(), String> {
                     .map_err(|_| format!("invalid seed: {value}"))?;
                 seed_only = true;
             }
-            _ => return Err(format!("unexpected argument: {arg}; use --smoke or --full [--seed N]")),
+            _ => {
+                return Err(format!(
+                    "unexpected argument: {arg}; use --smoke or --full [--seed N]"
+                ));
+            }
         }
     }
     let (mut seeds, mut label) = match mode {

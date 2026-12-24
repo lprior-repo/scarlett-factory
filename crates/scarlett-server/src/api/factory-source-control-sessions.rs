@@ -131,9 +131,9 @@ pub(super) fn internal_error(headers: &HeaderMap) -> Response {
 
 pub(super) fn malformed_id(id: &str, headers: &HeaderMap) -> Response {
     native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::BAD_REQUEST,
         json!({
-            "error": "internal_error",
+            "error": "invalid_request",
             "message": format!("invalid input syntax for type uuid: \"{id}\""),
         }),
         headers,
@@ -343,6 +343,13 @@ pub(super) async fn create_source_control_session(
                 Ok(None) => return database_failure(&error, headers),
                 Err(lookup) => return database_failure(&lookup, headers),
             }
+        }
+        Err(error @ (CreateError::BranchHeld { .. } | CreateError::OwnershipMismatch(_))) => {
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({ "error": error.to_string() }),
+                headers,
+            );
         }
         Err(error) => {
             eprintln!("Native source-control session create failed: {error}");

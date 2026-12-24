@@ -45,11 +45,13 @@ async fn seed_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
 }
 
 async fn delete_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2")
-        .bind("step-read-flow")
-        .bind(run_id)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind("step-read-flow")
+    .bind(run_id)
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind("step-read-flow")
         .bind(run_id)

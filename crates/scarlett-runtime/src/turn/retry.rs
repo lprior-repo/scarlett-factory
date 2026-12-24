@@ -43,7 +43,7 @@ pub(crate) fn now_epoch_ms() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
 }
 
-pub(crate) fn is_retryable(status: u16) -> bool {
+pub fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 409 | 429) || status >= 500
 }
 
@@ -360,6 +360,72 @@ mod tests {
             "Sunday, 06-Nov-999999999999999999999 08:49:37 GMT",
         ] {
             assert_eq!(http_date_epoch_ms(date), None, "{date}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn header_value() -> impl Strategy<Value = String> {
+        prop_oneof![
+            (-1.0e7f64..1.0e7).prop_map(|n| n.to_string()),
+            (0u64..200_000).prop_map(|n| n.to_string()),
+            Just("Infinity".to_owned()),
+            Just("-Infinity".to_owned()),
+            Just("-0".to_owned()),
+            Just("NaN".to_owned()),
+            Just("1e400".to_owned()),
+            Just("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+            Just("Sun, 06 Nov 2094 08:49:37 GMT".to_owned()),
+            "[ -~]{0,12}",
+        ]
+    }
+
+    fn headers() -> impl Strategy<Value = BTreeMap<String, String>> {
+        (
+            prop::option::of(header_value()),
+            prop::option::of(header_value()),
+        )
+            .prop_map(|(ms, s)| {
+                let mut headers = BTreeMap::new();
+                if let Some(ms) = ms {
+                    headers.insert("retry-after-ms".to_owned(), ms);
+                }
+                if let Some(s) = s {
+                    headers.insert("retry-after".to_owned(), s);
+                }
+                headers
+            })
+    }
+
+    proptest! {
+        /// Whatever a provider sends, the policy retries only retryable
+        /// statuses, at most twice, and every wait is a finite duration no
+        /// longer than the header cap or the current backoff.
+        #[test]
+        fn waits_are_bounded_and_retries_stop(
+            attempts in prop::collection::vec((100u16..600, headers()), 1..6),
+            now_ms in 0.0f64..4.0e12,
+        ) {
+            let mut policy = RetryPolicy::new();
+            let mut retries = 0u32;
+            let mut backoff_ms = INITIAL_DELAY_MS;
+            for (status, headers) in &attempts {
+                let wait = policy.wait_after(*status, headers, now_ms);
+                if !is_retryable(*status) || retries >= MAX_RETRIES {
+                    prop_assert!(wait.is_none());
+                    continue;
+                }
+                let wait = wait.expect("a retryable status within the limit waits");
+                let cap = Duration::from_secs_f64(MAX_HEADER_DELAY_MS.max(backoff_ms) / 1000.0);
+                prop_assert!(wait <= cap, "wait {wait:?} over cap {cap:?}");
+                retries += 1;
+                backoff_ms *= BACKOFF_FACTOR;
+            }
+            prop_assert!(retries <= MAX_RETRIES);
         }
     }
 }

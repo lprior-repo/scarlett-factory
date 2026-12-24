@@ -49,6 +49,4 @@ fn push_component(output: &mut String, input: &str) {
 mod tests {
     use super::{SettingsPage, settings_link};
     use serde_json::{Value, json};
-
-    
 }

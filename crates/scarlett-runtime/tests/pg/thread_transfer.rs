@@ -88,11 +88,12 @@ async fn resource_of_thread(pool: &PgPool, id: &str) -> Result<String, sqlx::Err
 }
 
 async fn message_resources(pool: &PgPool, thread_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    let rows =
-        sqlx::query(r#"SELECT "resourceId" FROM scarlett_messages WHERE thread_id = $1 ORDER BY id"#)
-            .bind(thread_id)
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query(
+        r#"SELECT "resourceId" FROM scarlett_messages WHERE thread_id = $1 ORDER BY id"#,
+    )
+    .bind(thread_id)
+    .fetch_all(pool)
+    .await?;
     rows.iter().map(|row| row.try_get("resourceId")).collect()
 }
 

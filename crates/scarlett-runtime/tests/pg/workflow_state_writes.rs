@@ -31,11 +31,13 @@ async fn reset_run(pool: &PgPool) -> Result<(), sqlx::Error> {
     .bind(WRITE_RUN)
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
-        .bind(WRITE_WORKFLOW)
-        .bind(WRITE_RUN)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(WRITE_WORKFLOW)
+    .bind(WRITE_RUN)
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(WRITE_RUN)
         .execute(pool)

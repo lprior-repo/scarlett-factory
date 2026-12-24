@@ -660,13 +660,8 @@ pub(super) async fn delete_oauth(
             org_id,
             user_id: (!org_scope).then_some(user_id),
         };
-        let auth_provider = get_auth_provider_id(&provider);
-        let alias = ["openai", "kimi-code-plan-cn"]
-            .into_iter()
-            .find(|alias| get_auth_provider_id(alias) == auth_provider);
         if let Err(error) =
-            factory_model_credential_write::remove_oauth(&storage.pool, tenant, auth_provider, alias)
-        .await
+            factory_model_credential_write::remove_oauth(&storage.pool, tenant, &provider).await
         {
             return internal_error(request.headers(), error);
         }

@@ -10,9 +10,6 @@ projects:
   sources:
     scarlett: '.'
   globs:
-    - 'rust/*/Cargo.lock'
-    - 'rust/tools/*/Cargo.lock'
-    - 'rust/parity/*/Cargo.lock'
     - 'crates/scarlett-web/proofs/*/Cargo.lock'
 
 defaultProject: scarlett
