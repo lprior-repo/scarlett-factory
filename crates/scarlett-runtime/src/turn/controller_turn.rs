@@ -452,6 +452,7 @@ pub async fn resume_async_streaming<'a>(
 }
 
 const MAX_EMPTY_REPLIES: usize = 2;
+const EMPTY_REPLY_NOTICE: &str = "Your last reply had no text and no tool call. Continue the task: call the next tool, or answer in text if the task is finished.";
 
 struct AsyncTurn<'config, 'a, 'sink> {
     config: &'config TurnConfig,
@@ -722,6 +723,14 @@ impl AsyncTurn<'_, '_, '_> {
                         Ok(chunk) => chunk,
                         Err(error) if self.provider_cancelled(&error) => break,
                         Err(error) => {
+                            if response.is_empty()
+                                && calls.is_empty()
+                                && let Some(kind) = interrupted_reply(&error)
+                                && self.ask_again(remaining)
+                            {
+                                tracing::warn!(kind, model = %self.config.model, "model reply broke off before any output; asking again");
+                                return Ok(RoundControl::Continue);
+                            }
                             return Err(ControllerRoundError::Persist(StepFailure::provider(
                                 error,
                             )));
@@ -905,11 +914,13 @@ impl AsyncTurn<'_, '_, '_> {
                         return Ok(RoundControl::Continue);
                     }
                     if response.is_empty() {
-                        if remaining.remaining_rounds > 0 && self.empty_replies < MAX_EMPTY_REPLIES
-                        {
-                            self.empty_replies += 1;
-                            if let Some(open) = self.open.as_mut() {
-                                open.parts.pop();
+                        if self.ask_again(remaining) {
+                            tracing::warn!(model = %self.config.model, "model reply was empty; asking again");
+                            if chat
+                                .last()
+                                .is_none_or(|last| last["content"] != EMPTY_REPLY_NOTICE)
+                            {
+                                chat.push(json!({"role":"user","content":EMPTY_REPLY_NOTICE}));
                             }
                             return Ok(RoundControl::Continue);
                         }
@@ -942,6 +953,7 @@ impl AsyncTurn<'_, '_, '_> {
                     }
                     return Ok(RoundControl::Break(ControllerEnd::Finish("complete")));
                 }
+                self.empty_replies = 0;
                 let mid = message.unwrap_or_else(|| self.deps.ids.next_id());
                 let now = self.deps.clock.now();
                 let calls: Vec<_> = calls.into_values().collect();
@@ -996,6 +1008,17 @@ impl AsyncTurn<'_, '_, '_> {
                 .await
             }
         }
+    }
+
+    fn ask_again(&mut self, remaining: &RequestBudget) -> bool {
+        if remaining.remaining_rounds == 0 || self.empty_replies >= MAX_EMPTY_REPLIES {
+            return false;
+        }
+        self.empty_replies += 1;
+        if let Some(open) = self.open.as_mut() {
+            open.parts.pop();
+        }
+        true
     }
 
     fn provider_cancelled(&self, error: &FactoryError) -> bool {
@@ -1128,6 +1151,17 @@ struct CallAcc {
     id: String,
     name: String,
     args: String,
+}
+
+fn interrupted_reply(error: &FactoryError) -> Option<&'static str> {
+    [
+        "JsonError: ",
+        "HttpError: ",
+        "TimeoutError: the streamed reply",
+        "ResponseError: the reply ended before",
+    ]
+    .into_iter()
+    .find(|prefix| error.0.starts_with(prefix))
 }
 
 fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {

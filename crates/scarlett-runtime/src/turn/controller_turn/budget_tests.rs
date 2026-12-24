@@ -56,6 +56,9 @@ impl AsyncChatProvider for FakeProvider {
                     cancel.store(true, Ordering::Relaxed);
                     return Err(FactoryError::new(error));
                 }
+                if let Some(error) = chunk["_error"].as_str() {
+                    return Err(FactoryError::new(error));
+                }
                 Ok(chunk)
             }));
             Ok(AsyncChatReply::Stream(Box::pin(stream)))
@@ -717,6 +720,12 @@ async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(
         (vec![tool(), empty(), empty(), answer()], 4, 1, None),
         (
             vec![empty(), tool(), empty(), empty(), answer()],
+            5,
+            1,
+            None,
+        ),
+        (
+            vec![tool(), empty(), empty(), empty(), answer()],
             4,
             1,
             Some("provider ended without assistant text or tool calls"),
@@ -752,7 +761,82 @@ async fn empty_reply_is_asked_again_and_gives_up_after_two_retries() -> Result<(
         let bodies = provider.bodies();
         let last = bodies.len().saturating_sub(1);
         assert_eq!(messages_of(&bodies[last]), messages_of(&bodies[last - 1]));
+        assert_ne!(
+            messages_of(&bodies[last - 1]),
+            messages_of(&bodies[last - 2])
+        );
         assert_eq!(end_reason(&events) == Some("complete"), outcome.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_the_turn()
+-> Result<(), FactoryError> {
+    let broken = |error: &str| vec![json!({ "_error": error })];
+    let json_error = "JsonError: missing field `choices`";
+    let answer = || vec![text_chunk("done")];
+    let started = || vec![text_chunk("half"), json!({ "_error": json_error })];
+    for (steps, calls, outcome) in [
+        (vec![broken(json_error), answer()], 2, None),
+        (
+            vec![
+                broken("ResponseError: the reply ended before the provider ended it"),
+                broken("TimeoutError: the streamed reply sent no event for 60s"),
+                answer(),
+            ],
+            3,
+            None,
+        ),
+        (
+            vec![
+                broken(json_error),
+                broken(json_error),
+                broken(json_error),
+                answer(),
+            ],
+            3,
+            Some(json_error),
+        ),
+        (vec![started(), answer()], 1, Some(json_error)),
+        (
+            vec![broken("invalid authentication: 401"), answer()],
+            1,
+            Some("invalid authentication: 401"),
+        ),
+    ] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let result = drive(
+            &provider,
+            &config("", 8, true),
+            &mut AutoApprove { decisions: 0 },
+            &mut EchoTools {
+                runs: 0,
+                cancel_after: None,
+                cancel: Arc::clone(&cancel),
+            },
+            &mut SavedRows { saves: 0 },
+            &cancel,
+            |event| events.push(event),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            outcome
+        );
+        assert_eq!(provider.calls(), calls);
+        let bodies = provider.bodies();
+        assert!(
+            bodies
+                .iter()
+                .all(|body| messages_of(body) == messages_of(&bodies[0]))
+        );
     }
     Ok(())
 }
