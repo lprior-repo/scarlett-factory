@@ -8,7 +8,12 @@ pub const MAX_STEPS: usize = 5;
 
 #[derive(Debug)]
 pub enum Error {
-    Resolve(FactoryError),
+    /// A tool could not be run. `completed` holds the earlier rounds, whose
+    /// tools already ran and whose history the caller must keep.
+    Resolve {
+        error: FactoryError,
+        completed: Option<Box<Steps>>,
+    },
     Step(FactoryError),
     Continuation {
         error: FactoryError,
@@ -29,7 +34,9 @@ impl From<FactoryError> for Error {
 impl From<Error> for FactoryError {
     fn from(error: Error) -> Self {
         match error {
-            Error::Resolve(error) | Error::Step(error) | Error::Continuation { error, .. } => error,
+            Error::Resolve { error, .. }
+            | Error::Step(error)
+            | Error::Continuation { error, .. } => error,
             Error::Suspended { .. } => FactoryError::new("Tool approval required"),
         }
     }
@@ -238,7 +245,17 @@ where
         state.available,
         state.resolve.first_round() + index,
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        Error::Resolve { error, .. } => Error::Resolve {
+            error,
+            completed: state
+                .head
+                .take()
+                .map(|head| Box::new(Steps::new(head, std::mem::take(&mut state.rest)))),
+        },
+        other => other,
+    })?;
     if state.head.is_none() {
         state.head = Some(step);
     } else {
@@ -319,7 +336,10 @@ async fn answer_calls(
             Decision::Execute => resolve
                 .resolve_for_call(round, &call_id, &name, &arguments)
                 .await
-                .map_err(Error::Resolve)?
+                .map_err(|error| Error::Resolve {
+                    error,
+                    completed: None,
+                })?
                 .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
             Decision::Suspend => {
                 return Err(FactoryError::new("Tool decision changed during dispatch").into());
@@ -642,5 +662,67 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    proptest::proptest! {
+        /// Whichever round the provider or a tool fails in, every earlier
+        /// round comes back with the calls it ran, so their history is kept.
+        #[test]
+        fn a_failure_after_tools_ran_keeps_every_completed_round(
+            rounds in 1_usize..=MAX_STEPS,
+            fails_at in 0_usize..=MAX_STEPS,
+            tool_fails in proptest::bool::ANY,
+        ) {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
+            let ran = AtomicUsize::new(0);
+            // Replies for rounds after the first; round `fails_at` never arrives
+            // or its tool cannot be run.
+            let replies: VecDeque<(Value, Value)> = (1..MAX_STEPS)
+                .filter(|round| tool_fails || *round < fails_at)
+                .map(|round| ok(if round < rounds {
+                    call_reply(&format!("c{round}"))
+                } else {
+                    json!({"id":"end","output":[]})
+                }))
+                .collect();
+            let provider = Scripted { replies: Mutex::new(replies), sent: Mutex::new(Vec::new()) };
+            let failing = format!("c{fails_at}");
+            struct Tools<'a> { ran: &'a AtomicUsize, failing: Option<&'a str> }
+            impl Resolver for Tools<'_> {
+                async fn resolve(&self, _: &str, _: &str) -> Resolution {
+                    Ok(None)
+                }
+                async fn resolve_for_call(
+                    &self, _: usize, call_id: &str, _: &str, _: &str,
+                ) -> Resolution {
+                    if self.failing == Some(call_id) {
+                        return Err(FactoryError::new("tool backend down"));
+                    }
+                    self.ran.fetch_add(1, Ordering::Relaxed);
+                    Ok(Some(Ok(json!({}))))
+                }
+            }
+            let tools = Tools { ran: &ran, failing: tool_fails.then_some(failing.as_str()) };
+            let wire = wire();
+            let outcome = runtime.block_on(run_classified(
+                |wire| provider.send(wire),
+                &wire,
+                ok(call_reply("c0")),
+                &tools,
+                &["ghost_tool"],
+            ));
+            let kept = match &outcome {
+                Ok(steps) => steps.iter().map(|step| step.calls.len()).sum(),
+                Err(Error::Continuation { completed, .. }
+                    | Error::Resolve { completed: Some(completed), .. }) =>
+                    completed.iter().map(|step| step.calls.len()).sum(),
+                Err(_) => 0,
+            };
+            proptest::prop_assert_eq!(kept, ran.load(Ordering::Relaxed));
+        }
     }
 }

@@ -1178,15 +1178,20 @@ async fn tool_run_result(
     {
         Ok(steps) => (steps, None),
         Err(responses_tool_loop::Error::Continuation { error, completed }) => {
-            (*completed, Some(error))
+            (*completed, Some(provider_transport_error(&error, headers)))
         }
+        // A later tool could not be run; the earlier ones did, so keep them.
+        Err(responses_tool_loop::Error::Resolve {
+            completed: Some(completed),
+            ..
+        }) => (*completed, Some(unavailable(headers))),
         Err(responses_tool_loop::Error::Suspended { step, round }) => {
             return approval
                 .ok_or_else(|| unavailable(headers))?
                 .suspend_generate(*step, round, headers)
                 .await;
         }
-        Err(responses_tool_loop::Error::Resolve(_)) => return Err(unavailable(headers)),
+        Err(responses_tool_loop::Error::Resolve { .. }) => return Err(unavailable(headers)),
         Err(responses_tool_loop::Error::Step(error)) => {
             return Err(provider_transport_error(&error, headers));
         }
@@ -1223,15 +1228,15 @@ async fn tool_run_result(
         Some((pool, run)) => run.complete_tools(pool, user_at, &ctx, body, headers).await,
         None => Ok(body),
     };
-    if let Some(error) = continuation_error {
+    if let Some(failure) = continuation_error {
         if result.is_err() {
-            tracing::error!("Could not save tool history after a provider continuation failed");
+            tracing::error!("Could not save tool history after a tool loop failed partway");
         } else if let Some(gate) = approval
             && let Err(error) = gate.release_checkpoint().await
         {
-            tracing::error!(%error, "Could not settle approval after provider failure");
+            tracing::error!(%error, "Could not settle approval after the tool loop failed");
         }
-        return Err(provider_transport_error(&error, headers));
+        return Err(failure);
     }
     let body = result?;
     if let Some(gate) = approval {
