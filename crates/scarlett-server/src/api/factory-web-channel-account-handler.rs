@@ -319,6 +319,28 @@ impl TokenEndpoint for SlackTokens {
             })
         })
     }
+
+    fn get_json(&self, url: &str, timeout_ms: u64) -> Result<Option<Value>, StoreError> {
+        if url != "https://slack.com/openid/connect/keys" {
+            return Ok(None);
+        }
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let response = rig_reqwest::reqwest::Client::builder()
+                    .timeout(Duration::from_millis(timeout_ms))
+                    .build()
+                    .map_err(store_error)?
+                    .get(url)
+                    .send()
+                    .await
+                    .map_err(store_error)?;
+                if !response.status().is_success() {
+                    return Ok(None);
+                }
+                Ok(response.json::<Value>().await.ok())
+            })
+        })
+    }
 }
 struct PgAccounts {
     pool: PgPool,

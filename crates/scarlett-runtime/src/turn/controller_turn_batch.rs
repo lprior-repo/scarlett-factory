@@ -1,4 +1,16 @@
+use crate::turn::thread_history::{
+    WIRE_TOOL_RESULT_MAX_BYTES, truncate_head_tail, truncate_wire_tool_result,
+};
+
 use super::*;
+
+pub(super) fn canonicalize_wire_tool_args(raw: &str, fallback: &Value) -> String {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(parsed) => parsed.to_string(),
+        // Providers reject a history that contains malformed arguments.
+        Err(_) => fallback.to_string(),
+    }
+}
 
 impl AsyncTurn<'_, '_, '_> {
     pub(super) async fn tool_batch(
@@ -296,17 +308,17 @@ impl AsyncTurn<'_, '_, '_> {
                 ));
             }
             let wire_result = if is_denied {
-                result.as_str().unwrap_or("tool denied").to_owned()
+                truncate_head_tail(
+                    result.as_str().unwrap_or("tool denied"),
+                    WIRE_TOOL_RESULT_MAX_BYTES,
+                )
             } else {
-                result.to_string()
+                truncate_wire_tool_result(&result, WIRE_TOOL_RESULT_MAX_BYTES)
             };
             batch
                 .tool_rows
                 .push(json!({"role":"tool","tool_call_id":call.id,"content":wire_result}));
-            if serde_json::from_str::<serde::de::IgnoredAny>(&call.args).is_err() {
-                // Providers reject a history that contains malformed arguments.
-                call.args = args.to_string();
-            }
+            call.args = canonicalize_wire_tool_args(&call.args, &args);
             batch.wire.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.args}}));
             if self.cancelled() {
                 let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();

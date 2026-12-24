@@ -16,6 +16,9 @@ use scarlett_runtime::slack::connect::{
 use serde_json::{Map, Value, json};
 
 const FIXTURES: &str = include_str!("fixtures/slack_connect.jsonl");
+const JWKS: &str = include_str!("fixtures/slack_test_jwks.json");
+const SIGNED_ACME: &str = include_str!("fixtures/slack_signed_acme.jwt.hex");
+const SIGNED_BETA: &str = include_str!("fixtures/slack_signed_beta.jwt.hex");
 const NOW_MS: f64 = 1_800_000_000_000.0;
 const CASE_COUNT: usize = 69;
 
@@ -137,6 +140,13 @@ impl TokenEndpoint for Env {
                 json: None,
             }))
     }
+
+    fn get_json(&self, url: &str, timeout_ms: u64) -> Result<Option<Value>, StoreError> {
+        self.fetches
+            .borrow_mut()
+            .push(json!({ "url": url, "timeoutMs": timeout_ms }));
+        Ok(Some(serde_json::from_str(JWKS).expect("JWKS fixture")))
+    }
 }
 
 fn save_value(link: &SaveAccountLink) -> Value {
@@ -253,6 +263,27 @@ fn oidc_from(input: &Value) -> Option<OidcConfig> {
 }
 
 fn token_response(step: &Value) -> Result<TokenHttpResponse, StoreError> {
+    fn resolve_fixture_token(token: &str) -> String {
+        let encoded = match token {
+            "FIXTURE_SIGNED_ACME" => Some(SIGNED_ACME),
+            "FIXTURE_SIGNED_BETA" => Some(SIGNED_BETA),
+            _ => None,
+        };
+        encoded.map_or_else(
+            || token.to_owned(),
+            |encoded| {
+                let bytes = (0..encoded.trim().len())
+                    .step_by(2)
+                    .map(|index| {
+                        u8::from_str_radix(&encoded.trim()[index..index + 2], 16)
+                            .expect("hex-encoded JWT fixture")
+                    })
+                    .collect::<Vec<_>>();
+                String::from_utf8(bytes).expect("JWT fixture is UTF-8")
+            },
+        )
+    }
+
     match step.get("fetch") {
         None => Ok(TokenHttpResponse {
             ok: true,
@@ -261,10 +292,23 @@ fn token_response(step: &Value) -> Result<TokenHttpResponse, StoreError> {
         Some(Value::String(mode)) if mode == "throw" || mode == "timeout" => {
             Err(StoreError("transport".to_owned()))
         }
-        Some(fetch) => Ok(TokenHttpResponse {
-            ok: fetch.get("ok").and_then(Value::as_bool).unwrap_or(false),
-            json: fetch.get("body").filter(|body| !body.is_null()).cloned(),
-        }),
+        Some(fetch) => {
+            let mut body = fetch.get("body").filter(|body| !body.is_null()).cloned();
+            if let Some(token) = body
+                .as_mut()
+                .and_then(|body| body.get_mut("id_token"))
+                .and_then(|id_token| id_token.as_str())
+                .map(resolve_fixture_token)
+            {
+                body.as_mut()
+                    .and_then(|body| body.get_mut("id_token"))
+                    .map(|id_token| *id_token = Value::String(token));
+            }
+            Ok(TokenHttpResponse {
+                ok: fetch.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                json: body,
+            })
+        }
     }
 }
 

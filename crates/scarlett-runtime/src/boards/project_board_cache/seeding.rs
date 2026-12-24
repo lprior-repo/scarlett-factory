@@ -21,7 +21,15 @@ impl Inner {
         if self.state.borrow().seeded.contains(key) {
             return;
         }
-        match self.store_boards(scope).await {
+        // Only one seed pass per key may run at a time: a second generation
+        // invalidated mid-flight would otherwise run migrations and adoption
+        // concurrently with the first.
+        if !self.state.borrow_mut().seeding.insert(key.to_owned()) {
+            return;
+        }
+        let result = self.store_boards(scope).await;
+        self.state.borrow_mut().seeding.remove(key);
+        match result {
             Ok(()) => {
                 self.state.borrow_mut().seeded.insert(key.to_owned());
             }

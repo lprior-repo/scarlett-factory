@@ -294,6 +294,54 @@ impl super::ArtifactStore {
         super::validate_digest(digest)?;
         let grant_path = self.grant_path(access.scope(), digest);
         let expected = encode_grant(access.scope(), digest);
+        #[cfg(unix)]
+        let (grant_directory, grant_name) = {
+            let Some(parent) = grant_path.parent() else {
+                return Err(super::invalid_input("invalid access grant path"));
+            };
+            let Some(shard) = parent.file_name().and_then(|name| name.to_str()) else {
+                return Err(super::invalid_input("invalid access grant path"));
+            };
+            let Some(name) = grant_path.file_name().and_then(|name| name.to_str()) else {
+                return Err(super::invalid_input("invalid access grant path"));
+            };
+            // A missing access shard means no grant exists, not that the
+            // request exposed an internal store-layout error.
+            match self.open_shard_dir("access", shard, false) {
+                Ok(directory) => (directory, name.to_owned()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "artifact is not authorized for this logical scope",
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "artifact is not authorized for this logical scope",
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        #[cfg(unix)]
+        let actual = match super::read_bounded_at(&grant_directory, &grant_name, expected.len()) {
+            Ok(actual) => actual,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "artifact is not authorized for this logical scope",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "artifact is not authorized for this logical scope",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        #[cfg(not(unix))]
         let actual = match super::read_bounded(&grant_path, expected.len()) {
             Ok(actual) => actual,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -325,12 +373,30 @@ impl super::ArtifactStore {
 
     fn publish_scope_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<()> {
         super::validate_digest(digest)?;
+        #[cfg(not(unix))]
         let grant_path = self.grant_path(scope, digest);
-        if let Some(parent) = grant_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let grant = encode_grant(scope, digest);
-        if !super::publish_immutable(&grant_path, &grant)? {
+        #[cfg(unix)]
+        let published = {
+            let shard = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
+            let directory = self.open_shard_dir("access", &shard[..2], true)?;
+            super::publish_immutable_at(&directory, &format!("{shard}-{digest}.grant"), &grant)?
+        };
+        #[cfg(not(unix))]
+        let published = {
+            if let Some(parent) = grant_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            super::publish_immutable(&grant_path, &grant)?
+        };
+        if !published {
+            #[cfg(unix)]
+            let existing = {
+                let shard = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
+                let directory = self.open_shard_dir("access", &shard[..2], false)?;
+                super::read_bounded_at(&directory, &format!("{shard}-{digest}.grant"), grant.len())?
+            };
+            #[cfg(not(unix))]
             let existing = super::read_bounded(&grant_path, grant.len())?;
             if existing != grant {
                 return Err(io::Error::new(

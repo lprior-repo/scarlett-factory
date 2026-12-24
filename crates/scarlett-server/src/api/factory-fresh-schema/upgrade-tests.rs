@@ -833,17 +833,26 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
             .find(|path| path.is_file())
             .ok_or_else(|| format!("{tool} is not installed"))?;
         let shim = tools.join(tool);
+        let delay = if tool == "pg_dump" {
+            "[ -z \"${BACKUP_TEST_DELAY:-}\" ] || sleep \"$BACKUP_TEST_DELAY\"\n"
+        } else {
+            ""
+        };
         std::fs::write(
             &shim,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$0 $*\" >>'{}'\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$0 $*\" >>'{}'\n{}exec '{}' \"$@\"\n",
                 arguments.display(),
+                delay,
                 real.display()
             ),
         )?;
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
     }
     let path = format!("{}:{}", tools.display(), std::env::var("PATH")?);
+    let fixed_date = tools.join("date");
+    std::fs::write(&fixed_date, "#!/bin/sh\nprintf '20261224T031843Z\\n'\n")?;
+    std::fs::set_permissions(&fixed_date, std::fs::Permissions::from_mode(0o700))?;
     let command = |name: &str| {
         let mut command = std::process::Command::new(script(name));
         command.env("PATH", &path).env_remove("DATABASE_URL");
@@ -898,6 +907,50 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     for file in [dump, checksum] {
         assert_eq!(std::fs::metadata(file)?.permissions().mode() & 0o777, 0o600);
     }
+
+    // Hold both backups inside pg_dump and pin their timestamps to the same second. The lock
+    // serializes publication, while the collision suffix and no-clobber links preserve both pairs.
+    let concurrent_dir = directory.path().join("concurrent backups");
+    let mut first = command("backup-native.sh")
+        .env("BACKUP_TEST_DELAY", "1")
+        .arg(&concurrent_dir)
+        .spawn()?;
+    let mut second = command("backup-native.sh")
+        .env("BACKUP_TEST_DELAY", "1")
+        .arg(&concurrent_dir)
+        .spawn()?;
+    let first_output = first.wait_with_output()?;
+    let second_output = second.wait_with_output()?;
+    assert!(
+        first_output.status.success(),
+        "{}",
+        output_text(&first_output)
+    );
+    assert!(
+        second_output.status.success(),
+        "{}",
+        output_text(&second_output)
+    );
+    let concurrent_files: Vec<PathBuf> = std::fs::read_dir(&concurrent_dir)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    let concurrent_dumps: Vec<_> = concurrent_files
+        .iter()
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "dump")
+        })
+        .collect();
+    assert_eq!(concurrent_dumps.len(), 2, "{concurrent_files:?}");
+    assert!(
+        std::process::Command::new("sha256sum")
+            .args(["--check", "--strict"])
+            .current_dir(&concurrent_dir)
+            .output()?
+            .status
+            .success(),
+        "concurrent backup checksum verification failed"
+    );
 
     let restore = |replace: bool, dump: &Path| {
         let mut command = command("restore-native.sh");
@@ -961,7 +1014,36 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     assert_new_rows_work(&mut target).await?;
     target.close().await?;
 
-    let seen = std::fs::read_to_string(&arguments)?
+    let tool_arguments = std::fs::read_to_string(&arguments)?;
+    let private_list = tool_arguments
+        .lines()
+        .filter(|line| line.contains("pg_restore --list ") && line.contains("/scarlett-restore."))
+        .map(|line| line.split_whitespace().last().unwrap_or_default())
+        .collect::<Vec<_>>();
+    let private_restore = tool_arguments
+        .lines()
+        .filter(|line| {
+            line.contains("pg_restore ")
+                && line.contains("--file=- ")
+                && line.contains("/scarlett-restore.")
+        })
+        .map(|line| line.split_whitespace().last().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert!(
+        !private_list.is_empty(),
+        "restore did not list a private snapshot: {tool_arguments}"
+    );
+    assert!(
+        !private_restore.is_empty(),
+        "restore did not consume a private snapshot: {tool_arguments}"
+    );
+    assert!(
+        private_list
+            .iter()
+            .all(|path| private_restore.contains(path)),
+        "list/restore snapshots differ: {tool_arguments}"
+    );
+    let seen = tool_arguments
         + &[&backup, &refused, &restored, &busy, &occupied, &replaced]
             .map(output_text)
             .concat();

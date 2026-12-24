@@ -201,9 +201,15 @@ mod tests {
     }
 
     #[test]
-    fn embedded_manifest_loads_all_42_oracles() {
+    fn embedded_manifest_parses_after_retirement() {
         let manifest = OracleManifest::embedded().expect("embedded manifest should parse");
-        assert_eq!(manifest.all().len(), 42);
+        // The 42 legacy shell-script oracles were retired and pruned from the
+        // manifest; until Rust-native oracles are registered the fleet is empty.
+        assert_eq!(
+            manifest.all().len(),
+            0,
+            "manifest must contain no retired oracle entries"
+        );
         for spec in manifest.all() {
             assert!(
                 !spec
@@ -213,92 +219,38 @@ mod tests {
                 "oracle {} must not require bash/sh/node/npm",
                 spec.id
             );
-            assert!(
-                spec.legacy_script.starts_with("rust/parity/run-factory-"),
-                "unexpected legacy script path: {}",
-                spec.legacy_script
-            );
         }
     }
 
     #[test]
-    fn delegate_oracles_resolve_to_targets() {
+    fn retired_oracle_ids_reject_cleanly() {
         let manifest = OracleManifest::embedded().expect("manifest");
-
-        let attn = manifest
-            .resolve_effective("factory-attention-gate-http-oracle")
-            .expect("resolve attention gate");
-        assert_eq!(attn.mode, OracleMode::HttpParity);
-        assert_eq!(attn.app_port, Some(4127));
-        assert!(
-            attn.fixtures
-                .contains(&"factory-attention-gate-inputs.jsonl".to_string())
-        );
-        assert!(attn.has_flag("rsync_app_copy"));
-
-        let stream_mem = manifest
-            .resolve_effective("factory-scarlett-api-agent-stream-memory-http-oracle")
-            .expect("resolve stream memory");
-        assert_eq!(stream_mem.mode, OracleMode::HttpParity);
-        assert_eq!(
-            stream_mem
-                .env_vars
-                .get("STREAM_MEMORY_ORACLE")
-                .map(String::as_str),
-            Some("yes")
-        );
-        assert!(stream_mem.has_flag("stream_memory"));
+        for id in [
+            "factory-attention-gate-http-oracle",
+            "factory-scarlett-api-agent-stream-memory-http-oracle",
+            "factory-model-credential-reads-oracle",
+            "factory-webhooks-http-oracle",
+            "factory-webhook-ingress-comparison",
+        ] {
+            assert!(manifest.get(id).is_none(), "{id} must be pruned");
+            let err = manifest
+                .resolve_effective(id)
+                .expect_err("retired oracle must not resolve");
+            assert!(err.contains("unknown oracle id"), "unexpected error: {err}");
+        }
     }
 
     #[test]
-    fn test_binary_and_special_oracles_preserve_exact_parameters() {
-        let manifest = OracleManifest::embedded().expect("manifest");
-
-        let cred = manifest
-            .get("factory-model-credential-reads-oracle")
-            .expect("credential reads oracle");
-        assert_eq!(cred.mode, OracleMode::TestBinary);
-        assert_eq!(cred.target, "matches_installed_factory_credential_reads");
-        assert_eq!(cred.db_name, "scarlett_credential_reads");
-        assert_eq!(cred.pg_endpoint, PgEndpoint::Tcp(54339));
-
-        let policy = manifest
-            .get("factory-session-model-context-oracle")
-            .expect("session policy oracle");
-        assert_eq!(policy.mode, OracleMode::TestBinary);
-        assert_eq!(policy.target, "replay_installed_postgres_policy");
-        assert_eq!(policy.db_name, "scarlett_session_policy");
-
-        let webhook = manifest
-            .get("factory-webhook-ingress-comparison")
-            .expect("webhook comparison");
-        assert_eq!(webhook.mode, OracleMode::WebhookComparison);
-        assert_eq!(webhook.pg_endpoint, PgEndpoint::UnixSocket);
-        assert!(
-            webhook
-                .fixtures
-                .contains(&"webhook-ingress-cases.txt".to_string())
+    fn parse_rejects_unknown_oracle_mode() {
+        let tsv = concat!(
+            "id\tlegacy_script\tmode\ttarget\tapp_port\tpg_port\tdb_name\tfixtures\tenv_vars\theaders\tflags\trequired_tools\n",
+            "x\trust/parity/x.sh\tnope\tt\t-\ttcp:1\td\t-\t-\t-\t-\t-\n"
         );
+        let err = OracleManifest::parse(tsv).expect_err("unknown mode must fail");
         assert!(
-            webhook
-                .fixtures
-                .contains(&"webhook-ingress-gitlab-cases.txt".to_string())
+            err.contains("unknown oracle mode"),
+            "unexpected error: {err}"
         );
-
-        let work_items = manifest
-            .get("factory-work-item-routes-http-oracle")
-            .expect("work item routes");
-        assert_eq!(work_items.mode, OracleMode::RecorderParity);
-        assert!(
-            work_items
-                .required_tools
-                .contains(&"rust-anything".to_string())
-        );
-
-        let intake = manifest
-            .get("factory-intake-catalog-http-oracle")
-            .expect("intake catalog");
-        assert_eq!(intake.app_port, Some(4129));
     }
 
     #[test]
@@ -392,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn preflight_checks_and_bwrap_has_zero_shell_calls() {
+    fn preflight_checks_env_and_executable_rules() {
         let tmp = unique_temp_dir("preflight");
         fs::write(tmp.join(".env.example"), "FOO=bar\n").expect("write env example");
         check_no_runtime_env_files(&tmp).expect(".env.example must be allowed");
@@ -406,40 +358,6 @@ mod tests {
         assert!(check_executable(&bin).is_err());
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod 755");
         check_executable(&bin).expect("executable check");
-
-        let manifest = OracleManifest::embedded().expect("manifest");
-        let spec = manifest
-            .resolve_effective("factory-webhooks-http-oracle")
-            .expect("webhooks spec");
-        let opts = RunOptions {
-            app_dir: tmp.join("app"),
-            binary_path: bin.clone(),
-            parity_dir: tmp.join("parity"),
-            inner: false,
-            lab_dir: None,
-        };
-        let lab = tmp.join("lab");
-        let bwrap_args = build_bwrap_args(&spec, &bin, &opts, &lab, "/usr/bin:/bin");
-        assert!(
-            !bwrap_args
-                .iter()
-                .any(|a| a.ends_with("/bash") || a == "bash" || a.ends_with("/sh") || a == "sh")
-        );
-        assert!(bwrap_args.iter().any(|a| a == "--inner"));
-
-        let orig_env = build_original_env(&spec, &lab, "/usr/bin:/bin");
-        let nat_env = build_native_env(&spec, &lab);
-        assert_eq!(
-            nat_env.get("PATH").map(String::as_str),
-            Some("/nonexistent")
-        );
-        assert_eq!(
-            nat_env
-                .get("SCARLETT_PARITY_NATIVE_ONLY")
-                .map(String::as_str),
-            Some("yes")
-        );
-        assert!(!orig_env.contains_key("SCARLETT_PARITY_NATIVE_ONLY"));
 
         let _ = fs::remove_dir_all(&tmp);
     }

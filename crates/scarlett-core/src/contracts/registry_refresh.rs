@@ -68,10 +68,12 @@ pub enum StampRead {
 pub fn parse_stamp(text: &str) -> StampRead {
     const DATE_LIMIT: i64 = 8_640_000_000_000_000;
     let trimmed = text.trim();
-    let (sign, digits) = match trimmed.as_bytes().first() {
-        Some(b'-') => (-1_i64, &trimmed[1..]),
-        Some(b'+') => (1_i64, &trimmed[1..]),
-        _ => (1_i64, trimmed),
+    let (sign, digits) = match trimmed.strip_prefix('-') {
+        Some(rest) => (-1_i64, rest),
+        None => match trimmed.strip_prefix('+') {
+            Some(rest) => (1_i64, rest),
+            None => (1_i64, trimmed),
+        },
     };
     let end = digits
         .bytes()

@@ -39,13 +39,17 @@ Record the commit, target, Rust and Dioxus CLI versions, root Cargo.lock
 SHA-256 digest, and the exact build commands. Use locked builds. Verify the
 server dependency closure offline at the recorded native target and the
 web closure offline at `wasm32-unknown-unknown` before treating the build as
-repeatable. The browser build step is documented in
-[the Dioxus browser acceptance guide](../rust/parity/README.md#dioxus-browser-acceptance).
+repeatable. Before an offline build, install the recorded Rust toolchain, Dioxus CLI
+and `wasm32-unknown-unknown` target, and pre-cache all Cargo and Dioxus/Wasm build
+dependencies. With `CARGO_NET_OFFLINE=true`, run `build-web` against the same clean
+source revision used for the native binary. Record the exact command and tool
+versions; the browser build procedure is documented in [the Dioxus browser
+acceptance guide](../rust/parity/README.md#dioxus-browser-acceptance).
 
 | Staged path | What belongs there |
 | --- | --- |
-| `bin/scarlett-native` | An executable copy of the native `dev` build. |
-| `share/scarlett/ui/` | The **entire** Dioxus `release/web/public` output, preserving relative paths. |
+| `bin/dev` | An executable copy of the native `dev` build. |
+| `share/scarlett/studio/` | The **entire** Dioxus `release/web/public` output, preserving relative paths. |
 | `BUILD-PROVENANCE.txt` | Build facts and a target Linux prerequisite inventory. |
 | `MANIFEST.sha256` | SHA-256 entries for the binary, all UI files, and build provenance. Paths are relative to the bundle root. |
 
@@ -61,7 +65,7 @@ not imply an npm or Node server dependency.
    only the manifest itself, then run `sha256sum --check --strict MANIFEST.sha256`
    from the bundle root. Verify again after relocating the bundle. A checksum
    receipt is not a package signature.
-2. Inspect the staged binary with `readelf -h -l -d bin/scarlett-native`. Record
+2. Inspect the staged binary with `readelf -h -l -d bin/dev`. Record
    the architecture, ELF interpreter and declared shared libraries, and
    confirm the declared dependencies exist on the target. Do not infer that
    the binary is statically linked or use `ldd` on an untrusted release binary.

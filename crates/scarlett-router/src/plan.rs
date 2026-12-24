@@ -33,8 +33,63 @@ impl Default for Tuning {
     }
 }
 
+const MAX_ANTHROPIC_BETA: usize = 512;
+
 pub fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
+}
+
+/// Joins a router endpoint to a configured base URL while treating its path
+/// as a prefix, whether or not the base URL ends in a slash.
+pub(crate) fn join_base(base: &str, path: &str) -> String {
+    let fallback = || format!("{}/{path}", base.trim_end_matches('/'));
+    let Ok(mut url) = reqwest::Url::parse(base) else {
+        return fallback();
+    };
+    {
+        let Ok(mut segments) = url.path_segments_mut() else {
+            return fallback();
+        };
+        segments.pop_if_empty();
+        segments.extend(path.split('/'));
+    }
+    url.into()
+}
+
+fn valid_anthropic_beta(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_ANTHROPIC_BETA
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b',' | b' '))
+        && value.bytes().any(|b| b.is_ascii_alphanumeric())
+}
+
+fn anthropic_beta(headers: &HeaderMap) -> Option<Cow<'_, str>> {
+    let mut values = headers.get_all("anthropic-beta").iter();
+    let first = values.next()?;
+    let Some(second) = values.next() else {
+        let value = first.to_str().ok()?.trim();
+        return valid_anthropic_beta(value).then_some(Cow::Borrowed(value));
+    };
+    let mut combined = String::new();
+    for header in [first, second].into_iter().chain(values) {
+        let value = header.to_str().ok()?.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if !valid_anthropic_beta(value) {
+            return None;
+        }
+        if !combined.is_empty() {
+            combined.push(',');
+        }
+        if combined.len() + value.len() > MAX_ANTHROPIC_BETA {
+            return None;
+        }
+        combined.push_str(value);
+    }
+    (!combined.is_empty()).then_some(Cow::Owned(combined))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -199,6 +254,7 @@ pub struct Outbound<'a> {
     pub url: Cow<'static, str>,
     pub body: SegmentedBody,
     pub bearer: Option<&'a str>,
+    pub anthropic_beta: Option<Cow<'a, str>>,
 }
 
 pub fn outbound<'a>(
@@ -207,27 +263,28 @@ pub fn outbound<'a>(
     tuning: &Tuning,
     request: &Request<'_>,
 ) -> Outbound<'a> {
-    let (url, bearer) = match &dispatch.attempt {
+    let (url, bearer, anthropic_beta) = match &dispatch.attempt {
         Attempt::Cloud(route) => (
-            Cow::Owned(format!(
-                "{}/min{}/v1/chat/completions",
-                tuning.surplus,
-                route.floor.get()
+            Cow::Owned(join_base(
+                &tuning.surplus,
+                &format!("min{}/v1/chat/completions", route.floor.get()),
             )),
             bearer(headers),
+            anthropic_beta(headers),
         ),
         Attempt::Local(gpu) => {
             let url = match gpu {
                 Gpu::Rtx5090 => "http://127.0.0.1:11000/v1/chat/completions",
                 Gpu::Rtx3090 => "http://127.0.0.1:11001/v1/chat/completions",
             };
-            (Cow::Borrowed(url), None)
+            (Cow::Borrowed(url), None, None)
         }
     };
     Outbound {
         url,
         body: SegmentedBody::new(request, dispatch),
         bearer,
+        anthropic_beta,
     }
 }
 
@@ -417,6 +474,275 @@ fn adapter_preserves_seller_and_token_case() -> anyhow::Result<()> {
     assert_eq!(seller(&h).as_ref().map(SellerId::as_str), Some("FastCo"));
     h.insert(header::AUTHORIZATION, "BEARER local".parse()?);
     assert_eq!(bearer(&h), None);
+    Ok(())
+}
+
+#[test]
+fn configured_base_url_joining_normalizes_trailing_slashes_and_keeps_prefix() {
+    for base in ["https://example.test", "https://example.test/"] {
+        assert_eq!(
+            join_base(base, "min80/v1/chat/completions"),
+            "https://example.test/min80/v1/chat/completions"
+        );
+        assert_eq!(
+            join_base(base, "api/markets/model-x"),
+            "https://example.test/api/markets/model-x"
+        );
+        assert_eq!(
+            join_base(base, "api/analytics/performance/model-x"),
+            "https://example.test/api/analytics/performance/model-x"
+        );
+    }
+    for base in [
+        "https://example.test/prefix",
+        "https://example.test/prefix/",
+    ] {
+        assert_eq!(
+            join_base(base, "api/markets/model-x"),
+            "https://example.test/prefix/api/markets/model-x"
+        );
+        assert_eq!(
+            join_base(base, "api/analytics/performance/model-x"),
+            "https://example.test/prefix/api/analytics/performance/model-x"
+        );
+        assert_eq!(
+            join_base(base, "min80/v1/chat/completions"),
+            "https://example.test/prefix/min80/v1/chat/completions"
+        );
+    }
+}
+
+#[test]
+fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> anyhow::Result<()> {
+    let messages = json!([{"role": "user", "content": "hello priority"}]);
+    let opening_raw = serde_json::to_vec(&json!({"model": "auto", "messages": messages}))?;
+    let opening_req = Request::parse(&opening_raw)?;
+    let expected_opening = opening_req
+        .opening()
+        .ok_or_else(|| anyhow::anyhow!("missing opening session"))?;
+
+    // 4. Opening fallback when no header, ai_deals_session, or prompt_cache_key is present.
+    let empty_headers = HeaderMap::new();
+    let arr = arrival(
+        RequestId::new(1),
+        &empty_headers,
+        &opening_req,
+        opening_raw.len(),
+    );
+    assert_eq!(arr.session, Some(expected_opening));
+
+    // 3. prompt_cache_key wins over Body::opening().
+    let cache_raw = serde_json::to_vec(&json!({
+        "model": "auto",
+        "prompt_cache_key": "cache-session-key",
+        "messages": messages,
+    }))?;
+    let cache_req = Request::parse(&cache_raw)?;
+    let arr = arrival(
+        RequestId::new(2),
+        &empty_headers,
+        &cache_req,
+        cache_raw.len(),
+    );
+    assert_eq!(
+        arr.session.as_ref().map(SessionId::as_str),
+        Some("cache-session-key")
+    );
+
+    // 2. ai_deals_session body wins over prompt_cache_key and Body::opening().
+    let body_raw = serde_json::to_vec(&json!({
+        "model": "auto",
+        "ai_deals_session": "body-session",
+        "prompt_cache_key": "cache-session-key",
+        "messages": messages,
+    }))?;
+    let body_req = Request::parse(&body_raw)?;
+    let arr = arrival(RequestId::new(3), &empty_headers, &body_req, body_raw.len());
+    assert_eq!(
+        arr.session.as_ref().map(SessionId::as_str),
+        Some("body-session")
+    );
+
+    // 1. x-ai-deals-session header wins over ai_deals_session, prompt_cache_key, and opening.
+    let mut headers = HeaderMap::new();
+    headers.insert("x-ai-deals-session", "header-session".parse()?);
+    let arr = arrival(RequestId::new(4), &headers, &body_req, body_raw.len());
+    assert_eq!(
+        arr.session.as_ref().map(SessionId::as_str),
+        Some("header-session")
+    );
+    Ok(())
+}
+
+#[test]
+fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Result<()> {
+    use ai_deals_core::{
+        book::{Pick, Route},
+        domain::{Floor, Micro, ModelId, Score},
+    };
+    use std::sync::Arc;
+
+    let cloud_dispatch = Dispatch {
+        attempt: Attempt::Cloud(Arc::new(Route {
+            model: ModelId::try_from("claude-sonnet")?,
+            score: Score::try_from(80.0)?,
+            floor: Floor::MAX,
+            sellers: [Pick {
+                id: SellerId::try_from("s1")?,
+                input: Micro::new(100),
+            }]
+            .into_iter()
+            .collect(),
+            output: Micro::new(200),
+        })),
+        max_tokens: Tokens::new(16),
+    };
+    let local_dispatch = Dispatch {
+        attempt: Attempt::Local(Gpu::Rtx5090),
+        max_tokens: Tokens::new(16),
+    };
+    let tuning = Tuning::default();
+    let raw = br#"{"model":"auto","messages":[]}"#;
+    let req = Request::parse(raw)?;
+
+    // Absent
+    let empty = HeaderMap::new();
+    assert_eq!(
+        outbound(&cloud_dispatch, &empty, &tuning, &req).anthropic_beta,
+        None
+    );
+
+    // Valid single value (trimmed)
+    let mut single = HeaderMap::new();
+    single.insert("anthropic-beta", "  prompt-caching-2024-07-31  ".parse()?);
+    assert_eq!(
+        outbound(&cloud_dispatch, &single, &tuning, &req)
+            .anthropic_beta
+            .as_deref(),
+        Some("prompt-caching-2024-07-31")
+    );
+    // Local dispatch never forwards anthropic-beta
+    assert_eq!(
+        outbound(&local_dispatch, &single, &tuning, &req).anthropic_beta,
+        None
+    );
+
+    // Valid comma-separated and multiple header lines
+    let mut multi = HeaderMap::new();
+    multi.append("anthropic-beta", "prompt-caching-2024-07-31".parse()?);
+    multi.append("anthropic-beta", "extended-cache-ttl-2025-04-11".parse()?);
+    assert_eq!(
+        outbound(&cloud_dispatch, &multi, &tuning, &req)
+            .anthropic_beta
+            .as_deref(),
+        Some("prompt-caching-2024-07-31,extended-cache-ttl-2025-04-11")
+    );
+
+    // Empty, punctuation-only, invalid characters, and oversized (>512 bytes) are dropped
+    let too_long = "a".repeat(MAX_ANTHROPIC_BETA + 1);
+    for bad in [
+        "",
+        "   ",
+        ",,,",
+        "prompt-caching;evil=1",
+        "bad/value",
+        "\"quoted\"",
+        too_long.as_str(),
+    ] {
+        let mut h = HeaderMap::new();
+        h.insert("anthropic-beta", bad.parse()?);
+        assert_eq!(
+            outbound(&cloud_dispatch, &h, &tuning, &req).anthropic_beta,
+            None,
+            "should reject {bad:?}"
+        );
+    }
+
+    // Multiple header lines exceeding MAX_ANTHROPIC_BETA combined are dropped
+    let mut too_long_multi = HeaderMap::new();
+    too_long_multi.append("anthropic-beta", "a".repeat(300).parse()?);
+    too_long_multi.append("anthropic-beta", "b".repeat(300).parse()?);
+    assert_eq!(
+        outbound(&cloud_dispatch, &too_long_multi, &tuning, &req).anthropic_beta,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_preserves_prompt_cache_fields_for_single_and_split_bodies() -> anyhow::Result<()>
+{
+    use ai_deals_core::{
+        book::{Pick, Route},
+        domain::{Floor, Micro, ModelId, Score},
+    };
+    use http_body_util::BodyExt as _;
+    use std::sync::Arc;
+
+    let dispatch = Dispatch {
+        attempt: Attempt::Cloud(Arc::new(Route {
+            model: ModelId::try_from("claude-sonnet")?,
+            score: Score::try_from(80.0)?,
+            floor: Floor::MAX,
+            sellers: [Pick {
+                id: SellerId::try_from("s1")?,
+                input: Micro::new(100),
+            }]
+            .into_iter()
+            .collect(),
+            output: Micro::new(200),
+        })),
+        max_tokens: Tokens::new(32),
+    };
+    let tuning = Tuning::default();
+    let headers = HeaderMap::new();
+
+    for padding in [16usize, 8192] {
+        let input = json!({
+            "model": "auto",
+            "ai_deals_session": "strip-me",
+            "prompt_cache_key": "cache-key-preserve-1234",
+            "prompt_cache_retention": "24h",
+            "prompt_cache_options": {"ttl": "1h"},
+            "cache_control": {"type": "ephemeral"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": [{
+                        "type": "text",
+                        "text": "s".repeat(padding),
+                        "cache_control": {"type": "ephemeral", "ttl": "1h"}
+                    }]
+                },
+                {"role": "user", "content": "hi"}
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}},
+                    "cache_control": {"type": "ephemeral"}
+                }
+            ]
+        });
+        let raw = bytes::Bytes::from(serde_json::to_vec(&input)?);
+        let req = Request::parse_shared(&raw)?;
+        let out = outbound(&dispatch, &headers, &tuning, &req);
+        let collected = out.body.collect().await?.to_bytes();
+        let parsed: Value = serde_json::from_slice(&collected)?;
+        assert!(parsed.get("ai_deals_session").is_none());
+        assert_eq!(parsed["prompt_cache_key"], input["prompt_cache_key"]);
+        assert_eq!(
+            parsed["prompt_cache_retention"],
+            input["prompt_cache_retention"]
+        );
+        assert_eq!(
+            parsed["prompt_cache_options"],
+            input["prompt_cache_options"]
+        );
+        assert_eq!(parsed["cache_control"], input["cache_control"]);
+        assert_eq!(parsed["messages"], input["messages"]);
+        assert_eq!(parsed["tools"], input["tools"]);
+    }
     Ok(())
 }
 

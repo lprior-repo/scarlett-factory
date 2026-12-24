@@ -4,7 +4,7 @@ use rig_core::completion::CompletionRequest;
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{AnthropicConfig, Messages, ToolInputStreaming};
 use rig_core::wire::{Body, Encoded, Mode, Wire};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
@@ -83,4 +83,111 @@ fn order_top_level(body: Value) -> Value {
     }
     ordered.extend(fields);
     Value::Object(ordered)
+}
+
+/// Minimum combined byte length of static system instructions before attaching
+/// provider prompt-caching metadata, avoiding cache-write noise on short
+/// one-off prompts below provider caching thresholds.
+pub(crate) const STATIC_SYSTEM_CACHE_MIN_BYTES: usize = 2_048;
+
+/// Attaches Anthropic ephemeral `cache_control` to the last `system` text block
+/// when the combined static system text meets [`STATIC_SYSTEM_CACHE_MIN_BYTES`].
+pub(crate) fn attach_anthropic_system_cache(body: &mut Value) {
+    let Some(blocks) = body.get_mut("system").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let total_bytes: usize = blocks
+        .iter()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .map(str::len)
+        .sum();
+    if total_bytes < STATIC_SYSTEM_CACHE_MIN_BYTES {
+        return;
+    }
+    if let Some(last) = blocks.last_mut().and_then(Value::as_object_mut) {
+        last.entry("cache_control")
+            .or_insert_with(|| json!({"type": "ephemeral"}));
+    }
+}
+
+/// Computes a deterministic OpenAI `prompt_cache_key` (<= 64 chars) when the
+/// combined static system prefix meets [`STATIC_SYSTEM_CACHE_MIN_BYTES`].
+pub(crate) fn static_system_cache_key<'a>(
+    namespace: &str,
+    parts: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let mut hasher = blake3::Hasher::new();
+    let mut total_bytes = 0usize;
+    for part in parts {
+        total_bytes = total_bytes.saturating_add(part.len());
+        hasher.update(&(part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    if total_bytes < STATIC_SYSTEM_CACHE_MIN_BYTES {
+        return None;
+    }
+    let hex = hasher.finalize().to_hex();
+    Some(format!("{namespace}-{}", &hex[..32]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_system_cache_marks_only_last_block_at_threshold() {
+        let short = "s".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES - 1);
+        let mut short_body = json!({
+            "system": [{"type": "text", "text": short}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+        });
+        attach_anthropic_system_cache(&mut short_body);
+        assert!(short_body["system"][0].get("cache_control").is_none());
+
+        let half = "s".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES / 2);
+        let mut long_body = json!({
+            "system": [
+                {"type": "text", "text": half},
+                {"type": "text", "text": half},
+            ],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+        });
+        attach_anthropic_system_cache(&mut long_body);
+        assert!(long_body["system"][0].get("cache_control").is_none());
+        assert_eq!(
+            long_body["system"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(
+            long_body["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn static_system_cache_key_is_deterministic_and_bounded() {
+        let short = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES - 1);
+        assert_eq!(
+            static_system_cache_key("scarlett-text", [short.as_str()]),
+            None
+        );
+
+        let long = "x".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
+        let key_a = static_system_cache_key("scarlett-structured", [long.as_str()])
+            .expect("long system prompt must produce a cache key");
+        let key_b = static_system_cache_key("scarlett-structured", [long.as_str()])
+            .expect("long system prompt must produce a cache key");
+        assert_eq!(key_a, key_b);
+        assert!(key_a.starts_with("scarlett-structured-"));
+        assert!(
+            key_a.len() <= 64,
+            "OpenAI prompt_cache_key limit is 64 chars"
+        );
+
+        let different = "y".repeat(STATIC_SYSTEM_CACHE_MIN_BYTES);
+        let key_c = static_system_cache_key("scarlett-structured", [different.as_str()])
+            .expect("different long prompt must produce a cache key");
+        assert_ne!(key_a, key_c);
+    }
 }

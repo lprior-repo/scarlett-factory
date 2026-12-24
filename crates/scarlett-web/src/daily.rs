@@ -30,6 +30,7 @@ impl Unit {
                     format!("{}h {}m", (minutes / 60.0).floor(), minutes % 60.0)
                 }
             }
+            Self::Dollars if value > 0.0 && value < 0.0001 => "<$0.0001".to_owned(),
             Self::Dollars if value > 0.0 && value < 0.01 => format!("${value:.4}"),
             Self::Dollars => format!("${value:.2}"),
         }
@@ -41,13 +42,22 @@ impl Unit {
             Self::Percent => format!("{change:.1} points"),
             _ => self.show(change),
         };
-        let (size, none) = (size(change.abs()), size(0.0));
-        if size == none {
-            "Same as the day before".to_owned()
-        } else {
-            let sign = if change < 0.0 { "−" } else { "+" };
-            format!("{sign}{size} since the day before")
+        if change == 0.0 {
+            return "Same as the day before".to_owned();
         }
+        let magnitude = size(change.abs());
+        let magnitude = if magnitude == size(0.0) {
+            match self {
+                Self::Count => "<1",
+                Self::Percent => "<0.1 points",
+                Self::Duration => "<1m",
+                Self::Dollars => "<$0.0001",
+            }
+        } else {
+            &magnitude
+        };
+        let sign = if change < 0.0 { "−" } else { "+" };
+        format!("{sign}{magnitude} since the day before")
     }
 }
 
@@ -252,5 +262,81 @@ mod tests {
             "+88.9 points since the day before"
         );
         assert_eq!(change(None, Some(1.0), Unit::Count), None);
+    }
+
+    #[test]
+    fn distinguishes_positive_sub_precision_costs_from_zero() {
+        assert_eq!(Unit::Dollars.show(0.0), "$0.00");
+        assert_eq!(Unit::Dollars.show(0.000001), "<$0.0001");
+        assert_eq!(Unit::Dollars.show(0.000099), "<$0.0001");
+        assert_eq!(Unit::Dollars.show(0.0001), "$0.0001");
+        assert_eq!(Unit::Dollars.show(0.000829), "$0.0008");
+        assert_eq!(Unit::Dollars.show(0.01), "$0.01");
+    }
+    #[test]
+    fn preserves_small_positive_and_negative_cost_changes() {
+        assert_eq!(
+            Unit::Dollars.change(0.000001, 0.0),
+            "+<$0.0001 since the day before"
+        );
+        assert_eq!(
+            Unit::Dollars.change(0.0, 0.000001),
+            "−<$0.0001 since the day before"
+        );
+        assert_eq!(Unit::Dollars.change(0.0, 0.0), "Same as the day before");
+        assert_eq!(
+            Unit::Dollars.change(2.5, 1.0),
+            "+$1.50 since the day before"
+        );
+    }
+
+    #[test]
+    fn small_nonzero_percent_changes_are_not_unchanged() {
+        let previous = 7_999.0 / 10_000.0 * 100.0;
+        let current = 800.0 / 1_000.0 * 100.0;
+        assert_eq!(Unit::Percent.show(previous), "79.9%");
+        assert_eq!(Unit::Percent.show(current), "80%");
+        assert_eq!(
+            Unit::Percent.change(current, previous),
+            "+<0.1 points since the day before"
+        );
+        assert_eq!(
+            Unit::Percent.change(previous, current),
+            "−<0.1 points since the day before"
+        );
+        assert_eq!(
+            Unit::Percent.change(current, current),
+            "Same as the day before"
+        );
+    }
+
+    #[test]
+    fn small_nonzero_duration_changes_are_not_unchanged() {
+        assert_eq!(Unit::Duration.show(29_999.0), "0m");
+        assert_eq!(Unit::Duration.show(30_001.0), "1m");
+        assert_eq!(
+            Unit::Duration.change(30_001.0, 29_999.0),
+            "+<1m since the day before"
+        );
+        assert_eq!(
+            Unit::Duration.change(29_999.0, 30_001.0),
+            "−<1m since the day before"
+        );
+        assert_eq!(
+            Unit::Duration.change(30_001.0, 30_001.0),
+            "Same as the day before"
+        );
+        assert_eq!(
+            change(Some(30_001.0), None, Unit::Duration),
+            Some("No value the day before".to_owned())
+        );
+    }
+
+    #[test]
+    fn count_changes_do_not_report_nonzero_as_equal() {
+        assert_eq!(Unit::Count.change(1.25, 1.0), "+<1 since the day before");
+        assert_eq!(Unit::Count.change(1.0, 1.25), "−<1 since the day before");
+        assert_eq!(Unit::Count.change(2.0, 1.0), "+1 since the day before");
+        assert_eq!(Unit::Count.change(1.0, 1.0), "Same as the day before");
     }
 }

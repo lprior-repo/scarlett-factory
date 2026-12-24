@@ -124,8 +124,13 @@ impl ArtifactStore {
                 self.pin_scoped(digest, access)
                     .and_then(|pin| pin.finish())
                     .map_err(|error| {
-                        if error.kind() == io::ErrorKind::NotFound {
-                            invalid_input("tree references a missing or unauthorized file object")
+                        if error.kind() == io::ErrorKind::NotFound
+                            || error.kind() == io::ErrorKind::InvalidInput
+                        {
+                            io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "tree references a missing or unauthorized file object",
+                            )
                         } else {
                             error
                         }

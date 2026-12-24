@@ -11,7 +11,11 @@ use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resour
 use sqlx::PgPool;
 
 fn ddl() -> String {
-    format!("{}{}", support::MEMORY_THREADS_SCHEMA, support::THREAD_STATE_DDL)
+    format!(
+        "{}{}",
+        support::MEMORY_THREADS_SCHEMA,
+        support::THREAD_STATE_DDL
+    )
 }
 const BODY: &str = r#"{"format":2,"metadata":{"scarlett":{"response":{"agentId":"claimed"}}}}"#;
 

@@ -8,6 +8,7 @@ use scarlett_core::decisions::js_date::{MAX_TIME_CLIP, parse_js_date, to_iso_str
 use serde_json::Value;
 
 mod fleet_planner;
+pub mod parsers;
 const MAX_INPUT: usize = 4096;
 const REJECT_CODES: [&str; 9] = [
     "forbidden",

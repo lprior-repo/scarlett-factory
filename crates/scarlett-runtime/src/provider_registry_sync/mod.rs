@@ -47,12 +47,14 @@ pub enum Outcome {
 
 #[derive(Debug)]
 pub enum SyncError {
+    GlobalWrite(std::io::Error),
     DistWrite(std::io::Error),
 }
 
 impl std::fmt::Display for SyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::GlobalWrite(error) => write!(f, "writing the global registry failed: {error}"),
             Self::DistWrite(error) => write!(f, "writing the dist registry failed: {error}"),
         }
     }
@@ -61,7 +63,7 @@ impl std::fmt::Display for SyncError {
 impl std::error::Error for SyncError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::DistWrite(error) => Some(error),
+            Self::GlobalWrite(error) | Self::DistWrite(error) => Some(error),
         }
     }
 }
@@ -85,11 +87,9 @@ pub async fn sync_once(
 }
 
 async fn write_all(targets: &Targets, registry: Registry) -> Result<Outcome, SyncError> {
-    if let Err(error) =
-        write_registry_files(&targets.global_json, &targets.global_types, &registry, true).await
-    {
-        eprintln!("[GatewayRegistry] Failed to write to global cache: {error}");
-    }
+    write_registry_files(&targets.global_json, &targets.global_types, &registry, true)
+        .await
+        .map_err(SyncError::GlobalWrite)?;
     write_registry_files(&targets.dist_json, &targets.dist_types, &registry, false)
         .await
         .map_err(SyncError::DistWrite)?;
@@ -175,6 +175,7 @@ async fn sync_and_report(
 ) -> bool {
     match sync_once(client, upstreams, targets).await {
         Ok(Outcome::Written { refresh_time_saved }) => !refresh_time_saved,
-        Ok(Outcome::SkippedGatewayFailed) | Err(SyncError::DistWrite(_)) => false,
+        Ok(Outcome::SkippedGatewayFailed)
+        | Err(SyncError::GlobalWrite(_) | SyncError::DistWrite(_)) => false,
     }
 }

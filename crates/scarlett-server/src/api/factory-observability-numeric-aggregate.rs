@@ -1015,8 +1015,14 @@ mod change_percent_tests {
 
     #[test]
     fn avoids_intermediate_overflow_for_representable_changes() {
-        assert_eq!(change_percent(Some(f64::MAX), Some(-f64::MAX)), json!(200.0));
-        assert_eq!(change_percent(Some(-f64::MAX), Some(f64::MAX)), json!(-200.0));
+        assert_eq!(
+            change_percent(Some(f64::MAX), Some(-f64::MAX)),
+            json!(200.0)
+        );
+        assert_eq!(
+            change_percent(Some(-f64::MAX), Some(f64::MAX)),
+            json!(-200.0)
+        );
     }
 
     #[test]

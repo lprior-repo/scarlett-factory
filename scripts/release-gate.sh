@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the release gate as a normal user, against throwaway databases.
-# Usage: release-gate.sh [tools|crates|review-approval|web-wasm|database|postgres-safety]
+# Usage: release-gate.sh [tools|crates|review-approval|web-wasm|database|postgres-safety|board-browser]
 # Without an argument it checks every tool first, runs every part, and fails if
 # any part failed. With an argument it runs that part only.
 set -euo pipefail
 (( $# <= 1 )) || {
-  echo 'Usage: release-gate.sh [tools|crates|review-approval|web-wasm|database|postgres-safety]' >&2
+  echo 'Usage: release-gate.sh [tools|crates|review-approval|web-wasm|database|postgres-safety|board-browser]' >&2
   exit 2
 }
 CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -31,7 +31,7 @@ case "${1:-all}" in
     sandbox_toolchain
     export SCARLETT_PARITY_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh --workflow-lab \
-      cargo test --locked --no-fail-fast -p scarlett-core -p scarlett-runtime -p scarlett-server -p scarlett-web
+      cargo test --locked --no-fail-fast --workspace
     ;;
   review-approval)
     require
@@ -52,10 +52,24 @@ case "${1:-all}" in
     export SCARLETT_PARITY_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh bash scripts/ci-postgres-safety.sh
     ;;
+  board-browser)
+    require bwrap postgres chromium
+    sandbox_toolchain
+    command -v chromedriver >/dev/null 2>&1 ||
+      { echo 'chromedriver is missing: install Chromium so that "chromedriver" is on PATH.' >&2; exit 1; }
+    export SCARLETT_PARITY_DISPOSABLE_DB=yes
+    dist=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-board-browser-XXXXXX")
+    trap 'rm -rf -- "$dist"' EXIT
+    cargo run --locked --manifest-path verification/legacy-rust/factory-ops-cli/Cargo.toml \
+      --bin build-web -- --repo-root . "$dist" >/dev/null
+    bash scripts/with-disposable-postgres.sh \
+      env SCARLETT_BOARD_BROWSER_DIST="$dist" \
+      "$SCARLETT_CARGO" test --locked -p scarlett-server --test board_browser -- --ignored
+    ;;
   all)
     bash scripts/release-gate.sh tools
     failed=()
-    for part in crates review-approval web-wasm database postgres-safety; do
+    for part in crates review-approval web-wasm database postgres-safety board-browser; do
       echo "== release gate: $part"
       bash scripts/release-gate.sh "$part" || failed+=("$part")
     done

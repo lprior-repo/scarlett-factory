@@ -47,6 +47,35 @@ async fn api_root_ignores_the_host_header_and_openapi_advertises_operations() ->
     assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
 
+    let observe = &document["paths"]["/agents/{agentId}/observe"]["post"];
+    assert_eq!(
+        observe["responses"]["200"]["content"]["text/event-stream"]["schema"]["type"],
+        "string"
+    );
+    for status in ["400", "401", "404", "409", "413", "500"] {
+        assert!(
+            observe["responses"][status].is_object(),
+            "observe must document HTTP {status}"
+        );
+    }
+    let offset =
+        &observe["requestBody"]["content"]["application/json"]["schema"]["properties"]["offset"];
+    assert_eq!(offset["type"], "integer");
+    assert_eq!(offset["minimum"], 0);
+    assert_eq!(offset["maximum"], i32::MAX);
+
+    let recover = &document["paths"]["/agents/{agentId}/recover"]["post"];
+    assert_eq!(
+        recover["responses"]["200"]["content"]["text/event-stream"]["schema"]["type"],
+        "string"
+    );
+    for status in ["400", "401", "404", "413", "500"] {
+        assert!(
+            recover["responses"][status].is_object(),
+            "recover must document HTTP {status}"
+        );
+    }
+
     let agent = &document["paths"]["/agents"]["get"];
     assert_eq!(agent["summary"], "List all agents");
     assert_eq!(

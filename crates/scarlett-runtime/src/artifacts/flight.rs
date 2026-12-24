@@ -4,7 +4,7 @@
 //! another caller's interest. Claims use monotonically increasing generations
 //! so a worker that resumes after lease takeover cannot publish stale output.
 
-use std::{future::Future, io, time::Duration};
+use std::{future::Future, io, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
@@ -507,6 +507,8 @@ impl ActionFlightLedger {
         loop {
             let store = ArtifactStore {
                 root: store.root.clone(),
+                #[cfg(unix)]
+                root_dir: Arc::clone(&store.root_dir),
             };
             let artifact_digest = artifact_digest.to_owned();
             let access = access.clone();
@@ -769,7 +771,7 @@ mod tests {
     use chrono::{DateTime, Utc};
     use ring::signature::KeyPair;
     use sqlx::postgres::PgPoolOptions;
-    use std::{io, str::FromStr, time::Duration};
+    use std::{io, str::FromStr, sync::Arc, time::Duration};
     use tokio::sync::oneshot;
     use uuid::Uuid;
 
@@ -1304,6 +1306,8 @@ mod tests {
                 let first_digest_for_publish = first_digest.clone();
                 let first_store = ArtifactStore {
                     root: store.root.clone(),
+                    #[cfg(unix)]
+                    root_dir: Arc::clone(&store.root_dir),
                 };
                 let first_access = access.clone();
                 let (entered, entered_rx) = oneshot::channel();
@@ -1327,6 +1331,8 @@ mod tests {
                 let same_ledger = fixture.ledger.clone();
                 let same_store = ArtifactStore {
                     root: store.root.clone(),
+                    #[cfg(unix)]
+                    root_dir: Arc::clone(&store.root_dir),
                 };
                 let same_access = access.clone();
                 let same_lease = first_lease.clone();
@@ -1340,6 +1346,8 @@ mod tests {
                 let other_ledger = fixture.ledger.clone().with_blocked_observer(other_blocked);
                 let other_store = ArtifactStore {
                     root: store.root.clone(),
+                    #[cfg(unix)]
+                    root_dir: Arc::clone(&store.root_dir),
                 };
                 let other_access = access.clone();
                 let other_lease = other_lease.clone();
@@ -1415,6 +1423,8 @@ mod tests {
             let worker_digest = digest.clone();
             let worker_store = ArtifactStore {
                 root: store.root.clone(),
+                #[cfg(unix)]
+                root_dir: Arc::clone(&store.root_dir),
             };
             let worker_access = access.clone();
             let (entered, entered_rx) = oneshot::channel();

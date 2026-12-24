@@ -309,7 +309,7 @@ mod tests {
 
     #[tokio::test]
     async fn wait_for_quiescent_wakes_when_blocking_run_suspends() {
-        let registry = LiveRunRegistry::default();
+        let registry = Arc::new(LiveRunRegistry::default());
         let _run = registry.begin_run("thread-a", "run-1", true);
         let mut transitioned = false;
 

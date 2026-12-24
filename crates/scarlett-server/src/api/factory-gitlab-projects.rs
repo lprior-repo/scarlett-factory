@@ -15,7 +15,7 @@ use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
 };
 use super::{DirectGitLab, respond, tenant_refusal};
-use list::Projects;
+use list::{MAX_PAGES, PageError, ProjectLimit, Projects};
 
 const LOCAL: &str = "local";
 
@@ -36,7 +36,10 @@ pub(in crate::units) async fn handle(
     }
     let projects = match list_projects(gitlab).await {
         Ok(projects) => projects,
-        Err(error) => return native_json(error.status, error.body, request.headers()),
+        Err(error) => {
+            let error = error.into_response();
+            return native_json(error.status, error.body, request.headers());
+        }
     };
     let ids = projects.ids().collect::<Vec<_>>();
     let receipt = match factory_gitlab_identity_store::reconcile(&storage.pool, LOCAL, &ids).await {
@@ -100,14 +103,64 @@ impl DirectGitLab {
         list_projects(self)
             .await
             .map(Projects::into_sources)
-            .map_err(StatusResponse::message)
+            .map_err(ProjectListError::message)
     }
 }
 
-pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, StatusResponse> {
+#[derive(Debug)]
+pub(super) enum ProjectListError {
+    Response(StatusResponse),
+    Limit(ProjectLimit),
+}
+
+impl ProjectListError {
+    fn message(self) -> String {
+        match self {
+            Self::Response(response) => response.message(),
+            Self::Limit(ProjectLimit::Pages(limit)) => {
+                format!("GitLab project pagination exceeded the {limit}-page limit")
+            }
+            Self::Limit(ProjectLimit::Projects(limit)) => {
+                format!("GitLab project listing exceeded the {limit}-project limit")
+            }
+        }
+    }
+
+    pub(super) fn into_response(self) -> StatusResponse {
+        match self {
+            Self::Response(response) => response,
+            Self::Limit(ProjectLimit::Pages(limit)) => StatusResponse {
+                status: StatusCode::BAD_GATEWAY,
+                body: json!({
+                    "error": "gitlab_project_limit_exceeded",
+                    "message": format!("GitLab project pagination exceeded the {limit}-page limit"),
+                    "limit": limit,
+                    "kind": "pages"
+                }),
+            },
+            Self::Limit(ProjectLimit::Projects(limit)) => StatusResponse {
+                status: StatusCode::BAD_GATEWAY,
+                body: json!({
+                    "error": "gitlab_project_limit_exceeded",
+                    "message": format!("GitLab project listing exceeded the {limit}-project limit"),
+                    "limit": limit,
+                    "kind": "projects"
+                }),
+            },
+        }
+    }
+}
+
+impl From<StatusResponse> for ProjectListError {
+    fn from(response: StatusResponse) -> Self {
+        Self::Response(response)
+    }
+}
+
+pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, ProjectListError> {
     let mut projects = Projects::default();
     let token = String::from_utf8_lossy(gitlab.token.as_bytes());
-    for page in 1..=u64::MAX {
+    for page in 1..=MAX_PAGES {
         let mut url = gitlab.projects_url.clone();
         url.query_pairs_mut()
             .append_pair("membership", "true")
@@ -130,7 +183,8 @@ pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, Sta
                     body: &body,
                 },
                 &token,
-            ));
+            )
+            .into());
         }
         let body = if status == StatusCode::NO_CONTENT {
             None
@@ -143,14 +197,23 @@ pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, Sta
             })?;
             Some(value)
         };
-        if projects
-            .add_page(body, &gitlab.endpoint_host)
-            .map_err(fetch_failure)?
-        {
+        let finished =
+            projects
+                .add_page(body, &gitlab.endpoint_host)
+                .map_err(|error| match error {
+                    PageError::Invalid(message) => {
+                        ProjectListError::Response(fetch_failure(message))
+                    }
+                    PageError::ProjectLimit(limit) => {
+                        ProjectListError::Limit(ProjectLimit::Projects(limit))
+                    }
+                })?;
+        if finished {
             return Ok(projects);
         }
+        if page == MAX_PAGES {
+            return Err(ProjectListError::Limit(ProjectLimit::Pages(MAX_PAGES)));
+        }
     }
-    Err(fetch_failure(
-        "GitLab API pagination exceeded the integer range",
-    ))
+    unreachable!("pagination loop returns or errors at its configured page limit")
 }

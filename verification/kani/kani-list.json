@@ -1,0 +1,36 @@
+{
+  "kani-version": "0.68.0",
+  "file-version": "0.1",
+  "standard-harnesses": {
+    "src/lib.rs": [
+      "proofs::credit_guard_enforces_all_boundaries",
+      "proofs::generation_increment_rolls_over_without_wrapping",
+      "proofs::global_capacity_remaining_is_bounded_and_rejects_exhaustion_overflow",
+      "proofs::planner_default_sol_low_boundary_uses_running_auto_only",
+      "proofs::planner_rejects_invalid_global_capacity",
+      "proofs::planner_rejects_over_capacity_snapshot",
+      "proofs::planner_selects_sol_low_only_with_running_auto_and_respects_reservations",
+      "proofs::publication_requires_current_verified_matching_artifact",
+      "proofs::recovery_refunds_credit_and_fences_the_old_attempt",
+      "proofs::resource_addition_checks_all_dimensions_for_overflow",
+      "proofs::resource_multiplication_checks_all_dimensions_for_overflow",
+      "proofs::sol_low_default_policy_constructor_accepts_all_supported_ratios",
+      "proofs::sol_low_default_ratio_uses_only_running_auto_at_98_99_boundary",
+      "proofs::sol_low_default_running_and_reserved_workers_obey_98_99_boundary",
+      "proofs::sol_low_planner_capacity_exhaustion_is_exactly_one_worker",
+      "proofs::sol_low_ratio_counts_running_and_reserved_denominator_but_not_reserved_auto",
+      "proofs::sol_low_reservation_overflow_rejects_without_wrapping",
+      "proofs::sol_low_trial_policy_constructor_rejects_ratios_21_through_98",
+      "proofs::sol_low_trial_ratio_uses_only_running_auto_at_19_20_boundary",
+      "proofs::sol_low_trial_running_and_reserved_workers_obey_19_20_boundary",
+      "proofs::stale_generation_is_rejected"
+    ]
+  },
+  "contract-harnesses": {},
+  "contracts": [],
+  "totals": {
+    "standard-harnesses": 21,
+    "contract-harnesses": 0,
+    "functions-under-contract": 0
+  }
+}

@@ -379,16 +379,17 @@ async fn an_existing_event_table_is_upgraded_to_accept_unknown_run_ends(pool: Pg
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
-async fn an_existing_event_table_is_upgraded_to_accept_publishes(pool: PgPool) {
+async fn an_existing_event_table_is_upgraded_to_accept_run_events_and_publishes(pool: PgPool) {
     installed(&pool).await;
     sqlx::raw_sql(
         "ALTER TABLE scarlett.event DROP CONSTRAINT event_kind_check, DROP CONSTRAINT event_run_id_check, \
-         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end')), \
+         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit')), \
          ADD CONSTRAINT event_check3 CHECK ((kind IN ('run_start', 'run_end')) = (run_id IS NOT NULL))",
     )
     .execute(&pool)
     .await
     .unwrap();
+
     let publish = Publish {
         kind: "candidate_branch",
         repository: "https://example.invalid/r.git",
@@ -397,6 +398,8 @@ async fn an_existing_event_table_is_upgraded_to_accept_publishes(pool: PgPool) {
         tree: "t1",
     };
     let at = 1_797_210_000_000;
+    let id = "factory-kickoff:legacy-kind:1";
+    assert!(record_run_start(&pool, &run(id), at, None).await.is_err());
     record_run_start(&pool, &run("r1"), at, None).await.unwrap();
     assert!(
         record_publish(&pool, &run("r1"), at, &publish)
@@ -406,6 +409,7 @@ async fn an_existing_event_table_is_upgraded_to_accept_publishes(pool: PgPool) {
 
     ensure_schema(&pool).await.unwrap();
     ensure_schema(&pool).await.unwrap();
+    assert!(record_run_start(&pool, &run(id), at, None).await.unwrap());
     assert!(
         record_publish(&pool, &run("r1"), at, &publish)
             .await
@@ -422,14 +426,7 @@ async fn an_existing_event_table_is_upgraded_to_accept_publishes(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(commit, "c1");
-    let error = sqlx::query(
-        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id) \
-         VALUES ('x', 'publish', now(), 'org', 'p1')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap_err();
-    assert!(error.to_string().contains("event_run_id_check"), "{error}");
+    assert_eq!(count(&pool).await, 3);
 }
 
 #[sqlx::test(migrations = false)]

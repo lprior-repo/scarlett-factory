@@ -112,17 +112,15 @@ fn title_request(
         WireKind::Anthropic => {
             exchange.max_tokens = Some(anthropic_output_cap(model));
             let mut wire = anthropic_unary(key, &exchange)?;
-            for path in ["/system/0", "/messages/0/content/0"] {
-                let part = wire
-                    .body
-                    .pointer_mut(path)
-                    .and_then(Value::as_object_mut)
-                    .ok_or_else(|| FactoryError::new("missing Anthropic title text block"))?;
-                part.insert(
-                    "cache_control".into(),
-                    json!({"type":"ephemeral","ttl":"1h"}),
-                );
-            }
+            let system = wire
+                .body
+                .pointer_mut("/system/0")
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| FactoryError::new("missing Anthropic title text block"))?;
+            system.insert(
+                "cache_control".into(),
+                json!({"type":"ephemeral","ttl":"1h"}),
+            );
             Ok(wire)
         }
     }
@@ -179,4 +177,44 @@ fn reject_error_envelope(body: &Value) -> Result<(), FactoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anthropic_title_request_caches_only_static_system_prompt() -> Result<(), FactoryError> {
+        let wire = title_request(
+            WireKind::Anthropic,
+            "claude-sonnet-4-6",
+            "test-key",
+            "User: hi\nAssistant: hello",
+        )?;
+        assert_eq!(wire.path, "/v1/messages");
+        assert_eq!(wire.body["max_tokens"], 128_000);
+        assert_eq!(
+            wire.body["system"][0]["cache_control"],
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        assert!(
+            wire.body["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none(),
+            "dynamic per-session transcript must not carry cache_control"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn openai_title_request_uses_responses_without_anthropic_cache_control()
+    -> Result<(), FactoryError> {
+        let wire = title_request(
+            WireKind::OpenAi,
+            "gpt-4o-mini",
+            "test-key",
+            "User: hi\nAssistant: hello",
+        )?;
+        assert_eq!(wire.path, "/v1/responses");
+        assert_eq!(wire.body["model"], "gpt-4o-mini");
+        assert_eq!(wire.body["input"][0]["role"], "system");
+        assert_eq!(wire.body["input"][1]["role"], "user");
+        assert!(wire.body.get("cache_control").is_none());
+        Ok(())
+    }
 }

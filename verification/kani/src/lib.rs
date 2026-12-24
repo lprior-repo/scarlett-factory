@@ -80,10 +80,9 @@ mod proofs {
         }]
     }
 
-    fn plan_for(snapshot: &FleetSnapshot, policy: &FleetPolicy) -> FleetPlan {
-        FleetPlan::build(snapshot, policy).unwrap_or_else(|_| {
-            panic!("planner rejected a valid policy and snapshot")
-        })
+    fn plan(snapshot: &FleetSnapshot, policy: &FleetPolicy) -> FleetPlan {
+        FleetPlan::build(snapshot, policy)
+            .unwrap_or_else(|_| panic!("planner rejected a valid policy and snapshot"))
     }
 
     #[kani::proof]
@@ -93,8 +92,10 @@ mod proofs {
         let active_sol_low: u32 = kani::any();
 
         let allowed = policy.allows_sol_low(running_auto, active_sol_low);
-        let reserved_guard = policy.allows_sol_low_with_reservations(running_auto, 0, active_sol_low);
-        let running_guard = policy.allows_sol_low_with_reservations(running_auto, active_sol_low, 0);
+        let reserved_guard =
+            policy.allows_sol_low_with_reservations(running_auto, 0, active_sol_low);
+        let running_guard =
+            policy.allows_sol_low_with_reservations(running_auto, active_sol_low, 0);
         assert_eq!(policy.sol_low_capacity(running_auto), running_auto / 20);
         assert_eq!(allowed, active_sol_low < running_auto / 20);
         assert_eq!(reserved_guard, allowed);
@@ -114,12 +115,18 @@ mod proofs {
             assert!(!reserved_guard);
             assert!(!running_guard);
         }
-        kani::cover!(running_auto == 19 && active_sol_low == 0,
-            "19 Auto and zero active SolLow input is reachable");
-        kani::cover!(running_auto == 20 && active_sol_low == 0,
-            "20 running Auto admits the first SolLow worker");
-        kani::cover!(running_auto == 20 && active_sol_low == 1,
-            "20 Auto and one active SolLow input is reachable");
+        kani::cover!(
+            running_auto == 19 && active_sol_low == 0,
+            "19 Auto and zero active SolLow input is reachable"
+        );
+        kani::cover!(
+            running_auto == 20 && active_sol_low == 0,
+            "20 running Auto admits the first SolLow worker"
+        );
+        kani::cover!(
+            running_auto == 20 && active_sol_low == 1,
+            "20 Auto and one active SolLow input is reachable"
+        );
     }
 
     #[kani::proof]
@@ -129,8 +136,10 @@ mod proofs {
         let active_sol_low: u32 = kani::any();
 
         let allowed = policy.allows_sol_low(running_auto, active_sol_low);
-        let reserved_guard = policy.allows_sol_low_with_reservations(running_auto, 0, active_sol_low);
-        let running_guard = policy.allows_sol_low_with_reservations(running_auto, active_sol_low, 0);
+        let reserved_guard =
+            policy.allows_sol_low_with_reservations(running_auto, 0, active_sol_low);
+        let running_guard =
+            policy.allows_sol_low_with_reservations(running_auto, active_sol_low, 0);
         assert_eq!(policy.sol_low_capacity(running_auto), running_auto / 99);
         assert_eq!(reserved_guard, allowed);
         assert_eq!(running_guard, allowed);
@@ -150,12 +159,18 @@ mod proofs {
             assert!(!reserved_guard);
             assert!(!running_guard);
         }
-        kani::cover!(running_auto == 98 && active_sol_low == 0,
-            "98 Auto and zero active SolLow input is reachable");
-        kani::cover!(running_auto == 99 && active_sol_low == 0,
-            "99 running Auto admits the first SolLow worker");
-        kani::cover!(running_auto == 99 && active_sol_low == 1,
-            "99 Auto and one active SolLow input is reachable");
+        kani::cover!(
+            running_auto == 98 && active_sol_low == 0,
+            "98 Auto and zero active SolLow input is reachable"
+        );
+        kani::cover!(
+            running_auto == 99 && active_sol_low == 0,
+            "99 running Auto admits the first SolLow worker"
+        );
+        kani::cover!(
+            running_auto == 99 && active_sol_low == 1,
+            "99 Auto and one active SolLow input is reachable"
+        );
     }
 
     #[kani::proof]
@@ -178,10 +193,14 @@ mod proofs {
                 running_sol_low + reserved_sol_low < running_auto / 20
             );
         }
-        kani::cover!(running_sol_low == u32::MAX && reserved_sol_low == 1,
-            "reservation count sum overflow is reachable and rejected");
-        kani::cover!(running_sol_low == u32::MAX && reserved_sol_low == 0,
-            "maximum non-overflow active count is reachable");
+        kani::cover!(
+            running_sol_low == u32::MAX && reserved_sol_low == 1,
+            "reservation count sum overflow is reachable and rejected"
+        );
+        kani::cover!(
+            running_sol_low == u32::MAX && reserved_sol_low == 0,
+            "maximum non-overflow active count is reachable"
+        );
     }
 
     #[kani::proof]
@@ -191,11 +210,14 @@ mod proofs {
         assert!(policy.allows_sol_low_with_reservations(20, 0, 0));
         assert!(!policy.allows_sol_low_with_reservations(20, 1, 0));
         assert!(!policy.allows_sol_low_with_reservations(20, 0, 1));
-        kani::cover!(policy.allows_sol_low_with_reservations(20, 0, 0),
-            "20 running Auto admits the first SolLow worker");
+        kani::cover!(
+            policy.allows_sol_low_with_reservations(20, 0, 0),
+            "20 running Auto admits the first SolLow worker"
+        );
     }
 
     #[kani::proof]
+    #[kani::unwind(12)]
     fn sol_low_planner_capacity_exhaustion_is_exactly_one_worker() {
         let sol_low_policy = policy(400, 20);
         let mut snapshot = FleetSnapshot::new();
@@ -204,9 +226,9 @@ mod proofs {
         assert_eq!(plan_for(&snapshot, &sol_low_policy).selected.len(), 1);
 
         snapshot.running = workers(19, ModelTier::Auto);
-        let ratio_plan = plan_for(&snapshot, &sol_low_policy);
-        assert!(ratio_plan.selected.is_empty());
-        assert!(ratio_plan.decisions.iter().any(|decision| {
+        let plan_result = plan(&snapshot, &sol_low_policy);
+        assert!(plan_result.selected.is_empty());
+        assert!(plan_result.decisions.iter().any(|decision| {
             decision.result == DecisionResult::Blocked(BlockReason::SolLowRatio)
         }));
 
@@ -223,14 +245,17 @@ mod proofs {
         snapshot.reservations = reservation(1, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::Auto)];
         let exhausted_policy = capped_policy(2);
-        let exhausted_plan = plan_for(&snapshot, &exhausted_policy);
-        assert!(exhausted_plan.selected.is_empty());
-        assert!(exhausted_plan.decisions.iter().any(|decision| {
-            decision.result == DecisionResult::Blocked(BlockReason::Capacity)
-        }));
+        let plan_result = plan(&snapshot, &exhausted_policy);
+        assert!(plan_result.selected.is_empty());
+        assert!(
+            plan_result.decisions.iter().any(|decision| {
+                decision.result == DecisionResult::Blocked(BlockReason::Capacity)
+            })
+        );
     }
 
     #[kani::proof]
+    #[kani::unwind(64)]
     fn planner_rejects_over_capacity_snapshot() {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(2, ModelTier::Auto);
@@ -257,24 +282,25 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(12)]
     fn planner_selects_sol_low_only_with_running_auto_and_respects_reservations() {
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(20, ModelTier::Auto);
         snapshot.reservations = reservation(1, ModelTier::SolLow);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
         let trial = policy(400, 20);
-        let plan = plan_for(&snapshot, &trial);
-        assert!(plan.selected.is_empty());
-        assert!(plan.decisions.iter().any(|decision| {
+        let plan_result = plan(&snapshot, &trial);
+        assert!(plan_result.selected.is_empty());
+        assert!(plan_result.decisions.iter().any(|decision| {
             decision.result == DecisionResult::Blocked(BlockReason::SolLowRatio)
         }));
 
         let mut snapshot = FleetSnapshot::new();
         snapshot.running = workers(19, ModelTier::Auto);
         snapshot.backlog = vec![work(ModelTier::SolLow)];
-        let plan = plan_for(&snapshot, &trial);
-        assert!(plan.selected.is_empty());
-        assert!(plan.decisions.iter().any(|decision| {
+        let plan_result = plan(&snapshot, &trial);
+        assert!(plan_result.selected.is_empty());
+        assert!(plan_result.decisions.iter().any(|decision| {
             decision.result == DecisionResult::Blocked(BlockReason::SolLowRatio)
         }));
 
@@ -287,6 +313,7 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(8)]
     fn planner_default_sol_low_boundary_uses_running_auto_only() {
         let default_policy = policy(400, 99);
         let mut snapshot = FleetSnapshot::new();
@@ -307,8 +334,10 @@ mod proofs {
         assert!(policy.allows_sol_low_with_reservations(99, 0, 0));
         assert!(!policy.allows_sol_low_with_reservations(99, 1, 0));
         assert!(!policy.allows_sol_low_with_reservations(99, 0, 1));
-        kani::cover!(policy.allows_sol_low_with_reservations(99, 0, 0),
-            "99 running Auto admits the first SolLow worker");
+        kani::cover!(
+            policy.allows_sol_low_with_reservations(99, 0, 0),
+            "99 running Auto admits the first SolLow worker"
+        );
     }
 
     #[kani::proof]
@@ -355,18 +384,30 @@ mod proofs {
         if running_auto == 20 && running_sol_low == 0 && reserved_sol_low == 1 {
             assert!(!allowed);
         }
-        kani::cover!(running_auto == 20 && running_sol_low == 0 && reserved_sol_low == 0,
-            "20 running Auto and no active SolLow admit the first SolLow selection");
-        kani::cover!(running_auto == 40 && running_sol_low == 1 && reserved_sol_low == 0,
-            "running SolLow count one with no SolLow reservations is reachable");
-        kani::cover!(running_auto == 40 && running_sol_low == 0 && reserved_sol_low == 1,
-            "one reserved SolLow with no running SolLow is reachable");
-        kani::cover!(running_auto == 40 && running_sol_low == 0 && reserved_sol_low == 2,
-            "40 running Auto and two reserved SolLow exhaust the ratio capacity");
-        kani::cover!(running_auto == 20 && running_sol_low == 0 && reserved_sol_low == 1,
-            "20 running Auto and one reserved SolLow are reachable");
-        kani::cover!(running_sol_low > u32::MAX - reserved_sol_low,
-            "overflowing active SolLow sum rejects safely");
+        kani::cover!(
+            running_auto == 20 && running_sol_low == 0 && reserved_sol_low == 0,
+            "20 running Auto and no active SolLow admit the first SolLow selection"
+        );
+        kani::cover!(
+            running_auto == 40 && running_sol_low == 1 && reserved_sol_low == 0,
+            "running SolLow count one with no SolLow reservations is reachable"
+        );
+        kani::cover!(
+            running_auto == 40 && running_sol_low == 0 && reserved_sol_low == 1,
+            "one reserved SolLow with no running SolLow is reachable"
+        );
+        kani::cover!(
+            running_auto == 40 && running_sol_low == 0 && reserved_sol_low == 2,
+            "40 running Auto and two reserved SolLow exhaust the ratio capacity"
+        );
+        kani::cover!(
+            running_auto == 20 && running_sol_low == 0 && reserved_sol_low == 1,
+            "20 running Auto and one reserved SolLow are reachable"
+        );
+        kani::cover!(
+            running_sol_low > u32::MAX - reserved_sol_low,
+            "overflowing active SolLow sum rejects safely"
+        );
     }
 
     #[kani::proof]
@@ -383,25 +424,54 @@ mod proofs {
             Some(product) => {
                 assert_eq!(product.builds, charge.builds * multiplier);
                 assert_eq!(product.gpu_slots, charge.gpu_slots * multiplier);
-                assert_eq!(product.memory_bytes, charge.memory_bytes * u64::from(multiplier));
-                assert_eq!(product.disk_bytes, charge.disk_bytes * u64::from(multiplier));
-                kani::cover!(multiplier == 0, "zero-slot resource multiplication is reachable");
+                assert_eq!(
+                    product.memory_bytes,
+                    charge.memory_bytes * u64::from(multiplier)
+                );
+                assert_eq!(
+                    product.disk_bytes,
+                    charge.disk_bytes * u64::from(multiplier)
+                );
+                kani::cover!(
+                    multiplier == 0,
+                    "zero-slot resource multiplication is reachable"
+                );
             }
             None => {
                 assert!(
                     charge.builds.checked_mul(multiplier).is_none()
                         || charge.gpu_slots.checked_mul(multiplier).is_none()
-                        || charge.memory_bytes.checked_mul(u64::from(multiplier)).is_none()
-                        || charge.disk_bytes.checked_mul(u64::from(multiplier)).is_none()
+                        || charge
+                            .memory_bytes
+                            .checked_mul(u64::from(multiplier))
+                            .is_none()
+                        || charge
+                            .disk_bytes
+                            .checked_mul(u64::from(multiplier))
+                            .is_none()
                 );
-                kani::cover!(charge.builds.checked_mul(multiplier).is_none(),
-                    "build-count multiplication overflow rejected");
-                kani::cover!(charge.gpu_slots.checked_mul(multiplier).is_none(),
-                    "GPU-slot multiplication overflow rejected");
-                kani::cover!(charge.memory_bytes.checked_mul(u64::from(multiplier)).is_none(),
-                    "memory-byte multiplication overflow rejected");
-                kani::cover!(charge.disk_bytes.checked_mul(u64::from(multiplier)).is_none(),
-                    "disk-byte multiplication overflow rejected");
+                kani::cover!(
+                    charge.builds.checked_mul(multiplier).is_none(),
+                    "build-count multiplication overflow rejected"
+                );
+                kani::cover!(
+                    charge.gpu_slots.checked_mul(multiplier).is_none(),
+                    "GPU-slot multiplication overflow rejected"
+                );
+                kani::cover!(
+                    charge
+                        .memory_bytes
+                        .checked_mul(u64::from(multiplier))
+                        .is_none(),
+                    "memory-byte multiplication overflow rejected"
+                );
+                kani::cover!(
+                    charge
+                        .disk_bytes
+                        .checked_mul(u64::from(multiplier))
+                        .is_none(),
+                    "disk-byte multiplication overflow rejected"
+                );
             }
         }
     }
@@ -428,8 +498,10 @@ mod proofs {
                 assert_eq!(sum.gpu_slots, left.gpu_slots + right.gpu_slots);
                 assert_eq!(sum.memory_bytes, left.memory_bytes + right.memory_bytes);
                 assert_eq!(sum.disk_bytes, left.disk_bytes + right.disk_bytes);
-                kani::cover!(left.builds == 0 && right.builds == 0,
-                    "non-overflow resource addition is reachable");
+                kani::cover!(
+                    left.builds == 0 && right.builds == 0,
+                    "non-overflow resource addition is reachable"
+                );
             }
             None => {
                 assert!(
@@ -438,14 +510,22 @@ mod proofs {
                         || left.memory_bytes > u64::MAX - right.memory_bytes
                         || left.disk_bytes > u64::MAX - right.disk_bytes
                 );
-                kani::cover!(left.builds > u16::MAX - right.builds,
-                    "build-count overflow rejected");
-                kani::cover!(left.gpu_slots > u16::MAX - right.gpu_slots,
-                    "GPU-slot overflow rejected");
-                kani::cover!(left.memory_bytes > u64::MAX - right.memory_bytes,
-                    "memory-byte overflow rejected");
-                kani::cover!(left.disk_bytes > u64::MAX - right.disk_bytes,
-                    "disk-byte overflow rejected");
+                kani::cover!(
+                    left.builds > u16::MAX - right.builds,
+                    "build-count overflow rejected"
+                );
+                kani::cover!(
+                    left.gpu_slots > u16::MAX - right.gpu_slots,
+                    "GPU-slot overflow rejected"
+                );
+                kani::cover!(
+                    left.memory_bytes > u64::MAX - right.memory_bytes,
+                    "memory-byte overflow rejected"
+                );
+                kani::cover!(
+                    left.disk_bytes > u64::MAX - right.disk_bytes,
+                    "disk-byte overflow rejected"
+                );
             }
         }
     }
@@ -464,15 +544,22 @@ mod proofs {
                 assert!(active_slots <= u32::from(cap));
                 assert_eq!(u32::from(remaining), u32::from(cap) - active_slots);
                 kani::cover!(active_slots == 0, "empty capacity is reachable");
-                kani::cover!(active_slots == u32::from(cap),
-                    "fully exhausted capacity is reachable and returns zero");
+                kani::cover!(
+                    active_slots == u32::from(cap),
+                    "fully exhausted capacity is reachable and returns zero"
+                );
             }
-            Err(FleetError::OverCapacity { used, cap: reported_cap }) => {
+            Err(FleetError::OverCapacity {
+                used,
+                cap: reported_cap,
+            }) => {
                 assert!(active_slots > u32::from(cap));
                 assert_eq!(used, active_slots);
                 assert_eq!(reported_cap, cap);
-                kani::cover!(active_slots == u32::from(cap) + 1,
-                    "one-above-capacity is rejected");
+                kani::cover!(
+                    active_slots == u32::from(cap) + 1,
+                    "one-above-capacity is rejected"
+                );
             }
             Err(_) => assert!(false),
         }
@@ -486,14 +573,21 @@ mod proofs {
         let eligible = guards::eligible(remaining, cost, available);
 
         assert_eq!(eligible, remaining == 0 && cost > 0 && cost <= available);
-        kani::cover!(eligible, "positive affordable credit with no remaining work");
+        kani::cover!(
+            eligible,
+            "positive affordable credit with no remaining work"
+        );
         kani::cover!(remaining != 0, "work remains");
         kani::cover!(cost == 0, "zero-cost claim rejected");
         kani::cover!(cost > available, "insufficient credits rejected");
-        kani::cover!(available == 0 && cost > 0 && remaining == 0,
-            "exhausted credits reject otherwise-ready work");
-        kani::cover!(cost == available && cost > 0 && remaining == 0,
-            "exact credit boundary accepted");
+        kani::cover!(
+            available == 0 && cost > 0 && remaining == 0,
+            "exhausted credits reject otherwise-ready work"
+        );
+        kani::cover!(
+            cost == available && cost > 0 && remaining == 0,
+            "exact credit boundary accepted"
+        );
     }
 
     #[kani::proof]
@@ -521,12 +615,18 @@ mod proofs {
 
         let is_current = guards::current(expected, supplied);
         assert_eq!(is_current, expected > 0 && expected == supplied);
-        kani::cover!(expected == 0 && supplied == 0,
-            "zero generation is rejected even when the supplied value matches");
-        kani::cover!(expected > 0 && supplied == expected,
-            "matching positive generation is accepted");
-        kani::cover!(expected > 0 && supplied != expected,
-            "positive current fence rejects a stale completion");
+        kani::cover!(
+            expected == 0 && supplied == 0,
+            "zero generation is rejected even when the supplied value matches"
+        );
+        kani::cover!(
+            expected > 0 && supplied == expected,
+            "matching positive generation is accepted"
+        );
+        kani::cover!(
+            expected > 0 && supplied != expected,
+            "positive current fence rejects a stale completion"
+        );
         if expected > 0 && supplied != expected {
             assert!(!is_current);
             assert!(!guards::publish(expected, supplied, true, true));
@@ -541,19 +641,28 @@ mod proofs {
         let same_tree: bool = kani::any();
 
         let published = guards::publish(expected, supplied, verified, same_tree);
-        assert_eq!(published,
-            expected > 0 && expected == supplied && verified && same_tree);
+        assert_eq!(
+            published,
+            expected > 0 && expected == supplied && verified && same_tree
+        );
         if !verified {
             assert!(!published);
         }
         if !same_tree {
             assert!(!published);
         }
-        kani::cover!(published, "current independently verified matching artifact can publish");
-        kani::cover!(expected > 0 && expected == supplied && !verified && same_tree,
-            "verification failure blocks otherwise-current artifact");
-        kani::cover!(expected > 0 && expected == supplied && verified && !same_tree,
-            "tree mismatch blocks otherwise-verified artifact");
+        kani::cover!(
+            published,
+            "current independently verified matching artifact can publish"
+        );
+        kani::cover!(
+            expected > 0 && expected == supplied && !verified && same_tree,
+            "verification failure blocks otherwise-current artifact"
+        );
+        kani::cover!(
+            expected > 0 && expected == supplied && verified && !same_tree,
+            "tree mismatch blocks otherwise-verified artifact"
+        );
     }
 
     /// A bounded consumer trace: lease, lose/expire the attempt, refund its
@@ -565,8 +674,10 @@ mod proofs {
         // Two successful increments are the actual precondition for this trace.
         kani::assume(starting_generation <= u64::MAX - 2);
         kani::cover!(starting_generation == 0, "recovery from initial generation");
-        kani::cover!(starting_generation == u64::MAX - 2,
-            "recovery at the last generation with two increments available");
+        kani::cover!(
+            starting_generation == u64::MAX - 2,
+            "recovery at the last generation with two increments available"
+        );
 
         let mut available = 1u32;
         assert!(guards::eligible(0, 1, available));
@@ -586,9 +697,21 @@ mod proofs {
 
         // A late result from the expired attempt cannot publish after recovery.
         assert!(!guards::current(recovered_generation, first_generation));
-        assert!(!guards::publish(recovered_generation, first_generation, true, true));
-        assert!(guards::publish(recovered_generation, recovered_generation, true, true));
-        kani::cover!(available == 1 && recovered_generation > first_generation,
-            "recovery reclaims credit under a strictly newer fence");
+        assert!(!guards::publish(
+            recovered_generation,
+            first_generation,
+            true,
+            true
+        ));
+        assert!(guards::publish(
+            recovered_generation,
+            recovered_generation,
+            true,
+            true
+        ));
+        kani::cover!(
+            available == 1 && recovered_generation > first_generation,
+            "recovery reclaims credit under a strictly newer fence"
+        );
     }
 }

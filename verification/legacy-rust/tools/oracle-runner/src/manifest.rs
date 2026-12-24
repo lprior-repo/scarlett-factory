@@ -125,7 +125,14 @@ pub struct OracleManifest {
 
 impl OracleManifest {
     pub fn embedded() -> Result<Self, String> {
-        Self::parse(EMBEDDED_MANIFEST_TSV)
+        let manifest = Self::parse(EMBEDDED_MANIFEST_TSV)?;
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .ok_or_else(|| "cannot locate verification workspace root".to_string())?
+            .to_owned();
+        manifest.validate_on_disk(&workspace_root)?;
+        Ok(manifest)
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
@@ -246,6 +253,27 @@ impl OracleManifest {
                 return Err(format!(
                     "oracle '{}' legacy_script '{}' must live under rust/parity/",
                     spec.id, spec.legacy_script
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Detects harness drift: every non-delegate oracle must name a run script
+    /// that actually exists, otherwise the oracle fleet silently shrinks while
+    /// the manifest keeps claiming full coverage.
+    pub fn validate_on_disk(&self, workspace_root: &Path) -> Result<(), String> {
+        for spec in &self.oracles {
+            if spec.mode == OracleMode::Delegate {
+                continue;
+            }
+            let script_path = workspace_root.join(&spec.legacy_script);
+            if !script_path.is_file() {
+                return Err(format!(
+                    "oracle '{}' legacy_script '{}' does not exist under {}; harness drift",
+                    spec.id,
+                    spec.legacy_script,
+                    workspace_root.display()
                 ));
             }
         }

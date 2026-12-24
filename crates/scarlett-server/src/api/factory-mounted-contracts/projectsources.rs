@@ -359,6 +359,49 @@ async fn source_control_catalog_connections_and_repository_routes_use_local_pers
 }
 
 #[tokio::test]
+async fn creating_a_source_control_connection_concurrently_with_project_deletion_leaves_no_orphan()
+-> TestResult {
+    let fx = fixture().await?;
+    seed_source_control(&fx).await?;
+    let router = integration_router(&fx, &["github"]);
+    let connections_path = format!("/web/factory/projects/{PROJECT}/source-control-connections");
+    let delete_path = format!("/web/factory/projects/{PROJECT}");
+
+    let (created, deleted) = tokio::join!(
+        send(
+            &router,
+            Method::POST,
+            &connections_path,
+            Some(json!({"integrationId":"github", "installationId":SECOND_INSTALLATION})),
+        ),
+        send(&router, Method::DELETE, &delete_path, None),
+    );
+    let (create_status, create_body) = created?;
+    let (delete_status, delete_body) = deleted?;
+    assert!(
+        [StatusCode::CREATED, StatusCode::NOT_FOUND].contains(&create_status),
+        "unexpected create response: {create_status} {create_body}"
+    );
+    assert_eq!(delete_status, StatusCode::NO_CONTENT, "{delete_body}");
+
+    let project_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $1::uuid AND org_id = 'local')",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let connection_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_project_source_control_connections WHERE factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(!project_exists, "concurrently deleted project remained");
+    assert_eq!(connection_count, 0, "connection row was orphaned");
+    Ok(())
+}
+
+#[tokio::test]
 async fn source_control_routes_block_non_local_origins_without_mutating_local_records() -> TestResult
 {
     let fx = fixture().await?;

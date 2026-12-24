@@ -22,7 +22,18 @@ directory=$(cd -- "$1" && pwd)
 [[ -O "$directory" && "$(stat -c %a -- "$directory")" =~ ^[0-7]?[0-7]00$ ]] ||
   die "$directory must be yours and closed to other users; run chmod 700 on it"
 
-name=scarlett-$(date -u +%Y%m%dT%H%M%SZ).dump
+# Serialize backup naming and publication. The directory is private, so the persistent lock file
+# and its descriptor are private too.
+exec {backup_lock}>>"$directory/.backup-native.lock"
+flock -x "$backup_lock"
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+name=scarlett-$stamp.dump
+suffix=0
+while [[ -e "$directory/$name" || -L "$directory/$name" || -e "$directory/$name.sha256" || -L "$directory/$name.sha256" ]]; do
+  ((suffix += 1))
+  name=scarlett-$stamp-$suffix.dump
+done
 work=$(mktemp -d -- "$directory/.partial.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 pg_dump --no-password --format=custom --file="$work/$name" --dbname="$database_url"
@@ -31,10 +42,15 @@ pg_restore --list "$work/$name" >/dev/null
 pg_restore --file=/dev/null "$work/$name"
 (cd -- "$work" && sha256sum -- "$name" >"$name.sha256")
 [[ ! -e "$directory/$name" && ! -e "$directory/$name.sha256" ]] || die "$directory/$name exists"
-# Data first, so that a crash cannot leave the final name on an incomplete file. Then the whole
-# file system, because the new directory entries must last too.
+# Publish the dump first and its checksum last. A crash between the two leaves an unverified dump,
+# which restore refuses, rather than a previous dump paired with a new checksum. Hard links provide
+# atomic no-clobber creation even if another process creates either name without taking our lock.
 sync -- "$work/$name" "$work/$name.sha256"
-mv -- "$work/$name.sha256" "$work/$name" "$directory/"
+ln -- "$work/$name" "$directory/$name" || die "$directory/$name already exists; refusing to overwrite it"
+if ! ln -- "$work/$name.sha256" "$directory/$name.sha256"; then
+  rm -f -- "$directory/$name"
+  die "$directory/$name.sha256 already exists; refusing to overwrite it"
+fi
 sync --file-system -- "$directory"
 
 printf 'Backup written and verified: %s\n' "$directory/$name"

@@ -8,7 +8,7 @@ pub const MAX_SELLERS: usize = 8;
 pub const MAX_OFFERS: usize = 4_096;
 pub const TTL_MS: i64 = 90_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum BookError {
     #[error("book is for another model")]
     Mismatch,
@@ -17,8 +17,22 @@ pub enum BookError {
     #[error("book has more than {MAX_OFFERS} offers")]
     Oversized,
     #[error("unreadable book: {0}")]
-    Json(String),
+    Json(#[from] serde_json::Error),
 }
+
+impl PartialEq for BookError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Mismatch, Self::Mismatch)
+            | (Self::Stale, Self::Stale)
+            | (Self::Oversized, Self::Oversized) => true,
+            (Self::Json(a), Self::Json(b)) => a.to_string() == b.to_string(),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for BookError {}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Offer {
@@ -69,8 +83,7 @@ struct ProviderSpeed {
 pub type Speeds = BTreeMap<SellerId, Tps>;
 
 pub fn speeds(json: &[u8]) -> Result<Speeds, BookError> {
-    let perf: Performance =
-        serde_json::from_slice(json).map_err(|e| BookError::Json(e.to_string()))?;
+    let perf: Performance = serde_json::from_slice(json)?;
     Ok(perf
         .providers
         .into_iter()
@@ -267,8 +280,7 @@ impl Market {
         speeds: &Speeds,
         now: Millis,
     ) -> Result<Self, BookError> {
-        let page: Page =
-            serde_json::from_slice(json).map_err(|e| BookError::Json(e.to_string()))?;
+        let page: Page = serde_json::from_slice(json)?;
         if page.model != model.as_str() {
             return Err(BookError::Mismatch);
         }
