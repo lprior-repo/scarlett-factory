@@ -1,8 +1,8 @@
 use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 
-use super::WriteAccess;
 use super::super::GithubTokenAuth;
+use super::WriteAccess;
 
 /// GitHub caps issue comments at 100 per page; ten pages is a generous bound.
 const COMMENT_PAGE_SIZE: u64 = 100;
@@ -75,7 +75,9 @@ impl WriteAccess<'_> {
         // unknown viewer: we would mistake our own comment for a stranger's and
         // post a duplicate.
         let viewer = self.viewer_login().await?;
-        let found = self.find_own_comment(slug, number, marker, viewer.as_deref()).await?;
+        let found = self
+            .find_own_comment(slug, number, marker, viewer.as_deref())
+            .await?;
         match found {
             Some((id, Some(existing))) if existing == body => Ok(()),
             Some((id, _)) => {
@@ -84,7 +86,7 @@ impl WriteAccess<'_> {
                 let response = self
                     .api_request(
                         reqwest::Method::PATCH,
-                        format!("{}/issues/comments/{id}", self.api),
+                        format!("{}/repos/{slug}/issues/comments/{id}", self.api),
                     )
                     .json(&json!({ "body": body }))
                     .send()
@@ -96,7 +98,9 @@ impl WriteAccess<'_> {
                 } else if status == reqwest::StatusCode::NOT_FOUND {
                     self.create_comment(slug, number, body).await
                 } else {
-                    Err(format!("updating the review comment returned HTTP {status}"))
+                    Err(format!(
+                        "updating the review comment returned HTTP {status}"
+                    ))
                 }
             }
             None => self.create_comment(slug, number, body).await,
@@ -160,10 +164,9 @@ impl WriteAccess<'_> {
                     "listing the pull request comments returned HTTP {status}"
                 ));
             }
-            let comments: Vec<Value> = response
-                .json()
-                .await
-                .map_err(|_| "listing the pull request comments returned invalid JSON".to_owned())?;
+            let comments: Vec<Value> = response.json().await.map_err(|_| {
+                "listing the pull request comments returned invalid JSON".to_owned()
+            })?;
             let complete = comments.len() < COMMENT_PAGE_SIZE as usize;
             for comment in &comments {
                 let body = comment["body"].as_str().unwrap_or_default();

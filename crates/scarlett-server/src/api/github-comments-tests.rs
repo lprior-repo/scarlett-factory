@@ -156,7 +156,7 @@ async fn upsert_comment_creates_when_no_marker_comment_exists() {
         ("POST", "/repos/o/r/issues/7/comments") => (200, json!({"id": 9}).to_string()),
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ if path.starts_with("/repos/o/r/issues/7/comments") => (200, "[]".to_owned()),
-        _ => (200, "null".to_owned()),
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     fixture
@@ -166,7 +166,10 @@ async fn upsert_comment_creates_when_no_marker_comment_exists() {
         .unwrap_or_else(|e| panic!("create: {e}; requests {:?}", fixture.requests()));
     let posts = fixture.method_counts("POST", "/repos/o/r/issues/7/comments");
     assert_eq!(posts, 1, "one POST expected, got {posts}");
-    assert_eq!(fixture.method_counts("GET", "/repos/o/r/issues/comments/"), 0);
+    assert_eq!(
+        fixture.method_counts("GET", "/repos/o/r/issues/comments/"),
+        0
+    );
 }
 
 #[tokio::test]
@@ -184,14 +187,13 @@ async fn upsert_comment_updates_only_our_matching_comment() {
         "user": {"login": "someone-else", "type": "User"},
     });
     let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
-        ("PATCH", "/issues/comments/42") => (200, json!({"id": 42}).to_string()),
-        ("PATCH", "/issues/comments/43") => (500, "must not happen".to_owned()),
+        ("PATCH", "/repos/o/r/issues/comments/42") => (200, json!({"id": 42}).to_string()),
         ("POST", "/repos/o/r/issues/7/comments") => (500, "must not happen".to_owned()),
         _ if full_path.starts_with("/repos/o/r/issues/7/comments") => {
             (200, json!([existing.clone(), stranger.clone()]).to_string())
         }
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
-        _ => (200, "null".to_owned()),
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     fixture
@@ -199,9 +201,18 @@ async fn upsert_comment_updates_only_our_matching_comment() {
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
         .unwrap_or_else(|e| panic!("update: {e}; requests {:?}", fixture.requests()));
-    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/42"), 1);
-    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/43"), 0);
-    assert_eq!(fixture.method_counts("POST", "/repos/o/r/issues/7/comments"), 0);
+    assert_eq!(
+        fixture.method_counts("PATCH", "/repos/o/r/issues/comments/42"),
+        1
+    );
+    assert_eq!(
+        fixture.method_counts("PATCH", "/repos/o/r/issues/comments/43"),
+        0
+    );
+    assert_eq!(
+        fixture.method_counts("POST", "/repos/o/r/issues/7/comments"),
+        0
+    );
 }
 
 #[tokio::test]
@@ -213,15 +224,21 @@ async fn upsert_comment_writes_nothing_when_the_body_already_matches() {
         "user": {"login": "scarlett-bot", "type": "User"},
     });
     let fixture = Fixture::serve(move |method, path| match (method, path) {
-        ("PATCH", _) => (500, "no write expected".to_owned()),
-        ("POST", _) => (500, "no write expected".to_owned()),
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
-        _ => (200, "null".to_owned()),
+        ("GET", path) if path.starts_with("/repos/o/r/issues/7/comments") => {
+            (200, json!([existing.clone()]).to_string())
+        }
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     fixture
         .access()
-        .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
+        .upsert_comment(
+            "o/r",
+            7,
+            "scarlett-review",
+            "scarlett-review\nverdict: approve",
+        )
         .await
         .unwrap_or_else(|e| panic!("no-op: {e}; requests {:?}", fixture.requests()));
 }
@@ -236,20 +253,32 @@ async fn upsert_comment_recognises_bot_comments_without_the_viewer() {
         "user": {"login": "scarlett-app[bot]", "type": "Bot"},
     });
     let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
-        ("PATCH", "/issues/comments/42") => (200, json!({"id": 42}).to_string()),
+        ("PATCH", "/repos/o/r/issues/comments/42") => (200, json!({"id": 42}).to_string()),
         ("POST", _) => (500, "no write expected".to_owned()),
-        ("GET", "/user") => (403, json!({"message": "Resource not accessible"}).to_string()),
+        ("GET", "/user") => (
+            403,
+            json!({"message": "Resource not accessible"}).to_string(),
+        ),
         _ if full_path.starts_with("/repos/o/r/issues/7/comments") => {
             (200, json!([existing.clone()]).to_string())
         }
-        _ => (200, "null".to_owned()),
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     fixture
         .access()
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
-        .unwrap_or_else(|e| panic!("bot comment recognised: {e}; requests {:?}", fixture.requests()));
+        .unwrap_or_else(|e| {
+            panic!(
+                "bot comment recognised: {e}; requests {:?}",
+                fixture.requests()
+            )
+        });
+    assert_eq!(
+        fixture.method_counts("PATCH", "/repos/o/r/issues/comments/42"),
+        1
+    );
 }
 
 #[tokio::test]
@@ -271,12 +300,12 @@ async fn upsert_comment_finds_ours_on_the_second_page() {
         })
         .collect();
     let fixture = Fixture::serve(move |method, full_path| match (method, full_path) {
-        ("PATCH", "/issues/comments/77") => (200, json!({"id": 77}).to_string()),
+        ("PATCH", "/repos/o/r/issues/comments/77") => (200, json!({"id": 77}).to_string()),
         ("POST", _) => (500, "must not happen".to_owned()),
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ if full_path.ends_with("page=1") => (200, serde_json::to_string(&full_page).unwrap()),
         _ if full_path.ends_with("page=2") => (200, json!([ours.clone()]).to_string()),
-        _ => (200, "null".to_owned()),
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     fixture
@@ -284,7 +313,10 @@ async fn upsert_comment_finds_ours_on_the_second_page() {
         .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
         .unwrap_or_else(|e| panic!("found on page 2: {e}; requests {:?}", fixture.requests()));
-    assert_eq!(fixture.method_counts("PATCH", "/repos/o/r/issues/comments/77"), 1);
+    assert_eq!(
+        fixture.method_counts("PATCH", "/repos/o/r/issues/comments/77"),
+        1
+    );
 }
 
 #[tokio::test]
@@ -293,7 +325,7 @@ async fn a_failing_listing_posts_nothing() {
         ("POST", _) => (500, "must not happen".to_owned()),
         ("GET", "/user") => (200, json!({"login": "scarlett-bot", "id": 5}).to_string()),
         _ if path.starts_with("/repos/o/r/issues/7/comments") => (500, "boom".to_owned()),
-        _ => (200, "null".to_owned()),
+        _ => (500, "unexpected request".to_owned()),
     })
     .await;
     let result = fixture
@@ -301,5 +333,8 @@ async fn a_failing_listing_posts_nothing() {
         .upsert_comment("o/r", 7, "scarlett-review", "verdict")
         .await;
     assert!(result.is_err(), "listing failure must surface");
-    assert_eq!(fixture.method_counts("POST", "/repos/o/r/issues/7/comments"), 0);
+    assert_eq!(
+        fixture.method_counts("POST", "/repos/o/r/issues/7/comments"),
+        0
+    );
 }
