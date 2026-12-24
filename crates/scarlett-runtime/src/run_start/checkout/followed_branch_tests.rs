@@ -168,6 +168,103 @@ fn a_followed_branch_may_move_but_a_pinned_commit_may_not() -> Result<(), Box<dy
     Ok(())
 }
 
+impl Fixture {
+    fn push_to_mirror(&self, refspecs: &[&str]) -> Result<(), Box<dyn Error>> {
+        let seed = self.temp.path().join("seed");
+        let mirror = self.temp.path().join("trusted.git");
+        let git = Git::new(self.temp.path(), self.temp.path())?;
+        let mut args = vec!["-C", seed.to_str().ok_or("utf8 path")?, "push", "-q"];
+        args.push(mirror.to_str().ok_or("utf8 path")?);
+        args.extend_from_slice(refspecs);
+        git.local(&args)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn review_change_with_target_branch_diffs_from_the_branch_point() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
+    git.local(&[
+        "-C",
+        seed.to_str().ok_or("utf8 path")?,
+        "checkout",
+        "-qb",
+        "feature",
+        &fixture.first,
+    ])?;
+    for name in ["one", "two", "three"] {
+        fs::write(seed.join(format!("{name}.txt")), format!("{name}\n"))?;
+        git.local(&[
+            "-C",
+            seed.to_str().ok_or("utf8 path")?,
+            "add",
+            &format!("{name}.txt"),
+        ])?;
+        git.local(&[
+            "-C",
+            seed.to_str().ok_or("utf8 path")?,
+            "commit",
+            "-qm",
+            name,
+        ])?;
+    }
+    let head = git.local(&["-C", seed.to_str().ok_or("utf8 path")?, "rev-parse", "HEAD"])?;
+    fixture.push_to_mirror(&["feature", "main"])?;
+    let checkout = fixture.checkout(&head, None)?;
+    let change = tokio::runtime::Runtime::new()?.block_on(checkout.review_change(Some("main")))?;
+    assert_eq!(
+        change.base, fixture.first,
+        "base is the branch point, not main's tip"
+    );
+    assert_eq!(change.head, head);
+    for name in ["one", "two", "three"] {
+        assert!(
+            change.diff.contains(&format!("{name}.txt")),
+            "{}",
+            change.diff
+        );
+    }
+    assert!(!change.truncated);
+    Ok(())
+}
+
+#[test]
+fn review_change_rejects_unsafe_target_branch_names() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let checkout = fixture.checkout(&fixture.second, None)?;
+    let run = tokio::runtime::Runtime::new()?;
+    for branch in ["--upload-pack=x", "a:b", "-o", "..", "head~1"] {
+        assert!(
+            run.block_on(checkout.review_change(Some(branch))).is_err(),
+            "{branch}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn review_change_errors_when_the_target_shares_no_history() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let seed_path = seed.to_str().ok_or("utf8 path")?;
+    let git = Git::new(fixture.temp.path(), fixture.temp.path())?;
+    git.local(&["-C", seed_path, "checkout", "-q", "--orphan", "isolated"])?;
+    fs::write(seed.join("orphan.txt"), "orphan\n")?;
+    git.local(&["-C", seed_path, "add", "orphan.txt"])?;
+    git.local(&["-C", seed_path, "commit", "-qm", "orphan"])?;
+    fixture.push_to_mirror(&["isolated"])?;
+    git.local(&["-C", seed_path, "checkout", "-q", "main"])?;
+    let checkout = fixture.checkout(&fixture.second, None)?;
+    let error = tokio::runtime::Runtime::new()?
+        .block_on(checkout.review_change(Some("isolated")))
+        .err()
+        .ok_or("expected an error for unrelated history")?;
+    assert!(error.contains("common ancestor"), "{error}");
+    Ok(())
+}
+
 #[test]
 fn review_change_is_the_diff_of_the_commit_checked_out() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;

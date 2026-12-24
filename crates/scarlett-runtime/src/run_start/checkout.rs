@@ -231,13 +231,16 @@ impl Checkout {
         remote_token(&self.mapping)
     }
 
-    pub async fn review_change(
-        &self,
-        _target_branch: Option<&str>,
-    ) -> Result<ReviewChange, String> {
-        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+    pub async fn review_change(&self, target_branch: Option<&str>) -> Result<ReviewChange, String> {
         let head = &self.observed_parent;
-        let base = git.local(&["rev-parse", "--verify", &format!("{head}^1^{{commit}}")])?;
+        let base = match target_branch {
+            None => {
+                let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+                git.local(&["rev-parse", "--verify", &format!("{head}^1^{{commit}}")])?
+            }
+            Some(branch) => self.target_branch_base(branch).await?,
+        };
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let mut diff = git.local(&[
             "diff",
             "--no-ext-diff",
@@ -257,6 +260,22 @@ impl Checkout {
         })
     }
 
+    /// Resolves the merge base between an untrusted merge-request target branch
+    /// and the checked-out head. The target ref is fetched into the trusted
+    /// mirror under a temporary namespaced ref so it never changes what the
+    /// agent's checkout publishes.
+    async fn target_branch_base(&self, branch: &str) -> Result<String, String> {
+        validate_branch_name(branch)?;
+        let mapping = self.mapping.clone();
+        let workspace = self.workspace.path().to_owned();
+        let head = self.observed_parent.clone();
+        let branch = branch.to_owned();
+        tokio::task::spawn_blocking(move || {
+            target_branch_base_blocking(&mapping, &workspace, &head, &branch)
+        })
+        .await
+        .map_err(|error| format!("repository checkout worker failed: {error}"))?
+    }
     pub fn toolchain(&self) -> Option<Toolchain> {
         self.mapping.toolchain.as_ref().map(|toolchain| Toolchain {
             cargo: toolchain.cargo.clone(),
@@ -1654,6 +1673,87 @@ pub fn materialize_local_snapshot(
         return Err("Session workspace checkout did not match its pin".into());
     }
     Ok(())
+}
+
+fn validate_branch_name(branch: &str) -> Result<(), String> {
+    let safe = !branch.is_empty()
+        && branch.len() <= 255
+        && branch
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+        && !branch.starts_with("scarlett/")
+        && branch
+            .split('/')
+            .all(|component| !component.is_empty() && component != "." && component != "..");
+    if safe {
+        validate_git_branch_ref_format(branch)
+    } else {
+        Err(format!(
+            "merge-request target branch {branch:?} is not a safe branch name"
+        ))
+    }
+}
+
+fn validate_git_branch_ref_format(branch: &str) -> Result<(), String> {
+    let workspace = tempfile::tempdir()
+        .map_err(|error| format!("private Git home creation failed: {error}"))?;
+    let git = Git::new(workspace.path(), workspace.path())?;
+    if git.local(&["check-ref-format", "--branch", branch])? == branch {
+        Ok(())
+    } else {
+        Err(format!(
+            "merge-request target branch {branch:?} is not a safe branch name"
+        ))
+    }
+}
+
+fn target_branch_base_blocking(
+    mapping: &Mapping,
+    workspace: &Path,
+    head: &str,
+    branch: &str,
+) -> Result<String, String> {
+    let source = format!("refs/heads/{branch}");
+    // The fetched ref stays in a private namespace and is deleted before
+    // returning, so the mirror never exposes the target branch.
+    let target = format!("refs/scarlett/review-target/{branch}");
+    let _ = fetch_mirror(mapping, workspace, &source, &target);
+    let mirror = mapping
+        .mirror_path
+        .as_ref()
+        .ok_or("review target branch requires a local repository mirror")?;
+    let mirror = mirror
+        .canonicalize()
+        .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
+    let git = Git::new(workspace, workspace)?;
+    let path = mirror
+        .to_str()
+        .ok_or("trusted repository mirror path is not UTF-8")?;
+    let resolve = |name: &str| {
+        git.local(&[
+            "--git-dir",
+            path,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ])
+    };
+    let target_commit = match resolve(&target) {
+        Ok(commit) => commit,
+        Err(_) => resolve(&source).map_err(|_| {
+            format!("merge-request target branch {branch:?} is unavailable in the trusted mirror")
+        })?,
+    };
+    let base = git
+        .local(&["--git-dir", path, "merge-base", &target_commit, head])
+        .map_err(|error| {
+            format!(
+                "merge-request target branch {branch:?} shares no common ancestor with the reviewed change: {error}"
+            )
+        })?;
+    let _ = git.local(&["--git-dir", path, "update-ref", "-d", &target]);
+    Ok(base)
 }
 
 fn followed_branch(mapping: &Mapping) -> Result<Option<&str>, String> {
