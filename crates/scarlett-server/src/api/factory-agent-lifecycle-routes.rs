@@ -43,16 +43,9 @@ pub(super) async fn handle(
     let Some(Value::String(run_id)) = input.remove("runId") else {
         return invalid("runId", "Expected string", headers);
     };
-    let offset = match input.get("offset") {
-        None => 0,
-        Some(Value::Number(n)) => {
-            let value = n.as_f64().unwrap_or_default();
-            if !value.is_finite() || value.fract() != 0.0 {
-                return invalid("offset", "Expected an integer", headers);
-            }
-            value.max(0.0) as i32
-        }
-        Some(_) => return invalid("offset", "Expected number", headers),
+    let offset = match parse_offset(input.get("offset")) {
+        Ok(offset) => offset,
+        Err(message) => return invalid("offset", message, headers),
     };
     let recover = parts.uri.path().ends_with("/recover");
     if recover && run_id.is_empty() {
@@ -147,6 +140,22 @@ pub(super) async fn handle(
     }
 }
 
+fn parse_offset(value: Option<&Value>) -> Result<i32, &'static str> {
+    let Some(value) = value else {
+        return Ok(0);
+    };
+    let Some(number) = value.as_number() else {
+        return Err("Expected an integer between 0 and 2147483647");
+    };
+    if let Some(number) = number.as_i64() {
+        return i32::try_from(number).map_err(|_| "Expected an integer between 0 and 2147483647");
+    }
+    if let Some(number) = number.as_u64() {
+        return i32::try_from(number).map_err(|_| "Expected an integer between 0 and 2147483647");
+    }
+    Err("Expected an integer between 0 and 2147483647")
+}
+
 fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
@@ -161,4 +170,43 @@ fn not_durable(headers: &HeaderMap) -> Response {
         json!({"error":"Agent does not support recover. Only agents on a durable or evented execution engine can recover runs."}),
         headers,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_offset;
+    use serde_json::json;
+
+    #[test]
+    fn offset_defaults_to_zero_and_accepts_supported_integer_range() {
+        assert_eq!(parse_offset(None), Ok(0));
+        assert_eq!(parse_offset(Some(&json!(0))), Ok(0));
+        assert_eq!(parse_offset(Some(&json!(17))), Ok(17));
+        assert_eq!(parse_offset(Some(&json!(i32::MAX))), Ok(i32::MAX));
+    }
+
+    #[test]
+    fn offset_rejects_negative_fractional_and_above_range_values() {
+        for value in [
+            json!(-1),
+            json!(1.5),
+            json!(i64::from(i32::MAX) + 1),
+            json!(null),
+        ] {
+            assert!(
+                parse_offset(Some(&value)).is_err(),
+                "accepted offset {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn offset_rejects_non_numeric_values() {
+        for value in [json!("1"), json!(true), json!([]), json!({})] {
+            assert!(
+                parse_offset(Some(&value)).is_err(),
+                "accepted offset {value}"
+            );
+        }
+    }
 }

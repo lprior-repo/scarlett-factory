@@ -128,3 +128,136 @@ pub struct Event {
     pub id: i64,
     pub body: NewEvent,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BeadId, FailureClass, Station};
+
+    fn sample(attempt: u32, station: Station, kind: EventKind) -> NewEvent {
+        NewEvent {
+            bead_id: BeadId::parse("bead-1").unwrap(),
+            at: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+            station,
+            kind,
+            attempt,
+            tier: None,
+            lane: None,
+            model: None,
+            evidence: None,
+            near_miss: false,
+            cost: Cost::default(),
+            detail: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn from_parts_accepts_bare_kinds() {
+        for (text, code) in [
+            ("enter", "enter"),
+            ("start", "start"),
+            ("wait", "wait"),
+            ("done", "done"),
+            ("escalate", "escalate"),
+            ("cancel", "cancel"),
+        ] {
+            let kind = EventKind::from_parts(text, None).unwrap();
+            assert_eq!(kind.code(), code);
+            assert_eq!(kind.cause(), None);
+        }
+    }
+
+    #[test]
+    fn from_parts_fail_requires_cause() {
+        let kind = EventKind::from_parts("fail", Some("flaky_test")).unwrap();
+        assert_eq!(kind.code(), "fail");
+        assert_eq!(kind.cause(), Some(FailureClass::FlakyTest));
+        assert!(matches!(
+            EventKind::from_parts("fail", None),
+            Err(CodeError::FailWithoutCause)
+        ));
+    }
+
+    #[test]
+    fn from_parts_rejects_cause_on_non_fail() {
+        assert!(matches!(
+            EventKind::from_parts("done", Some("flaky_test")),
+            Err(CodeError::CauseWithoutFail { kind }) if kind == "done"
+        ));
+    }
+
+    #[test]
+    fn from_parts_rejects_unknown_kind_and_cause() {
+        assert!(matches!(
+            EventKind::from_parts("explode", None),
+            Err(CodeError::UnknownKind(k)) if k == "explode"
+        ));
+        assert!(matches!(
+            EventKind::from_parts("fail", Some("not_a_class")),
+            Err(CodeError::UnknownCause(c)) if c == "not_a_class"
+        ));
+    }
+
+    #[test]
+    fn idem_key_binds_bead_station_kind_attempt() {
+        let base = sample(1, Station::Implement, EventKind::Start);
+        let key = base.idem_key();
+        assert_eq!(key, "bead-1:implement:start:1");
+
+        let mut other = base.clone();
+        other.attempt = 2;
+        assert_ne!(other.idem_key(), key);
+
+        let mut other = base.clone();
+        other.station = Station::Gate;
+        assert_ne!(other.idem_key(), key);
+
+        let mut other = base.clone();
+        other.kind = EventKind::Done;
+        assert_ne!(other.idem_key(), key);
+
+        let mut other = base.clone();
+        other.bead_id = BeadId::parse("bead-2").unwrap();
+        assert_ne!(other.idem_key(), key);
+    }
+
+    #[test]
+    fn idem_key_ignores_timestamp_and_cost() {
+        let base = sample(1, Station::Review, EventKind::Done);
+        let mut other = base.clone();
+        other.at = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        other.cost = Cost {
+            gpu_s: 9.0,
+            tokens: 99,
+            usd: 1.5,
+        };
+        other.near_miss = true;
+        assert_eq!(other.idem_key(), base.idem_key());
+    }
+
+    #[test]
+    fn event_kind_equality_includes_cause() {
+        assert_eq!(
+            EventKind::Fail {
+                cause: FailureClass::FlakyTest
+            },
+            EventKind::Fail {
+                cause: FailureClass::FlakyTest
+            }
+        );
+        assert_ne!(
+            EventKind::Fail {
+                cause: FailureClass::FlakyTest
+            },
+            EventKind::Fail {
+                cause: FailureClass::EnvFailure
+            }
+        );
+        assert_ne!(
+            EventKind::Fail {
+                cause: FailureClass::FlakyTest
+            },
+            EventKind::Done
+        );
+    }
+}

@@ -51,7 +51,7 @@ pub(in crate::units) async fn handle(
     };
     let projects = match list_projects(gitlab).await {
         Ok(projects) => projects,
-        Err(error) => return respond(error, &parts.headers),
+        Err(error) => return respond(error.into_response(), &parts.headers),
     };
     let Some(mut project) = projects.take_project(source_id) else {
         return respond(

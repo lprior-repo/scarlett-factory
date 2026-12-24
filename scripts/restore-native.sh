@@ -28,12 +28,20 @@ done
 [[ -f "$1" ]] || die "$1 is not a file"
 dump=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 
+snapshot_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/scarlett-restore.XXXXXX")
+trap 'rm -rf -- "$snapshot_dir"' EXIT
+verified_dump=$snapshot_dir/backup.dump
+verified_checksum=$snapshot_dir/backup.dump.sha256
+# Take a private snapshot before verification. Every later read uses these private copies, so a
+# change to the caller's paths after this point cannot swap the bytes between verification/restore.
+cp -- "$dump" "$verified_dump" || die "cannot copy $dump into a private restore snapshot"
 [[ -r "$dump.sha256" ]] || die "$dump.sha256 is missing; refusing an unverified dump"
-read -r expected _ <"$dump.sha256" || true
-actual=$(sha256sum <"$dump")
+cp -- "$dump.sha256" "$verified_checksum" || die "cannot copy $dump.sha256 into a private restore snapshot"
+read -r expected _ <"$verified_checksum" || true
+actual=$(sha256sum <"$verified_dump")
 [[ "$expected" =~ ^[0-9a-f]{64}$ && "$expected" == "${actual%% *}" ]] ||
   die "$dump does not match its checksum; nothing was restored"
-contents=$(pg_restore --list "$dump")
+contents=$(pg_restore --list "$verified_dump")
 
 load_database_url "$env_file"
 refuse_newer_tools pg_restore
@@ -136,7 +144,7 @@ END $$;
 SQL
   fi
   # COMMIT is sent only after pg_restore has emitted the whole dump.
-  pg_restore --no-owner --no-privileges --use-list=<(printf '%s\n' "$contents") --file=- "$dump" &&
+  pg_restore --no-owner --no-privileges --use-list=<(printf '%s\n' "$contents") --file=- "$verified_dump" &&
     echo 'COMMIT;'
 }
 script | PGOPTIONS="${PGOPTIONS-} -c client_min_messages=warning" sql >/dev/null ||

@@ -104,6 +104,23 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_kind_check'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_enter''%'
+          AND pg_get_constraintdef(oid) LIKE '%''stage_exit''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_start''%'
+          AND pg_get_constraintdef(oid) LIKE '%''run_end''%'
+    ) THEN
+        ALTER TABLE scarlett.event
+            DROP CONSTRAINT IF EXISTS event_kind_check,
+            ADD CONSTRAINT event_kind_check
+                CHECK (kind IN ('stage_enter', 'stage_exit', 'run_start', 'run_end'));
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
         WHERE conrelid = 'scarlett.event'::regclass AND conname = 'event_outcome_check'
           AND pg_get_constraintdef(oid) LIKE '%''unknown''%'
     ) THEN

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::turn::FactoryError;
 use crate::turn::models_dev;
 use crate::turn::provider::WireRequest;
+use crate::turn::provider_endpoint::is_safe_provider_base;
 use crate::turn::rig_boundary::{
     Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, responses_body,
 };
@@ -71,7 +72,7 @@ async fn responses_text(
         turns,
     };
     let wire = responses_body(api_key, &exchange, Mode::Unary)?;
-    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let http = scoped_http(origin(validate_provider_base(base)?), &wire, tenant, policy)?;
     let body = send_json(&http, &wire).await?;
     let text: String = body["output"]
         .as_array()
@@ -111,7 +112,7 @@ async fn anthropic_text(
         turns,
     };
     let wire = anthropic_unary(api_key, &exchange)?;
-    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let http = scoped_http(origin(validate_provider_base(base)?), &wire, tenant, policy)?;
     let body = send_json(&http, &wire).await?;
     Ok(anthropic_content(&body))
 }
@@ -162,6 +163,7 @@ async fn google_text(
     tenant: &str,
     policy: &str,
 ) -> Result<String, FactoryError> {
+    let base = validate_provider_base(base)?;
     let http = RigHttp::with_pool_scope(
         base.trim_end_matches('/').to_owned(),
         tenant,
@@ -173,14 +175,23 @@ async fn google_text(
     for _ in 0..MAX_GOOGLE_ROUNDS {
         let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
         let body = send_json(&http, &wire).await?;
-        let candidate = &body["candidates"][0];
+        let candidate = google_candidate(&body)?;
         push_text_parts(&mut text, &candidate["content"]["parts"]);
         continuation = if candidate["finishReason"] == "CONTINUATION" {
-            candidate["continuationToken"].as_str().map(str::to_owned)
+            Some(
+                candidate["continuationToken"]
+                    .as_str()
+                    .filter(|token| !token.is_empty())
+                    .ok_or_else(|| FactoryError::new("Google continuation has no token"))?
+                    .to_owned(),
+            )
         } else {
             None
         };
         if continuation.is_none() {
+            if text.is_empty() {
+                return Err(FactoryError::new("Google candidate has no text"));
+            }
             return Ok(text);
         }
     }
@@ -262,6 +273,7 @@ async fn chat_text(
     policy: &str,
 ) -> Result<String, FactoryError> {
     let wire = chat_request(api_key, model_id, turns);
+    let base = validate_provider_base(base)?;
     let http = RigHttp::with_pool_scope(
         base.trim_end_matches('/').to_owned(),
         tenant,
@@ -292,6 +304,37 @@ fn scoped_http(
 fn api_key(provider: &str) -> Result<String, FactoryError> {
     models_dev::api_key(provider)
         .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
+}
+
+fn validate_provider_base(base: &str) -> Result<&str, FactoryError> {
+    is_safe_provider_base(base)
+        .then_some(base)
+        .ok_or_else(|| FactoryError::new("Invalid or unsafe provider base URL"))
+}
+
+fn google_candidate(body: &Value) -> Result<&Value, FactoryError> {
+    if body["promptFeedback"]["blockReason"]
+        .as_str()
+        .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
+    {
+        return Err(FactoryError::new("Google blocked the prompt"));
+    }
+    let candidate = body["candidates"]
+        .as_array()
+        .and_then(|candidates| candidates.first())
+        .ok_or_else(|| FactoryError::new("Google response has no candidate"))?;
+    if candidate["finishReason"].as_str().is_some_and(|reason| {
+        matches!(
+            reason,
+            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
+        )
+    }) {
+        return Err(FactoryError::new("Google blocked the candidate"));
+    }
+    candidate["content"]["parts"]
+        .as_array()
+        .ok_or_else(|| FactoryError::new("Google candidate has no content parts"))?;
+    Ok(candidate)
 }
 
 fn origin(base: &str) -> String {

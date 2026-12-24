@@ -379,6 +379,34 @@ async fn an_existing_event_table_is_upgraded_to_accept_unknown_run_ends(pool: Pg
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn an_existing_event_table_is_upgraded_to_accept_run_events(pool: PgPool) {
+    installed(&pool).await;
+    sqlx::raw_sql(
+        "ALTER TABLE scarlett.event DROP CONSTRAINT event_kind_check, \
+         ADD CONSTRAINT event_kind_check CHECK (kind IN ('stage_enter', 'stage_exit'))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let id = "factory-kickoff:legacy-kind:1";
+    let error = record_run_start(&pool, &run(id), 1_797_210_000_000, None)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("event_kind_check"), "{error}");
+
+    ensure_schema(&pool).await.unwrap();
+    ensure_schema(&pool).await.unwrap();
+    assert!(
+        record_run_start(&pool, &run(id), 1_797_210_000_000, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(count(&pool).await, 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn spec_208_invalid_run_ends_are_refused_before_the_database(pool: PgPool) {
     installed(&pool).await;
     let end = RunEnd {

@@ -81,7 +81,7 @@ impl SpeedCache {
         self.0.retain(|m, _| models.contains(m.as_str()));
         let due = self.due(at, models);
         let pages = join_all(due.iter().map(|m| {
-            let url = format!("{base}/api/analytics/performance/{m}");
+            let url = crate::plan::join_base(base, &format!("api/analytics/performance/{m}"));
             async move { get(http, &url).await }
         }))
         .await;
@@ -100,7 +100,11 @@ async fn market(
     speeds: &Speeds,
     base: &str,
 ) -> Result<Market> {
-    let page = get(http, &format!("{base}/api/markets/{model}")).await?;
+    let page = get(
+        http,
+        &crate::plan::join_base(base, &format!("api/markets/{model}")),
+    )
+    .await?;
     Ok(Market::parse(model, score, &page, speeds, now())?)
 }
 
@@ -127,7 +131,7 @@ pub(crate) async fn with_scores(
     let at = now();
     ensure!(scores.recent(at.get()), "no recent benchmark scores");
     let local = Score::try_from(scores.local_score()?)?;
-    let catalog = match get(http, &format!("{base}/api/markets")).await {
+    let catalog = match get(http, &crate::plan::join_base(base, "api/markets")).await {
         Ok(page) => affordable(&page).unwrap_or_else(|e| {
             eprintln!("Surplus catalog unreadable: {e:#}");
             BTreeSet::new()

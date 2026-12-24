@@ -37,6 +37,23 @@ pub fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
+/// Joins a router endpoint to a configured base URL while treating its path
+/// as a prefix, whether or not the base URL ends in a slash.
+pub(crate) fn join_base(base: &str, path: &str) -> String {
+    let fallback = || format!("{}/{path}", base.trim_end_matches('/'));
+    let Ok(mut url) = reqwest::Url::parse(base) else {
+        return fallback();
+    };
+    {
+        let Ok(mut segments) = url.path_segments_mut() else {
+            return fallback();
+        };
+        segments.pop_if_empty();
+        segments.extend(path.split('/'));
+    }
+    url.into()
+}
+
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     let (scheme, token) = header_str(headers, header::AUTHORIZATION.as_str())?.split_once(' ')?;
     let token = token.trim();
@@ -209,10 +226,9 @@ pub fn outbound<'a>(
 ) -> Outbound<'a> {
     let (url, bearer) = match &dispatch.attempt {
         Attempt::Cloud(route) => (
-            Cow::Owned(format!(
-                "{}/min{}/v1/chat/completions",
-                tuning.surplus,
-                route.floor.get()
+            Cow::Owned(join_base(
+                &tuning.surplus,
+                &format!("min{}/v1/chat/completions", route.floor.get()),
             )),
             bearer(headers),
         ),
@@ -418,6 +434,41 @@ fn adapter_preserves_seller_and_token_case() -> anyhow::Result<()> {
     h.insert(header::AUTHORIZATION, "BEARER local".parse()?);
     assert_eq!(bearer(&h), None);
     Ok(())
+}
+
+#[test]
+fn configured_base_url_joining_normalizes_trailing_slashes_and_keeps_prefix() {
+    for base in ["https://example.test", "https://example.test/"] {
+        assert_eq!(
+            join_base(base, "min80/v1/chat/completions"),
+            "https://example.test/min80/v1/chat/completions"
+        );
+        assert_eq!(
+            join_base(base, "api/markets/model-x"),
+            "https://example.test/api/markets/model-x"
+        );
+        assert_eq!(
+            join_base(base, "api/analytics/performance/model-x"),
+            "https://example.test/api/analytics/performance/model-x"
+        );
+    }
+    for base in [
+        "https://example.test/prefix",
+        "https://example.test/prefix/",
+    ] {
+        assert_eq!(
+            join_base(base, "api/markets/model-x"),
+            "https://example.test/prefix/api/markets/model-x"
+        );
+        assert_eq!(
+            join_base(base, "api/analytics/performance/model-x"),
+            "https://example.test/prefix/api/analytics/performance/model-x"
+        );
+        assert_eq!(
+            join_base(base, "min80/v1/chat/completions"),
+            "https://example.test/prefix/min80/v1/chat/completions"
+        );
+    }
 }
 
 fn when(at: Millis, now: Millis) -> String {

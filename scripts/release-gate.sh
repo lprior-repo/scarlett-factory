@@ -31,7 +31,7 @@ case "${1:-all}" in
     sandbox_toolchain
     export SCARLETT_PARITY_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh --workflow-lab \
-      cargo test --locked --no-fail-fast -p scarlett-core -p scarlett-runtime -p scarlett-server -p scarlett-web
+      cargo test --locked --no-fail-fast --workspace
     ;;
   review-approval)
     require

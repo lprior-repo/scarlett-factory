@@ -62,7 +62,7 @@ impl WireEndpoint for WireKind {
     }
 
     fn normalize_override(self, mut base: String) -> Option<String> {
-        if !is_safe_root(&base) {
+        if !is_safe_provider_base(&base) {
             return None;
         }
         base = base.trim_end_matches('/').to_owned();
@@ -73,7 +73,7 @@ impl WireEndpoint for WireKind {
     }
 }
 
-fn is_safe_root(base: &str) -> bool {
+pub(crate) fn is_safe_provider_base(base: &str) -> bool {
     reqwest::Url::parse(base).is_ok_and(|url| {
         url.username().is_empty()
             && url.password().is_none()
@@ -92,7 +92,7 @@ pub fn unsafe_gateway_override() -> Option<&'static FactoryError> {
             let id = name.strip_suffix("_BASE_URL")?;
             let provider = id.to_ascii_lowercase().replace('_', "-");
             models_dev::provider(&provider)?;
-            (!value.is_empty() && !value.to_str().is_some_and(is_safe_root))
+            (!value.is_empty() && !value.to_str().is_some_and(is_safe_provider_base))
                 .then(|| FactoryError::new(format!("Invalid or unsafe {name}")))
         })
     });
@@ -167,7 +167,7 @@ pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, Fact
         .filter(|url| {
             url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
         })
-        .filter(|_| is_safe_root(base))
+        .filter(|_| is_safe_provider_base(base))
         .ok_or_else(|| FactoryError::new("Invalid loopback provider base"))?;
     configure_http(wire, url.as_str().trim_end_matches('/').to_owned(), None)
 }
@@ -198,7 +198,7 @@ fn chat_http_with_scope(
             ChatProvider::Together => Some("https://api.together.xyz/v1".into()),
             _ => None,
         })
-        .filter(|url| is_safe_root(url))
+        .filter(|url| is_safe_provider_base(url))
         .ok_or_else(|| {
             FactoryError::new(format!(
                 "Invalid or unsafe {}_BASE_URL",

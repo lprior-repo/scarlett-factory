@@ -161,7 +161,12 @@ pub fn build_bwrap_args(
     if spec.mode != OracleMode::TestBinary {
         args.push("--bind".to_string());
         args.push(lab_dir.join("scarlett").to_string_lossy().into_owned());
-        args.push(opts.app_dir.join(".scarlett").to_string_lossy().into_owned());
+        args.push(
+            opts.app_dir
+                .join(".scarlett")
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     args.extend([
         "--proc".to_string(),
@@ -581,7 +586,12 @@ fn load_jsonl_inputs(spec: &OracleSpec, parity_dir: &Path) -> Result<Vec<HttpReq
     for fixture in spec.jsonl_fixtures() {
         let path = resolve_fixture_path(parity_dir, fixture);
         if !path.exists() {
-            continue;
+            return Err(format!(
+                "fixture {} not found under {} (oracle '{}'): refusing to run with missing inputs",
+                fixture,
+                parity_dir.display(),
+                spec.id
+            ));
         }
         let raw = fs::read_to_string(&path)
             .map_err(|err| format!("failed to read fixture {}: {err}", path.display()))?;
@@ -668,7 +678,12 @@ fn apply_sql_fixtures(spec: &OracleSpec, parity_dir: &Path, lab_dir: &Path) -> R
     for sql_rel in spec.sql_fixtures() {
         let sql_path = resolve_fixture_path(parity_dir, sql_rel);
         if !sql_path.exists() {
-            continue;
+            return Err(format!(
+                "sql fixture {} not found under {} (oracle '{}'): refusing to seed a partial database",
+                sql_rel,
+                parity_dir.display(),
+                spec.id
+            ));
         }
         let mut cmd = Command::new("psql");
         match spec.pg_endpoint {

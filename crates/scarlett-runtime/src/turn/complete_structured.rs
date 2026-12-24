@@ -8,7 +8,9 @@ use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::models_dev;
-use crate::turn::provider_endpoint::{post_responses, structured_user_agent};
+use crate::turn::provider_endpoint::{
+    is_safe_provider_base, post_responses, structured_user_agent,
+};
 use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::anthropic_max_output_tokens;
 use crate::turn::rig_http::RawReply;
@@ -144,6 +146,7 @@ async fn post_chat_completions(
     api_key: &str,
     body: &Value,
 ) -> Result<Option<String>, StructuredError> {
+    let base_url = safe_provider_base(&base_url)?;
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let response = send_json(
         structured_client()?
@@ -194,6 +197,7 @@ async fn gemini_generate_content(
             "responseSchema": gemini_schema(schema)
         }
     });
+    let base_url = safe_provider_base(&base_url)?;
     let url = format!(
         "{}/{model_path}:generateContent",
         base_url.trim_end_matches('/')
@@ -207,17 +211,43 @@ async fn gemini_generate_content(
             .body(serde_json::to_vec(&body).unwrap_or_default()),
     )
     .await?;
-    Ok(gemini_text(&response))
+    gemini_text(&response)
 }
 
-fn gemini_text(response: &Value) -> Option<String> {
-    let parts = response["candidates"][0]["content"]["parts"].as_array()?;
+fn gemini_text(response: &Value) -> Result<Option<String>, StructuredError> {
+    if response["promptFeedback"]["blockReason"]
+        .as_str()
+        .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
+    {
+        return Err(StructuredError::InvalidResponse);
+    }
+    let candidate = response["candidates"]
+        .as_array()
+        .and_then(|candidates| candidates.first())
+        .ok_or(StructuredError::InvalidResponse)?;
+    if candidate["finishReason"].as_str().is_some_and(|reason| {
+        matches!(
+            reason,
+            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
+        )
+    }) {
+        return Err(StructuredError::InvalidResponse);
+    }
+    let parts = candidate["content"]["parts"]
+        .as_array()
+        .ok_or(StructuredError::InvalidResponse)?;
     let text: Vec<&str> = parts
         .iter()
         .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
         .filter_map(|part| part.get("text").and_then(Value::as_str))
         .collect();
-    (!text.is_empty()).then(|| text.concat())
+    Ok((!text.is_empty()).then(|| text.concat()))
+}
+
+fn safe_provider_base(base: &str) -> Result<&str, StructuredError> {
+    is_safe_provider_base(base)
+        .then_some(base)
+        .ok_or(StructuredError::ProviderFailed)
 }
 
 fn gemini_schema(schema: &Value) -> Value {
@@ -393,6 +423,7 @@ async fn anthropic_messages(
             "schema": anthropic_schema(schema)
         }}
     });
+    let base_url = safe_provider_base(&base_url)?;
     let url = format!("{}/messages", base_url.trim_end_matches('/'));
     let response = send_json(
         structured_client()?

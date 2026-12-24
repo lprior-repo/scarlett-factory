@@ -63,7 +63,9 @@ pub struct ReasoningCatalog {
 
 impl ReasoningCatalog {
     pub fn load(dist_dir: &Path) -> Result<Self, CatalogError> {
-        let path = dist_dir.join("provider-registry.json");
+        let generation = crate::provider_registry_sync::write::resolve_generation(dist_dir)
+            .map_err(|error| CatalogError(format!("{}: {error}", dist_dir.display())))?;
+        let path = generation.join("provider-registry.json");
         let text = fs::read_to_string(&path)
             .map_err(|error| CatalogError(format!("{}: {error}", path.display())))?;
         let registry: RegistryFile = serde_json::from_str(&text)
@@ -80,7 +82,7 @@ impl ReasoningCatalog {
             .map(|(id, provider)| (id, provider.models.into_iter().collect()))
             .collect();
         Ok(Self {
-            capabilities_dir: dist_dir.join("capabilities"),
+            capabilities_dir: generation.join("capabilities"),
             listed,
             capabilities: Mutex::new(HashMap::new()),
         })

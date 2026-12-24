@@ -42,12 +42,12 @@ const CONTROLS: [&str; 17] = [
 ];
 const TEMPLATE_CONTROLS: [&str; 3] = ["enable_thinking", "reasoning_effort", "thinking"];
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum BodyError {
     #[error("request body exceeds {MAX_BODY} bytes")]
     Oversized,
     #[error("request body is not a JSON object: {0}")]
-    Json(String),
+    Json(#[from] serde_json::Error),
     #[error("request body has more than {MAX_FIELDS} fields")]
     Fields,
     #[error("request body has an invalid string escape at byte {0}")]
@@ -57,6 +57,22 @@ pub enum BodyError {
     #[error("model after `only/` is not a valid model name")]
     Model,
 }
+
+impl PartialEq for BodyError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Oversized, Self::Oversized)
+            | (Self::Fields, Self::Fields)
+            | (Self::Limit, Self::Limit)
+            | (Self::Model, Self::Model) => true,
+            (Self::Escape(a), Self::Escape(b)) => a == b,
+            (Self::Json(a), Self::Json(b)) => a.to_string() == b.to_string(),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for BodyError {}
 
 #[derive(Debug)]
 struct Field<'a> {
@@ -199,7 +215,9 @@ impl<'a> Body<'a> {
             if n >= MAX_FIELDS {
                 return Err(BodyError::Fields);
             }
-            let (key, value) = field.map_err(|e| BodyError::Json(e.to_string()))?;
+            let (key, value) = field.map_err(|error| {
+                BodyError::Json(serde_json::Error::io(std::io::Error::other(error)))
+            })?;
             body.take(&key, value.as_raw_str())?;
             if !CONTROLS.contains(&key.as_ref()) {
                 body.shared_len += key.len() + value.as_raw_str().len() + 4;
@@ -239,7 +257,9 @@ impl<'a> Body<'a> {
                     if n >= MAX_FIELDS {
                         return Err(BodyError::Fields);
                     }
-                    let (key, value) = field.map_err(|e| BodyError::Json(e.to_string()))?;
+                    let (key, value) = field.map_err(|error| {
+                        BodyError::Json(serde_json::Error::io(std::io::Error::other(error)))
+                    })?;
                     if !TEMPLATE_CONTROLS.contains(&&*key) {
                         self.kwargs.push(b',');
                         write_str(&mut self.kwargs, &key);

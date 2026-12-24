@@ -26,10 +26,21 @@ release_path() {
 
 # Replaces a link in one step so a reader never finds it missing.
 link() {
-  local next
-  next=$(mktemp -u -- "${2%/*}/.link.XXXXXXXX") || return 1
-  ln -s -- "$1" "$next" || return 1
-  mv -fT -- "$next" "$2" || { rm -f -- "$next"; return 1; }
+  local staging next
+  # Reserve a private same-filesystem directory before creating the symlink.
+  # mktemp -u would leave a race where another user could claim the name.
+  staging=$(mktemp -d -- "${2%/*}/.link.XXXXXXXX") || return 1
+  next=$staging/link
+  if ! ln -s -- "$1" "$next"; then
+    rmdir -- "$staging"
+    return 1
+  fi
+  if ! mv -fT -- "$next" "$2"; then
+    rm -f -- "$next"
+    rmdir -- "$staging"
+    return 1
+  fi
+  rmdir -- "$staging"
 }
 
 stage() {
@@ -78,13 +89,23 @@ prepare_verifier() {
 }
 
 activate() {
-  local old='' previous='' services=$unit
+  local mode=$1 old='' previous='' services=$unit
   [[ -f $release/scarlett-native && ! -L $release/scarlett-native && -x $release/scarlett-native ]] ||
     fail 'release has no server executable'
   [[ -s $release/ui/index.html ]] || fail 'release has no web UI'
   [[ -s $release/systemd/$unit ]] || fail "release has no $unit"
   if present "$root/current"; then
     old=$(release_path "$root/current") || fail 'invalid current release'
+    # An activated release's first start may upgrade the database schema, and
+    # rollback does not undo that. Refuse to activate without a backup newer
+    # than the release being replaced, unless this is the first activation.
+    if [[ -n $old && $mode != --rollback ]]; then
+      local newest_dump=''
+      newest_dump=$(find "${BACKUP_DIR:-$HOME/scarlett-backups}" -maxdepth 1 \
+        -name 'scarlett-*.dump' -newer "$old/scarlett-native" -print -quit 2>/dev/null || true)
+      [[ -n $newest_dump ]] || fail "no database backup newer than $old in "\
+        "${BACKUP_DIR:-$HOME/scarlett-backups}. Run scripts/backup-native.sh first, or set BACKUP_DIR."
+    fi
   fi
   if present "$root/previous"; then
     previous=$(release_path "$root/previous") || fail 'invalid previous release'
@@ -136,4 +157,4 @@ if [[ $action == --rollback ]]; then
   [[ -L $root/current && -L $root/previous ]] || fail 'no previous release to restore'
   release=$(release_path "$root/previous") || fail 'invalid previous release'
 fi
-activate
+activate "$action"

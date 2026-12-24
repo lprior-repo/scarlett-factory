@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use ring::signature::{self, RsaPublicKeyComponents};
 use serde_json::{Map, Value, json};
 
 use crate::slack::js::js_trim;
@@ -9,6 +11,7 @@ use crate::slack::links::encode_uri_component;
 
 const SLACK_AUTHORIZE_URL: &str = "https://slack.com/openid/connect/authorize";
 const SLACK_TOKEN_URL: &str = "https://slack.com/api/openid.connect.token";
+const SLACK_JWKS_URL: &str = "https://slack.com/openid/connect/keys";
 const OIDC_CALLBACK_PATH: &str = "/connect/slack/oidc/callback";
 pub const SLACK_TOKEN_TIMEOUT_MS: u64 = 10_000;
 const STATE_REPLAY_WINDOW_MS: f64 = 600_000.0;
@@ -112,6 +115,10 @@ pub trait TokenEndpoint {
         form: &[(&str, &str)],
         timeout_ms: u64,
     ) -> Result<TokenHttpResponse, StoreError>;
+
+    fn get_json(&self, _url: &str, _timeout_ms: u64) -> Result<Option<Value>, StoreError> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,15 +375,11 @@ impl<'a> SlackConnect<'a> {
                 .map(str::to_owned),
             _ => None,
         }?;
-        let claims = decode_jwt_payload(&id_token)?;
-        let expires_at_ms = match claims.get("exp") {
-            Some(Value::Number(exp)) => exp.to_string().parse::<f64>().ok().map(|exp| exp * 1000.0),
-            _ => None,
-        };
-        let trusted = claim_str(&claims, "iss") == Some("https://slack.com")
-            && claim_str(&claims, "aud") == Some(oidc.client_id.as_str())
-            && expires_at_ms.is_some_and(|expires_at| expires_at > now_ms);
-        trusted.then_some(claims)
+        let jwks = self
+            .tokens
+            .get_json(SLACK_JWKS_URL, SLACK_TOKEN_TIMEOUT_MS)
+            .ok()??;
+        verify_slack_id_token(&id_token, oidc, now_ms, &jwks)
     }
 
     fn list_accounts(&self) -> Result<Reply, StoreError> {
@@ -573,41 +576,234 @@ fn is_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-fn decode_jwt_payload(jwt: &str) -> Option<Map<String, Value>> {
-    let payload = jwt
-        .split('.')
-        .nth(1)
-        .filter(|segment| !segment.is_empty())?;
-    let text = String::from_utf8_lossy(&decode_base64_lenient(payload)).into_owned();
-    match serde_json::from_str::<Value>(&text).ok()? {
-        Value::Object(map) => Some(map),
-        _ => None,
+fn verify_slack_id_token(
+    jwt: &str,
+    oidc: &OidcConfig,
+    now_ms: f64,
+    jwks: &Value,
+) -> Option<Map<String, Value>> {
+    let mut segments = jwt.split('.');
+    let header_segment = segments.next()?;
+    let claims_segment = segments.next()?;
+    let signature_segment = segments.next()?;
+    if segments.next().is_some() || header_segment.is_empty() || claims_segment.is_empty() {
+        return None;
     }
+    let base64url = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let header: Value = serde_json::from_slice(&base64url.decode(header_segment).ok()?).ok()?;
+    if header.get("alg")?.as_str()? != "RS256" {
+        return None;
+    }
+    let kid = header.get("kid")?.as_str()?;
+    let keys = jwks.get("keys")?.as_array()?;
+    let jwk = keys.iter().find(|key| {
+        key.get("kid").and_then(Value::as_str) == Some(kid)
+            && !kid.is_empty()
+            && key.get("kty").and_then(Value::as_str) == Some("RSA")
+            && key
+                .get("use")
+                .and_then(Value::as_str)
+                .is_none_or(|usage| usage == "sig")
+            && key
+                .get("alg")
+                .and_then(Value::as_str)
+                .is_none_or(|alg| alg == "RS256")
+            && key
+                .get("key_ops")
+                .and_then(Value::as_array)
+                .is_none_or(|ops| ops.iter().any(|op| op.as_str() == Some("verify")))
+    })?;
+    let modulus = base64url.decode(jwk.get("n")?.as_str()?).ok()?;
+    let exponent = base64url.decode(jwk.get("e")?.as_str()?).ok()?;
+    let signature = base64url.decode(signature_segment).ok()?;
+    let signed = format!("{header_segment}.{claims_segment}");
+    RsaPublicKeyComponents {
+        n: &modulus,
+        e: &exponent,
+    }
+    .verify(
+        &signature::RSA_PKCS1_2048_8192_SHA256,
+        signed.as_bytes(),
+        &signature,
+    )
+    .ok()?;
+
+    let claims: Map<String, Value> =
+        serde_json::from_slice(&base64url.decode(claims_segment).ok()?).ok()?;
+    if claim_str(&claims, "iss") != Some("https://slack.com") {
+        return None;
+    }
+    let audiences = match claims.get("aud")? {
+        Value::String(aud) => vec![aud.as_str()],
+        Value::Array(auds) => auds.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?,
+        _ => return None,
+    };
+    if !audiences.contains(&oidc.client_id.as_str()) {
+        return None;
+    }
+    if audiences.len() > 1 && claim_str(&claims, "azp") != Some(oidc.client_id.as_str()) {
+        return None;
+    }
+    let now_secs = now_ms / 1000.0;
+    let exp = claims.get("exp")?.as_f64()?;
+    let iat = claims.get("iat")?.as_f64()?;
+    if !now_secs.is_finite()
+        || !exp.is_finite()
+        || !iat.is_finite()
+        || exp <= now_secs
+        || iat > now_secs
+        || claims
+            .get("nbf")
+            .is_some_and(|nbf| nbf.as_f64().is_none_or(|nbf| nbf > now_secs))
+        || !claim_str(&claims, "sub").is_some_and(|sub| !sub.is_empty())
+    {
+        return None;
+    }
+    Some(claims)
 }
 
-fn decode_base64_lenient(input: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buffer: u32 = 0;
-    let mut bits: u32 = 0;
-    for ch in input.chars() {
-        let sextet = match ch {
-            'A'..='Z' => u32::from(ch) - u32::from('A'),
-            'a'..='z' => u32::from(ch) - u32::from('a') + 26,
-            '0'..='9' => u32::from(ch) - u32::from('0') + 52,
-            '+' | '-' => 62,
-            '/' | '_' => 63,
-            '=' => break,
-            _ => continue,
-        };
-        buffer = (buffer << 6) | sextet;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
+#[cfg(test)]
+mod oidc_token_tests {
+    use super::*;
+
+    fn oidc() -> OidcConfig {
+        OidcConfig {
+            client_id: "cid".to_owned(),
+            client_secret: String::new(),
+            redirect_base_url: "https://app.example".to_owned(),
+            ui_origin: None,
         }
     }
-    out
+
+    fn unsigned_token(header: Value, claims: Value) -> String {
+        let encoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "{}.{}.{}",
+            encoder.encode(header.to_string()),
+            encoder.encode(claims.to_string()),
+            ""
+        )
+    }
+
+    const MODULUS: &str = "rxlAuwOO8JMsgVrTvE-ljCW0o095FSRfPAMt5MBh1EcfZu3CwFmdEy1_6B4Cg9owTt5CW88KjaPUfyH2s9eNdQyoW52jyW2M5kWd2ULz92hzJIHWXn64KKqhUMbqHbBq3eEgNdc-kwddsn0ixQzY5XysROMEbwLPWlPTWjoIKXiDxiuRG1lfEpVl3DQ5ztJ1yeKJADJm1uZBd25lv8E1KcgUdBMRI_bH1MdYBgPPQw3BjgFm_dzkV5Avk2LZ1p1yhj4ewnw2MJ2eB5Wa6DaVoMZjYOE8DIsWw-eLO1fFA09IZ1MMDbyxPGS-9i5DWT4vNuxq8xiEG8wBheSvPqVFMw";
+    const TEST_JWT_HEX: &str = "65794a68624763694f694a53557a49314e694973496d74705a434936496e526c63335174613256354969776964486c77496a6f69536c6455496e302e65794a7063334d694f694a6f64485277637a6f764c334e7359574e724c6d4e7662534973496d46315a434936496d4e705a434973496e4e3159694936496c55784969776961574630496a6f784f4441774d4441774d4441774c434a6c654841694f6a45344d4441774d4441324d444173496d68306448427a4f6938766332786859327375593239744c33526c59573166615751694f694a554d534973496d68306448427a4f6938766332786859327375593239744c33567a5a584a66615751694f694a564d534a392e504932365844333256353449564c456466314f3779326957524e54786f58544c35486754544c6a3645667957376e5f68634f6759434d6a4d354c34474a3262755772355361775759345162336441384f5758437466356b456c6a4e6a72454255524a4f524a66644a5050513748555775547a697a5a344a394f5f51466567535a48644b4561735a6b6d715833396131412d645763446c387569416c5f7a47505438344a6575307872524e43314a6f587a364e315748597745765159444943595656665a6c703363796a396e492d346a63586975463256487a4c67786155722d61545333502d56695033763064397064597152744d4a494570326633397238456b66755a7757623176414a437a70796b4f6767377055744a576f34456d556c54366c59514a554d57413676556b4f4a6c573757674d316664666a3348306c6e4a66374e4f565a6a475453586f6b4f4366316d4f38786c41";
+
+    fn jwks(kid: &str, modulus: &str) -> Value {
+        json!({"keys": [{"kty":"RSA","use":"sig","alg":"RS256","kid":kid,"n":modulus,"e":"AQAB"}]})
+    }
+
+    fn signed_token() -> String {
+        let bytes = (0..TEST_JWT_HEX.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&TEST_JWT_HEX[index..index + 2], 16).expect("JWT hex"))
+            .collect::<Vec<_>>();
+        String::from_utf8(bytes).expect("JWT is UTF-8")
+    }
+
+    #[test]
+    fn accepts_valid_slack_rs256_jwt() {
+        assert!(
+            verify_slack_id_token(
+                &signed_token(),
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("test-key", MODULUS)
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn rejects_unsigned_tampered_and_wrong_key_tokens() {
+        let token = signed_token();
+        let segments = token.split('.').collect::<Vec<_>>();
+        let unsigned = format!("{}.{}.", segments[0], segments[1]);
+        assert!(
+            verify_slack_id_token(
+                &unsigned,
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("test-key", MODULUS)
+            )
+            .is_none()
+        );
+
+        let decoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let claims = String::from_utf8(decoder.decode(segments[1]).expect("claims base64"))
+            .expect("claims UTF-8");
+        let tampered_claims =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.replace("U1", "U2"));
+        let tampered = format!("{}.{}.{}", segments[0], tampered_claims, segments[2]);
+        assert!(
+            verify_slack_id_token(
+                &tampered,
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("test-key", MODULUS)
+            )
+            .is_none()
+        );
+
+        assert!(
+            verify_slack_id_token(
+                &token,
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("other-key", MODULUS)
+            )
+            .is_none()
+        );
+        assert!(
+            verify_slack_id_token(
+                &token,
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("test-key", "AQAB")
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_algorithm_and_oidc_claims() {
+        let token = signed_token();
+        let segments = token.split('.').collect::<Vec<_>>();
+        let decoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let encoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let bad_header = encoder.encode(r#"{"alg":"HS256","kid":"test-key","typ":"JWT"}"#);
+        assert!(
+            verify_slack_id_token(
+                &format!("{bad_header}.{}.{}", segments[1], segments[2]),
+                &oidc(),
+                1_800_000_000_000.0,
+                &jwks("test-key", MODULUS)
+            )
+            .is_none()
+        );
+
+        for claims in [
+            String::from_utf8(decoder.decode(segments[1]).expect("claims base64"))
+                .unwrap()
+                .replace("https://slack.com", "https://attacker.example"),
+            String::from_utf8(decoder.decode(segments[1]).expect("claims base64"))
+                .unwrap()
+                .replace("\"cid\"", "\"other-client\""),
+            String::from_utf8(decoder.decode(segments[1]).expect("claims base64"))
+                .unwrap()
+                .replace("1800000600", "1799999999"),
+        ] {
+            let changed = encoder.encode(claims);
+            assert!(
+                verify_slack_id_token(
+                    &format!("{}.{}.{}", segments[0], changed, segments[2]),
+                    &oidc(),
+                    1_800_000_000_000.0,
+                    &jwks("test-key", MODULUS)
+                )
+                .is_none()
+            );
+        }
+    }
 }
 
 fn form_encode(pairs: &[(&str, &str)]) -> String {

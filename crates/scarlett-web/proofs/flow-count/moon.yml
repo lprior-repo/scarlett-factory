@@ -1,0 +1,20 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+tasks:
+  # This crate contains Kani harnesses behind cfg(kani), not Rust unit tests.
+  # Keep it out of moon ci and make a direct `moon run flow-count:test` explicit.
+  test:
+    command: "printf '%s\\n' 'SKIP: this project has no cargo test cases; use moon run flow-count:kani for proof execution.'"
+    options:
+      cache: false
+      runInCI: false
+  kani:
+    command: 'systemd-run --user --scope --collect -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 cargo kani --manifest-path Cargo.toml -j 1'
+    inputs:
+      - '../../../src/flow_count.rs'
+      - '/verification/kani/Cargo.toml'
+      - '/verification/kani/Cargo.lock'
+      - '/verification/kani/src/**/*'
+    options:
+      cache: false
+      runInCI: false

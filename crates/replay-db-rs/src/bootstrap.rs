@@ -125,6 +125,7 @@ async fn check_output(
         .map_err(|error| ReplayDbError::Spawn {
             tool,
             message: error.to_string(),
+            error: Box::new(error),
         })?;
     if output.status.success() {
         return Ok(());

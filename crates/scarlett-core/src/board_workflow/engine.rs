@@ -32,8 +32,27 @@ impl Engine<'_> {
         }
         self.ensure_run(&run_id)?;
         let result = self.transitions.transition(request)?;
-        if let Ok(Some(next)) = self.move_state(request, &run_id, &result) {
-            self.store.put(&run_id, to_payload(&next)?)?;
+        // The board transition has already returned before workflow state is computed or saved.
+        // Surface failures as partial success; durable reconciliation is still needed to recover
+        // the workflow state if this post-transition path fails.
+        let next = self
+            .move_state(request, &run_id, &result)
+            .map_err(|error| {
+                format!(
+                    "board transition response received, but workflow state update failed: {error}"
+                )
+            })?;
+        if let Some(next) = next {
+            let payload = to_payload(&next).map_err(|error| {
+                format!(
+                    "board transition response received, but workflow state update failed: {error}"
+                )
+            })?;
+            self.store.put(&run_id, payload).map_err(|error| {
+                format!(
+                    "board transition response received, but workflow state update failed: {error}"
+                )
+            })?;
         }
         Ok(result)
     }
@@ -236,4 +255,143 @@ fn board_id_of(item: &Value) -> &str {
 
 fn to_payload(state: &RunState) -> Result<Value, String> {
     serde_json::to_value(state).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use serde_json::{Value, json};
+
+    use super::Engine;
+    use crate::board_engine::phase_outcome_move::BoardEngine as OutcomeBoardEngine;
+    use crate::board_workflow::board::Board;
+    use crate::board_workflow::{
+        AutoStart, Boards, MoveRequest, PhaseOutcomes, RunEnd, RunStore, Transitions, WorkItems,
+    };
+    use crate::contracts::factory_board_run::Actor;
+
+    struct WorkItemsFailAfterTransition {
+        calls: Cell<usize>,
+    }
+
+    impl WorkItems for WorkItemsFailAfterTransition {
+        fn get(&self, _org_id: &str, _id: &str) -> Result<Option<Value>, String> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            match call {
+                1 => Ok(Some(json!({"board": "work"}))),
+                _ => Err("work item lookup unavailable".to_owned()),
+            }
+        }
+    }
+
+    struct SuccessfulTransition {
+        calls: Cell<usize>,
+    }
+
+    impl Transitions for SuccessfulTransition {
+        fn transition(&self, _request: &MoveRequest) -> Result<Value, String> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(json!({"status": "accepted", "transitionId": "transition-1"}))
+        }
+    }
+
+    struct EmptyRunStore;
+
+    impl RunStore for EmptyRunStore {
+        fn get(&self, _run_id: &str) -> Result<Option<Value>, String> {
+            Ok(None)
+        }
+
+        fn put(&self, _run_id: &str, _payload: Value) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn delete(&self, _run_id: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct UnusedBoards;
+
+    impl Boards for UnusedBoards {
+        fn board(
+            &self,
+            _org_id: &str,
+            _project_id: &str,
+            _board_id: &str,
+        ) -> Result<Option<Board>, String> {
+            Ok(None)
+        }
+    }
+
+    struct NoAutoStart;
+
+    impl AutoStart for NoAutoStart {
+        fn starts_in_auto_phase(
+            &self,
+            _board: &Board,
+            _item: &Value,
+            _run: &Value,
+        ) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    struct NoPhaseOutcomes;
+
+    impl PhaseOutcomes for NoPhaseOutcomes {
+        fn apply(
+            &self,
+            _run_end: &RunEnd,
+            _board_engine: &dyn OutcomeBoardEngine,
+        ) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn request_move_reports_post_transition_work_item_lookup_failure_as_partial_success() {
+        let work_items = WorkItemsFailAfterTransition {
+            calls: Cell::new(0),
+        };
+        let transitions = SuccessfulTransition {
+            calls: Cell::new(0),
+        };
+        let store = EmptyRunStore;
+        let boards = UnusedBoards;
+        let auto_start = NoAutoStart;
+        let outcomes = NoPhaseOutcomes;
+        let engine = Engine {
+            work_items: &work_items,
+            boards: &boards,
+            transitions: &transitions,
+            store: &store,
+            auto_start: &auto_start,
+            outcomes: &outcomes,
+        };
+        let request = MoveRequest {
+            org_id: "org".to_owned(),
+            factory_project_id: "project".to_owned(),
+            work_item_id: "item".to_owned(),
+            board: "work".to_owned(),
+            stage: "build".to_owned(),
+            expected_revision: 0,
+            actor: Actor::Other,
+            actor_id: None,
+            actor_binding_id: None,
+            actor_role: None,
+            ingress: None,
+            cause: None,
+        };
+
+        let error = engine
+            .request_move(&request)
+            .expect_err("state lookup failure after transition must not be reported as success");
+
+        assert_eq!(transitions.calls.get(), 1, "transition already succeeded");
+        assert!(error.contains("board transition response received"));
+        assert!(error.contains("work item lookup unavailable"));
+    }
 }
