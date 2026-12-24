@@ -484,6 +484,7 @@ struct Session<'a> {
     http: &'a Client,
     driver: &'a str,
     id: String,
+    logs: std::cell::RefCell<Vec<String>>,
 }
 
 fn lit(s: &str) -> String {
@@ -671,8 +672,9 @@ impl Session<'_> {
     }
 
     fn performance_urls(&self) -> Res<Vec<String>> {
+        let mut logs = self.logs.borrow_mut();
         let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "performance" })))?;
-        Ok(entries
+        let urls = entries
             .as_array()
             .into_iter()
             .flatten()
@@ -687,17 +689,47 @@ impl Session<'_> {
                 }
                 .map(str::to_owned)
             })
-            .collect())
+            .collect::<Vec<_>>();
+        logs.extend(urls.iter().cloned());
+        drop(logs);
+        Ok(urls)
     }
 
-    fn query_of(url: &str) -> Option<&str> {
+    fn all_performance_urls(&self) -> Vec<String> {
+        self.logs.borrow().clone()
+    }
+
+    fn query_of(url: &str) -> Option<Vec<(&str, &str)>> {
         let rest = url.split_once("//")?.1;
         let path = rest.split(['?', '#']).next()?;
         if !path.ends_with("/session-rows") {
             return None;
         }
-        rest.split_once('?')
-            .map(|(_, q)| q.split('&').next().unwrap_or(q))
+        let query = rest.split_once('?')?.1.split('#').next()?;
+        Some(
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .collect(),
+        )
+    }
+
+    fn session_rows_filters(urls: &[String]) -> bool {
+        urls.iter().any(|url| {
+            let query = match Session::query_of(url) {
+                Some(q) => q,
+                None => return false,
+            };
+            let expected = [
+                ("sort", "created"),
+                ("groupBy", "status"),
+                ("owner", "mine"),
+                ("status", "waiting"),
+            ];
+            expected
+                .iter()
+                .all(|(k, v)| query.iter().any(|(a, b)| a == k && b == v))
+        })
     }
 
     fn layout_metrics(&self) -> Res<(u64, u64)> {
@@ -1578,13 +1610,7 @@ fn verify_session_filters(s: &Session<'_>) -> Res<()> {
     }
     s.wait_text("No sessions match these filters.")?;
     until("real filtered sessions read", || {
-        Ok(s.performance_urls()?
-            .into_iter()
-            .any(|url| {
-                Session::query_of(&url)
-                    == Some("sort=created&groupBy=status&owner=mine&status=waiting")
-            })
-            .then_some(()))
+        Ok(Session::session_rows_filters(&s.all_performance_urls()).then_some(()))
     })?;
     s.click(reset)?;
     s.wait_text("No sessions yet.")?;
@@ -1935,13 +1961,10 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
         let choice = s.first_css("#settings-theme")?;
         let value = match choice {
             Some(id) => s
-                .attr(&id, "value")
-                .or_else(|_| {
-                    let prop =
-                        s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
-                    Ok::<_, Box<dyn std::error::Error>>(prop.as_str().map(str::to_owned))
-                })?
-                .unwrap_or_default(),
+                .cmd(Method::GET, &format!("/element/{id}/property/value"), None)?
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             None => String::new(),
         };
         Ok((applied && value == "dark").then_some(()))
@@ -2248,6 +2271,7 @@ fn main() -> Res<()> {
         http: &http,
         driver: &driver.url,
         id,
+        logs: std::cell::RefCell::new(Vec::new()),
     };
 
     let result = match shot.as_deref() {
