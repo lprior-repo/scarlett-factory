@@ -19,12 +19,14 @@ use crate::sandbox::{
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::AsyncToolRunner;
+use crate::turn::thread_history::truncate_head_tail;
 
 pub const RUN_CARGO_CHECK: &str = "run_cargo_check";
 pub const RUN_CARGO_TEST: &str = "run_cargo_test";
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(900);
 const OUTPUT_LIMIT_BYTES: usize = 1_048_576;
+const SANDBOX_STREAM_OUTPUT_LIMIT_BYTES: usize = 24 * 1024;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,12 +219,72 @@ fn status_name(status: &JobStatus) -> &'static str {
     }
 }
 
+fn is_test_evidence_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("test result: ")
+        || (trimmed.starts_with("test ") && trimmed.ends_with(" ... ignored"))
+        || trimmed.contains(" ... ignored,")
+}
+
+/// Bound cargo stdout with head+tail truncation while preserving any omitted
+/// `test result:` / `... ignored` summary lines needed for test verification.
+fn truncate_cargo_stdout(stdout: &str, max_bytes: usize) -> String {
+    if stdout.len() <= max_bytes {
+        return stdout.to_owned();
+    }
+    let worst_marker = format!("\n... [truncated {} bytes] ...\n", stdout.len());
+    if max_bytes <= worst_marker.len() {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let content_budget = max_bytes - worst_marker.len();
+    let head_budget = content_budget / 3;
+    let tail_budget = content_budget - head_budget;
+    let head_end = stdout.floor_char_boundary(head_budget);
+    let tail_start = stdout.ceil_char_boundary(stdout.len().saturating_sub(tail_budget));
+    if head_end >= tail_start {
+        return stdout.to_owned();
+    }
+    let omitted_slice = &stdout[head_end..tail_start];
+    let preserved: Vec<&str> = omitted_slice
+        .lines()
+        .filter(|line| is_test_evidence_line(line))
+        .collect();
+    if preserved.is_empty() {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let summary_block = format!("{}\n", preserved.join("\n"));
+    let available = max_bytes
+        .saturating_sub(worst_marker.len())
+        .saturating_sub(summary_block.len());
+    if available < 256 {
+        return truncate_head_tail(stdout, max_bytes);
+    }
+    let head_end = stdout.floor_char_boundary(available / 3);
+    let tail_start =
+        stdout.ceil_char_boundary(stdout.len().saturating_sub(available - available / 3));
+    if head_end >= tail_start {
+        return stdout.to_owned();
+    }
+    let omitted = tail_start - head_end;
+    let marker = format!("\n... [truncated {omitted} bytes] ...\n");
+    let mut out = String::with_capacity(
+        head_end + marker.len() + summary_block.len() + (stdout.len() - tail_start),
+    );
+    out.push_str(&stdout[..head_end]);
+    out.push_str(&marker);
+    out.push_str(&summary_block);
+    out.push_str(&stdout[tail_start..]);
+    out
+}
+
 fn outcome_json(outcome: &JobOutcome) -> Value {
+    let stdout = truncate_cargo_stdout(&outcome.stdout, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+    let stderr = truncate_head_tail(&outcome.stderr, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
     json!({
         "status": status_name(&outcome.status),
         "exit_code": outcome.exit_code,
-        "stdout": outcome.stdout,
-        "stderr": outcome.stderr,
+        "stdout": stdout,
+        "stderr": stderr,
         "duration_millis": outcome.duration_millis,
         "process_group": outcome.process_group,
     })
@@ -605,5 +667,45 @@ mod tests {
             }),
         )
         .expect_err("a broken sandbox is not the model's mistake");
+    }
+
+    #[test]
+    fn outcome_json_bounds_noisy_stdout_and_stderr_while_keeping_tails_and_test_summaries() {
+        let head_stdout = "running 200 tests\ntest alpha ... ok\n";
+        let middle_noise = "noisy output line from cargo test\n".repeat(1_500);
+        let mid_summary = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n";
+        let tail_stdout = "test zeta ... FAILED\nfailures:\n    zeta\ntest result: FAILED. 199 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s\n";
+        let stdout = format!("{head_stdout}{middle_noise}{mid_summary}{middle_noise}{tail_stdout}");
+
+        let head_stderr = "   Compiling huge-crate v0.1.0\n";
+        let warning_spam = "warning: unused variable `x`\n".repeat(2_000);
+        let tail_stderr = "error[E0308]: mismatched types\n  --> src/lib.rs:42:5\nerror: could not compile `huge-crate`\n";
+        let stderr = format!("{head_stderr}{warning_spam}{tail_stderr}");
+
+        let outcome = JobOutcome {
+            status: JobStatus::Failed { code: Some(101) },
+            exit_code: Some(101),
+            stdout,
+            stderr,
+            duration_millis: 1_234,
+            process_group: Some(42),
+        };
+        let value = outcome_json(&outcome);
+        assert_eq!(value["status"], "failed");
+        assert_eq!(value["exit_code"], 101);
+        assert_eq!(value["duration_millis"], 1_234);
+        assert_eq!(value["process_group"], 42);
+
+        let bounded_stdout = value["stdout"].as_str().expect("stdout string");
+        let bounded_stderr = value["stderr"].as_str().expect("stderr string");
+        assert!(bounded_stdout.len() <= SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+        assert!(bounded_stderr.len() <= SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+        assert!(bounded_stdout.contains("running 200 tests"));
+        assert!(bounded_stdout.contains("... [truncated "));
+        assert!(bounded_stdout.contains(mid_summary.trim()));
+        assert!(bounded_stdout.contains("test zeta ... FAILED"));
+        assert!(bounded_stderr.contains("Compiling huge-crate"));
+        assert!(bounded_stderr.contains("... [truncated "));
+        assert!(bounded_stderr.contains("error[E0308]: mismatched types"));
     }
 }

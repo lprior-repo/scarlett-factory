@@ -275,13 +275,15 @@ impl Upstream for HyperUpstream {
             .await
             .map_err(|_| Cause::Connect)?;
         tokio::spawn(conn);
-        let request = Request::builder()
+        let mut builder = Request::builder()
             .method("POST")
             .uri(uri.path())
             .header(header::HOST, format!("{host}:{port}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(outbound.body)
-            .map_err(|_| Cause::Connect)?;
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(beta) = outbound.anthropic_beta.as_deref() {
+            builder = builder.header("anthropic-beta", beta);
+        }
+        let request = builder.body(outbound.body).map_err(|_| Cause::Connect)?;
         let response = sender
             .send_request(request)
             .await

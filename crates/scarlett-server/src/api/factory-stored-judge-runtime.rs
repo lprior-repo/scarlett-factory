@@ -1,8 +1,15 @@
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rig_core::completion::{
+    CacheRetention, CompletionRequest, GenerationOptions, Message, OnUnsupported,
+};
+use rig_core::providers::openai::OpenAIConfig;
+use rig_core::schemars::Schema;
+use rig_core::wire::{Body, Mode, Wire};
 use rig_reqwest::reqwest::{self, Client, Url, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -440,6 +447,7 @@ async fn score_one_trace(
         evaluate(
             &scorer.gateway,
             &scorer.model,
+            &scorer.definition.id,
             scorer.definition.instructions.trim(),
             &prompt,
             scorer.range,
@@ -724,27 +732,113 @@ struct JudgeOutput {
     reason: String,
 }
 
-async fn evaluate(
-    gateway: &Gateway,
+fn judge_cache_key(judge_id: &str, instructions: &str, (min, max): (f64, f64)) -> String {
+    let mut hasher = Sha256::new();
+    let min_bits = min.to_bits().to_string();
+    let max_bits = max.to_bits().to_string();
+    for field in [
+        "stored-judge-cache-v1",
+        judge_id,
+        instructions,
+        &min_bits,
+        &max_bits,
+    ] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(6 + 32);
+    key.push_str("judge-");
+    for byte in &digest[..16] {
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+
+fn judge_output_schema() -> Result<Schema, &'static str> {
+    serde_json::from_value(json!({
+        "title": "judge",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["score", "reason"],
+        "properties": {
+            "score": {"type": "number"},
+            "reason": {"type": "string"}
+        }
+    }))
+    .map_err(|_| "invalid judge schema")
+}
+
+fn build_judge_request(
     model: &str,
+    judge_id: &str,
     instructions: &str,
     user: &str,
     (min, max): (f64, f64),
-) -> Result<(JudgeOutput, Option<Value>), &'static str> {
-    let instructions =
+) -> Result<(Value, String), &'static str> {
+    let cache_key = judge_cache_key(judge_id, instructions, (min, max));
+    let full_instructions =
         format!("{instructions}\n\nReturn a score between {min} and {max}, inclusive.");
-    let body = json!({
-        "model": model,
-        "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": user}],
-        "max_tokens": 768,
-        "response_format": {"type": "json_schema", "json_schema": {"name": "judge", "strict": true,
-            "schema": {"type": "object", "additionalProperties": false, "required": ["score", "reason"],
-                "properties": {"score": {"type": "number"}, "reason": {"type": "string"}}}}},
-    });
+    let request = CompletionRequest::new(Message::user(user))
+        .preamble(full_instructions)
+        .max_tokens(768)
+        .output_schema(judge_output_schema()?)
+        .options(
+            GenerationOptions::default()
+                .cache(CacheRetention::Long)
+                .cache_key(cache_key.clone())
+                .on_unsupported(OnUnsupported::Ignore),
+        );
+    let encoded = OpenAIConfig::new("judge")
+        .chat(model)
+        .encode(request, Mode::Unary)
+        .map_err(|_| "judge request encoding failed")?;
+    let Body::Bytes(bytes) = encoded.request.into_body() else {
+        return Err("judge request encoding failed");
+    };
+    let mut body: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "judge request encoding failed")?;
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for message in messages {
+            if message["role"] == "system"
+                && let Some(parts) = message["content"].as_array()
+            {
+                message["content"] = parts
+                    .iter()
+                    .filter_map(|part| part["text"].as_str())
+                    .collect::<String>()
+                    .into();
+            }
+        }
+    }
+    if let Some(schema) = body
+        .pointer_mut("/response_format/json_schema/schema")
+        .and_then(Value::as_object_mut)
+    {
+        schema.remove("title");
+        schema.insert("required".to_owned(), json!(["score", "reason"]));
+    }
+    if body.get("prompt_cache_key").is_none() {
+        body["prompt_cache_key"] = Value::String(cache_key.clone());
+    }
+    Ok((body, cache_key))
+}
+
+async fn evaluate(
+    gateway: &Gateway,
+    model: &str,
+    judge_id: &str,
+    instructions: &str,
+    user: &str,
+    range: (f64, f64),
+) -> Result<(JudgeOutput, Option<Value>), &'static str> {
+    let (min, max) = range;
+    let (body, cache_key) = build_judge_request(model, judge_id, instructions, user, range)?;
     let response = gateway
         .client
         .post(gateway.endpoint.clone())
         .header(header::AUTHORIZATION, gateway.authorization.clone())
+        .header("x-ai-deals-session", &cache_key)
         .json(&body)
         .send()
         .await
@@ -828,6 +922,7 @@ async fn score_one(
     let (output, usage) = match evaluate(
         gateway,
         model,
+        &definition.id,
         definition.instructions.trim(),
         user,
         (min, max),
@@ -1082,5 +1177,94 @@ mod tests {
         assert!(!sampled(Some(&ratio(2.0)), None, "abc"));
         assert!(!sampled(Some(&json!({"type":"unknown"})), None, "abc"));
         assert!(scorer_reference(&json!({"scorer":"canonical", "filter": {}})).is_none());
+    }
+
+    #[test]
+    fn judge_cache_key_is_deterministic_bounded_and_sensitive_to_rubric() {
+        let key_a = judge_cache_key("judge-1", "Score accuracy.", (0.0, 1.0));
+        let key_b = judge_cache_key("judge-1", "Score accuracy.", (0.0, 1.0));
+        let different_id = judge_cache_key("judge-2", "Score accuracy.", (0.0, 1.0));
+        let different_rubric = judge_cache_key("judge-1", "Score clarity.", (0.0, 1.0));
+        let different_range = judge_cache_key("judge-1", "Score accuracy.", (0.0, 10.0));
+
+        assert_eq!(key_a, key_b);
+        assert_ne!(key_a, different_id);
+        assert_ne!(key_a, different_rubric);
+        assert_ne!(key_a, different_range);
+        assert!(key_a.starts_with("judge-"));
+        assert!(key_a.len() <= 64);
+        assert!(
+            key_a
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        );
+    }
+
+    #[test]
+    fn judge_request_uses_rig_core_schema_cache_key_and_retention() {
+        let (body, cache_key) = build_judge_request(
+            "gpt-5.4",
+            "judge-1",
+            "Judge the answer.",
+            "Input: hi\nOutput: hello",
+            (0.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(body["model"], "gpt-5.4");
+        assert_eq!(body["max_completion_tokens"], 768);
+        assert!(body.get("max_tokens").is_none());
+        assert_eq!(body["prompt_cache_key"], cache_key);
+        assert_eq!(body["prompt_cache_retention"], "24h");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(
+            body["messages"][0]["content"],
+            "Judge the answer.\n\nReturn a score between 0 and 1, inclusive."
+        );
+        assert_eq!(body["messages"][1]["role"], "user");
+        assert_eq!(body["messages"][1]["content"], "Input: hi\nOutput: hello");
+        assert_eq!(
+            body["response_format"],
+            json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "judge",
+                    "strict": true,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["score", "reason"],
+                        "properties": {
+                            "score": {"type": "number"},
+                            "reason": {"type": "string"}
+                        }
+                    }
+                }
+            })
+        );
+
+        let (chat_56, key_56) = build_judge_request(
+            "gpt-5.6",
+            "judge-1",
+            "Judge the answer.",
+            "Input: hi\nOutput: hello",
+            (0.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(chat_56["prompt_cache_key"], key_56);
+        assert!(chat_56.get("prompt_cache_options").is_none());
+        assert!(chat_56.get("prompt_cache_retention").is_none());
+
+        let (fixture_body, fixture_key) = build_judge_request(
+            "fixture-judge",
+            "judge-1",
+            "Judge the answer.",
+            "Input: hi\nOutput: hello",
+            (0.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(fixture_body["max_tokens"], 768);
+        assert_eq!(fixture_body["prompt_cache_key"], fixture_key);
+        assert!(fixture_body.get("prompt_cache_options").is_none());
+        assert!(fixture_body.get("prompt_cache_retention").is_none());
     }
 }

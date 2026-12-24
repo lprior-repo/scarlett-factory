@@ -839,13 +839,36 @@ async fn execute(
                 Ok(journal) => journal,
                 Err(response) => return response,
             };
-            if let AgentProvider::Native(kind) = provider {
-                request::apply_cache(kind, &system, &mut wire.body);
-                if task_stream || (builder_stream && matches!(kind, WireKind::Anthropic)) {
-                    task_wire::attach(&mut wire, &tools, kind);
-                }
+            if let AgentProvider::Native(kind) = provider
+                && (task_stream || (builder_stream && matches!(kind, WireKind::Anthropic)))
+            {
+                task_wire::attach(&mut wire, &tools, kind);
             }
             tool_policy.apply(&mut wire.body);
+            if let AgentProvider::Native(kind) = provider {
+                let scope = memory
+                    .as_ref()
+                    .map(memory::StreamTurn::thread_scope)
+                    .or_else(|| {
+                        ephemeral
+                            .as_ref()
+                            .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
+                    });
+                request::apply_cache(
+                    kind,
+                    &system,
+                    request::CacheContext {
+                        model_id,
+                        resource_id: scope.map(|(resource, _)| resource),
+                        thread_id: scope.map(|(_, thread)| thread),
+                        explicit_key: None,
+                        allow_anthropic_top_up: memory
+                            .as_ref()
+                            .is_some_and(memory::StreamTurn::has_active_observations),
+                    },
+                    &mut wire.body,
+                );
+            }
             let response = if let Some(state) = resume.as_mut() {
                 wire.body = state.wire.take();
                 None
@@ -896,10 +919,6 @@ async fn execute(
         if attach_generate_tools {
             task_wire::attach(&mut wire, &tools, WireKind::OpenAi);
         }
-        let warnings = match provider {
-            AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
-            AgentProvider::Chat(_) => Vec::new(),
-        };
         tool_policy.apply(&mut wire.body);
         let mut stored = stored.map(|(run, _)| run);
         let thread_scope = stored.as_ref().map(memory::Run::thread_scope).or_else(|| {
@@ -907,6 +926,23 @@ async fn execute(
                 .as_ref()
                 .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
         });
+        let warnings = match provider {
+            AgentProvider::Native(kind) => request::apply_cache(
+                kind,
+                &system,
+                request::CacheContext {
+                    model_id,
+                    resource_id: thread_scope.map(|(resource, _)| resource),
+                    thread_id: thread_scope.map(|(_, thread)| thread),
+                    explicit_key: None,
+                    allow_anthropic_top_up: stored
+                        .as_ref()
+                        .is_some_and(memory::Run::has_active_observations),
+                },
+                &mut wire.body,
+            ),
+            AgentProvider::Chat(_) => Vec::new(),
+        };
         let scoring = scoring::Selection::new(&input, &judge, thread_scope);
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();

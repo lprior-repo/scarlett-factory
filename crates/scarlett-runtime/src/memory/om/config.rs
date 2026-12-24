@@ -40,7 +40,7 @@ fn render_prototype_member(key: &str) -> String {
     }
 }
 
-fn auto_pick(provider: &str) -> Option<String> {
+pub fn auto_pick(provider: &str) -> Option<String> {
     let table_entry = match provider {
         "google" => Some(default_om_model_id()),
         "anthropic" => Some("anthropic/claude-haiku-4-5"),

@@ -138,7 +138,10 @@ impl Embedded {
 async fn cached_scores(dir: &Path) -> Benchmarks {
     let dir = dir.to_owned();
     let loaded = tokio::task::spawn_blocking(move || load(&dir, SCORES)).await;
-    match loaded.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)) {
+    match loaded
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r.map_err(anyhow::Error::from))
+    {
         Ok(scores) => scores,
         Err(error) => {
             eprintln!("model router: ignoring cached scores: {error:#}");
@@ -179,7 +182,10 @@ async fn refresh_scores(
     updates.send_replace(Arc::clone(&scores));
     let dir = dir.to_owned();
     let saved = tokio::task::spawn_blocking(move || save(&dir, SCORES, scores.as_ref())).await;
-    if let Err(error) = saved.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)) {
+    if let Err(error) = saved
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r.map_err(anyhow::Error::from))
+    {
         eprintln!("model router: scores not saved: {error:#}");
     }
 }

@@ -4433,6 +4433,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rig-memory"
+version = "0.47.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rig-reqwest"
 version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4765,6 +4779,7 @@ dependencies = [
  "regex",
  "reqwest 0.13.5",
  "rig-core",
+ "rig-memory",
  "rig-reqwest",
  "ring",
  "rkyv",

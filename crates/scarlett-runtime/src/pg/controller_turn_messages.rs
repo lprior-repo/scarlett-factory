@@ -106,26 +106,37 @@ pub async fn load_turn_messages(
     load_recent_turn_messages(pool, scope, None).await
 }
 
+/// The newest messages of the thread, oldest first, at most `limit`. Past the limit the oldest
+/// message kept moves in steps of an eighth of it, not one message a turn, so the prompt built
+/// from these rows keeps the same start and stays in the provider's cache.
 pub async fn load_recent_turn_messages(
     pool: &PgPool,
     scope: TurnScope<'_>,
     limit: Option<i64>,
 ) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
-    let sql = format!(
-        r#"SELECT {MESSAGE_COLUMNS} FROM {MESSAGES}
+    let scoped = format!(
+        r#"FROM {MESSAGES}
            WHERE {MESSAGES}.thread_id = $1
                AND {MESSAGES}."resourceId" IS NOT DISTINCT FROM $2
                AND EXISTS (
                    SELECT 1 FROM {THREADS} scoped_thread
                    WHERE scoped_thread.id = $1
                        AND scoped_thread."resourceId" = $2
-               )
-           ORDER BY {RAW_CREATED_AT} DESC, id DESC LIMIT $3"#
+               )"#
+    );
+    let sql = format!(
+        r#"SELECT {MESSAGE_COLUMNS} {scoped}
+           ORDER BY {RAW_CREATED_AT} DESC, id DESC
+           LIMIT CASE WHEN $3::bigint IS NULL THEN NULL ELSE (
+               SELECT total - GREATEST(0, (total - $3 + $4 - 1) / $4 * $4)
+               FROM (SELECT COUNT(*) AS total {scoped}) counted
+           ) END"#
     );
     let rows = sqlx::query(&sql)
         .bind(scope.thread_id)
         .bind(scope.resource_id)
         .bind(limit)
+        .bind(limit.map_or(1, |limit| (limit / 8).max(1)))
         .fetch_all(pool)
         .await?;
     rows.iter().rev().map(message_from_row).collect()

@@ -414,8 +414,8 @@ fn coverage(by_agent: u64, passes: u64) -> String {
     let scaled = u128::from(by_agent) * 100;
     let whole = scaled / passes_wide;
     let twice_remainder = (scaled % passes_wide) * 2;
-    let round_up = twice_remainder > passes_wide
-        || (twice_remainder == passes_wide && whole % 2 != 0);
+    let round_up =
+        twice_remainder > passes_wide || (twice_remainder == passes_wide && whole % 2 != 0);
     let percent = whole + u128::from(round_up);
     match percent {
         0 if by_agent != 0 => "<1%".to_owned(),

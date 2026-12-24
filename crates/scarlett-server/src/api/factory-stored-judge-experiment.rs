@@ -185,6 +185,7 @@ pub(in super::super) async fn judge_experiment(
                 evaluate(
                     gateway,
                     model,
+                    &definition.id,
                     definition.instructions.trim(),
                     prompt,
                     range,

@@ -3,10 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rig_core::catalog::ModelSpec;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::agents::model_catalog::CatalogError;
+use crate::agents::model_catalog::{CatalogError, resolve_rig_model_spec};
 
 const ENABLED_GATEWAYS: [&str; 2] = ["models.dev", "netlify"];
 
@@ -95,18 +96,20 @@ impl ReasoningCatalog {
         } else {
             provider
         };
-        if provider == "aws-bedrock" {
-            return self.bedrock_options(model_id);
-        }
-        let mut sources = vec![(provider.to_owned(), model_id.to_owned())];
-        if let Some((nested_provider, nested_model)) = split_nested_model(model_id) {
-            sources.push((
-                format!("{provider}/{nested_provider}"),
-                nested_model.to_owned(),
-            ));
-            sources.push((nested_provider.to_owned(), nested_model.to_owned()));
-        }
-        self.first_answer(&sources)
+        let local = if provider == "aws-bedrock" {
+            self.bedrock_options(model_id)
+        } else {
+            let mut sources = vec![(provider.to_owned(), model_id.to_owned())];
+            if let Some((nested_provider, nested_model)) = split_nested_model(model_id) {
+                sources.push((
+                    format!("{provider}/{nested_provider}"),
+                    nested_model.to_owned(),
+                ));
+                sources.push((nested_provider.to_owned(), nested_model.to_owned()));
+            }
+            self.first_answer(&sources)
+        };
+        local.or_else(|| resolve_rig_model_spec(model_router_id).map(reasoning_options_from_spec))
     }
 
     fn bedrock_options(&self, model_id: &str) -> Option<Value> {
@@ -157,6 +160,34 @@ impl ReasoningCatalog {
         cache.insert(provider.to_owned(), entry.clone());
         entry
     }
+}
+
+/// Convert a `rig_core::catalog::ModelSpec`'s `ReasoningSupport` into Scarlett's
+/// `reasoningOptions` JSON array shape (`effort`, `budget_tokens`, `toggle`).
+pub fn reasoning_options_from_spec(spec: &ModelSpec) -> Value {
+    let mut options = Vec::new();
+    if let Some(levels) = spec.reasoning.levels()
+        && !levels.is_empty()
+    {
+        let values: Vec<&'static str> = levels.iter().map(|level| level.as_str()).collect();
+        options.push(json!({
+            "type": "effort",
+            "values": values,
+        }));
+    }
+    if let Some(budget) = spec.reasoning.budget() {
+        let mut entry = Map::new();
+        entry.insert("type".to_owned(), json!("budget_tokens"));
+        entry.insert("min".to_owned(), json!(*budget.start()));
+        if *budget.end() < u32::MAX {
+            entry.insert("max".to_owned(), json!(*budget.end()));
+        }
+        options.push(Value::Object(entry));
+    }
+    if spec.reasoning.can_disable() == Some(true) {
+        options.push(json!({ "type": "toggle" }));
+    }
+    Value::Array(options)
 }
 
 fn read_reasoning(file: &Path) -> Option<Map<String, Value>> {
@@ -368,5 +399,51 @@ mod tests {
             "openrouter%2Fopenai"
         );
         assert_eq!(encode_uri_component("a b~c"), "a%20b~c");
+    }
+
+    #[test]
+    fn rig_catalog_fallback_resolves_effort_and_toggle_for_missing_dist_models() -> TestResult {
+        let (_dist, catalog) = catalog("rig-fallback-openai")?;
+        let expected = json!([
+            {"type": "effort", "values": ["low", "medium", "high", "xhigh"]},
+            {"type": "toggle"}
+        ]);
+        assert_eq!(
+            catalog.reasoning_options("openai/gpt-5.4"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            catalog.reasoning_options("openai/gpt-5.4:fast"),
+            Some(expected)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rig_catalog_fallback_resolves_budget_tokens_and_bedrock_aliases() -> TestResult {
+        let (_dist, catalog) = catalog("rig-fallback-anthropic")?;
+        assert_eq!(
+            catalog.reasoning_options("anthropic/claude-haiku-4-5"),
+            Some(json!([
+                {"type": "budget_tokens", "min": 1024, "max": 64000},
+                {"type": "toggle"}
+            ]))
+        );
+        assert_eq!(
+            catalog.reasoning_options("amazon-bedrock/us.anthropic.claude-opus-4-6-v1"),
+            Some(json!([
+                {"type": "effort", "values": ["low", "medium", "high", "max"]},
+                {"type": "budget_tokens", "min": 1024, "max": 128000},
+                {"type": "toggle"}
+            ]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rig_catalog_fallback_returns_empty_for_non_reasoning_models() -> TestResult {
+        let (_dist, catalog) = catalog("rig-fallback-non-reasoning")?;
+        assert_eq!(catalog.reasoning_options("openai/gpt-4.1"), Some(json!([])));
+        Ok(())
     }
 }

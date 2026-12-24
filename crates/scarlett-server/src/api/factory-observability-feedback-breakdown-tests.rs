@@ -745,12 +745,16 @@ async fn imported_subnormal_feedback_preserves_zero_group_and_count() -> TestRes
     .await?;
     let groups = counts["groups"].as_array().ok_or("missing groups")?;
     assert_eq!(groups.len(), 2);
-    assert!(groups.iter().any(|group| {
-        group["dimensions"]["valueNumber"] == "0" && group["value"] == 3
-    }));
-    assert!(groups.iter().any(|group| {
-        group["dimensions"]["valueNumber"] == "2.5" && group["value"] == 1
-    }));
+    assert!(
+        groups
+            .iter()
+            .any(|group| { group["dimensions"]["valueNumber"] == "0" && group["value"] == 3 })
+    );
+    assert!(
+        groups
+            .iter()
+            .any(|group| { group["dimensions"]["valueNumber"] == "2.5" && group["value"] == 1 })
+    );
     let sums = breakdown(
         &router,
         json!({"feedbackType":"rating","groupBy":["feedbackType"],"aggregation":"sum"}),

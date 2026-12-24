@@ -236,9 +236,10 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
     };
     let in_use = |board: &BoardFlow| {
         board.completed > 0
-            || board.phases.iter().any(|p| {
-                p.dwell_ms > 0 || (p.kind != PhaseKind::Terminal && p.load > 0)
-            })
+            || board
+                .phases
+                .iter()
+                .any(|p| p.dwell_ms > 0 || (p.kind != PhaseKind::Terminal && p.load > 0))
     };
     let boards = today.boards.iter().enumerate();
     boards

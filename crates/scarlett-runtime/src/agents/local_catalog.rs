@@ -143,6 +143,21 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_falls_back_to_rig_catalog_when_missing_from_dist() -> TestResult {
+        let dist = Dist::new("reasoning-fallback")?;
+        let catalog = LocalCatalog::new(&dist.0, snapshot()).map_err(|error| error.0)?;
+        assert_eq!(
+            catalog.reasoning_options("openai/gpt-5.4"),
+            Some(json!([
+                {"type": "effort", "values": ["low", "medium", "high", "xhigh"]},
+                {"type": "toggle"}
+            ]))
+        );
+        assert_eq!(catalog.reasoning_options("openai/no-such"), None);
+        Ok(())
+    }
+
+    #[test]
     fn failed_custom_provider_read_is_reported_not_hidden() -> TestResult {
         let dist = Dist::new("custom")?;
         let catalog = LocalCatalog::new(&dist.0, snapshot()).map_err(|error| error.0)?;

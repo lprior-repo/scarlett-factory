@@ -101,6 +101,21 @@ pub struct Body<'a> {
     pub requested: Option<Tokens>,
 }
 
+fn cache_session_id(raw: &str) -> Option<SessionId> {
+    let key = serde_json::from_str::<Cow<'_, str>>(raw).ok()?;
+    if key.trim().is_empty() {
+        return None;
+    }
+    if let Ok(id) = SessionId::try_from(key.as_ref()) {
+        return Some(id);
+    }
+    let mut hasher = FixedState::default().build_hasher();
+    hasher.write(key.as_bytes());
+    let mut id = ArrayString::<24>::new();
+    write!(id, "cache-{:016x}", hasher.finish()).ok()?;
+    SessionId::try_from(id.as_str()).ok()
+}
+
 fn tokens(raw: &str, prior: Option<Tokens>) -> Result<Option<Tokens>, BodyError> {
     let raw = raw.trim();
     if raw == "null" {
@@ -210,6 +225,7 @@ impl<'a> Body<'a> {
             only: None,
             requested: None,
         };
+        let mut cache_session = None;
         let fields = sonic_rs::to_object_iter(json);
         for (n, field) in fields.enumerate() {
             if n >= MAX_FIELDS {
@@ -218,7 +234,7 @@ impl<'a> Body<'a> {
             let (key, value) = field.map_err(|error| {
                 BodyError::Json(serde_json::Error::io(std::io::Error::other(error)))
             })?;
-            body.take(&key, value.as_raw_str())?;
+            body.take(&key, value.as_raw_str(), &mut cache_session)?;
             if !CONTROLS.contains(&key.as_ref()) {
                 body.shared_len += key.len() + value.as_raw_str().len() + 4;
                 body.shared.push(Field {
@@ -227,13 +243,22 @@ impl<'a> Body<'a> {
                 });
             }
         }
+        if body.session.is_none() {
+            body.session = cache_session;
+        }
         Ok(body)
     }
 
-    fn take(&mut self, key: &str, raw: &str) -> Result<(), BodyError> {
+    fn take(
+        &mut self,
+        key: &str,
+        raw: &str,
+        cache_session: &mut Option<SessionId>,
+    ) -> Result<(), BodyError> {
         match key {
             "ai_deals_root" => self.root = serde_json::from_str(raw).ok(),
             "ai_deals_session" => self.session = serde_json::from_str(raw).ok(),
+            "prompt_cache_key" => *cache_session = cache_session_id(raw),
             "model" => {
                 let model = serde_json::from_str::<Cow<str>>(raw).unwrap_or_default();
                 let mut path = model.rsplit('/');
@@ -1062,5 +1087,130 @@ mod tests {
             usage(br#"{"usage":{"prompt_tokens":1}}"#).unwrap().charged,
             None
         );
+    }
+
+    #[test]
+    fn prompt_cache_key_provides_session_fallback_and_passes_through() {
+        let key_64 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        assert_eq!(key_64.len(), 64);
+
+        let direct_json =
+            format!(r#"{{"model":"auto","prompt_cache_key":"{key_64}","messages":[]}}"#);
+        let direct = Body::parse(direct_json.as_bytes()).unwrap();
+        assert_eq!(direct.session.as_ref().map(SessionId::as_str), Some(key_64));
+
+        // Non-SessionId characters (e.g. '/', ':') and >160-byte keys hash deterministically.
+        let special = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#,
+        )
+        .unwrap();
+        let special_again = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#,
+        )
+        .unwrap();
+        let special_other = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"org/proj:session/43","messages":[]}"#,
+        )
+        .unwrap();
+        let special_id = special.session.as_ref().map(SessionId::as_str).unwrap();
+        assert!(special_id.starts_with("cache-"), "{special_id}");
+        assert_eq!(special_id.len(), 22);
+        assert_eq!(special.session, special_again.session);
+        assert_ne!(special.session, special_other.session);
+
+        let oversized_key = "k".repeat(200);
+        let oversized_json =
+            format!(r#"{{"model":"auto","prompt_cache_key":"{oversized_key}","messages":[]}}"#);
+        let oversized = Body::parse(oversized_json.as_bytes()).unwrap();
+        let oversized_id = oversized.session.as_ref().map(SessionId::as_str).unwrap();
+        assert!(oversized_id.starts_with("cache-"), "{oversized_id}");
+        assert_eq!(oversized_id.len(), 22);
+
+        // Empty, whitespace-only, or non-string prompt_cache_key does not set session.
+        for raw in [
+            br#"{"model":"auto","prompt_cache_key":"","messages":[]}"#.as_slice(),
+            br#"{"model":"auto","prompt_cache_key":"   ","messages":[]}"#,
+            br#"{"model":"auto","prompt_cache_key":null,"messages":[]}"#,
+            br#"{"model":"auto","prompt_cache_key":123,"messages":[]}"#,
+        ] {
+            let body = Body::parse(raw).unwrap();
+            assert_eq!(body.session, None, "{}", String::from_utf8_lossy(raw));
+        }
+
+        // ai_deals_session wins regardless of JSON field order.
+        let before = Body::parse(
+            br#"{"model":"auto","ai_deals_session":"body-sess","prompt_cache_key":"cache-k","messages":[]}"#,
+        )
+        .unwrap();
+        let after = Body::parse(
+            br#"{"model":"auto","prompt_cache_key":"cache-k","ai_deals_session":"body-sess","messages":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            before.session.as_ref().map(SessionId::as_str),
+            Some("body-sess")
+        );
+        assert_eq!(
+            after.session.as_ref().map(SessionId::as_str),
+            Some("body-sess")
+        );
+    }
+
+    #[test]
+    fn prompt_cache_fields_pass_through_verbatim() {
+        let input = serde_json::json!({
+            "model": "auto",
+            "ai_deals_session": "body-sess",
+            "prompt_cache_key": "cache-key-64-0123456789abcdef0123456789abcdef0123456789abcdef0123",
+            "prompt_cache_retention": "24h",
+            "prompt_cache_options": {"ttl": "1h", "scope": "org"},
+            "cache_control": {"type": "ephemeral", "ttl": "1h"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "system prompt",
+                            "cache_control": {"type": "ephemeral"}
+                        }
+                    ]
+                },
+                {"role": "user", "content": "hello"}
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "search", "parameters": {"type": "object"}},
+                    "cache_control": {"type": "ephemeral"}
+                }
+            ]
+        });
+        let raw = serde_json::to_vec(&input).unwrap();
+        let body = Body::parse(&raw).unwrap();
+        for attempt in [Attempt::Cloud(route().into()), Attempt::Local(Gpu::Rtx5090)] {
+            let mut out = Vec::new();
+            body.render(
+                &Dispatch {
+                    attempt,
+                    max_tokens: Tokens::new(32),
+                },
+                &mut out,
+            );
+            let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert!(parsed.get("ai_deals_session").is_none());
+            assert_eq!(parsed["prompt_cache_key"], input["prompt_cache_key"]);
+            assert_eq!(
+                parsed["prompt_cache_retention"],
+                input["prompt_cache_retention"]
+            );
+            assert_eq!(
+                parsed["prompt_cache_options"],
+                input["prompt_cache_options"]
+            );
+            assert_eq!(parsed["cache_control"], input["cache_control"]);
+            assert_eq!(parsed["messages"], input["messages"]);
+            assert_eq!(parsed["tools"], input["tools"]);
+        }
     }
 }
