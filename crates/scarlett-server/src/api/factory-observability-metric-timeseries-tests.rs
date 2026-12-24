@@ -530,3 +530,214 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn grouped_labels_with_delimiters_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "first",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":2,"labels":{"first":"east|blue","second":"green"}}),
+    )
+    .await?;
+    f.metric(
+        "second",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":3,"labels":{"first":"east","second":"blue|green"}}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["first","second"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    assert!(series.iter().any(|group| {
+        group["name"] == r"east\|blue|green"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+    }));
+    assert!(series.iter().any(|group| {
+        group["name"] == r"east|blue\|green"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grouped_numeric_null_and_literal_null_marker_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "missing",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":2,"labels":{"tag":r"\N"}}),
+    )
+    .await?;
+    f.metric(
+        "zero",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":3,"estimatedCost":0,"costUnit":"USD","labels":{"tag":r"\N"}}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["estimatedCost","tag"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    assert!(series.iter().any(|group| {
+        group["name"] == r"\N|\\N"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+    }));
+    assert!(series.iter().any(|group| {
+        group["name"] == r"0|\\N"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":0}])
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grouped_timestamps_in_the_same_second_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "whole-second",
+        "2026-02-10T10:00:00.000Z",
+        json!({"name":"latency","value":2}),
+    )
+    .await?;
+    f.metric(
+        "one-millisecond-later",
+        "2026-02-10T10:00:00.001Z",
+        json!({"name":"latency","value":3}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["timestamp"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    let whole = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing whole-second group")?;
+    let fractional = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing fractional group")?;
+    assert_eq!(fractional, format!("{whole} [001 ms]"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grouped_nullable_text_empty_and_literal_marker_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "missing-environment",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":2}),
+    )
+    .await?;
+    f.metric(
+        "empty-environment",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":3,"environment":""}),
+    )
+    .await?;
+    f.metric(
+        "literal-environment",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":4,"environment":r"\N"}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["environment"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 3);
+    assert!(series.iter().any(|group| {
+        group["name"] == r"\N"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":null}])
+    }));
+    assert!(series.iter().any(|group| {
+        group["name"] == ""
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":null}])
+    }));
+    assert!(series.iter().any(|group| {
+        group["name"] == r"\\N"
+            && group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":4,"estimatedCost":null}])
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn timestamp_grouping_aggregates_submillisecond_rows_at_wire_precision() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "first",
+        "2026-02-10T10:00:00.000001Z",
+        json!({"name":"latency","value":2}),
+    )
+    .await?;
+    f.metric(
+        "second",
+        "2026-02-10T10:00:00.000002Z",
+        json!({"name":"latency","value":3}),
+    )
+    .await?;
+    f.metric(
+        "next-millisecond",
+        "2026-02-10T10:00:00.001Z",
+        json!({"name":"latency","value":7}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["timestamp"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    let first = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":5,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing aggregated millisecond")?;
+    let second = series
+        .iter()
+        .find(|group| {
+            group["points"]
+                == json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":7,"estimatedCost":null}])
+        })
+        .and_then(|group| group["name"].as_str())
+        .ok_or("missing next millisecond")?;
+    assert_eq!(second, format!("{first} [001 ms]"));
+    Ok(())
+}
