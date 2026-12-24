@@ -238,13 +238,20 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
     if is_pull_request_card(item) {
         return Some(standalone_change_request(item));
     }
+    let tracked = item
+        .get("metadata")
+        .and_then(|m| m.get("openPullRequestNumber"))
+        .and_then(Value::as_i64);
     let sources = item
         .get("workItem")
         .and_then(|wi| wi.get("sources"))
         .and_then(Value::as_array)?;
     sources
         .iter()
-        .find(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"))
+        .filter(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"))
+        .find(|source| {
+            tracked.is_none_or(|number| pull_request_source_number(source) == Some(number))
+        })
         .map(sourced_change_request)
 }
 
