@@ -250,7 +250,7 @@ pub async fn promote(
         ))
         .fetch_one(&mut *tx)
         .await?;
-        let active_sol: i64 = sqlx::query_scalar(&format!("SELECT COALESCE(SUM(reserved_slots),0) FROM {reservations} WHERE model_tier='sol_low' AND status IN ('reserved','running') AND reservation_id<>$1")).bind(&fence.reservation_id).fetch_one(&mut *tx).await?;
+        let active_sol: i64 = sqlx::query_scalar(&format!("SELECT COALESCE(SUM(reserved_slots),0) FROM {reservations} WHERE model_tier='sol_low' AND (status='running' OR (status='reserved' AND lease_expires_at_ms>$2)) AND reservation_id<>$1")).bind(&fence.reservation_id).bind(now).fetch_one(&mut *tx).await?;
         if u64::try_from(active_sol).map_err(|_| FleetError::InvalidState)?
             >= u64::from(policy.sol_low_capacity(
                 u32::try_from(running_auto).map_err(|_| FleetError::AccountingOverflow)?,

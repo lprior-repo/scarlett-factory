@@ -21,6 +21,7 @@ pub fn output_text_item(response: &Value) -> Option<(&str, Option<&str>)> {
                     (part["type"] == "output_text")
                         .then(|| part["text"].as_str())
                         .flatten()
+                        .filter(|text| !text.is_empty())
                 })
         })?;
         Some((text, item["id"].as_str()))
@@ -269,6 +270,15 @@ mod tests {
         );
         assert_eq!(output_text(&body), Some("I can't help with that."));
         Ok(())
+    }
+
+    #[test]
+    fn empty_text_part_does_not_hide_the_answer() {
+        let body = json!({"output": [
+            {"type": "message", "id": "m1", "content": [{"type": "output_text", "text": ""}]},
+            {"type": "message", "id": "m2", "content": [{"type": "output_text", "text": "done"}]}
+        ]});
+        assert_eq!(output_text_item(&body), Some(("done", Some("m2"))));
     }
 
     #[test]

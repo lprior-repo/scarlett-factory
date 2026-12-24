@@ -12,6 +12,7 @@ use crate::turn::provider_endpoint::{post_responses, structured_user_agent};
 use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::anthropic_max_output_tokens;
 use crate::turn::rig_http::RawReply;
+use crate::turn::rig_http::once::MAX_ONCE_BODY_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuredError {
@@ -70,6 +71,8 @@ fn build_structured_client(request_timeout: Duration) -> Result<reqwest::Client,
     reqwest::Client::builder()
         .connect_timeout(STRUCTURED_CONNECT_TIMEOUT)
         .timeout(request_timeout)
+        // A redirect would carry the API key header to another host.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
 }
 
@@ -262,7 +265,7 @@ fn missing_config(provider: &str, model: &str) -> StructuredError {
 }
 
 async fn send_json(request: reqwest::RequestBuilder) -> Result<Value, StructuredError> {
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|_| StructuredError::ProviderFailed)?;
@@ -270,10 +273,17 @@ async fn send_json(request: reqwest::RequestBuilder) -> Result<Value, Structured
     if !status.is_success() {
         return Err(StructuredError::ProviderStatus(status.as_u16()));
     }
-    let raw = response
-        .bytes()
+    let mut raw = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| StructuredError::ProviderFailed)?;
+        .map_err(|_| StructuredError::ProviderFailed)?
+    {
+        if raw.len() + chunk.len() > MAX_ONCE_BODY_BYTES {
+            return Err(StructuredError::ProviderFailed);
+        }
+        raw.extend_from_slice(&chunk);
+    }
     parse_body(&raw)
 }
 
@@ -548,6 +558,50 @@ mod tests {
     fn chat_content_extracts_string() {
         let body = json!({"choices": [{"message": {"content": "{\"items\":[]}"}}]});
         assert_eq!(chat_content(&body), Ok(Some("{\"items\":[]}".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed_and_oversized_bodies_are_refused() -> Result<(), String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|error| error.to_string())?;
+        let address = listener.local_addr().map_err(|error| error.to_string())?;
+        let size = MAX_ONCE_BODY_BYTES + 2;
+        // Valid JSON, so only the size can make it fail.
+        let oversized = format!("\"{}\"", "x".repeat(MAX_ONCE_BODY_BYTES));
+        let replies = [
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{address}/leak\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{oversized}"
+            ),
+        ];
+        let server = tokio::spawn(async move {
+            for reply in replies {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        let client =
+            build_structured_client(Duration::from_secs(5)).map_err(|error| error.to_string())?;
+        let url = format!("http://{address}/");
+        assert_eq!(
+            send_json(client.post(&url)).await,
+            Err(StructuredError::ProviderStatus(302))
+        );
+        assert_eq!(
+            send_json(client.post(&url)).await,
+            Err(StructuredError::ProviderFailed)
+        );
+        server.abort();
+        Ok(())
     }
 
     #[tokio::test]

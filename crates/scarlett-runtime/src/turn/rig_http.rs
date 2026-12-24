@@ -404,25 +404,31 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
     serde_json::from_slice(bytes).map_err(|error| FactoryError::new(error.to_string()))
 }
 
+/// A failed reply may be an HTML or plain-text page. Its status decides whether
+/// the turn is retried, so only a successful reply must be JSON.
+fn provider_reply(reply: &RawReply) -> Result<ProviderReply, FactoryError> {
+    let raw = String::from_utf8_lossy(&reply.body).into_owned();
+    let body = match parse_json(&reply.body) {
+        Ok(body) => body,
+        Err(error) if (200..300).contains(&reply.status) => return Err(error),
+        Err(_) => serde_json::Value::String(raw.clone()),
+    };
+    Ok(ProviderReply {
+        status: reply.status,
+        body,
+        raw,
+    })
+}
+
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw_blocking(request)?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
+        provider_reply(&self.send_raw_blocking(request)?)
     }
 }
 
 impl AsyncProvider for RigHttp {
     async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw(request).await?;
-        Ok(ProviderReply {
-            status: reply.status,
-            body: parse_json(&reply.body)?,
-            raw: String::from_utf8_lossy(&reply.body).into_owned(),
-        })
+        provider_reply(&self.send_raw(request).await?)
     }
 }
 
@@ -515,6 +521,19 @@ mod pool_tests {
         assert_eq!(pool.clients.len(), MAX_SCOPED_CLIENTS);
         assert_eq!(pool.insertion_order.len(), MAX_SCOPED_CLIENTS);
         assert!(!pool.clients.contains_key(&oldest));
+    }
+
+    #[test]
+    fn html_error_page_keeps_its_status_but_a_success_must_be_json() {
+        let page = |status| RawReply {
+            status,
+            body: "<html>Bad Gateway</html>".into(),
+            headers: HeaderMap::new(),
+        };
+        let failed = provider_reply(&page(502)).expect("a failed reply keeps its status");
+        assert_eq!(failed.status, 502);
+        assert_eq!(failed.body, "<html>Bad Gateway</html>");
+        assert!(provider_reply(&page(200)).is_err());
     }
 }
 

@@ -249,7 +249,7 @@ fn step_value(
         "dynamicToolCalls": [],
         "dynamicToolResults": [],
         "files": [],
-        "finishReason": if text.is_some() {"stop"} else {"tool-calls"},
+        "finishReason": if step.calls.is_empty() {"stop"} else {"tool-calls"},
         "providerMetadata": {"openai": {"responseId": response_id(&step.response)}},
         "reasoning": [],
         "reasoningText": "",
@@ -472,6 +472,18 @@ mod tests {
             .ok_or_else(|| FactoryError::new("no parts"))?;
         let kinds: Vec<&str> = parts.iter().filter_map(|p| p["type"].as_str()).collect();
         assert_eq!(kinds, ["tool-a", "tool-b", "text"]);
+        Ok(())
+    }
+
+    #[test]
+    fn finish_reason_follows_the_calls_not_the_text() -> Result<(), FactoryError> {
+        let mut talking = step(vec![call("a")]);
+        talking.response["output"] = json!([
+            {"type":"message","id":"msg_1","content":[{"type":"output_text","text":"checking"}]}
+        ]);
+        let body = with_ctx(|ctx| project(&Steps::new(talking, vec![step(vec![])]), ctx))?;
+        assert_eq!(body["steps"][0]["finishReason"], "tool-calls");
+        assert_eq!(body["steps"][1]["finishReason"], "stop");
         Ok(())
     }
 
