@@ -54,6 +54,8 @@ pub struct RecordedReviewVerdict {
     pub self_review_rounds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip)]
+    pub card_revision: i32,
 }
 
 #[derive(Debug, Error)]
@@ -369,6 +371,7 @@ async fn record_pull_request_review(
         reviewed_at: recorded_at,
         self_review_rounds: None,
         note: None,
+        card_revision: card.revision.saturating_add(1),
     })
 }
 
@@ -442,6 +445,7 @@ async fn record_self_review(
         self_review_rounds: Some(rounds),
         note: (request.verdict == ReviewVerdict::RequestChanges)
             .then(|| format!("Factory moves the card to {to} once this run ends.")),
+        card_revision: card.revision.saturating_add(1),
     })
 }
 

@@ -171,6 +171,8 @@ impl OutcomeClaim {
     }
 }
 
+const MAX_REVIEW_ROUNDS: u64 = 3;
+
 #[derive(FromRow)]
 struct Card {
     id: String,
@@ -191,6 +193,7 @@ pub(super) struct OutcomeTool {
     board_revision: i32,
     phases: Map<String, Value>,
     current: String,
+    reviewed: bool,
 }
 
 pub(super) async fn prepare(
@@ -258,6 +261,7 @@ pub(super) async fn prepare(
         board_revision: board.revision,
         phases,
         current,
+        reviewed: false,
     }))
 }
 
@@ -349,6 +353,107 @@ impl OutcomeTool {
             json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
             "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
         )
+    }
+
+    pub(super) fn reviewed(&self) -> bool {
+        self.reviewed
+    }
+
+    pub(super) fn project(&self) -> &str {
+        &self.card.project
+    }
+
+    fn rework_outcome(&self) -> Option<String> {
+        phase_outcomes(&self.phases, &self.phases[&self.current], &self.current)
+            .filter(|choice| {
+                self.phases.get(choice.to).is_some_and(|phase| {
+                    phase["kind"] == "working"
+                        && phase["runner"]["context"] != "review"
+                        && allows_destination(phase, &self.current)
+                })
+            })
+            .last()
+            .map(|choice| choice.key.to_owned())
+    }
+
+    async fn wrote_pull_request(&self, storage: &ProjectReads) -> Result<bool, String> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_board_items b
+                 JOIN factory_work_item_sources s ON s.org_id = b.org_id
+                  AND s.factory_project_id = b.factory_project_id
+                  AND s.work_item_id = b.work_item_id
+                 WHERE b.org_id = 'local' AND b.factory_project_id = $1 AND b.id::text = $2
+                   AND s.source_type = 'pull-request' AND s.state = 'open'
+                   AND s.metadata->'factoryAuthored' = 'true'::jsonb
+                   AND s.metadata->'githubPullRequestNumber' = b.metadata->'openPullRequestNumber')",
+        )
+        .bind(&self.card.project)
+        .bind(&self.card.id)
+        .fetch_one(&storage.pool)
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    pub(super) async fn settle_review(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        verdict: &super::factory_turn_review::RecordedVerdict,
+    ) -> Result<String, String> {
+        self.reviewed = true;
+        self.card.revision = verdict.card_revision;
+        let rounds = if verdict.approved {
+            0
+        } else {
+            self.card.metadata["reviewRounds"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(1)
+        };
+        self.card.revision = self
+            .persist(
+                storage,
+                claim,
+                json!({"reviewRounds":rounds,"reviewFindings":verdict.findings}),
+                None,
+            )
+            .await?;
+        feed.touch(&self.card.project);
+        if verdict.approved {
+            return Ok(
+                "The card stays here until a person merges the pull request. Finish your reply, then stop."
+                    .to_owned(),
+            );
+        }
+        if !self.wrote_pull_request(storage).await? {
+            return Ok(
+                "Factory did not write this pull request, so the card stays here for a person. Finish your reply, then stop."
+                    .to_owned(),
+            );
+        }
+        if rounds >= MAX_REVIEW_ROUNDS {
+            return Ok(format!(
+                "Changes were requested {rounds} times, so the card stays here for a person to decide. Finish your reply, then stop."
+            ));
+        }
+        let Some(outcome) = self.rework_outcome() else {
+            return Ok(
+                "The card stays here for a person. Finish your reply, then stop.".to_owned(),
+            );
+        };
+        let reported = self
+            .execute(
+                storage,
+                feed,
+                claim,
+                &json!({"outcome":outcome,"reason":format!("The review requested changes: {}", verdict.findings)}),
+            )
+            .await?;
+        Ok(format!(
+            "Factory moves the card back to {} once this run ends. Finish your reply, then stop.",
+            reported["to"].as_str().unwrap_or(&outcome)
+        ))
     }
 
     fn plan_approved(&self) -> bool {

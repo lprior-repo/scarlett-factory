@@ -172,6 +172,35 @@ impl WriteAccess<'_> {
         matching.next().is_none().then_some(result)
     }
 
+    pub(in crate::units) async fn close_pull(&self, slug: &str, old: i64, new: u64) -> bool {
+        if !valid_slug(slug) {
+            return false;
+        }
+        let sent = |request: reqwest::RequestBuilder, body: Value| async move {
+            request
+                .bearer_auth(&*self.token)
+                .header(reqwest::header::USER_AGENT, "scarlett-factory")
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                .json(&body)
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success())
+        };
+        let closed = sent(
+            self.client
+                .patch(format!("{}/repos/{slug}/pulls/{old}", self.api)),
+            serde_json::json!({"state":"closed"}),
+        )
+        .await;
+        closed
+            && sent(
+                self.client
+                    .post(format!("{}/repos/{slug}/issues/{old}/comments", self.api)),
+                serde_json::json!({"body":format!("Replaced by #{new}, which addresses the review.")}),
+            )
+            .await
+    }
+
     pub(in crate::units) async fn create_pull(
         &self,
         slug: &str,

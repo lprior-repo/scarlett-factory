@@ -17,6 +17,7 @@ pub(super) const SOURCE: &str = "factory_review_source";
 pub(super) const VERDICT: &str = "factory_record_review_verdict";
 
 const OPEN_ATTEMPTS: u32 = 3;
+const MAX_FINDINGS_CHARS: usize = 6000;
 
 pub(super) async fn open_pull_request(
     checkout: &Checkout,
@@ -50,6 +51,66 @@ pub(super) async fn open_pull_request(
         }
     }
     Err("GitHub did not open the pull request".to_owned())
+}
+
+pub(super) async fn close_replaced_pull_requests(
+    pool: &PgPool,
+    checkout: &Checkout,
+    project: &str,
+    card: &str,
+    pull: &PullRequest,
+) -> Result<(), String> {
+    let number = i64::try_from(pull.number).map_err(|error| error.to_string())?;
+    let replaced = retire_replaced_sources(pool, project, card, number)
+        .await
+        .map_err(|error| error.to_string())?;
+    if replaced.is_empty() {
+        return Ok(());
+    }
+    let slug = checkout
+        .remote_url()
+        .and_then(github_slug)
+        .ok_or("the repository is not on GitHub")?;
+    let token = checkout
+        .remote_token()?
+        .ok_or("the repository has no GitHub credential")?;
+    let auth = GithubTokenAuth::new(token, None).map_err(|error| error.to_string())?;
+    let access = auth.write_access();
+    for old in replaced {
+        if !access.close_pull(slug, old, pull.number).await {
+            tracing::warn!(
+                old,
+                new = number,
+                "replaced pull request could not be closed"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn retire_replaced_sources(
+    pool: &PgPool,
+    project: &str,
+    card: &str,
+    number: i64,
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE factory_work_item_sources
+         SET state = 'closed', metadata = metadata || '{\"state\":\"closed\"}'::jsonb,
+             revision = revision + 1, updated_at = now()
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND work_item_id = (SELECT work_item_id FROM factory_board_items
+               WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2)
+           AND source_type = 'pull-request' AND state = 'open'
+           AND metadata->'factoryAuthored' = 'true'::jsonb
+           AND (metadata->>'githubPullRequestNumber')::bigint <> $3
+         RETURNING (metadata->>'githubPullRequestNumber')::bigint",
+    )
+    .bind(project)
+    .bind(card)
+    .bind(number)
+    .fetch_all(pool)
+    .await
 }
 
 fn github_slug(remote: &str) -> Option<&str> {
@@ -114,8 +175,15 @@ pub(super) struct ReviewTools {
 #[serde(deny_unknown_fields)]
 struct Verdict<'a> {
     verdict: &'a str,
+    findings: &'a str,
     #[serde(rename = "reviewedHeadSha")]
     reviewed_head_sha: &'a str,
+}
+
+pub(super) struct RecordedVerdict {
+    pub(super) approved: bool,
+    pub(super) findings: String,
+    pub(super) card_revision: i32,
 }
 
 impl ReviewTools {
@@ -186,32 +254,45 @@ impl ReviewTools {
             } else {
                 json!({"type":"function","function":{
                     "name":VERDICT,
-                    "description":"Record the review verdict on this card for the reviewed head commit. State the findings in your reply before you call this.",
+                    "description":"Record the review verdict on this card for the reviewed head commit. Factory then decides where the card goes: requested changes send it back to be rebuilt with your findings, an approved pull request waits for a person to merge it.",
                     "parameters":{"type":"object","properties":{
                         "verdict":{"type":"string","enum":["approve","request changes"]},
+                        "findings":{"type":"string","minLength":1,"description":"What must change, each with file, line and how to fix it. The next build reads only this. For an approval, what you checked."},
                         "reviewedHeadSha":{"type":"string","enum":[self.change.head]}},
-                        "required":["verdict","reviewedHeadSha"],"additionalProperties":false}
+                        "required":["verdict","findings","reviewedHeadSha"],"additionalProperties":false}
                 }})
             }
         })
     }
 
-    pub(super) async fn run(&self, feed: &Feed, name: &str, args: &Value) -> Value {
+    pub(super) async fn run(
+        &self,
+        feed: &Feed,
+        name: &str,
+        args: &Value,
+    ) -> (Value, Option<RecordedVerdict>) {
         if name == SOURCE {
-            return json!({"base":self.change.base,"head":self.change.head,
-                "diff":self.change.diff,"truncated":self.change.truncated});
+            return (
+                json!({"base":self.change.base,"head":self.change.head,
+                "diff":self.change.diff,"truncated":self.change.truncated}),
+                None,
+            );
         }
         match self.record(args).await {
-            Ok(recorded) => {
+            Ok((result, recorded)) => {
                 feed.touch(&self.project);
-                recorded
+                (result, Some(recorded))
             }
-            Err(reason) => json!({"isError":true,"content":reason}),
+            Err(reason) => (json!({"isError":true,"content":reason}), None),
         }
     }
 
-    async fn record(&self, args: &Value) -> Result<Value, String> {
+    async fn record(&self, args: &Value) -> Result<(Value, RecordedVerdict), String> {
         let input = Verdict::deserialize(args).map_err(|error| error.to_string())?;
+        let findings = input.findings.trim();
+        if findings.is_empty() {
+            return Err("findings must not be empty".to_owned());
+        }
         let verdict = match input.verdict {
             "approve" => ReviewVerdict::Approve,
             "request changes" => ReviewVerdict::RequestChanges,
@@ -236,12 +317,19 @@ impl ReviewTools {
                 tool_call_id: None,
                 verdict,
                 reviewed_head_sha: &self.change.head,
-                findings: None,
+                findings: Some(findings),
             },
         )
         .await
         .map_err(|error| error.to_string())?;
-        serde_json::to_value(recorded).map_err(|error| error.to_string())
+        let settled = RecordedVerdict {
+            approved: verdict == ReviewVerdict::Approve,
+            findings: findings.chars().take(MAX_FINDINGS_CHARS).collect(),
+            card_revision: recorded.card_revision,
+        };
+        serde_json::to_value(recorded)
+            .map(|result| (result, settled))
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -264,6 +352,59 @@ mod tests {
         let body = payload["body"].as_str().unwrap_or_default();
         assert!(body.starts_with("Last page was lost.\n\n"));
         assert!(body.contains("card-1"));
+    }
+
+    #[tokio::test]
+    async fn a_new_pull_request_retires_only_the_cards_own_open_ones()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            &db.url(),
+        );
+        let pool = &storage.pool;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let card = "f3400000-0000-4000-8000-000000000013";
+        sqlx::query(
+            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
+                 stages, stage_history, sessions, metadata, revision, created_by, created_at,
+                 updated_at, changed_at)
+             VALUES ($1::uuid, 'local', 'project', 'card', 'work', '[]', '[]', '{}', '{}', 1,
+                 'local', now(), now(), now())",
+        )
+        .bind(card)
+        .execute(pool)
+        .await?;
+        for (work, number, state, authored) in [
+            ("card", 1, "closed", true),
+            ("card", 2, "open", true),
+            ("card", 3, "open", false),
+            ("card", 4, "open", true),
+            ("other", 5, "open", true),
+        ] {
+            sqlx::query(
+                "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id,
+                    work_item_id, provider, integration_id, source_type, external_id, state,
+                    labels, metadata, role, revision, created_at, updated_at)
+                 VALUES (gen_random_uuid(), 'local', 'project', $1, 'github', 'github',
+                    'pull-request', $2, $3, '[]', $4, 'attached', 1, now(), now())",
+            )
+            .bind(work)
+            .bind(format!("pull-request:{number}"))
+            .bind(state)
+            .bind(json!({"githubPullRequestNumber":number,"factoryAuthored":authored}))
+            .execute(pool)
+            .await?;
+        }
+        assert_eq!(
+            retire_replaced_sources(pool, "project", card, 4).await?,
+            [2]
+        );
+        assert!(
+            retire_replaced_sources(pool, "project", card, 4)
+                .await?
+                .is_empty()
+        );
+        Ok(())
     }
 
     #[test]

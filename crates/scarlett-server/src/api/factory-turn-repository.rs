@@ -366,7 +366,7 @@ impl Repository {
         };
         tools.push(read_schema());
         if self.writable().await? {
-            tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Add, edit or delete ordinary files. This run started from a fresh checkout of the base branch: edits from earlier runs in this conversation, published or not, are not in it. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if let Some(candidate) = self
                 .checkout
                 .publish_branch()

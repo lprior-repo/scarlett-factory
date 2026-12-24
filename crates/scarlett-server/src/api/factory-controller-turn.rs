@@ -4045,11 +4045,31 @@ impl TurnTools {
         .await;
         let attached = match opened {
             Ok(None) => return,
-            Ok(Some(pull)) => report
-                .tool
-                .attach_pull_request(&report.storage, &report.feed, &report.claim, &pull, commit)
-                .await
-                .map(|()| json!({"number":pull.number,"url":pull.url})),
+            Ok(Some(pull)) => {
+                let attached = report
+                    .tool
+                    .attach_pull_request(
+                        &report.storage,
+                        &report.feed,
+                        &report.claim,
+                        &pull,
+                        commit,
+                    )
+                    .await;
+                if attached.is_ok()
+                    && let Err(error) = review::close_replaced_pull_requests(
+                        &report.storage.pool,
+                        repository.checkout(),
+                        report.tool.project(),
+                        report.tool.card_id(),
+                        &pull,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "replaced pull requests were not closed");
+                }
+                attached.map(|()| json!({"number":pull.number,"url":pull.url}))
+            }
             Err(reason) => Err(reason),
         };
         match attached {
@@ -4149,6 +4169,17 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             if name == "factory_report_outcome"
                 && let Some(report) = &mut tools.outcome
             {
+                if tools
+                    .review
+                    .as_ref()
+                    .is_some_and(|(review, _)| review.offers(review::VERDICT))
+                {
+                    return Ok(if report.tool.reviewed() {
+                        json!({"status":"reported","note":"The recorded verdict already decides where the card goes. Finish your reply, then stop."})
+                    } else {
+                        json!({"isError":true,"content":"Record the verdict with factory_record_review_verdict instead. It decides where the card goes."})
+                    });
+                }
                 return report
                     .tool
                     .execute(&report.storage, &report.feed, &report.claim, args)
@@ -4169,7 +4200,16 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             if let Some((review, feed)) = &tools.review
                 && review.offers(name)
             {
-                return Ok(review.run(feed, name, args).await);
+                let (mut result, recorded) = review.run(feed, name, args).await;
+                if let (Some(verdict), Some(report)) = (recorded, &mut tools.outcome) {
+                    let note = report
+                        .tool
+                        .settle_review(&report.storage, &report.feed, &report.claim, &verdict)
+                        .await
+                        .map_err(FactoryError::new)?;
+                    result["note"] = Value::String(note);
+                }
+                return Ok(result);
             }
             let Some(sandbox) = tools.sandbox.as_mut() else {
                 return Ok(json!({"toolId":name,"isError":true,"content":format!(
