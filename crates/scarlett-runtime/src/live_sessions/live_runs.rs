@@ -60,8 +60,15 @@ impl LiveRunRegistry {
     }
 
     pub fn mark_suspended(&self, run_id: &str) {
-        if let Some(run) = self.runs().get_mut(run_id) {
+        let changed = if let Some(run) = self.runs().get_mut(run_id) {
+            let changed = !run.suspended;
             run.suspended = true;
+            changed
+        } else {
+            false
+        };
+        if changed {
+            self.released.notify_waiters();
         }
     }
 
@@ -102,7 +109,9 @@ impl LiveRunRegistry {
     }
 
     pub fn admission_changed(&self) -> impl Future<Output = ()> + '_ {
-        self.released.notified()
+        let mut notified = Box::pin(self.released.notified());
+        notified.as_mut().enable();
+        notified
     }
 
     pub fn notify_admission_changed(&self) {
@@ -110,23 +119,25 @@ impl LiveRunRegistry {
     }
 
     pub async fn wait_for_idle(&self, thread_id: &str) {
-        loop {
-            let released = self.released.notified();
-            if self.blocking_run_on(thread_id).is_none() {
-                return;
-            }
-            released.await;
-        }
+        self.wait_for_registry_change_while(|| self.blocking_run_on(thread_id).is_some())
+            .await;
     }
 
     pub async fn wait_for_quiescent(&self, thread_id: &str) {
-        loop {
-            let released = self.released.notified();
-            if !self
-                .runs()
+        self.wait_for_registry_change_while(|| {
+            self.runs()
                 .values()
                 .any(|run| run.thread_id == thread_id && run.blocking && !run.suspended)
-            {
+        })
+        .await;
+    }
+
+    async fn wait_for_registry_change_while(&self, mut should_wait: impl FnMut() -> bool) {
+        loop {
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if !should_wait() {
                 return;
             }
             released.await;
@@ -257,9 +268,68 @@ impl Drop for RunGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn admission_changed_registers_before_the_notification() {
+        let registry = LiveRunRegistry::default();
+        let changed = registry.admission_changed();
+
+        registry.notify_admission_changed();
+
+        tokio::time::timeout(Duration::from_secs(1), changed)
+            .await
+            .expect("notification after future creation must not be lost");
+    }
+
+    #[tokio::test]
+    async fn wait_for_idle_wakes_when_blocking_run_finishes() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", true);
+        let mut transitioned = false;
+
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            registry.wait_for_registry_change_while(|| {
+                let blocked = registry.blocking_run_on("thread-a").is_some();
+                if blocked && !transitioned {
+                    transitioned = true;
+                    registry.finish_run("run-1");
+                }
+                blocked
+            }),
+        )
+        .await
+        .expect("idle waiter should wake after run completion");
+    }
+
+    #[tokio::test]
+    async fn wait_for_quiescent_wakes_when_blocking_run_suspends() {
+        let registry = LiveRunRegistry::default();
+        let registry = Arc::new(registry);
+        let _run = registry.begin_run("thread-a", "run-1", true);
+        let mut transitioned = false;
+
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            registry.wait_for_registry_change_while(|| {
+                let active = registry
+                    .runs()
+                    .values()
+                    .any(|run| run.thread_id == "thread-a" && run.blocking && !run.suspended);
+                if active && !transitioned {
+                    transitioned = true;
+                    registry.mark_suspended("run-1");
+                }
+                active
+            }),
+        )
+        .await
+        .expect("quiescent waiter should wake after run suspension");
     }
 
     #[test]

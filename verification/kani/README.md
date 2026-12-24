@@ -53,7 +53,11 @@ The existing guard harnesses use the same function, e.g. `run_kani credit_guard_
 - `proofs::resource_addition_checks_all_dimensions_for_overflow`: checks production checked resource addition over full-domain inputs, including each component's overflow branch.
 - `proofs::global_capacity_remaining_is_bounded_and_rejects_exhaustion_overflow`: constrains only the cap to the production range 1..=400 and checks arbitrary active-slot counts, exact exhaustion, and exact over-capacity rejection.
 
-The capacity harness constrains `cap` to the valid range `1..=400`, with endpoint covers. Constructor harnesses constrain the ratio only to the documented unsupported gap or supported default range and cover the endpoints. Worker/reservation counts and resource inputs are otherwise arbitrary. There are no stubs, contracts, unsafe blocks, custom unwind bounds, or harness-local loops. Fleet harnesses have not been Kani-verified.
+The capacity harness constrains `cap` to the valid range `1..=400`, with endpoint covers. Constructor harnesses constrain the ratio only to the documented unsupported gap or supported default range and cover the endpoints. Worker/reservation counts and resource inputs are otherwise arbitrary. There are no stubs, contracts, unsafe blocks, or harness-local loops. Fleet harnesses have not been Kani-verified.
+
+## Unwind bounds
+
+Kani's default unwinding is one iteration, which cannot execute the `Vec` allocations, `format!` formatting, or the planner's internal loops. Harnesses that build snapshots or call `FleetPlan::build` therefore carry explicit `#[kani::unwind(...)]` attributes sized to their concrete loop bounds (worker/reservation construction plus planner internals), so the checks are sound rather than silently truncated. Pure-arithmetic harnesses over fixed-size data (`sol_low_*` ratio helpers, `resource_*` overflow checks, `credit_guard_*`, `generation_*`, `stale_generation_*`, `publication_requires_*`, `recovery_refunds_*`) stay on the default unwind because they contain no loops or heap allocation; if CBMC reports an unwinding assertion on any of them, add an explicit bound rather than raising the global default.
 
 ## Historical guard-only evidence
 

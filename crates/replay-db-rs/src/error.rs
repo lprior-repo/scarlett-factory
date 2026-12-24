@@ -6,7 +6,12 @@ pub enum ReplayDbError {
     ToolMissing { tool: &'static str, path: PathBuf },
 
     #[error("spawn failed for {tool}: {message}")]
-    Spawn { tool: &'static str, message: String },
+    Spawn {
+        tool: &'static str,
+        message: String,
+        #[source]
+        error: Box<std::io::Error>,
+    },
 
     #[error("{tool} exceeded its timeout")]
     ToolTimeout { tool: &'static str },
@@ -35,5 +40,10 @@ pub enum ReplayDbError {
     Sqlx(#[from] sqlx::Error),
 
     #[error("cannot remove cluster directory {path}: {message}")]
-    Removal { path: PathBuf, message: String },
+    Removal {
+        path: PathBuf,
+        message: String,
+        #[source]
+        error: Box<std::io::Error>,
+    },
 }

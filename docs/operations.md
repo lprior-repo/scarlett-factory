@@ -695,7 +695,7 @@ Do not start a server from before this upgrade on the upgraded database. That se
 
 ## 13. Rollback
 
-Rollback changes only the program files. It does not change the database.
+Rollback changes only the program files. It does not change the database. The installer's fresh-backup check applies to forward activation, not `--rollback`: after restoring the pre-upgrade backup, the older dump is expected and should not block the final rollback step.
 
 Use the rollback command only when no database upgrade has run, or after you restore the pre-upgrade backup. Rollback needs two installed releases and an existing `native.env`:
 

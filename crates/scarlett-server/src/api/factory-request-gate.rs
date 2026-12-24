@@ -247,22 +247,10 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
 }
 
 pub(super) fn local_host(request: &Request) -> bool {
-    let authority = request
-        .uri()
-        .authority()
-        .map(|authority| authority.as_str().to_owned())
-        .or_else(|| {
-            request
-                .headers()
-                .get(header::HOST)?
-                .to_str()
-                .ok()
-                .map(str::to_owned)
-        });
-    authority
-        .and_then(|authority| url::Url::parse(&format!("http://{authority}")).ok())
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .is_some_and(|host| loopback(&host))
+    let Some(request_origin) = request_origin(request) else {
+        return false;
+    };
+    request_origin.host_str().is_some_and(loopback)
 }
 
 pub(super) fn local_request(request: &Request) -> bool {
@@ -276,12 +264,59 @@ pub(super) fn local_request(request: &Request) -> bool {
     if origins.next().is_some() {
         return false;
     }
-    origin
+    let Some(origin) = origin
         .to_str()
         .ok()
         .and_then(|origin| url::Url::parse(origin).ok())
-        .and_then(|origin| origin.host_str().map(str::to_owned))
-        .is_some_and(|origin| loopback(&origin))
+        .filter(valid_origin)
+    else {
+        return false;
+    };
+    let Some(request_origin) = request_origin(request) else {
+        return false;
+    };
+    origin.scheme() == request_origin.scheme()
+        && origin
+            .host_str()
+            .zip(request_origin.host_str())
+            .is_some_and(|(origin_host, request_host)| {
+                loopback(origin_host)
+                    && origin_host.eq_ignore_ascii_case(request_host)
+                    && origin.port_or_known_default() == request_origin.port_or_known_default()
+            })
+}
+
+fn valid_origin(origin: &url::Url) -> bool {
+    matches!(origin.scheme(), "http" | "https")
+        && origin.username().is_empty()
+        && origin.password().is_none()
+        && origin.path() == "/"
+        && origin.query().is_none()
+        && origin.fragment().is_none()
+}
+
+fn request_origin(request: &Request) -> Option<url::Url> {
+    let scheme = match request.uri().scheme_str() {
+        Some(scheme @ ("http" | "https")) => scheme,
+        Some(_) => return None,
+        None => match request.headers().get("x-forwarded-proto") {
+            Some(value) => {
+                let value = value.to_str().ok()?.trim();
+                if !matches!(value, "http" | "https") {
+                    return None;
+                }
+                value
+            }
+            None => "http",
+        },
+    };
+    let authority = request
+        .uri()
+        .authority()
+        .map(|authority| authority.as_str())
+        .or_else(|| request.headers().get(header::HOST)?.to_str().ok())?;
+    let origin = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
+    valid_origin(&origin).then_some(origin)
 }
 
 fn loopback(host: &str) -> bool {
@@ -487,7 +522,7 @@ mod tests {
                 "{method} {path} accepted a remote Origin"
             );
 
-            let local_origin = request(method, &path, "127.0.0.1:4111", "http://localhost:4111");
+            let local_origin = request(method, &path, "127.0.0.1:4111", "http://127.0.0.1:4111");
             assert!(
                 response(&local_origin).is_none(),
                 "{method} {path} rejected a local Host and Origin"
@@ -531,12 +566,59 @@ mod tests {
                 "{method} {path} accepted a remote Origin"
             );
 
-            let local_request = request(method, path, "127.0.0.1:4111", "http://localhost:4111");
+            let local_request = request(method, path, "127.0.0.1:4111", "http://127.0.0.1:4111");
             assert!(
                 response(&local_request).is_none(),
                 "{method} {path} rejected a local request"
             );
         }
+    }
+
+    #[test]
+    fn local_origin_must_match_request_scheme_host_and_effective_port() {
+        let path = "/web/config/custom-providers";
+        for (origin, host, message) in [
+            ("http://127.0.0.1:4112", "127.0.0.1:4111", "different port"),
+            (
+                "https://127.0.0.1:4111",
+                "127.0.0.1:4111",
+                "different scheme",
+            ),
+            ("http://localhost:4111", "127.0.0.1:4111", "different host"),
+        ] {
+            let request = request("POST", path, host, origin);
+            let gated = response(&request).expect("cross-origin mutation must be gated");
+            assert_eq!(
+                gated.status(),
+                StatusCode::UNAUTHORIZED,
+                "accepted a local Origin with {message}"
+            );
+        }
+
+        let default_http_port = request("POST", path, "127.0.0.1:80", "http://127.0.0.1");
+        assert!(
+            response(&default_http_port).is_none(),
+            "omitted HTTP port must match the request's effective default port"
+        );
+
+        let no_origin = local("POST", path);
+        assert!(
+            response(&no_origin).is_none(),
+            "same-origin local requests without Origin must remain accepted"
+        );
+
+        let forwarded_https = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("host", "127.0.0.1:4111")
+            .header("x-forwarded-proto", "https")
+            .header("origin", "https://127.0.0.1:4111")
+            .body(Body::empty())
+            .expect("valid forwarded request");
+        assert!(
+            response(&forwarded_https).is_none(),
+            "a trusted forwarded HTTPS scheme must be compared to Origin"
+        );
     }
 
     #[test]

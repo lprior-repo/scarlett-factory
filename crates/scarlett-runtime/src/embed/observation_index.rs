@@ -9,7 +9,15 @@ pub enum Error {
 }
 
 pub fn ivfflat_lists(row_count: u64) -> u64 {
-    let scaled = ((row_count as f64).sqrt() * 2.0).floor() as u64;
+    // f64 loses integer precision above 2^53; for sqrt estimation only
+    // truncation noise matters, and the clamp below bounds the result anyway.
+    // Still, saturate huge inputs to the clamp maximum to keep the math exact.
+    const ROW_PRECISION_LIMIT: u64 = 1 << 53;
+    let scaled = if row_count > ROW_PRECISION_LIMIT {
+        4000
+    } else {
+        ((row_count as f64).sqrt() * 2.0).floor() as u64
+    };
     scaled.clamp(100, 4000)
 }
 

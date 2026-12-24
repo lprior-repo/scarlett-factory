@@ -119,6 +119,7 @@ impl ReplayDb {
         fs::remove_dir_all(&self.root).map_err(|error| ReplayDbError::Removal {
             path: self.root.clone(),
             message: error.to_string(),
+            error: Box::new(error),
         })?;
         Ok(())
     }

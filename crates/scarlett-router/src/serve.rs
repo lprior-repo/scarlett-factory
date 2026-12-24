@@ -129,9 +129,27 @@ impl Upstream for ReqwestUpstream {
             request_id,
             stream: response
                 .bytes_stream()
-                .map(|chunk| chunk.map_err(|e| io::Error::other(e.to_string())))
+                .map(|chunk| chunk.map_err(|e| io::Error::other(UpstreamIoError(e))))
                 .boxed(),
         })
+    }
+}
+
+/// Wraps a `reqwest::Error` behind an `io::Error` while keeping the original
+/// error reachable via [`std::error::Error::source`], so retry logic can
+/// classify failures instead of matching on flattened strings.
+#[derive(Debug)]
+struct UpstreamIoError(reqwest::Error);
+
+impl std::fmt::Display for UpstreamIoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "upstream stream error: {}", self.0)
+    }
+}
+
+impl std::error::Error for UpstreamIoError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
     }
 }
 
