@@ -599,9 +599,14 @@ async fn commit_once(
     if moved {
         move_history(&mut stage_history, from, request, now);
     }
+    let review_reset = moved && request.cause != "phase_outcome";
     if changed {
         sqlx::query(
             "UPDATE factory_board_items SET autonomy_armed_at = NULL,
+                 metadata = CASE WHEN $7::bool THEN
+                   (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
+                     - 'reviewRounds' - 'reviewFindings'
+                   ELSE metadata::jsonb END,
                  stages = CASE WHEN $2 THEN $3 ELSE stages END,
                  stage_history = CASE WHEN $2 THEN $4 ELSE stage_history END,
                  revision = $5, updated_at = CASE WHEN $2 THEN $6 ELSE updated_at END,
@@ -615,6 +620,7 @@ async fn commit_once(
         .bind(sqlx::types::Json(stage_history))
         .bind(next_revision)
         .bind(now)
+        .bind(review_reset)
         .execute(&mut *tx)
         .await?;
     }
@@ -2440,6 +2446,44 @@ mod tests {
             .fetch_one(&lab.pool)
             .await?;
         assert_eq!(receipts, 0);
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn a_manual_move_off_review_resets_the_review_rounds() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_review_rounds").await? else {
+            return Ok(());
+        };
+        seed(
+            &lab.pool,
+            r#"["execute"]"#,
+            Some(r#"{"openPullRequestNumber":7,"pullRequestHeadSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reviewRounds":3,"reviewFindings":"lib.rs is wrong","reviewVerdict":"request changes","reviewedPullRequestNumber":7,"reviewedHeadSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#),
+            3,
+        ).await?;
+        assert!(matches!(
+            commit_manual(
+                &lab.pool,
+                &request("rounds-reset", 1, 3),
+                ManualMove::Working,
+                |_| Some(Allowance::Allowed)
+            )
+            .await?,
+            Outcome::Evaluated { changed: true, .. }
+        ));
+        let metadata: Value =
+            sqlx::query_scalar("SELECT metadata FROM factory_board_items WHERE id = $1::uuid")
+                .bind(CARD)
+                .fetch_one(&lab.pool)
+                .await?;
+        assert!(
+            metadata.get("reviewRounds").is_none(),
+            "reviewRounds survived a manual move off the review stage: {metadata}"
+        );
+        assert!(
+            metadata.get("reviewFindings").is_none(),
+            "reviewFindings survived a manual move off the review stage: {metadata}"
+        );
         lab.finish().await
     }
 }
