@@ -346,11 +346,14 @@ async fn record_pull_request_review(
         });
     }
     let reviewed_number = reviewed_pull_request_number(card);
+    let findings = normalize_findings(request.findings)?;
     let recorded_at = db_timestamp(transaction).await?;
     let mut metadata = card.metadata.as_object().cloned().unwrap_or_default();
     metadata.insert("reviewVerdict".into(), request.verdict.as_str().into());
     metadata.insert("reviewedHeadSha".into(), head_sha.into());
     metadata.insert("reviewedAt".into(), recorded_at.as_str().into());
+    metadata.insert("reviewFindings".into(), findings.into());
+    metadata.remove("reviewCommentPosted");
     if let Some(number) = reviewed_number {
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));
     }

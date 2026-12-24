@@ -185,6 +185,42 @@ pub(super) struct RecordedVerdict {
     pub(super) findings: String,
     pub(super) card_revision: i32,
 }
+/// The target branch of the card's GitLab merge request, which its review
+/// diffs against. Cards without one return `None` and keep the parent range.
+async fn merge_request_base_branch(
+    pool: &PgPool,
+    project: &str,
+    card: &str,
+) -> Result<Option<String>, String> {
+    let sources: Vec<(bool, Option<String>)> = sqlx::query_as(
+        "SELECT COALESCE(s.metadata->>'state' = 'open', false), s.metadata->>'baseBranch'
+         FROM factory_board_items b
+         JOIN factory_work_item_sources s ON s.org_id = b.org_id
+           AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
+         WHERE b.org_id = 'local' AND b.factory_project_id = $1 AND b.id::text = $2
+           AND s.integration_id = 'gitlab' AND s.source_type = 'pull-request'",
+    )
+    .bind(project)
+    .bind(card)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let mut open = sources.iter().filter(|(open, _)| *open);
+    let base = match (sources.as_slice(), open.next(), open.next()) {
+        ([], ..) => return Ok(None),
+        ([(_, base)], ..) | (_, Some((_, base)), None) => base,
+        _ => {
+            return Err(format!(
+                "card {card} has several merge requests; none is the one to review"
+            ));
+        }
+    };
+    base.as_deref()
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .map(|branch| Some(branch.to_owned()))
+        .ok_or_else(|| format!("the merge request of card {card} has no target branch"))
+}
 
 impl ReviewTools {
     pub(super) async fn prepare(
@@ -229,13 +265,16 @@ impl ReviewTools {
         if offered.is_empty() {
             return Ok(None);
         }
+        // A merge request review diffs against its merge base with the target
+        // branch; other cards keep the parent-commit range.
+        let base_branch = merge_request_base_branch(pool, &project, &card).await?;
         Ok(Some(Self {
             pool: pool.clone(),
             binding: binding.clone(),
             project,
             card,
             offered,
-            change: checkout.review_change(None).await?,
+            change: checkout.review_change(base_branch.as_deref()).await?,
         }))
     }
 
@@ -411,5 +450,66 @@ mod tests {
     fn only_github_remotes_have_a_pull_request_slug() {
         assert_eq!(github_slug("https://github.com/o/r.git"), Some("o/r"));
         assert_eq!(github_slug("https://gitlab.com/o/r.git"), None);
+    }
+
+    /// Stores a card with these merge request sources as (state, target branch).
+    async fn card(
+        pool: &PgPool,
+        project: &str,
+        sources: &[(&str, Option<&str>)],
+    ) -> Result<String, sqlx::Error> {
+        let work: String = sqlx::query_scalar(
+            "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at)
+             VALUES (gen_random_uuid(),'local',$1,'Card',1,now(),now()) RETURNING id::text",
+        )
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+        for (state, base) in sources {
+            sqlx::query("INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,labels,metadata,role,revision,created_at,updated_at)
+                 SELECT key,'local',$1,$2,'gitlab','gitlab','pull-request',key::text,key::text,'[]',$3::jsonb,'linked',1,now(),now() FROM (SELECT gen_random_uuid() AS key) k")
+                .bind(project)
+                .bind(&work)
+                .bind(json!({"state": state, "baseBranch": base}).to_string())
+                .execute(pool)
+                .await?;
+        }
+        sqlx::query_scalar("INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at)
+             VALUES (gen_random_uuid(),'local',$1,$2,'review','[\"pr-review\"]','[]','{}','{}',1,'local',now(),now(),now()) RETURNING id::text")
+            .bind(project)
+            .bind(&work)
+            .fetch_one(pool)
+            .await
+    }
+
+    #[tokio::test]
+    async fn turn_review_diffs_a_merge_request_against_its_target_branch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let project = "f6000000-0000-4000-8000-000000000001";
+        for (sources, expected) in [
+            (vec![], Ok(None)),
+            (vec![("open", Some("release/2"))], Ok(Some("release/2"))),
+            (
+                vec![("closed", Some("old")), ("open", Some("main"))],
+                Ok(Some("main")),
+            ),
+            (vec![("open", None)], Err("no target branch")),
+            (vec![("open", Some(" "))], Err("no target branch")),
+            (
+                vec![("open", Some("a")), ("open", Some("b"))],
+                Err("several merge requests"),
+            ),
+        ] {
+            let card = card(&pool, project, &sources).await?;
+            let found = merge_request_base_branch(&pool, project, &card).await;
+            match expected {
+                Ok(base) => assert_eq!(found?.as_deref(), base, "{sources:?}"),
+                Err(cause) => assert!(found.unwrap_err().contains(cause), "{sources:?}"),
+            }
+        }
+        Ok(())
     }
 }
