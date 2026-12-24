@@ -1788,11 +1788,10 @@ fn park(config: &TurnConfig, first: Round) -> (TurnCheckpoint, WaitKind) {
     let mut gate = RecordingGate::default();
     let run = quick(config, vec![first], &mut gate, Entry::Plain, None, None);
     assert!(run.log.runs.is_empty(), "nothing runs before the wait");
-    match run.result {
-        Ok(completion) => assert_eq!(completion.terminal, TurnTerminalReason::Detached),
-        // An interactive wait fails the first process once its live wait is
-        // lost; the checkpoint is what survives.
-        Err(_) => {}
+    // An interactive wait fails the first process once its live wait is
+    // lost; the checkpoint is what survives. Any other ending is a detach.
+    if let Ok(completion) = run.result {
+        assert_eq!(completion.terminal, TurnTerminalReason::Detached);
     }
     gate.states.pop().expect("the turn checkpointed its wait")
 }
