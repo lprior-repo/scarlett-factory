@@ -811,6 +811,10 @@ fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
             "HttpError: Http client error: error sending request for url (https://10.0.0.7:8080/v1) [connection refused]",
             "connection refused",
         ),
+        (
+            "HttpError: Http client error: error sending request for url (http://user:sk-secret@host/v1) [connection refused]",
+            "connection refused",
+        ),
     ] {
         assert_eq!(super::reply_fault(&FactoryError::new(error)), fault);
     }

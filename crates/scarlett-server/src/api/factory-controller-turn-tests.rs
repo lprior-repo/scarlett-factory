@@ -1797,7 +1797,8 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
             "{name}: {}",
             capture.text()
         );
-        for _ in 0..600 {
+        // A provider that cannot be reached is asked again after 2, 4, 8 and 16 seconds.
+        for _ in 0..1800 {
             if capture.text().contains("controller turn failed") {
                 return Ok(capture.text());
             }

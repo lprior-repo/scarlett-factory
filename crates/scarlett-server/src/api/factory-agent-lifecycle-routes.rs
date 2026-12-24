@@ -144,16 +144,10 @@ fn parse_offset(value: Option<&Value>) -> Result<i32, &'static str> {
     let Some(value) = value else {
         return Ok(0);
     };
-    let Some(number) = value.as_number() else {
-        return Err("Expected an integer between 0 and 2147483647");
-    };
-    if let Some(number) = number.as_i64() {
-        return i32::try_from(number).map_err(|_| "Expected an integer between 0 and 2147483647");
-    }
-    if let Some(number) = number.as_u64() {
-        return i32::try_from(number).map_err(|_| "Expected an integer between 0 and 2147483647");
-    }
-    Err("Expected an integer between 0 and 2147483647")
+    value
+        .as_u64()
+        .and_then(|number| i32::try_from(number).ok())
+        .ok_or("Expected an integer between 0 and 2147483647")
 }
 
 fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {

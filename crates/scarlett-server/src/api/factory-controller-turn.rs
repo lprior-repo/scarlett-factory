@@ -3490,15 +3490,8 @@ pub(in crate::units) fn failure_label(error: &str) -> FailureLabel<'_> {
             .filter(|code| {
                 code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
             }),
-        transport: scarlett_runtime::providers::TRANSPORT_FAILURES
-            .into_iter()
-            .filter(|_| kind == "HttpError")
-            .find(|reason| {
-                error
-                    .strip_suffix(']')
-                    .and_then(|error| error.strip_suffix(reason))
-                    .is_some_and(|error| error.ends_with(" ["))
-            }),
+        transport: scarlett_runtime::providers::named_transport_failure(error)
+            .filter(|_| kind == "HttpError"),
     }
 }
 

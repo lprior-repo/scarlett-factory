@@ -1212,10 +1212,11 @@ async fn pause(cancel: &AtomicBool, wait: std::time::Duration) {
     }
 }
 
+/// What broke a reply, without the provider's words or its address.
 fn reply_fault(error: &FactoryError) -> String {
     let text = error.0.as_str();
     if text.starts_with("HttpError: ") {
-        if let Some(reason) = transport_reason(text) {
+        if let Some(reason) = crate::providers::named_transport_failure(text) {
             return reason.to_owned();
         }
         let detail = text
@@ -1246,16 +1247,6 @@ fn reply_fault(error: &FactoryError) -> String {
         Some(_) => head,
         None => format!("{head}…{position}"),
     }
-}
-
-fn transport_reason(text: &str) -> Option<&'static str> {
-    crate::providers::TRANSPORT_FAILURES
-        .into_iter()
-        .find(|reason| {
-            text.strip_suffix(']')
-                .and_then(|text| text.strip_suffix(reason))
-                .is_some_and(|text| text.ends_with(" ["))
-        })
 }
 
 fn redact_urls(text: &str) -> String {
