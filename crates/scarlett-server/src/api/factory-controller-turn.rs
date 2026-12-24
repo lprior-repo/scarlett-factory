@@ -1500,6 +1500,7 @@ impl TurnRuntime {
         ),
         TurnStartError,
     > {
+        let session_id = turn_session_id(address);
         let metadata = sqlx::query_scalar::<_, Option<Value>>(
             r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
         )
@@ -1574,7 +1575,8 @@ impl TurnRuntime {
                     )?
                 } else {
                     RigChatProvider::scoped_chat(&endpoint, &key, &tenant, &transport_policy)?
-                };
+                }
+                .with_session_id(session_id.clone());
                 (client, None, endpoint, None)
             } else if fleet_custom {
                 let custom =
@@ -1602,7 +1604,8 @@ impl TurnRuntime {
                     &transport_policy,
                     Arc::new(move |message| provider_redactor.message(message)),
                     Arc::new(move || Box::new(stream_redactor.streaming())),
-                )?;
+                )?
+                .with_session_id(session_id.clone());
                 (
                     client,
                     Some(custom.redactor),
@@ -1652,7 +1655,8 @@ impl TurnRuntime {
                     &self.api_key,
                     &format!("resource:{}", address.resource),
                     "factory-default:openai:chat:no-proxy:limited-redirects:never-retry",
-                )?,
+                )?
+                .with_session_id(session_id),
                 None,
                 true,
                 RouteAuthorization {
@@ -1739,7 +1743,8 @@ impl TurnRuntime {
                 scope_name,
             );
             let client =
-                RigChatProvider::selected_scoped(wire, &key, thinking, &tenant, &transport_policy)?;
+                RigChatProvider::selected_scoped(wire, &key, thinking, &tenant, &transport_policy)?
+                    .with_session_id(session_id);
             (client, None, endpoint)
         } else {
             let custom =
@@ -1792,7 +1797,8 @@ impl TurnRuntime {
                 &transport_policy,
                 Arc::new(move |message| provider_redactor.message(message)),
                 Arc::new(move || Box::new(stream_redactor.streaming())),
-            )?;
+            )?
+            .with_session_id(session_id);
             (client, Some(custom.redactor), endpoint)
         };
         Ok((
@@ -2955,6 +2961,31 @@ fn retain_role_tools(schemas: &mut Vec<Value>, allowed: &std::collections::BTree
     });
 }
 
+fn turn_session_id(address: Address<'_>) -> String {
+    let thread = address.thread.trim();
+    if !thread.is_empty()
+        && thread.len() <= 64
+        && thread
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return thread.to_owned();
+    }
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for field in ["turn-session-v1", address.resource, address.thread] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut id = String::with_capacity(5 + 32);
+    id.push_str("turn-");
+    for byte in &digest[..16] {
+        let _ = std::fmt::Write::write_fmt(&mut id, format_args!("{byte:02x}"));
+    }
+    id
+}
+
 async fn own_packages(root: &std::path::Path) -> Vec<String> {
     let lock = tokio::fs::read_to_string(root.join("Cargo.lock")).await;
     lock.map_or_else(|_| Vec::new(), |lock| locked_packages(&lock))
@@ -2975,11 +3006,16 @@ fn locked_packages(lock: &str) -> Vec<String> {
     toml::from_str::<Lock>(lock).map_or_else(
         |_| Vec::new(),
         |lock| {
-            let own = lock
+            let mut own: Vec<String> = lock
                 .package
                 .into_iter()
-                .filter(|package| package.source.is_none());
-            own.map(|package| package.name).take(MOST).collect()
+                .filter(|package| package.source.is_none())
+                .map(|package| package.name)
+                .collect();
+            own.sort();
+            own.dedup();
+            own.truncate(MOST);
+            own
         },
     )
 }

@@ -1,0 +1,181 @@
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+
+use serde_json::{Value, json};
+
+use super::super::context_tests::{
+    ApproveAll, BigOutputTool, CaptureEvents, EmptyHistory, MemorySink, ScriptedProvider,
+    StaticClock, StaticIds,
+};
+use super::super::{AsyncTurnDeps, TurnConfig, send_async_streaming};
+use super::{CLEARED_TOOL_RESULT, SUMMARY_REQUEST};
+
+/// A round calling the tool, reporting `prompt_tokens` for the request it answered.
+fn tool_round(call: usize, prompt_tokens: u64) -> Vec<Value> {
+    vec![
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("c{call}"),"function":{"name":"read","arguments":format!("{{\"page\":{call}}}")}}]},"finish_reason":null}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        json!({"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":10,"total_tokens":prompt_tokens + 10}}),
+    ]
+}
+
+fn text_round(text: &str) -> Vec<Value> {
+    vec![
+        json!({"choices":[{"delta":{"content":text},"finish_reason":null}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+    ]
+}
+
+/// The requests of a turn whose tool returns about 12k tokens a call.
+async fn requests(rounds: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+    let provider = ScriptedProvider {
+        rounds,
+        requests: Mutex::new(Vec::new()),
+    };
+    let mut ids = StaticIds(0);
+    let clock = StaticClock;
+    let mut tools = BigOutputTool {
+        payload: json!({"status":"ok","stdout":"x".repeat(80_000)}),
+    };
+    let mut approval = ApproveAll;
+    let history = EmptyHistory;
+    let mut sink = MemorySink;
+    let mut events = CaptureEvents(Vec::new());
+    let config = TurnConfig {
+        model: "test-model".to_owned(),
+        provider: "test-provider".to_owned(),
+        instructions: "system".to_owned(),
+        logical_turn_id: "turn-1".to_owned(),
+        thread_id: "thread-1".to_owned(),
+        resource_id: "resource-1".to_owned(),
+        tools: vec![
+            json!({"type":"function","function":{"name":"read","description":"read","parameters":{"type":"object"}}}),
+        ],
+        max_steps: 12,
+        yolo: true,
+    };
+    send_async_streaming(
+        &config,
+        "fix the failing build",
+        AsyncTurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut tools,
+            approval: &mut approval,
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut events,
+    )
+    .await
+    .expect("turn completes");
+    provider
+        .requests
+        .into_inner()
+        .expect("requests")
+        .into_iter()
+        .map(|request| request["messages"].as_array().expect("messages").clone())
+        .collect()
+}
+
+fn tool_contents(messages: &[Value]) -> Vec<&str> {
+    messages
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().expect("content"))
+        .collect()
+}
+
+/// Every tool result follows the reply that called it, as providers require.
+fn assert_exchanges_whole(messages: &[Value]) {
+    let mut called: Vec<&str> = Vec::new();
+    for message in messages {
+        if let Some(calls) = message["tool_calls"].as_array() {
+            called.extend(calls.iter().filter_map(|call| call["id"].as_str()));
+        }
+        if let Some(id) = message["tool_call_id"].as_str() {
+            assert!(called.contains(&id), "orphaned tool result {id}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn old_tool_output_is_cleared_without_a_model_call_when_that_is_enough() {
+    let sent = requests(vec![
+        tool_round(1, 1_000),
+        tool_round(2, 14_000),
+        tool_round(3, 28_000),
+        tool_round(4, 96_000),
+        text_round("done"),
+    ])
+    .await;
+
+    assert_eq!(sent.len(), 5, "clearing must not cost a request");
+    let before = tool_contents(&sent[3]);
+    assert!(before.iter().all(|content| *content != CLEARED_TOOL_RESULT));
+    let after = tool_contents(&sent[4]);
+    assert_eq!(after[..3], [CLEARED_TOOL_RESULT; 3]);
+    assert!(after[3].len() > 40_000, "the unread result stays whole");
+    assert_exchanges_whole(&sent[4]);
+}
+
+#[tokio::test]
+async fn a_large_context_is_replaced_by_a_summary_asked_over_the_cached_prefix() {
+    let sent = requests(vec![
+        tool_round(1, 1_000),
+        tool_round(2, 14_000),
+        tool_round(3, 28_000),
+        tool_round(4, 150_000),
+        text_round("checkpoint: page 4 is next"),
+        text_round("done"),
+    ])
+    .await;
+
+    assert_eq!(sent.len(), 6);
+    let summary_request = &sent[4];
+    let asked = summary_request.last().expect("instruction");
+    assert_eq!(asked["content"], SUMMARY_REQUEST);
+    assert_eq!(
+        summary_request[..sent[3].len()],
+        sent[3][..],
+        "the summary request must extend the previous request byte for byte"
+    );
+
+    let compacted = &sent[5];
+    assert_eq!(compacted[0]["role"], "system");
+    let summary = compacted[1]["content"].as_str().expect("summary");
+    assert!(summary.contains("checkpoint: page 4 is next"));
+    assert!(summary.contains("fix the failing build"));
+    assert_eq!(
+        compacted.len(),
+        4,
+        "system, summary and the latest exchange"
+    );
+    assert_eq!(compacted[3]["tool_call_id"], "c4");
+    assert_exchanges_whole(compacted);
+}
+
+#[tokio::test]
+async fn a_failed_summary_falls_back_to_clearing_and_is_not_paid_for_again() {
+    let sent = requests(vec![
+        tool_round(1, 1_000),
+        tool_round(2, 14_000),
+        tool_round(3, 28_000),
+        tool_round(4, 150_000),
+        text_round(""),
+        tool_round(5, 150_000),
+        text_round("done"),
+    ])
+    .await;
+
+    assert_eq!(sent.len(), 7);
+    assert_eq!(tool_contents(&sent[5])[..3], [CLEARED_TOOL_RESULT; 3]);
+    assert!(
+        sent[6]
+            .iter()
+            .all(|message| message["content"] != SUMMARY_REQUEST)
+    );
+    assert_exchanges_whole(&sent[6]);
+}

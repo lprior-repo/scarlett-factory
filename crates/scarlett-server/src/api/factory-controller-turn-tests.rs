@@ -67,9 +67,9 @@ use super::super::lifecycle::Session;
 use super::super::test_support::registry;
 pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at};
 use super::{
-    RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    Address, RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
     TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error,
-    cargo_schema, locked_packages, readiness_error, require_same_authorization,
+    cargo_schema, locked_packages, readiness_error, require_same_authorization, turn_session_id,
 };
 
 #[path = "factory-controller-turn-restart-tests.rs"]
@@ -1977,4 +1977,101 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     assert_eq!(package(&packages)["enum"], json!(["inventory-fleet-core"]));
     assert_eq!(package(&[]), json!({"type":"string"}));
     assert!(locked_packages("not a lock file").is_empty());
+}
+
+#[test]
+fn locked_packages_are_deterministically_sorted_and_deduplicated() {
+    let lock_a = r#"
+version = 4
+
+[[package]]
+name = "zeta-crate"
+version = "0.1.0"
+
+[[package]]
+name = "alpha-crate"
+version = "0.1.0"
+
+[[package]]
+name = "zeta-crate"
+version = "0.2.0"
+
+[[package]]
+name = "middle-crate"
+version = "0.1.0"
+
+[[package]]
+name = "external-crate"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let lock_b = r#"
+version = 4
+
+[[package]]
+name = "middle-crate"
+version = "0.1.0"
+
+[[package]]
+name = "zeta-crate"
+version = "0.1.0"
+
+[[package]]
+name = "alpha-crate"
+version = "0.1.0"
+"#;
+    let expected = vec![
+        "alpha-crate".to_owned(),
+        "middle-crate".to_owned(),
+        "zeta-crate".to_owned(),
+    ];
+    assert_eq!(locked_packages(lock_a), expected);
+    assert_eq!(locked_packages(lock_b), expected);
+    assert_eq!(
+        cargo_schema(RUN_CARGO_TEST, &locked_packages(lock_a)),
+        cargo_schema(RUN_CARGO_TEST, &locked_packages(lock_b)),
+    );
+}
+
+#[test]
+fn turn_session_id_is_bounded_deterministic_and_router_safe() {
+    let simple = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: "thread-123_abc.v1",
+        session: "sess-1",
+    });
+    assert_eq!(simple, "thread-123_abc.v1");
+
+    let long_thread = "t".repeat(80);
+    let hashed_a = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: &long_thread,
+        session: "sess-1",
+    });
+    let hashed_b = turn_session_id(Address {
+        resource: "factory-project:p1",
+        thread: &long_thread,
+        session: "sess-1",
+    });
+    assert_eq!(hashed_a, hashed_b);
+    assert!(hashed_a.len() <= 64);
+    assert!(hashed_a.starts_with("turn-"));
+    assert!(
+        hashed_a
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    );
+
+    let colon_thread = turn_session_id(Address {
+        resource: "res",
+        thread: "bad:colon/thread",
+        session: "sess-2",
+    });
+    assert!(colon_thread.len() <= 64);
+    assert!(colon_thread.starts_with("turn-"));
+    assert!(
+        colon_thread
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    );
 }

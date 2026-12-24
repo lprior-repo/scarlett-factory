@@ -13,6 +13,11 @@ pub fn classify(data: String) -> WireEvent<MessagesEvent> {
     MessagesDecoder::new(Quirks::anthropic()).classify(WireFrame::Text(data))
 }
 
+/// Reassembles a Messages stream into a final message value.
+///
+/// Tracks content blocks, text/thinking/signature deltas, tool input JSON,
+/// and usage counters. Enforces fail-closed validation on tool input JSON
+/// (unlike rig-core's MessagesDocument which silently leaves `{}` on invalid JSON).
 #[derive(Default)]
 pub struct Message {
     message: Value,
@@ -118,6 +123,7 @@ impl Message {
                 }
             }
             Some("message_stop") if self.message.is_object() => {
+                // Fail-closed validation: validate all accumulated tool input JSON.
                 for (index, partial) in std::mem::take(&mut self.tool_json) {
                     let input = serde_json::from_str(&partial).map_err(|error| {
                         FactoryError::new(format!("invalid Anthropic tool input JSON: {error}"))

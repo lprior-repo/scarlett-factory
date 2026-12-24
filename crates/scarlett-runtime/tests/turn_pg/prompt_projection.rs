@@ -1,5 +1,7 @@
 use scarlett_runtime::turn::thread_history::ThreadHistory;
-use scarlett_runtime::turn_pg::history::{OwnedThreadHistory, project_prompt_rows};
+use scarlett_runtime::turn_pg::history::{
+    OwnedThreadHistory, project_prompt_rows, project_prompt_rows_stable,
+};
 use serde_json::{Value, json};
 
 const THREAD: &str = "prompt-projection-thread";
@@ -446,4 +448,75 @@ fn newest_exchange_over_serialized_budget_projects_empty() {
         Vec::<Value>::new(),
         "one byte under drops the whole exchange"
     );
+}
+
+#[test]
+fn stable_projection_holds_leading_anchor_byte_identical_across_five_plus_turns() {
+    let mut rows = Vec::new();
+    for turn in 0..24 {
+        rows.push(signal_row(
+            &format!("u{turn:02}"),
+            &format!("question-{turn:02}-{}", "q".repeat(90)),
+            &format!("2026-12-09T00:00:{turn:02}.000Z"),
+        ));
+        rows.push(assistant_row(
+            &format!("a{turn:02}"),
+            vec![text_part(&format!("answer-{turn:02}-{}", "r".repeat(90)))],
+            &format!("2026-12-09T00:00:{turn:02}.500Z"),
+        ));
+    }
+
+    let budget = 2_600;
+    let mut snapshots: Vec<Vec<Value>> = Vec::new();
+    let mut first_drop = None;
+    for exchanges in 1..=24 {
+        let chat = project_prompt_rows_stable(&rows[..exchanges * 2], budget)
+            .expect("stable projection succeeds");
+        assert!(chat_bytes(&chat) <= budget);
+        assert_paired(&chat);
+        if first_drop.is_none()
+            && chat[0]["content"]
+                .as_str()
+                .is_some_and(|c| !c.starts_with("question-00-"))
+        {
+            first_drop = Some(exchanges - 1);
+        }
+        snapshots.push(chat);
+    }
+
+    let drop_idx = first_drop.expect("budget must trigger chunk eviction");
+    let anchor = serde_json::to_vec(&snapshots[drop_idx][0]).expect("anchor serializes");
+    for offset in 0..5 {
+        let chat = &snapshots[drop_idx + offset];
+        assert_eq!(
+            serde_json::to_vec(&chat[0]).expect("head serializes"),
+            anchor,
+            "messages[0] must remain byte-identical at turn offset {offset}"
+        );
+        if offset > 0 {
+            let prev = &snapshots[drop_idx + offset - 1];
+            assert_eq!(
+                &chat[..prev.len()],
+                prev.as_slice(),
+                "prefix must be strictly append-only across consecutive turns"
+            );
+        }
+    }
+}
+
+#[test]
+fn stable_projection_never_drops_final_exchange_when_it_alone_fits() {
+    let rows = vec![
+        signal_row("u0", &"a".repeat(200), "2026-12-09T00:00:00.000Z"),
+        assistant_row("a0", vec![text_part("ok")], "2026-12-09T00:00:01.000Z"),
+        signal_row("u1", &"b".repeat(700), "2026-12-09T00:00:02.000Z"),
+        assistant_row("a1", vec![text_part("final")], "2026-12-09T00:00:03.000Z"),
+    ];
+    let final_only = project_prompt_rows_stable(&rows[2..], usize::MAX).expect("final projects");
+    let budget = chat_bytes(&final_only) + 100;
+    let both = project_prompt_rows_stable(&rows, usize::MAX).expect("both project");
+    assert!(chat_bytes(&both) > budget);
+
+    let chat = project_prompt_rows_stable(&rows, budget).expect("stable projection fits final");
+    assert_eq!(chat, final_only);
 }

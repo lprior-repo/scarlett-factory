@@ -401,19 +401,30 @@ async fn an_existing_event_table_is_upgraded_to_accept_run_events_and_publishes(
     let id = "factory-kickoff:legacy-kind:1";
     assert!(record_run_start(&pool, &run(id), at, None).await.is_err());
     record_run_start(&pool, &run("r1"), at, None).await.unwrap();
-    assert!(record_publish(&pool, &run("r1"), at, &publish).await.is_err());
+    assert!(
+        record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .is_err()
+    );
 
     ensure_schema(&pool).await.unwrap();
     ensure_schema(&pool).await.unwrap();
     assert!(record_run_start(&pool, &run(id), at, None).await.unwrap());
-    assert!(record_publish(&pool, &run("r1"), at, &publish).await.unwrap());
-    assert!(!record_publish(&pool, &run("r1"), at, &publish).await.unwrap());
-    let commit: String = sqlx::query_scalar(
-        "SELECT detail->>'commit' FROM scarlett.event WHERE kind = 'publish'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    assert!(
+        record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !record_publish(&pool, &run("r1"), at, &publish)
+            .await
+            .unwrap()
+    );
+    let commit: String =
+        sqlx::query_scalar("SELECT detail->>'commit' FROM scarlett.event WHERE kind = 'publish'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(commit, "c1");
     assert_eq!(count(&pool).await, 3);
 }

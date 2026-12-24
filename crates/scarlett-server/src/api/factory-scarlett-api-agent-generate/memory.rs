@@ -85,6 +85,10 @@ impl Run {
         (&self.resource, &self.thread)
     }
 
+    pub(super) fn has_active_observations(&self) -> bool {
+        self.active_observations
+    }
+
     pub(super) fn task_thread(&self) -> Option<&str> {
         self.owns_thread.then_some(&self.thread)
     }
@@ -441,9 +445,11 @@ fn memory_wire(
 ) -> Option<WireRequest> {
     let active = !context.is_empty();
     let mut instructions = call.instructions.to_vec();
+    let mut static_instruction_count = instructions.len();
     if call.agent_id == "code-agent" {
         instructions.push(super::super::factory_scarlett_task_state::INPUT_NOTICE);
         instructions.push(if active { ACTIVE_RECALL } else { RECALL });
+        static_instruction_count = instructions.len();
         instructions.extend(context.iter().map(String::as_str));
     }
     match call.provider {
@@ -468,6 +474,17 @@ fn memory_wire(
                 None,
             )
             .ok()?;
+            if active
+                && static_instruction_count > 0
+                && static_instruction_count < instructions.len()
+                && let Some(system_blocks) =
+                    wire.body.get_mut("system").and_then(Value::as_array_mut)
+                && let Some(last_static) = system_blocks.get_mut(static_instruction_count - 1)
+                && last_static.is_object()
+                && last_static.get("cache_control").is_none()
+            {
+                last_static["cache_control"] = json!({"type": "ephemeral"});
+            }
             if active || !history.is_empty() {
                 let mut messages = anthropic_history(history)?;
                 if active {
@@ -1272,6 +1289,14 @@ impl StreamTurn {
 
     pub(super) fn observation_parts(&self) -> Vec<Value> {
         self.run.observation_parts.clone()
+    }
+
+    pub(super) fn thread_scope(&self) -> (&str, &str) {
+        self.run.thread_scope()
+    }
+
+    pub(super) fn has_active_observations(&self) -> bool {
+        self.run.has_active_observations()
     }
 
     pub(super) fn started_at(&self) -> DateTime<Utc> {
@@ -2098,5 +2123,36 @@ mod ordered_tool_tests {
         pool.close().await;
         database.stop().await?;
         Ok(())
+    }
+
+    #[test]
+    fn memory_wire_keeps_static_instructions_first_with_breakpoint_before_dynamic_recall() {
+        let call = super::Call {
+            agent_id: "code-agent",
+            provider: WireKind::Anthropic,
+            model_id: "claude-sonnet-4-5",
+            instructions: &["Static system prompt."],
+            stream: false,
+            read_only: false,
+        };
+        let turns = [super::Turn::from_text("user", "Continue the task.")];
+        let context = vec![
+            "<observations>Observed fact.</observations>".to_owned(),
+            "<current-task>Working on tests.</current-task>".to_owned(),
+        ];
+        let wire = super::memory_wire(&call, &[], &turns, &context).expect("memory wire");
+        let system = wire.body["system"].as_array().expect("system blocks");
+        assert_eq!(system.len(), 5);
+        assert_eq!(system[0]["text"], "Static system prompt.");
+        assert_eq!(
+            system[1]["text"],
+            super::super::super::factory_scarlett_task_state::INPUT_NOTICE
+        );
+        assert_eq!(system[2]["text"], super::ACTIVE_RECALL);
+        assert_eq!(system[2]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(system[3]["text"], context[0]);
+        assert!(system[3].get("cache_control").is_none());
+        assert_eq!(system[4]["text"], context[1]);
+        assert!(system[4].get("cache_control").is_none());
     }
 }
