@@ -2431,3 +2431,46 @@ fn distinct_call_ids_are_kept() {
     let ran: Vec<_> = run.log.runs.iter().map(|(id, _, _)| id.as_str()).collect();
     assert_eq!(ran, ["alpha", "beta"]);
 }
+
+/// In yolo, text that follows a tool step opens exactly one new text part,
+/// after the step's parts and before the first text delta.
+#[test]
+fn yolo_text_after_tools_opens_one_text_part() {
+    let config = sim_config(3, true);
+    let run = quick(
+        &config,
+        vec![
+            one_call(ToolKind::Echo),
+            Round::Text {
+                text: "all done here".to_owned(),
+                pieces: 3,
+            },
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    let updates: Vec<&Value> = run
+        .log
+        .events
+        .iter()
+        .filter(|event| event["type"] == "message_update")
+        .collect();
+    let text_parts: Vec<usize> = updates
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            event["event"]["type"] == "part" && event["event"]["part"]["type"] == "text"
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(text_parts.len(), 1, "one text part opens");
+    let first_delta = updates
+        .iter()
+        .position(|event| event["event"]["type"] == "text-delta")
+        .expect("the text streams");
+    assert!(text_parts[0] < first_delta);
+    assert_eq!(updates[text_parts[0]]["event"]["index"], 1);
+}
