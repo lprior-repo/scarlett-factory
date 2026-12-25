@@ -2,7 +2,9 @@ use std::fmt::Display;
 
 use crate::integration_core::Failure;
 use crate::js_date::parse_js_date;
-use scarlett_core::contracts::gitlab_rules_events::{Delivery, activity_signal_for, update_event_for};
+use scarlett_core::contracts::gitlab_rules_events::{
+    Delivery, activity_signal_for, update_event_for,
+};
 use serde_json::{Map, Value, json};
 
 use crate::gitlab::event_rules::{
@@ -151,8 +153,7 @@ fn evaluation_request(
         .and_then(Value::as_str)
         == Some("gitlab-pr");
     let lists = match &update_event {
-        Some(event) if event.kind == "work_item.updated" || pull_request_item =>
-        {
+        Some(event) if event.kind == "work_item.updated" || pull_request_item => {
             current_lists(card, payload)
         }
         _ => None,

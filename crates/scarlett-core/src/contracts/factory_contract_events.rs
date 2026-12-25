@@ -28,4 +28,3 @@ pub fn is_pull_request_card(item: &Value) -> bool {
         Some("github-pr" | "gitlab-pr")
     )
 }
-

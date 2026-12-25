@@ -216,10 +216,7 @@ mod tests {
 
     #[test]
     fn activity_signal_selects_comment_url_and_keeps_persistent_signal_fields() {
-        let signal = activity_signal_for(
-            &activity_context("issueCommented"),
-            COMMENT,
-        );
+        let signal = activity_signal_for(&activity_context("issueCommented"), COMMENT);
         assert_eq!(
             signal,
             Some(json!({

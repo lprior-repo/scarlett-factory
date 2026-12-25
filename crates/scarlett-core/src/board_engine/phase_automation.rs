@@ -115,4 +115,3 @@ fn parse_instant(text: &str) -> Option<i64> {
         .ok()
         .map(|instant| instant.timestamp_millis())
 }
-
