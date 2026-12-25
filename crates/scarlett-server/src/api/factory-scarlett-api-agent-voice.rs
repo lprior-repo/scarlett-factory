@@ -81,7 +81,7 @@ async fn dispatch(
     action: Action,
 ) -> Response {
     if !agent_is_registered(agent_id) {
-        match super::factory_scarlett_api_a2a::published(storage, agent_id).await {
+        match published(storage, agent_id).await {
             Ok(Some(_)) => {}
             Ok(None) => return agent_not_found(agent_id, headers),
             Err(_) => {
@@ -244,4 +244,25 @@ mod tests {
             .unwrap_or_default();
         assert!(voices.values().all(|flag| flag.as_bool() == Some(false)));
     }
+}
+
+async fn published(
+    storage: &ProjectReads,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(agent) = super::factory_scarlett_api_agents::rendered_agent("agents", id) {
+        return Ok(Some(agent));
+    }
+    Ok(
+        super::factory_scarlett_api_stored_agents::get_resolved(&storage.pool, id, "published")
+            .await?
+            .filter(|agent| {
+                agent["status"] == "published"
+                    && super::factory_scarlett_api_agent_generate::visible(
+                        agent["authorId"].as_str(),
+                        agent["visibility"].as_str(),
+                        super::factory_request_auth::LOCAL_USER_ID,
+                    )
+            }),
+    )
 }
