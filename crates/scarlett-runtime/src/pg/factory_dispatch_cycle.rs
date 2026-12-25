@@ -176,16 +176,6 @@ async fn claim_stages(
     Ok(claims)
 }
 
-pub async fn claim_supported_cycle_with_limits(
-    pool: &PgPool,
-    lease: CycleLease<'_>,
-    in_use: SlotsInUse,
-    limits: DispatchLimits,
-    org_id: &str,
-) -> Result<CycleClaims, sqlx::Error> {
-    claim_scoped_cycle(pool, lease, in_use, limits, Some(org_id), ClaimScope::All).await
-}
-
 pub async fn cycle_delay_ms(
     pool: &PgPool,
     now_ms: i64,

@@ -415,17 +415,23 @@ async fn failed_registered_child_fails_decision_without_restarting_it() -> Resul
 {
     let exhausted = "Factory provider run exhausted its retries";
     // Other text can quote a provider, so only the known reason is passed on.
-    for (child, shown) in [
-        (None, exhausted),
-        (Some("provider text"), exhausted),
-        (Some(UNANSWERED_REQUEST), UNANSWERED_REQUEST),
+    for (code, child, shown) in [
+        ("run_failed", None, exhausted),
+        ("run_failed", Some("provider text"), exhausted),
+        ("run_failed", Some(UNANSWERED_REQUEST), UNANSWERED_REQUEST),
+        (
+            "run_allowance_spent",
+            Some("provider text"),
+            "Agent used up its model allowance before finishing",
+        ),
     ] {
-        failed_child_fails_decision(child, shown).await?;
+        failed_child_fails_decision(code, child, shown).await?;
     }
     Ok(())
 }
 
 async fn failed_child_fails_decision(
+    code: &str,
     child_error: Option<&str>,
     shown: &str,
 ) -> Result<(), DispatchError> {
@@ -433,14 +439,15 @@ async fn failed_child_fails_decision(
     sqlx::query(
         "INSERT INTO factory_pending_starts
          (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
-          attempts, available_at, created_at, updated_at, last_error)
+          attempts, available_at, created_at, updated_at, last_error, failure_code)
          VALUES (gen_random_uuid(), 'local', $1, $2, $3, 'Test instructions.', 'failed',
-                 1, now(), now(), now(), $4)",
+                 1, now(), now(), now(), $4, $5)",
     )
     .bind(PROJECT)
     .bind(BINDING)
     .bind(KEY)
     .bind(child_error)
+    .bind(code)
     .execute(fixture.pool())
     .await?;
     let child_before = fixture.children().await?;
@@ -453,7 +460,7 @@ async fn failed_child_fails_decision(
         return Err("an exhausted registered child should fail its decision".into());
     };
     assert!(failure.terminal);
-    assert_eq!(failure.code.as_str(), "run_failed");
+    assert_eq!(failure.code.as_str(), code);
     assert_eq!(failure.last_error, shown);
 
     let state: (String, i32, i32, i32, Option<String>, Option<String>, bool) = sqlx::query_as(
@@ -471,7 +478,7 @@ async fn failed_child_fails_decision(
             0,
             1,
             1,
-            Some("run_failed".into()),
+            Some(code.into()),
             Some(shown.into()),
             true,
         )

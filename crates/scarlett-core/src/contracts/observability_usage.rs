@@ -100,27 +100,6 @@ pub fn braintrust_usage_metrics(usage: Option<&UsageStats>) -> Metrics {
     ])
 }
 
-pub fn datadog_usage_metrics(usage: Option<&UsageStats>) -> Option<Metrics> {
-    let (input, output, total) = counts(usage);
-    let reasoning = output_metric(usage, |d| d.reasoning);
-    let cache_read = input_metric(usage, |d| d.cache_read);
-    let cache_write = input_metric(usage, |d| d.cache_write);
-    if [input, output, total, reasoning, cache_read, cache_write]
-        .into_iter()
-        .all(|value| value.is_none())
-    {
-        return None;
-    }
-    Some(metrics([
-        ("inputTokens", input),
-        ("outputTokens", output),
-        ("totalTokens", total),
-        ("reasoningOutputTokens", reasoning),
-        ("cacheReadTokens", cache_read),
-        ("cacheWriteTokens", cache_write),
-    ]))
-}
-
 pub fn langsmith_usage_metrics(usage: Option<&UsageStats>) -> LangSmithMetrics {
     let (input_tokens, output_tokens, total_tokens) = counts(usage);
     let input_details = usage.and_then(|value| value.input_details.as_ref());
@@ -153,47 +132,6 @@ pub fn langsmith_usage_metrics(usage: Option<&UsageStats>) -> LangSmithMetrics {
             ],
         ),
     }
-}
-
-pub fn otel_usage_metrics(usage: Option<&UsageStats>) -> Metrics {
-    metrics([
-        (
-            "gen_ai.usage.input_tokens",
-            usage.and_then(|value| value.input_tokens),
-        ),
-        (
-            "gen_ai.usage.output_tokens",
-            usage.and_then(|value| value.output_tokens),
-        ),
-        (
-            "gen_ai.usage.reasoning.output_tokens",
-            output_metric(usage, |d| d.reasoning),
-        ),
-        (
-            "gen_ai.usage.cache_read.input_tokens",
-            input_metric(usage, |d| d.cache_read),
-        ),
-        (
-            "gen_ai.usage.cache_creation.input_tokens",
-            input_metric(usage, |d| d.cache_write),
-        ),
-        (
-            "gen_ai.usage.cache_creation.5m_input_tokens",
-            input_metric(usage, |d| d.cache_write_5m),
-        ),
-        (
-            "gen_ai.usage.cache_creation.1h_input_tokens",
-            input_metric(usage, |d| d.cache_write_1h),
-        ),
-        (
-            "gen_ai.usage.audio_input_tokens",
-            input_metric(usage, |d| d.audio),
-        ),
-        (
-            "gen_ai.usage.audio_output_tokens",
-            output_metric(usage, |d| d.audio),
-        ),
-    ])
 }
 
 #[cfg(test)]

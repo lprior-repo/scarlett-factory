@@ -24,17 +24,6 @@ pub fn bounded_limit(value: Option<&str>, max: u64) -> Result<Option<u64>, OutOf
     Ok(Some(parsed as u64))
 }
 
-pub fn search_query(raw: Option<&str>) -> Result<Option<&str>, TooLong> {
-    let query = trim(raw.unwrap_or(""));
-    if query.is_empty() {
-        return Ok(None);
-    }
-    if utf16_len(query) > SEARCH_QUERY_LIMIT {
-        return Err(TooLong);
-    }
-    Ok(Some(query))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooLong;
 

@@ -2,11 +2,6 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::contracts::provider_merge::MergedRegistry;
-use crate::contracts::provider_registry::{
-    capability_files, generate_types_content, registry_json,
-};
-
 pub const REFRESH_INTERVAL_MS: i64 = 3_600_000;
 pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 
@@ -50,11 +45,6 @@ pub fn retry_delay(failed_attempt: u32) -> Option<Duration> {
 #[must_use]
 pub fn models_dev_url() -> &'static str {
     MODELS_DEV_CATALOG_URL
-}
-
-#[must_use]
-pub fn netlify_providers_url() -> &'static str {
-    NETLIFY_PROVIDERS_URL
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +95,6 @@ pub fn initial_sync_due(stamp: StampRead, cache_failed: bool, now_ms: i64) -> bo
     }
 }
 
-#[must_use]
-pub fn stamp_text(now_ms: i64) -> String {
-    now_ms.to_string()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshError {
     InvalidGatewayResponse { gateway: &'static str },
@@ -137,7 +122,6 @@ impl From<crate::contracts::provider_merge::MergeError> for RefreshError {
     }
 }
 
-pub const MODELS_DEV_GATEWAY: &str = "models.dev";
 pub const NETLIFY_GATEWAY: &str = "netlify";
 
 pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshError> {
@@ -170,50 +154,6 @@ pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshErro
     let mut out = Map::new();
     out.insert(NETLIFY_GATEWAY.to_owned(), config);
     Ok(out)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct RegistryArtifacts {
-    pub cache_json: String,
-    pub dist_json: String,
-    pub types: String,
-    pub capabilities: Vec<(String, String)>,
-}
-
-pub fn registry_artifacts(merged: &MergedRegistry) -> Result<RegistryArtifacts, RefreshError> {
-    let to_json = |error: serde_json::Error| RefreshError::Json(error.to_string());
-    let cache_json = registry_json(&merged.providers, Some(&merged.models)).map_err(to_json)?;
-    let dist_json = registry_json(&merged.providers, None).map_err(to_json)?;
-    let model_lists: Vec<(String, Vec<String>)> = merged
-        .models
-        .iter()
-        .map(|(provider, list)| {
-            let names = list
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (provider.clone(), names)
-        })
-        .collect();
-    let types = generate_types_content(&model_lists);
-    let capabilities = capability_files(
-        &merged.attachment,
-        &merged.temperature,
-        &merged.structured_output,
-        &merged.reasoning,
-    )
-    .map_err(to_json)?;
-    Ok(RegistryArtifacts {
-        cache_json,
-        dist_json,
-        types,
-        capabilities,
-    })
 }
 
 #[derive(Debug, Clone, Copy)]

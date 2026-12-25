@@ -59,36 +59,6 @@ pub struct SubscribeInput {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TargetScope {
-    pub org_id: String,
-    #[serde(flatten)]
-    pub mr: MergeRequestRef,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetireAllInput {
-    #[serde(flatten)]
-    pub mr: MergeRequestRef,
-    pub merged: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ThreadScope {
-    BySession {
-        org_id: String,
-        session_id: Option<String>,
-        thread_id: String,
-    },
-    ByResource {
-        org_id: String,
-        resource_id: String,
-        thread_id: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SubscriptionFields {
     pub org_id: String,
     pub target_key: String,
@@ -229,57 +199,6 @@ pub fn unsubscribe_from_merge_request<S: SubscriptionStore>(
     )
 }
 
-pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
-    scope: &ThreadScope,
-    store: &S,
-) -> Result<Vec<Subscription>, S::Error> {
-    match scope {
-        ThreadScope::BySession {
-            org_id,
-            session_id,
-            thread_id,
-        } => Ok(store
-            .list_by_session(session_id.as_deref())?
-            .into_iter()
-            .filter(|row| row.fields.org_id == *org_id && row.fields.thread_id == *thread_id)
-            .collect()),
-        ThreadScope::ByResource {
-            org_id,
-            resource_id,
-            thread_id,
-        } => {
-            let matching: Vec<Subscription> = store
-                .list_by_thread(resource_id, thread_id)?
-                .into_iter()
-                .filter(|row| {
-                    row.fields.org_id == *org_id
-                        && row.fields.resource_id == *resource_id
-                        && row.fields.thread_id == *thread_id
-                })
-                .collect();
-            if !matching.is_empty() {
-                return Ok(matching);
-            }
-            Ok(store
-                .list_by_session(Some(resource_id))?
-                .into_iter()
-                .filter(|row| row.fields.org_id == *org_id && row.fields.thread_id == *thread_id)
-                .collect())
-        }
-    }
-}
-
-pub fn list_merge_request_subscriptions<S: SubscriptionStore>(
-    scope: &TargetScope,
-    store: &S,
-) -> Result<Vec<Subscription>, S::Error> {
-    Ok(store
-        .list_by_target(&merge_request_target_key(&scope.mr))?
-        .into_iter()
-        .filter(|row| row.fields.org_id == scope.org_id && row.fields.status == "open")
-        .collect())
-}
-
 pub fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
     mr: &MergeRequestRef,
     include_terminal: bool,
@@ -301,16 +220,4 @@ pub fn retire_merge_request_subscription<S: SubscriptionStore>(
     store: &S,
 ) -> Result<(), S::Error> {
     store.update_status(id, status)
-}
-
-pub fn retire_merge_request_subscriptions<S: SubscriptionStore>(
-    input: &RetireAllInput,
-    store: &S,
-) -> Result<(), S::Error> {
-    let rows = store.list_by_target(&merge_request_target_key(&input.mr))?;
-    let status = if input.merged { "merged" } else { "closed" };
-    settle_all(
-        rows.iter().filter(|row| row.fields.status == "open"),
-        |row| store.update_status(&row.id, status),
-    )
 }

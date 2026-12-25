@@ -179,6 +179,29 @@ impl AsyncRowSink for PersistedRows {
     }
 }
 
+const SMALL_BUDGET_TOKENS: usize = 786_432;
+
+struct SmallBudget<S>(S);
+
+impl<S: AsyncRowSink> AsyncRowSink for SmallBudget<S> {
+    fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
+        self.0.save(rows)
+    }
+    fn reserve_request<'a>(
+        &'a mut self,
+        turn: &'a str,
+        current: RequestBudget,
+        tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+        Box::pin(async move {
+            let left = self.0.reserve_request(turn, current, tokens).await?;
+            Ok(left.filter(|left| {
+                left.remaining_tokens >= CONTROLLER_REQUEST_TOKEN_BUDGET - SMALL_BUDGET_TOKENS
+            }))
+        })
+    }
+}
+
 #[derive(Clone, Default)]
 struct DurableBudgetStore(Arc<Mutex<BTreeMap<String, RequestBudget>>>);
 
@@ -1026,7 +1049,7 @@ async fn cumulative_budget_exhausts_early_with_approvals() {
         cancel_after: None,
         cancel: Arc::clone(&cancel),
     };
-    let mut sink = SavedRows { saves: 0 };
+    let mut sink = SmallBudget(SavedRows { saves: 0 });
     let config = config(&instructions, 50, false);
     let mut events = Vec::new();
     let completion = drive(
@@ -1052,7 +1075,7 @@ async fn cumulative_budget_exhausts_early_with_approvals() {
         "every tool round must consult the gate"
     );
     assert_eq!(tools.runs, calls);
-    assert_eq!(sink.saves, 1);
+    assert_eq!(sink.0.saves, 1);
     assert!(!rows.is_empty());
     let bodies = provider.bodies();
     assert_eq!(bodies.len(), calls);
@@ -1085,7 +1108,7 @@ async fn cumulative_budget_survives_parked_approval_resumes() {
         cancel_after: None,
         cancel: Arc::clone(&cancel),
     };
-    let mut sink = PersistedRows::default();
+    let mut sink = SmallBudget(PersistedRows::default());
     let config = config(&instructions, 50, false);
     let mut events = Vec::new();
     let completion = drive(
@@ -1125,7 +1148,7 @@ async fn cumulative_budget_survives_parked_approval_resumes() {
             .filter(|event| event["type"] == "tool_approval_required")
             .count()
     );
-    assert_eq!(sink.saves, 1);
+    assert_eq!(sink.0.saves, 1);
     let last_request = provider.bodies();
     let last_messages = messages_of(last_request.last().expect("provider request"));
     assert_eq!(
@@ -1135,7 +1158,7 @@ async fn cumulative_budget_survives_parked_approval_resumes() {
             .count(),
         calls - 1
     );
-    let persisted = crate::turn::thread_history::chat_history(&sink.rows)
+    let persisted = crate::turn::thread_history::chat_history(&sink.0.rows)
         .expect("approved prefix is reloadable after budget exhaustion");
     assert_eq!(
         persisted
@@ -1144,7 +1167,7 @@ async fn cumulative_budget_survives_parked_approval_resumes() {
             .count(),
         calls
     );
-    assert_eq!(rows, sink.rows);
+    assert_eq!(rows, sink.0.rows);
 }
 
 #[tokio::test]
@@ -1163,7 +1186,7 @@ async fn exhausted_budget_never_consults_gate_in_yolo() {
         cancel_after: None,
         cancel: Arc::clone(&cancel),
     };
-    let mut sink = SavedRows { saves: 0 };
+    let mut sink = SmallBudget(SavedRows { saves: 0 });
     let config = config(&instructions, 50, true);
     let mut events = Vec::new();
     drive(
@@ -1182,7 +1205,7 @@ async fn exhausted_budget_never_consults_gate_in_yolo() {
     assert!((2..=20).contains(&calls), "exhaustion needs {calls} calls");
     assert_eq!(gate.decisions, 0, "yolo must skip the approval gate");
     assert_eq!(tools.runs, calls);
-    assert_eq!(sink.saves, 1);
+    assert_eq!(sink.0.saves, 1);
 }
 
 #[tokio::test]
@@ -1204,7 +1227,7 @@ async fn declined_calls_still_charge_cumulatively() {
         cancel_after: None,
         cancel: Arc::clone(&cancel),
     };
-    let mut sink = SavedRows { saves: 0 };
+    let mut sink = SmallBudget(SavedRows { saves: 0 });
     let config = config(&instructions, 50, false);
     let mut events = Vec::new();
     drive(
@@ -1226,7 +1249,7 @@ async fn declined_calls_still_charge_cumulatively() {
     );
     assert_eq!(gate.decisions, calls);
     assert_eq!(tools.runs, 0, "declined tools never run");
-    assert_eq!(sink.saves, 1);
+    assert_eq!(sink.0.saves, 1);
     let bodies = provider.bodies();
     let last = messages_of(bodies.last().expect("bodies"));
     let declined = last

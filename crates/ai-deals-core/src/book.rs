@@ -295,7 +295,7 @@ impl Market {
     }
 
     pub fn fresh(&self, now: Millis) -> bool {
-        (0..TTL_MS).contains(&now.since(self.book))
+        now.since(self.book) < TTL_MS
     }
 
     fn top_speed(&self) -> Option<Tps> {
@@ -750,6 +750,20 @@ mod tests {
             Market::new(model(), score, NOW, &many, &Speeds::new(), NOW).err(),
             Some(BookError::Oversized)
         );
+    }
+
+    #[test]
+    fn an_accepted_book_stays_usable_on_a_lagging_clock_until_it_expires() {
+        let market = market(&[offer("s", 0, 1)], &Speeds::new());
+        for (elapsed, usable) in [
+            (-3_600_000, true),
+            (-1, true),
+            (0, true),
+            (TTL_MS - 1, true),
+            (TTL_MS, false),
+        ] {
+            assert_eq!(market.fresh(NOW.after(elapsed)), usable, "{elapsed}");
+        }
     }
 
     #[test]

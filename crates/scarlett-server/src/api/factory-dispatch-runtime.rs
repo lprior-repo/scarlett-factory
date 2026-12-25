@@ -318,7 +318,10 @@ impl DecisionEffects for Effects {
                         .as_deref()
                         .unwrap_or(typed_code.metadata().label)
                         .to_owned()
-                } else if typed_code == FailureCode::ManualApprovalRequired {
+                } else if matches!(
+                    typed_code,
+                    FailureCode::ManualApprovalRequired | FailureCode::RunAllowanceSpent
+                ) {
                     typed_code.metadata().label.to_owned()
                 } else if message.as_deref() == Some(UNANSWERED_REQUEST) {
                     UNANSWERED_REQUEST.to_owned()
@@ -362,6 +365,7 @@ fn metered_end(meter: &TurnMeter, requested: RunOutcome) -> RunEnd<'_> {
         failure: meter.failure.filter(|_| outcome == RunOutcome::Error),
         model: meter.model.as_deref(),
         usage: (usage.tokens.is_some() || usage.cost_usd.is_some()).then_some(usage),
+        allowance_spent: meter.allowance_spent && outcome == RunOutcome::Error,
     }
 }
 
@@ -1452,6 +1456,7 @@ mod tests {
                 failure: None,
                 model: None,
                 usage: None,
+                allowance_spent: false,
             }
         );
         meter.model = Some("openai/gpt-5".to_owned());

@@ -7,8 +7,6 @@ use crate::board_engine::factory_contract::work_item_branch_source;
 use crate::board_engine::relocate::DEFAULT_BOARD;
 use crate::board_engine::store::DependencyError;
 
-pub const REJECTED_ERROR_NAME: &str = "FactoryRuleRejectedError";
-
 const LINKED_LIMIT: usize = 100;
 
 const MAX_ATTEMPTS: u32 = 3;

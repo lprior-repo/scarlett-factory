@@ -109,23 +109,6 @@ pub async fn get_thread_by_id(
     row.as_ref().map(thread_from_row).transpose()
 }
 
-pub async fn get_thread_setting(
-    pool: &PgPool,
-    thread_id: &str,
-    key: &str,
-) -> Result<Option<Value>, MemoryThreadError> {
-    let sql = format!(
-        "SELECT CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata -> $2::text END \
-         FROM {THREADS} WHERE id = $1"
-    );
-    Ok(sqlx::query_scalar::<_, Option<Value>>(&sql)
-        .bind(thread_id)
-        .bind(key)
-        .fetch_optional(pool)
-        .await?
-        .flatten())
-}
-
 pub async fn update_thread(
     pool: &PgPool,
     thread_id: &str,

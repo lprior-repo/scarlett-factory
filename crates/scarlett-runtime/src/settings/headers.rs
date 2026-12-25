@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::settings::js::{Obj, field, js_trim, string_value};
+use crate::settings::js::{field, js_trim, string_value};
 
 pub const MAX_CUSTOM_PROVIDER_HEADERS: usize = 20;
 pub const MAX_CUSTOM_PROVIDER_HEADER_VALUE_LENGTH: usize = 4096;
@@ -146,26 +146,4 @@ pub fn custom_provider_header_problem(
         }
     }
     None
-}
-
-pub fn merge_headers_ignoring_case(sources: &[Option<&Obj>]) -> Obj {
-    let mut merged: Vec<(String, (String, Value))> = Vec::new();
-    for source in sources.iter().flatten() {
-        for (name, value) in source.iter() {
-            let key = name.to_ascii_lowercase();
-            merged.retain(|(k, _)| *k != key);
-            merged.push((key, (name.clone(), value.clone())));
-        }
-    }
-    let (mut indexed, plain): (Vec<_>, Vec<_>) = merged
-        .into_iter()
-        .map(|(_, entry)| entry)
-        .partition(|(name, _)| is_array_index(name));
-    indexed.sort_by_key(|(name, _)| name.parse::<u64>().unwrap_or(u64::MAX));
-    indexed.into_iter().chain(plain).collect()
-}
-
-fn is_array_index(key: &str) -> bool {
-    key.parse::<u32>()
-        .is_ok_and(|n| n < u32::MAX && n.to_string() == key)
 }

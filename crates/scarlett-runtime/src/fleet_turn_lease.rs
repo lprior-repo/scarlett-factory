@@ -1,6 +1,5 @@
 use std::{
     future::Future,
-    path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +10,6 @@ use tokio::{
     time::{MissedTickBehavior, interval, timeout},
 };
 
-use crate::fleet_workspace::{WorkspaceError, WorkspaceFence, WorkspaceScopes};
 use crate::pg::fleet::{
     self, FleetError, FleetReceipt, FleetReservation, PromotionOutcome, ReservationFence,
     ReserveOutcome, ReserveRequest, TerminalOutcome,
@@ -27,20 +25,7 @@ pub struct TurnPreparationContext {
     pub workspace_owner_id: String,
 }
 
-impl TurnPreparationContext {
-    pub fn fence_workspace(
-        &self,
-        scopes: &WorkspaceScopes,
-        checkout: &Path,
-    ) -> Result<WorkspaceFence, WorkspaceError> {
-        scopes.fence_for_reservation(
-            &self.reservation.fence.repo_id,
-            &self.workspace_owner_id,
-            checkout,
-            &self.reservation.fence,
-        )
-    }
-}
+impl TurnPreparationContext {}
 
 #[derive(Debug)]
 pub enum ProviderOutcome<T, E> {
@@ -229,50 +214,6 @@ pub async fn reserve_turn(
         }),
         ReserveOutcome::Rejected(reason) => Ok(ReserveTurnOutcome::Rejected(reason)),
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn execute_turn<G, Prep, PrepFut, Kickoff, KickoffFut, Provider, ProviderFut, T, E>(
-    pool: &PgPool,
-    schema: &str,
-    request: ReserveRequest<'_>,
-    workspace_owner_id: &str,
-    worker_id: &str,
-    provider_run_id: &str,
-    prepare: Prep,
-    kickoff: Kickoff,
-    provider: Provider,
-) -> Result<TurnExecution<T, E>, TurnLeaseError>
-where
-    G: Send + 'static,
-    Prep: FnOnce(TurnPreparationContext) -> PrepFut + Send + 'static,
-    PrepFut: Future<Output = Result<G, E>> + Send + 'static,
-    Kickoff: FnOnce(G, TurnPreparationContext) -> KickoffFut + Send + 'static,
-    KickoffFut: Future<Output = Result<G, E>> + Send + 'static,
-    Provider: FnOnce(G, watch::Receiver<bool>) -> ProviderFut + Send + 'static,
-    ProviderFut: Future<Output = ProviderOutcome<T, E>> + Send + 'static,
-    T: Send + 'static,
-    E: Send + 'static,
-{
-    let reserved = match reserve_turn(pool, schema, request).await? {
-        ReserveTurnOutcome::Granted(reserved) => reserved,
-        ReserveTurnOutcome::Waiting { available_at_ms } => {
-            return Ok(TurnExecution::Deferred { available_at_ms });
-        }
-        ReserveTurnOutcome::Rejected(reason) => return Err(TurnLeaseError::Rejected(reason)),
-    };
-    execute_reserved_turn(
-        pool,
-        schema,
-        reserved,
-        workspace_owner_id,
-        worker_id,
-        provider_run_id,
-        prepare,
-        kickoff,
-        provider,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]

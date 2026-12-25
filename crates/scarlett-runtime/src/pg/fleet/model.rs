@@ -117,26 +117,7 @@ pub struct FleetReceipt {
     pub effort: Option<String>,
 }
 
-impl FleetReceipt {
-    pub fn identity_value(&self) -> serde_json::Value {
-        let mut identity = serde_json::Map::new();
-        identity.insert(
-            "provider".to_owned(),
-            serde_json::Value::String(self.provider.clone()),
-        );
-        identity.insert(
-            "model".to_owned(),
-            serde_json::Value::String(self.model.clone()),
-        );
-        if let Some(effort) = &self.effort {
-            identity.insert(
-                "effort".to_owned(),
-                serde_json::Value::String(effort.clone()),
-            );
-        }
-        serde_json::Value::Object(identity)
-    }
-}
+impl FleetReceipt {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedWorker {

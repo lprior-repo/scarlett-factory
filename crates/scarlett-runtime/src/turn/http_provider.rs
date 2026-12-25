@@ -12,7 +12,6 @@ use crate::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream, ChatProvider, ChatReply,
     TurnFuture,
 };
-use crate::turn::controller_title::ControllerTitle;
 use crate::turn::http_transport::{
     HttpTransport, MAX_SSE_EVENT_BYTES, ResponseBody, StreamBody, TransportError,
 };
@@ -39,10 +38,6 @@ impl HttpChatProvider {
             endpoint,
             requests: Arc::new(Semaphore::new(MAX_PROVIDER_REQUESTS)),
         }
-    }
-
-    pub fn title_generator(&self) -> ControllerTitle {
-        ControllerTitle::paired(self.transport.clone(), self.endpoint.clone())
     }
 
     fn post(&self, payload: &str, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {

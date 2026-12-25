@@ -36,19 +36,6 @@ pub fn calculate_dynamic_threshold(threshold: Threshold, current_observation_tok
     }
 }
 
-pub fn resolve_buffer_tokens(
-    buffer_tokens: Option<BufferTokens>,
-    message_tokens: Threshold,
-) -> Option<f64> {
-    match buffer_tokens? {
-        BufferTokens::Disabled => None,
-        BufferTokens::Tokens(tokens) if tokens > 0.0 && tokens < 1.0 => {
-            Some(js_round(get_max_threshold(message_tokens) * tokens))
-        }
-        BufferTokens::Tokens(tokens) => Some(tokens),
-    }
-}
-
 pub fn resolve_block_after(block_after: Option<f64>, message_tokens: Threshold) -> Option<f64> {
     let block_after = block_after?;
     if (1.0..100.0).contains(&block_after) {

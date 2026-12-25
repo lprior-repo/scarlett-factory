@@ -8,8 +8,11 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion (
     model text,
     failure_class text,
     tokens bigint,
-    cost_usd double precision
+    cost_usd double precision,
+    allowance_spent boolean NOT NULL DEFAULT false
 );
+ALTER TABLE scarlett.kickoff_completion
+    ADD COLUMN IF NOT EXISTS allowance_spent boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
     run_id text PRIMARY KEY REFERENCES scarlett.kickoff_completion(run_id)

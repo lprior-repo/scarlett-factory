@@ -4,7 +4,6 @@ pub mod board;
 pub mod consent;
 pub mod decision;
 
-pub mod decision_validation;
 pub mod evaluation;
 pub mod flow;
 pub mod phase_run;
