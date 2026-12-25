@@ -110,12 +110,6 @@ where
         }
     }
 
-    #[must_use]
-    pub fn with_max_pages(mut self, max_pages: usize) -> Self {
-        self.max_pages = max_pages;
-        self
-    }
-
     pub async fn run(&self) -> Result<DiscoverySummary, String> {
         let mut summary = DiscoverySummary {
             base: self.sweep.sweep().await?,

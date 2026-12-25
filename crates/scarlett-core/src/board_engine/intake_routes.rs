@@ -36,29 +36,6 @@ pub struct RouteTarget {
     pub join_closed_issue: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct RouteWhen {
-    pub operator: String,
-    pub conditions: Vec<RouteCondition>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum RouteCondition {
-    Field(FieldCondition),
-    Other(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct FieldCondition {
-    pub field: String,
-    pub operator: String,
-    #[serde(default)]
-    pub move_to_board_key: Option<String>,
-    #[serde(default)]
-    pub join_closed_issue: bool,
-}
-
 pub fn kinds_taken_whole(route: &IntakeRoute) -> Vec<ArrivalKind> {
     let kinds = arrival_kinds(&route.on, route.pull_request_opened_moves_only);
     let Some(when) = &route.when else {

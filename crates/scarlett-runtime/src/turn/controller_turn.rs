@@ -32,7 +32,7 @@ use futures::StreamExt;
 
 pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 
-const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 786_432;
+const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 4_194_304;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
 const CONTROLLER_RESPONSE_BYTES_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -331,31 +331,6 @@ pub async fn send_role_async_streaming<'a>(
         compaction: compaction::Compaction::default(),
     }
     .run(text, None, None)
-    .await
-}
-
-pub async fn send_authenticated_async_streaming<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    authenticated: AuthenticatedTurn<'_>,
-    deps: AsyncTurnDeps<'a>,
-    emit: &'a mut dyn AsyncEventSink,
-) -> Result<TurnCompletion, FactoryError> {
-    AsyncTurn {
-        config,
-        deps,
-        emit,
-        rows: Vec::new(),
-        output_bytes: 0,
-        empty_replies: 0,
-        live: None,
-        open: None,
-        call_ids: BTreeSet::new(),
-        permitted_tools: None,
-        usage_anchor: None,
-        compaction: compaction::Compaction::default(),
-    }
-    .run(text, Some(authenticated), None)
     .await
 }
 

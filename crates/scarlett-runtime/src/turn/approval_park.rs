@@ -430,17 +430,6 @@ impl ApprovalRegistry {
         Some(self.suspensions[index].tool_name.clone())
     }
 
-    pub fn release_suspension_claim(
-        &mut self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) {
-        if let Some(index) = self.resolve_suspension(call, thread, run) {
-            self.suspensions[index].claimed = false;
-        }
-    }
-
     pub fn resumes(&self) -> &[Resume] {
         &self.resumes
     }

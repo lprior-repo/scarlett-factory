@@ -38,16 +38,6 @@ pub fn convert_prompt(
     Ok(state.out)
 }
 
-pub fn append_input(request: &mut WireRequest, items: Vec<Value>) -> Result<(), FactoryError> {
-    let input = request
-        .body
-        .get_mut("input")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| FactoryError::new("responses request has no input array"))?;
-    input.extend(items);
-    Ok(())
-}
-
 struct State<'a> {
     options: ConversionOptions,
     groups: HashMap<String, ParallelGroup<'a>>,

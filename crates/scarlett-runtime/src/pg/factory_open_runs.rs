@@ -114,24 +114,6 @@ pub async fn list_by_thread(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-pub async fn list_running(
-    pool: &PgPool,
-    thread_id: &str,
-) -> Result<Vec<FactoryOpenRun>, FactoryOpenRunsError> {
-    let rows = sqlx::query(
-        "SELECT * FROM \"factory_open_runs\" WHERE \"thread_id\" = $1 \
-         AND \"ended_at\" IS NULL AND \"closed_at\" IS NULL \
-         ORDER BY \"created_at\" ASC, \"kickoff_id\" ASC",
-    )
-    .bind(thread_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .iter()
-        .map(run_from_row)
-        .collect::<Result<Vec<_>, _>>()?)
-}
-
 pub async fn open(
     pool: &PgPool,
     run: &FactoryOpenRun,

@@ -49,13 +49,6 @@ impl ControllerTitle {
         }
     }
 
-    pub(crate) fn paired(transport: HttpTransport, endpoint: ResolvedEndpoint) -> Self {
-        Self {
-            transport,
-            endpoint,
-        }
-    }
-
     pub fn generate(
         &self,
         model: &str,

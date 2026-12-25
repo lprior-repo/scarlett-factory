@@ -1929,7 +1929,7 @@ fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
 
 #[test]
 fn a_failed_turn_gets_its_class_from_how_it_ended() {
-    use super::turn_failure_class;
+    use super::{spent_allowance, turn_failure_class};
     use scarlett_core::failure::FailureClass;
     use scarlett_runtime::turn::{
         FactoryError,
@@ -1945,19 +1945,25 @@ fn a_failed_turn_gets_its_class_from_how_it_ended() {
     });
     let model = Some(FailureClass::ModelCapability);
     let environment = Some(FailureClass::EnvFailure);
-    for (outcome, class) in [
-        (Ok(TurnTerminalReason::BudgetExhausted), model),
-        (Ok(repair), model),
-        (Ok(TurnTerminalReason::ProviderError), environment),
-        (Err(FactoryError::answered("busy", Some(503))), environment),
+    for (outcome, class, spent) in [
+        (Ok(TurnTerminalReason::BudgetExhausted), model, true),
+        (Ok(repair), model, true),
+        (Ok(TurnTerminalReason::ProviderError), environment, false),
+        (
+            Err(FactoryError::answered("busy", Some(503))),
+            environment,
+            false,
+        ),
         (
             Err(FactoryError::new("ProviderResponseError: status 503 x")),
             None,
+            false,
         ),
-        (Ok(TurnTerminalReason::Complete), None),
-        (Ok(TurnTerminalReason::Aborted), None),
+        (Ok(TurnTerminalReason::Complete), None, false),
+        (Ok(TurnTerminalReason::Aborted), None, false),
     ] {
         assert_eq!(turn_failure_class(&outcome), class, "{outcome:?}");
+        assert_eq!(spent_allowance(&outcome), spent, "{outcome:?}");
     }
 }
 

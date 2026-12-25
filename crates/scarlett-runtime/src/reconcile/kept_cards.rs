@@ -84,10 +84,6 @@ impl<S: KeptStorage> KeptCards<S> {
         }
     }
 
-    pub fn trust_announcements(&self) {
-        lock(&self.inner.state).trusted = true;
-    }
-
     pub fn changed(&self, scope: &Scope) {
         let mut st = lock(&self.inner.state);
         st.cards.remove(scope);

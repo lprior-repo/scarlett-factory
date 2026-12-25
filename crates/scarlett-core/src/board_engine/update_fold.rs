@@ -4,8 +4,6 @@ use std::fmt;
 use chrono::DateTime;
 use serde_json::Value;
 
-use crate::board_engine::board_events::{UpdateEvent, combine_updates};
-
 pub const FOLDABLE_UPDATE_STATUSES: [&str; 4] = ["pending", "retry", "leased", "superseded"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,17 +101,6 @@ impl<E: Error + 'static> Error for FoldUpdateFailure<E> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FoldedUpdate<'a> {
-    pub superseded: bool,
-    pub since: Vec<&'a Value>,
-    pub event: Option<UpdateEvent>,
-}
-
-pub fn event_route_ingress(idempotency_key: &str) -> String {
-    format!("event-route:{idempotency_key}")
-}
-
 pub fn folds_with(stored: &Value, decision: &Value) -> Result<bool, UpdateFoldError> {
     folds_with_optional(Some(stored), decision)
 }
@@ -162,153 +149,6 @@ pub fn update_group<'a>(
     Ok(UpdateGroup { records: matching })
 }
 
-pub fn update_superseded<G>(group: &G, id: &str) -> Result<bool, UpdateFoldError>
-where
-    G: UpdateRecordView + ?Sized,
-{
-    let index = record_position(group, id)?.map(|(index, _)| index);
-    update_superseded_after(group, index)
-}
-
-fn update_superseded_after<G>(group: &G, index: Option<usize>) -> Result<bool, UpdateFoldError>
-where
-    G: UpdateRecordView + ?Sized,
-{
-    let start = index.map_or(0, |found| found + 1);
-    let later = group.records().skip(start).find_map(|record| {
-        match direct_member(Some(record), "status") {
-            Ok(Some(Value::String(status))) if status == "failed" || status == "dismissed" => None,
-            Ok(_) => Some(Ok(true)),
-            Err(error) => Some(Err(error)),
-        }
-    });
-    match later.transpose()? {
-        Some(superseded) => Ok(superseded),
-        None => Ok(false),
-    }
-}
-
-pub async fn fold_update<'a, E, F, Fut, G>(
-    group: &'a G,
-    id: &str,
-    mut move_committed: F,
-) -> Result<FoldedUpdate<'a>, FoldUpdateFailure<E>>
-where
-    G: UpdateRecordView + Sync + ?Sized,
-    F: FnMut(&'a Value) -> Fut + Send,
-    Fut: Future<Output = Result<bool, E>> + Send,
-{
-    let position = record_position(group, id).map_err(FoldUpdateFailure::Update)?;
-    let Some((index, own)) = position else {
-        return Err(FoldUpdateFailure::Update(UpdateFoldError::MissingUpdate(
-            id.to_owned(),
-        )));
-    };
-    if update_superseded_after(group, Some(index)).map_err(FoldUpdateFailure::Update)? {
-        return Ok(FoldedUpdate {
-            superseded: true,
-            since: Vec::new(),
-            event: None,
-        });
-    }
-    let since_start = fold_since(group, index, &mut move_committed).await?;
-    let since_count = index - since_start;
-    let mut events = group
-        .records()
-        .skip(since_start)
-        .take(since_count)
-        .try_fold(Vec::new(), |mut events, record| {
-            let status = direct_member(Some(record), "status")?;
-            if status.is_some_and(is_foldable_status) {
-                events.push(decision_event(record)?);
-            }
-            Ok::<_, UpdateFoldError>(events)
-        })
-        .map_err(FoldUpdateFailure::Update)?;
-    events.push(decision_event(own).map_err(FoldUpdateFailure::Update)?);
-    let event = combine_decision_events(&events).map_err(FoldUpdateFailure::Update)?;
-    let since = group
-        .records()
-        .skip(since_start)
-        .take(since_count)
-        .collect();
-    Ok(FoldedUpdate {
-        superseded: false,
-        since,
-        event,
-    })
-}
-
-async fn fold_since<'group, E, F, Fut, G>(
-    group: &'group G,
-    earlier_count: usize,
-    move_committed: &mut F,
-) -> Result<usize, FoldUpdateFailure<E>>
-where
-    G: UpdateRecordView + Sync + ?Sized,
-    F: FnMut(&'group Value) -> Fut + Send,
-    Fut: Future<Output = Result<bool, E>> + Send,
-{
-    let last_succeeded =
-        last_succeeded_index(group, earlier_count).map_err(FoldUpdateFailure::Update)?;
-    let scan_start = last_succeeded.map_or(0, |found| found + 1);
-    let mut committed = None;
-    for (at, record) in group
-        .records()
-        .take(earlier_count)
-        .enumerate()
-        .skip(scan_start)
-        .rev()
-    {
-        if move_committed(record)
-            .await
-            .map_err(FoldUpdateFailure::MoveCommitted)?
-        {
-            committed = Some(at);
-            break;
-        }
-    }
-    let last = committed.or(last_succeeded);
-    Ok(last.map_or(0, |found| found + 1))
-}
-
-fn record_position<'a, G>(
-    group: &'a G,
-    id: &str,
-) -> Result<Option<(usize, &'a Value)>, UpdateFoldError>
-where
-    G: UpdateRecordView + ?Sized,
-{
-    group
-        .records()
-        .enumerate()
-        .find_map(|(index, record)| match direct_member(Some(record), "id") {
-            Ok(Some(Value::String(record_id))) if record_id == id => Some(Ok((index, record))),
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .transpose()
-}
-
-fn last_succeeded_index<G>(group: &G, end: usize) -> Result<Option<usize>, UpdateFoldError>
-where
-    G: UpdateRecordView + ?Sized,
-{
-    group
-        .records()
-        .take(end)
-        .enumerate()
-        .rev()
-        .find_map(
-            |(index, record)| match direct_member(Some(record), "status") {
-                Ok(Some(Value::String(status))) if status == "succeeded" => Some(Ok(index)),
-                Ok(_) => None,
-                Err(error) => Some(Err(error)),
-            },
-        )
-        .transpose()
-}
-
 fn persisted_decision_id(record: &Value) -> Result<PersistedDecisionId<'_>, UpdateFoldError> {
     let id = direct_member(Some(record), "id")?
         .and_then(Value::as_str)
@@ -339,73 +179,6 @@ fn record_timestamp_millis(record: &Value) -> Result<i64, UpdateFoldError> {
     DateTime::parse_from_rfc3339(created_at)
         .map(|timestamp| timestamp.timestamp_millis())
         .map_err(|error| UpdateFoldError::InvalidInput(error.to_string()))
-}
-
-fn decision_event(record: &Value) -> Result<Option<&Value>, UpdateFoldError> {
-    let decision = direct_member(Some(record), "decision")?;
-    direct_member(decision, "event")
-}
-
-fn combine_decision_events(
-    events: &[Option<&Value>],
-) -> Result<Option<UpdateEvent>, UpdateFoldError> {
-    let Some(Some(first)) = events.first() else {
-        return Ok(None);
-    };
-    let Some(kind) = optional_member(Some(first), "type").and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    if kind != "work_item.updated" && kind != "pull_request.updated" {
-        return Ok(None);
-    }
-    let updates = events
-        .iter()
-        .map(|event| update_event(event.as_ref().copied(), kind))
-        .collect::<Result<Vec<_>, _>>()?;
-    let Some(mut combined) = combine_updates(&updates) else {
-        return Ok(None);
-    };
-    combined.actor_trusted = trust_projection(events, "actorTrusted");
-    combined.pull_request_trusted = trust_projection(events, "pullRequestTrusted");
-    Ok(Some(combined))
-}
-
-fn update_event(event: Option<&Value>, kind: &str) -> Result<UpdateEvent, UpdateFoldError> {
-    let Some(event) = event else {
-        return Err(UpdateFoldError::InvalidInput(
-            "Cannot read properties of undefined (reading 'labels')".into(),
-        ));
-    };
-    let Some(object) = event.as_object() else {
-        return Err(UpdateFoldError::InvalidInput(if event.is_null() {
-            "Cannot read properties of null (reading 'labels')".into()
-        } else {
-            "event must be an object".into()
-        }));
-    };
-    let mut normalized = object.clone();
-    normalized.insert("type".into(), Value::String(kind.into()));
-    serde_json::from_value(Value::Object(normalized))
-        .map_err(|error| UpdateFoldError::InvalidInput(error.to_string()))
-}
-
-fn trust_projection(events: &[Option<&Value>], field: &str) -> Option<bool> {
-    if events
-        .iter()
-        .any(|event| optional_member(*event, field).is_none())
-    {
-        None
-    } else {
-        Some(events.iter().all(|event| {
-            optional_member(*event, field).is_some_and(|value| value.as_bool() == Some(true))
-        }))
-    }
-}
-
-fn is_foldable_status(status: &Value) -> bool {
-    status
-        .as_str()
-        .is_some_and(|status| FOLDABLE_UPDATE_STATUSES.contains(&status))
 }
 
 fn is_true(value: &Value) -> bool {

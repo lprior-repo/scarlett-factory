@@ -59,12 +59,6 @@ pub struct EnvironmentGates {
     pub workspace: WorkspaceGate,
 }
 
-pub fn best_effort_mark<H: SandboxHandle>(handle: &H, mark_command: Option<&str>) {
-    if let Some(command) = mark_command {
-        let _ = handle.execute(command);
-    }
-}
-
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }

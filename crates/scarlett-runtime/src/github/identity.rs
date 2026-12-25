@@ -18,15 +18,6 @@ impl GithubAppIdentity {
         }
     }
 
-    pub fn observe_self_author(&mut self, login: Option<&str>) {
-        if let Some(trimmed) = login
-            .map(|login| js_trim(login).to_lowercase())
-            .filter(|t| !t.is_empty())
-        {
-            self.observed = Some(trimmed);
-        }
-    }
-
     pub fn login(&self) -> Option<&str> {
         self.observed.as_deref().or(self.configured.as_deref())
     }
