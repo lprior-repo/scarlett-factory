@@ -87,14 +87,7 @@ impl Lab {
             TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
                 .with_context(|| format!("private fixture port {port} unavailable"))?;
         }
-        for name in [
-            "dev",
-            "parity-support",
-            "parity-ops",
-            "factory-cli",
-            "/usr/bin/gcc",
-            "/usr/bin/bwrap",
-        ] {
+        for name in ["dev", "factory-cli", "/usr/bin/gcc", "/usr/bin/bwrap"] {
             ensure!(bin.join(name).is_file(), "missing {name}");
         }
         if execution == "scripted" {
@@ -105,8 +98,7 @@ impl Lab {
         }
         let root = std::env::current_dir()?.canonicalize()?;
         ensure!(
-            root.join("verification/legacy-rust/verified-factory")
-                .is_dir(),
+            root.join("verification/verified-factory").is_dir(),
             "run from repository root"
         );
         let cargo = output(Command::new("rustup").args(["which", "cargo"]))?;

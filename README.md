@@ -1,6 +1,6 @@
 # Scarlett — native Rust Factory candidate
 
-Scarlett is a self-hosted Rust software factory. One binary, `dev`, runs the server and its operator commands. Install it as a user service with `scripts/install-service.sh`. The implementation is incomplete; review the [web route gaps](verification/legacy-rust/parity/web-route-native-gaps.md) and [native UI gaps](verification/legacy-rust/parity/ui-native-only-gaps.md) before using it for a workload.
+Scarlett is a self-hosted Rust software factory. One binary, `dev`, runs the server and its operator commands. Install it as a user service with `scripts/install-service.sh`. The implementation is incomplete; review the [web route gaps](docs/gaps/web-route-native-gaps.md) and [native UI gaps](docs/gaps/ui-native-only-gaps.md) before using it for a workload.
 
 Before you install or run it, read the [operator guide](docs/operations.md). It covers requirements, the local release gate, verifier setup, spending limits, start and stop, logs, backups, upgrades, rollback and the known limits. Several of those limits affect safety and money.
 
@@ -35,7 +35,7 @@ The normalized [Scarlett Factory specification](verification/scarlett-v4/Scarlet
 
 ## Verified Factory reviews
 
-The [Verified Factory v3 workspace](verification/legacy-rust/verified-factory/README.md) includes
+The [Verified Factory v3 workspace](verification/verified-factory/README.md) includes
 the lease engine, control plane, shell, conformance suite and review board.
 To enable **Settings → Verification** in a local development checkout,
 run these commands from the repository root before launching the server.
@@ -44,7 +44,7 @@ described below. Use a dedicated evaluation database.
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-export SCARLETT_VERIFICATION_ROOT="$PWD/verification/legacy-rust/verified-factory"
+export SCARLETT_VERIFICATION_ROOT="$PWD/verification/verified-factory"
 cargo build --locked --manifest-path "$SCARLETT_VERIFICATION_ROOT/Cargo.toml" -p factory-cli
 export SCARLETT_VERIFICATION_CLI="$CARGO_TARGET_DIR/debug/factory-cli"
 (cd crates/scarlett-web && dx build --platform web --release)
@@ -65,9 +65,9 @@ and print the two settings for `~/.config/scarlett/native.env`.
 Add or update those lines alongside the existing database settings.
 
 ```sh
-cargo install --locked --path verification/legacy-rust/verified-factory/crates/factory-cli --root "$HOME/.local"
+cargo install --locked --path verification/verified-factory/crates/factory-cli --root "$HOME/.local"
 printf 'SCARLETT_VERIFICATION_CLI=%s\n' "$HOME/.local/bin/factory-cli"
-printf 'SCARLETT_VERIFICATION_ROOT=%s\n' "$PWD/verification/legacy-rust/verified-factory"
+printf 'SCARLETT_VERIFICATION_ROOT=%s\n' "$PWD/verification/verified-factory"
 ```
 
 Keep the checkout readable by that user. Restart the native server after
@@ -79,8 +79,8 @@ The route census includes expected client errors and unavailable services.
 A matching status alone does not verify a successful provider call.
 
 ```sh
-cargo build --locked --manifest-path verification/legacy-rust/tools/native-smoke/Cargo.toml
-smoke=verification/legacy-rust/tools/native-smoke/target/debug/native-smoke
+cargo build --locked --manifest-path tools/native-smoke/Cargo.toml
+smoke=tools/native-smoke/target/debug/native-smoke
 "$smoke" check-native-reads
 "$smoke" native-api
 # On a disposable instance with verification enabled only
@@ -142,7 +142,7 @@ Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its
 
 The Rust server listens on `127.0.0.1:4112` and reads `~/.config/scarlett/native.env`. `scripts/install-service.sh` installs the server, Dioxus UI and both service units. It leaves service state unchanged. Use a private database copy during evaluation. Keep the original encryption key when restoring existing credentials.
 
-[Repository configuration and approval tests](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) cover pinned checkouts, private HTTPS certificate authorities, and new-branch publication. Git transport uses the token named in the repository mapping. The GitHub personal tokens on the Connections page are separate integration credentials.
+[Repository configuration and approval tests](docs/repository-checkouts.md) cover pinned checkouts, private HTTPS certificate authorities, and new-branch publication. Git transport uses the token named in the repository mapping. The GitHub personal tokens on the Connections page are separate integration credentials.
 
 Check the service after installation with the following commands.
 
@@ -168,7 +168,7 @@ Use the [normalized Scarlett Factory specification](verification/scarlett-v4/Sca
 
 ## What it uses
 
-The native service uses Rust crates under `verification/legacy-rust/`:
+The native service uses the Rust crates under `crates/`:
 
 | Service     | Provider                                   | Configured by                       |
 | ----------- | ------------------------------------------ | ----------------------------------- |
@@ -178,7 +178,7 @@ The native service uses Rust crates under `verification/legacy-rust/`:
 | Sandboxes   | Local — agent commands run on this machine | —                                   |
 | Secrets     | AES encryption of stored credentials       | `FACTORY_CREDENTIAL_ENCRYPTION_KEY` |
 
-Coverage and known gaps are tracked in the [route gap ledger](verification/legacy-rust/parity/web-route-native-gaps.md) and [native UI gap ledger](verification/legacy-rust/parity/ui-native-only-gaps.md).
+Coverage and known gaps are tracked in the [route gap ledger](docs/gaps/web-route-native-gaps.md) and [native UI gap ledger](docs/gaps/ui-native-only-gaps.md).
 
 > [!WARNING]
 > Local sandboxes run agent commands as the server's user, with access to its files and network. Use them only on a machine dedicated to this Factory. For shared or multi-tenant hosts, replace `LocalFactorySandbox` with an isolated provider such as `E2BFactorySandbox`.
@@ -215,7 +215,7 @@ cp --no-clobber deploy/native.env.example ~/.config/scarlett/native.env
 chmod 600 ~/.config/scarlett/native.env
 ```
 
-Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
+Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](docs/repository-checkouts.md) for optional provider, sandbox and Git settings.
 
 Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq` and `curl`. The [requirements](docs/operations.md#1-requirements) section lists the rest. Keep port 4112 reserved for the service. The unit reports started once `/ready` answers. The installer builds the locked server and Dioxus UI under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
@@ -254,7 +254,7 @@ Turns stay off until `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` are 
 
 ### Optional local dispatch and repository profile
 
-For repository work, create a dedicated worktree and use the absolute paths returned by `rustup which cargo` and `rustup which rustc`. Keep `rustdoc` beside those executables. For crates.io dependencies, configure [offline dependency staging](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) with `SCARLETT_CARGO_VENDOR`. Omit the provider key if the local provider accepts anonymous requests.
+For repository work, create a dedicated worktree and use the absolute paths returned by `rustup which cargo` and `rustup which rustc`. Keep `rustdoc` beside those executables. For crates.io dependencies, configure [offline dependency staging](docs/repository-checkouts.md) with `SCARLETT_CARGO_VENDOR`. Omit the provider key if the local provider accepts anonymous requests.
 
 ```ini
 SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1
@@ -268,7 +268,7 @@ SCARLETT_GIT_CA_FILE=/tmp/scarlett-native-evaluation/ca.pem
 SCARLETT_GIT_DISPOSABLE_TOKEN=synthetic-loopback-only
 ```
 
-Use the [repository configuration guide](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) to bind the project and repository link to a pinned revision. For [approved publishing](verification/legacy-rust/parity/README.md#approved-remote-publishing), set `token_env` to `SCARLETT_GIT_DISPOSABLE_TOKEN` in the map and choose a fresh branch for each run. The example assumes a disposable HTTPS Git server with a private CA. Omit the CA setting for a publicly trusted certificate. Restart the evaluation service after changing its environment.
+Use the [repository configuration guide](docs/repository-checkouts.md) to bind the project and repository link to a pinned revision. For [approved publishing](docs/repository-checkouts.md#approved-remote-publishing), set `token_env` to `SCARLETT_GIT_DISPOSABLE_TOKEN` in the map and choose a fresh branch for each run. The example assumes a disposable HTTPS Git server with a private CA. Omit the CA setting for a publicly trusted certificate. Restart the evaluation service after changing its environment.
 
 Automated dispatch accepts optional JSON profiles in `SCARLETT_ROLE_PLANNER`, `SCARLETT_ROLE_CODER`, `SCARLETT_ROLE_REVIEWER` and `SCARLETT_ROLE_REPAIR`. For example, `{"model":"qwen4-35b-a3b","instructions":"Review the change and report findings.","allowed_tools":["factory_read_file"]}` restricts a reviewer to reading files. Profiles can only remove available tools. An explicit session model selection takes precedence over the profile's local model.
 

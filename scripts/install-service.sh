@@ -54,7 +54,7 @@ stage() {
     --message-format=json-render-diagnostics | jq -r 'select(.executable != null) | .executable')
   [[ -x $binary ]] || fail 'cargo did not report the built server'
   install -m 755 -- "$binary" "$staging/scarlett-native"
-  cargo run --quiet --release --locked --manifest-path verification/legacy-rust/factory-ops-cli/Cargo.toml \
+  cargo run --quiet --release --locked --manifest-path tools/package/Cargo.toml \
     --bin build-web -- --repo-root "$repo" "$staging/ui" >&2
   for name in "$unit" "$verifier_unit"; do
     install -D -m 644 -- "deploy/systemd/$name" "$staging/systemd/$name"

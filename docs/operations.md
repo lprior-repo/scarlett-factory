@@ -2,7 +2,7 @@
 
 This guide sets up one Scarlett server for one Linux user and one PostgreSQL database. It follows the order you do the work on a new machine.
 
-Scarlett is not production-ready. The implementation is incomplete. The [web route gaps](../verification/legacy-rust/parity/web-route-native-gaps.md) and [native UI gaps](../verification/legacy-rust/parity/ui-native-only-gaps.md) list what is missing. Read [Known limits](#14-known-limits) before you start a run. Several of them affect safety and money.
+Scarlett is not production-ready. The implementation is incomplete. The [web route gaps](gaps/web-route-native-gaps.md) and [native UI gaps](gaps/ui-native-only-gaps.md) list what is missing. Read [Known limits](#14-known-limits) before you start a run. Several of them affect safety and money.
 
 Commands run from the repository root unless a step says otherwise. Paths that start with `~/` belong to the service user.
 
@@ -73,7 +73,6 @@ To run one part, use its task or its script argument:
 | --- | --- | --- |
 | `release-check-tools` | `tools` | Only the check that every tool is there. |
 | `release-test-crates` | `crates` | `cargo test --locked` for `scarlett-core`, `scarlett-runtime`, `scarlett-server` and `scarlett-web`. |
-| `release-test-review-approval` | `review-approval` | `cargo test --locked` for `verification/legacy-rust/review-approval-rs`. |
 | `release-check-web-wasm` | `web-wasm` | `cargo check` of `scarlett-web` for `wasm32-unknown-unknown`. |
 | `release-test-database` | `database` | The PostgreSQL tests named in `scripts/ci-database-tests.txt`. |
 | `release-test-postgres-safety` | `postgres-safety` | `scripts/ci-postgres-safety.sh`. |

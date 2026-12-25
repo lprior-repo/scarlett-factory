@@ -1282,58 +1282,6 @@ pub(crate) mod test_support {
         );
     }
 
-    pub(super) async fn isolate_controller_fixture(script: &str) {
-        let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
-        assert_disposable_database_url("postgres://factory@127.0.0.1:54339/scarlett_rust_parity");
-        ensure_schema().await;
-        let mut connection = sqlx::PgConnection::connect(&database_url)
-            .await
-            .expect("connect to disposable controller database");
-        sqlx::raw_sql(
-            "DELETE FROM scarlett_thread_state;
-             DELETE FROM scarlett_messages;
-             DELETE FROM scarlett_observational_memory;
-             DELETE FROM scarlett_threads;",
-        )
-        .execute(&mut connection)
-        .await
-        .expect("clear disposable controller fixture tables");
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../verification/legacy-rust/parity/sql")
-            .join(script);
-        let sql = load_sql_fixture(&fixture);
-        sqlx::raw_sql(&sql)
-            .execute(&mut connection)
-            .await
-            .unwrap_or_else(|error| {
-                panic!(
-                    "controller SQL fixture failed ({}): {error}",
-                    fixture.display()
-                )
-            });
-    }
-
-    fn load_sql_fixture(path: &std::path::Path) -> String {
-        let raw = std::fs::read_to_string(path).unwrap_or_else(|error| {
-            panic!("read controller SQL fixture {}: {error}", path.display())
-        });
-        let mut combined = String::new();
-        for line in raw.lines() {
-            if let Some(relative) = line.trim().strip_prefix("\\ir ") {
-                let included = path
-                    .parent()
-                    .unwrap_or_else(|| std::path::Path::new("."))
-                    .join(relative.trim());
-                combined.push_str(&load_sql_fixture(&included));
-                combined.push('\n');
-            } else {
-                combined.push_str(line);
-                combined.push('\n');
-            }
-        }
-        combined
-    }
-
     pub(in crate::units) fn registry() -> Registry {
         let (_shutdown, receiver) = tokio::sync::watch::channel(false);
         Registry::new(receiver)

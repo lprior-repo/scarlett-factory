@@ -58,7 +58,7 @@ switch_exact_thread, resume_by_thread, reuse_resource, mismatched_resource, unau
 malformed_fields, body/query scope removal, missing_ids, collision_foreign_thread, session_only_new_resource,
 existing_own_thread_keeps_tags, empty ids, non_object_tags, unknown_fields, both_scopes, bad_body_and_foreign_resource —
 replay the native implementation and match the captured original output. Fixture:
-`verification/legacy-rust/parity/factory-controller-lifecycle-original.json`. `resourceId` is the factory project id.
+the lifecycle receipt in Git history. `resourceId` is the factory project id.
 
 | Route | Client status | Gap |
 |---|---|---|

@@ -522,7 +522,7 @@ mod mounted_reroute {
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         sqlx::raw_sql(include_str!(
-            "../../../../verification/legacy-rust/parity/factory-intake-order-legacy-seed.sql"
+            "../../tests/fixtures/factory-intake-order-legacy-seed.sql"
         ))
         .execute(&pool)
         .await?;

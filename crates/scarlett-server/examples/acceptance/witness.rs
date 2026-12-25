@@ -252,8 +252,8 @@ fn remote(lab: &Lab) -> Result<ChildGuard> {
         lab.cmd("systemd-socket-activate")
             .env("PATH", "/usr/bin:/bin")
             .args(["-l", "127.0.0.1:45731", "--accept", "--inetd"])
-            .arg(lab.bin.join("parity-support"))
-            .args(["git-remote-serve", "--lab"])
+            .arg(std::env::current_exe()?)
+            .arg("git-remote-serve")
             .arg(&lab.dir)
             .stdout(log.try_clone()?)
             .stderr(log),

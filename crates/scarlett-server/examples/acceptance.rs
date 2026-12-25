@@ -9,6 +9,8 @@ use std::time::Instant;
 
 #[path = "acceptance/calls.rs"]
 mod calls;
+#[path = "acceptance/git_remote.rs"]
+mod git_remote;
 #[path = "acceptance/intake.rs"]
 mod intake;
 #[path = "acceptance/lab.rs"]
@@ -509,6 +511,26 @@ fn run(report: &mut Value) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "git-remote-serve") {
+        let served = args
+            .next()
+            .context("usage: git-remote-serve <lab>")
+            .and_then(|lab| {
+                git_remote::serve(
+                    Path::new(&lab),
+                    std::io::stdin().lock(),
+                    std::io::stdout().lock(),
+                )
+            });
+        return match served {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("{err:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut report = json!({"schema":"scarlett-local-acceptance-v1","passed":false});
     match preflight::start(&mut report) {
         Ok(preflight::Start::Reexecuted(code)) => return code,

@@ -14,9 +14,10 @@ and jq installed, run the following from the repository root.
 
 ```bash
 export CARGO_NET_OFFLINE=true
-binary=$(parity-support launch-native-release --build-only)
+cargo build --release --locked -p scarlett-server --bin dev
+binary=${CARGO_TARGET_DIR:-target}/release/dev
 prefix=$(mktemp -d)
-package-native --prefix "$prefix" --bin "$binary"
+cargo run --locked --manifest-path tools/package/Cargo.toml --bin package-native -- --prefix "$prefix" --bin "$binary"
 "$prefix/bin/dev" --build-mode
 ```
 
@@ -27,7 +28,7 @@ A project-local UI or an explicit `SCARLETT_UI_DIST` can override the
 installed assets. Repeating the packaging command switches the current
 release and retains the previous one. This package contains the server and
 UI only. `scripts/install-service.sh` installs the same two parts as a user
-service. Both paths use `build-web`.
+service. Both paths use `build-web` from `tools/package`.
 
 The following receipt checklist describes a separate offline review bundle.
 
@@ -43,8 +44,7 @@ repeatable. Before an offline build, install the recorded Rust toolchain, Dioxus
 and `wasm32-unknown-unknown` target, and pre-cache all Cargo and Dioxus/Wasm build
 dependencies. With `CARGO_NET_OFFLINE=true`, run `build-web` against the same clean
 source revision used for the native binary. Record the exact command and tool
-versions; the browser build procedure is documented in [the Dioxus browser
-acceptance guide](../rust/parity/README.md#dioxus-browser-acceptance).
+versions.
 
 | Staged path | What belongs there |
 | --- | --- |

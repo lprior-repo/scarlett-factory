@@ -1,3 +1,0 @@
-{"name":"platform-connect-tools-configured-empty","method":"GET","path":"/web/integrations/platform/connect-tools","headers":{"Host":"127.0.0.1:4207","Accept":"application/json"}}
-{"name":"platform-connect-tools-configured-connect","method":"GET","path":"/web/integrations/platform/connect-tools","headers":{"Host":"127.0.0.1:4207","Accept":"application/json"}}
-{"name":"platform-connect-tools-configured-tools","method":"GET","path":"/web/integrations/platform/connect-tools/tools","headers":{"Host":"127.0.0.1:4207","Accept":"application/json"}}

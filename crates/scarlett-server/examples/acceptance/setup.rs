@@ -35,7 +35,7 @@ fn verifier_policy() -> Value {
 
 fn review_cmd(lab: &Lab) -> std::process::Command {
     let mut cmd = lab.bin_cmd("factory-cli");
-    cmd.current_dir(lab.root.join("verification/legacy-rust/verified-factory"))
+    cmd.current_dir(lab.root.join("verification/verified-factory"))
         .env_clear();
     cmd
 }
@@ -172,12 +172,11 @@ pub(super) fn protected_inputs_unchanged(repo: &Path, pin: &str, tree: &str) -> 
 }
 
 fn fixture(lab: &Lab) -> Result<String> {
-    let mut cmd = lab.bin_cmd("parity-ops");
-    cmd.args(["slice-turn-lab", "setup-sandbox"]).arg(&lab.dir);
-    super::output(&mut cmd).context("sandbox setup")?;
+    fs::create_dir_all(lab.file("temp"))?;
     let src = lab.dir.join("worktree");
     let crate_dir = src.join("approved-tool-fixture");
     fs::create_dir_all(src.join(".cargo"))?;
+    fs::create_dir_all(&crate_dir)?;
     fs::write(
         src.join(".cargo/config.toml"),
         "[target.x86_64-unknown-linux-gnu]\nlinker = \"/usr/bin/gcc\"\n",
@@ -318,13 +317,8 @@ pub(super) fn green(lab: &Lab, pin: &str, tree: &str) -> Result<String> {
     ]
     .concat();
     fs::write(lab.file("events"), events)?;
-    let mut cmd = lab.bin_cmd("parity-support");
-    cmd.args(["git-remote-verify"])
-        .arg(&lab.dir)
-        .arg(pin)
-        .arg(BRANCH)
-        .arg(tree);
-    super::output(&mut cmd).context("remote verification")?;
+    super::git_remote::verify_publish(&lab.dir, pin, BRANCH, tree)
+        .context("remote verification")?;
     let check = lab.file("check");
     let mut cmd = lab.cmd("git");
     cmd.args(["clone", "-q", "--no-local", "--branch", BRANCH])

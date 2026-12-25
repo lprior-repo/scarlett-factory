@@ -15,6 +15,7 @@ src/mastr[a]/public/
 /rust/**/target/
 /crates/**/target/
 /verification/**/target/
+/tools/*/target/
 /verification/**/.lake/
 test-pg-data/
 .pglab/

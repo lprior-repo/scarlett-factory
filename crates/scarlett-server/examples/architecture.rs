@@ -165,35 +165,9 @@ fn is_test_source(path: &Path, stem: &str, dedicated: &Regex) -> bool {
         || path.iter().any(|part| {
             matches!(
                 part.to_str(),
-                Some(
-                    "tests"
-                        | "examples"
-                        | "benches"
-                        | "factory-mounted-contracts"
-                        | "fake-provider"
-                )
+                Some("tests" | "examples" | "benches" | "factory-mounted-contracts")
             )
         })
-}
-
-fn is_parity_test_source(path: &Path) -> bool {
-    let Ok(path) = path.strip_prefix("verification/legacy-rust/parity") else {
-        return false;
-    };
-    matches!(
-        path.to_str(),
-        Some(
-            "gitlab-issue-read-fixture.rs"
-                | "gitlab-projects-fixture.rs"
-                | "provider-check-fixture.rs"
-                | "platform-connect-fixture.rs"
-                | "gitlab-status-fixture.rs"
-                | "gitlab-merge-request-read-fixture.rs"
-                | "ui-native-only-driver.rs"
-                | "ui-native-only-report.rs"
-                | "fake-provider/src/main.rs"
-        )
-    )
 }
 
 fn is_legacy_package(name: &str) -> bool {
@@ -368,17 +342,13 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
         r##"(?s)(?:#\[\s*path\s*=|include(?:_str|_bytes)?!\s*\()\s*(?:"([^"]+)"|r[#]*"([^"]+)"[#]*)"##,
     )?;
     let mut queue = vec![root.clone()];
-    let (mut rust, mut application, mut parity, mut parity_test, mut parity_production) =
-        (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut rust, mut application) = (0usize, 0usize);
     while let Some(dir) = queue.pop() {
         for file in fs::read_dir(dir)? {
             let file = file?;
             let path = file.path();
             let kind = file.file_type()?;
             if kind.is_dir() {
-                let parity_subtree = path.strip_prefix(&root).is_ok_and(|relative| {
-                    relative.starts_with(Path::new("verification/legacy-rust/parity"))
-                });
                 if !matches!(
                     file.file_name().to_str(),
                     Some(
@@ -392,9 +362,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
                             | "dist"
                             | ".venv"
                     )
-                ) || parity_subtree
-                    && matches!(file.file_name().to_str(), Some("proof" | "proofs"))
-                {
+                ) {
                     queue.push(path);
                 }
                 continue;
@@ -405,34 +373,13 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
             let relative = path.strip_prefix(&root)?;
             if relative
                 .iter()
-                .any(|part| matches!(part.to_str(), Some("target")))
+                .any(|part| matches!(part.to_str(), Some("target" | "proof" | "proofs")))
             {
                 continue;
             }
             let text = fs::read_to_string(&path)?;
-            if !relative.starts_with(Path::new("verification/legacy-rust/parity"))
-                && relative
-                    .iter()
-                    .any(|part| matches!(part.to_str(), Some("proof" | "proofs")))
-            {
-                continue;
-            }
             let count = text.lines().count();
             rust += count;
-            let parity_source = relative.starts_with(Path::new("verification/legacy-rust/parity"));
-            if parity_source {
-                parity += count;
-                if is_parity_test_source(&relative) {
-                    parity_test += count;
-                } else {
-                    parity_production += count;
-                }
-                ensure!(
-                    !check || is_parity_test_source(&relative),
-                    "remaining parity production module: {}",
-                    relative.display()
-                );
-            }
             let stem = path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -479,19 +426,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
                         continue;
                     }
                     let relative_target = resolved.strip_prefix(&root)?;
-                    if relative_target.starts_with(Path::new("verification/legacy-rust/parity"))
-                        && relative_target
-                            .extension()
-                            .is_some_and(|extension| extension == "rs")
-                    {
-                        ensure!(
-                            is_parity_test_source(relative_target),
-                            "source {} imports parity production module {}",
-                            relative.display(),
-                            relative_target.display()
-                        );
-                    }
-                    anyhow::ensure!(
+                    ensure!(
                         test_source,
                         "production source {} includes legacy input {}",
                         relative.display(),
@@ -516,9 +451,6 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
         "locks": locks,
         "rust": rust,
         "application": application,
-        "parity": parity,
-        "parity_test": parity_test,
-        "parity_production": parity_production,
     }))
 }
 

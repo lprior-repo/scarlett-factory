@@ -10,7 +10,7 @@ members = [
     "crates/ai-deals-core",
     "crates/scarlett-router",
 ]
-exclude = ["verification", "crates/scarlett-web/proofs"]
+exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 
 [workspace.package]
 version = "0.1.0"

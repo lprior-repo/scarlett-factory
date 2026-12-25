@@ -1,1 +1,0 @@
-{"name":"switch_setup_live_session","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"content-type":"application/json"},"body":"{\"resourceId\":\"local\",\"sessionId\":\"switch-glm-session\",\"threadId\":\"switch-glm-thread\"}"}

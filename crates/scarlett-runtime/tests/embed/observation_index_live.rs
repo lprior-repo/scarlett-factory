@@ -148,14 +148,14 @@ const PG_LAB_TEST_URL: &str =
     "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "needs PG_URL and pgvector; run via verification/legacy-rust/tools/lab-runner"]
+#[ignore = "needs pgvector; run under scripts/with-disposable-postgres.sh --workflow-lab with PG_URL=$SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn observation_table_matches_recorded_rows_and_mutations() -> TestResult {
     let url = std::env::var("PG_URL")?;
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes") {
-        return Err("refusing to drop tables: set SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes (verification/legacy-rust/tools/lab-runner does)".into());
+        return Err("refusing to drop tables: set SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes (scripts/with-disposable-postgres.sh --workflow-lab does)".into());
     }
     if url != PG_LAB_TEST_URL {
-        return Err(format!("refusing to drop tables: PG_URL must be {PG_LAB_TEST_URL} (verification/legacy-rust/tools/lab-runner sets it)").into());
+        return Err(format!("refusing to drop tables: PG_URL must be {PG_LAB_TEST_URL} (scripts/with-disposable-postgres.sh --workflow-lab exports it as SCARLETT_PG_WORKFLOW_TEST_URL)").into());
     }
     let (client, connection) = tokio_postgres::connect(&url, NoTls).await?;
     let connection_task = tokio::spawn(connection);

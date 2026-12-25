@@ -15,9 +15,6 @@ tasks:
   release-test-crates:
     command: 'bash scripts/release-gate.sh crates'
     options: *release
-  release-test-review-approval:
-    command: 'bash scripts/release-gate.sh review-approval'
-    options: *release
   release-check-web-wasm:
     command: 'bash scripts/release-gate.sh web-wasm'
     options: *release

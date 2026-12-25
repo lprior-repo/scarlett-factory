@@ -289,7 +289,7 @@ pub(super) fn provider(
     if lab.execution == "scripted" {
         let original = lab
             .root
-            .join("verification/legacy-rust/parity/slice-03-fixtures");
+            .join("crates/scarlett-server/tests/fixtures/slice-03");
         let model_dir = lab.file("model");
         let tool_call = fs::read_to_string(original.join("x1_turn_tool_call.jsonl"))?;
         let final_text = fs::read_to_string(original.join("x2_turn_final_text.jsonl"))?;
