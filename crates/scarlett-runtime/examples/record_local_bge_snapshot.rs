@@ -26,7 +26,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_array()
         .ok_or("corpus missing")?
         .iter()
-        .map(|v| v.as_str().map(str::to_owned).ok_or("corpus entry must be a string"))
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or("corpus entry must be a string")
+        })
         .collect::<Result<_, _>>()?;
 
     ort::init_from(dylib).commit()?;
