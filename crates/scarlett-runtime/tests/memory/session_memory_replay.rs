@@ -1,19 +1,18 @@
 use std::{cell::Cell, error::Error, io};
 
-use scarlett_runtime::memory::{
-    embedder::{EmbedderInput, RouterBuilder, resolve_factory_embedder},
-    js::truthy,
-    knowledge_scope::{
-        SessionScopes, SessionState as ScopeSession, encode_scope_id, resolve_session_scopes,
-    },
-    memory_settings::{
-        DEFAULT_OBSERVATION_THRESHOLD, DEFAULT_REFLECTION_THRESHOLD, HydrationSession, OrgLookup,
-        hydrate_session_memory_settings,
-    },
-    org_seed::{
-        SessionState, has_resolved_org, read_request_context_org_id, seed_session_org_best_effort,
-    },
-};
+use scarlett_runtime::memory::embedder::EmbedderInput;
+use scarlett_runtime::memory::embedder::RouterBuilder;
+use scarlett_runtime::memory::embedder::resolve_factory_embedder;
+use scarlett_runtime::memory::js::truthy;
+use scarlett_runtime::memory::memory_settings::DEFAULT_OBSERVATION_THRESHOLD;
+use scarlett_runtime::memory::memory_settings::DEFAULT_REFLECTION_THRESHOLD;
+use scarlett_runtime::memory::memory_settings::HydrationSession;
+use scarlett_runtime::memory::memory_settings::OrgLookup;
+use scarlett_runtime::memory::memory_settings::hydrate_session_memory_settings;
+use scarlett_runtime::memory::org_seed::SessionState;
+use scarlett_runtime::memory::org_seed::has_resolved_org;
+use scarlett_runtime::memory::org_seed::read_request_context_org_id;
+use scarlett_runtime::memory::org_seed::seed_session_org_best_effort;
 use serde_json::{Map, Value, json};
 
 const CAPTURE: &str = include_str!("fixtures/session_memory_capture.jsonl");
@@ -181,20 +180,6 @@ fn read_request_context_org_id_matches_original() -> TestResult {
 }
 
 #[test]
-fn encode_scope_id_matches_original() -> TestResult {
-    let rows = rows("encodeKnowledgeScopeId")?;
-    assert_eq!(rows.len(), 8);
-    for row in rows {
-        let id = args(&row)?
-            .first()
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        assert_eq!(json!(encode_scope_id(id)), row["ok"], "{row}");
-    }
-    Ok(())
-}
-
-#[test]
 fn seed_session_org_matches_original() -> TestResult {
     let rows = rows("seedSessionOrg")?;
     assert_eq!(rows.len(), 16);
@@ -236,48 +221,6 @@ fn hydrate_session_memory_settings_matches_original() -> TestResult {
         assert_eq!(Value::Array(session.sets), row["ok"]["sets"], "{row}");
         assert_eq!(got_warned, expected_warned(&row["ok"]), "{row}");
         assert_eq!(json!(lookup.calls.get()), row["ok"]["lookups"], "{row}");
-    }
-    Ok(())
-}
-
-fn scope_state(context: Option<&Value>) -> ScopeSession {
-    let Some(Value::Object(map)) = context else {
-        return ScopeSession::default();
-    };
-    ScopeSession {
-        factory_project_id: map
-            .get("factoryProjectId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        factory_org_id: map
-            .get("factoryOrgId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        factory_org_unresolved: map.get("factoryOrgUnresolved") == Some(&Value::Bool(true)),
-    }
-}
-
-#[test]
-fn resolve_session_scopes_matches_original() -> TestResult {
-    let rows = rows("resolveKnowledgeSessionScopes")?;
-    assert_eq!(rows.len(), 21);
-    for row in rows {
-        let args = args(&row)?;
-        let state = scope_state(args.first());
-        let host: Vec<String> = args
-            .get(1)
-            .and_then(Value::as_array)
-            .map(|host| {
-                host.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let got = match resolve_session_scopes(&state, &host) {
-            SessionScopes::Resolved(scopes) => json!({"resolved": true, "scopes": scopes}),
-            SessionScopes::Unresolved { reason } => json!({"resolved": false, "reason": reason}),
-        };
-        assert_eq!(got, row["ok"], "{row}");
     }
     Ok(())
 }

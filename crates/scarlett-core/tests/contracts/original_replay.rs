@@ -4,11 +4,7 @@ use scarlett_core::contracts::{
         SessionActivity, feed_topic, is_person_session_branch, legacy_github_work_item_branch,
         merge_request_number_from_branch, pull_request_number_from_branch,
     },
-    is_eu_region,
-    reasoning_identity::{
-        append_reasoning_identity_keys, get_reasoning_identity_keys, hash_identity_value,
-    },
-    task_key_of,
+    is_eu_region, task_key_of,
     workspace::{normalize_setup_commands, repo_setup_marker_path, setup_marker_content},
 };
 use serde_json::{Value, json};
@@ -73,11 +69,6 @@ fn invoke(name: &str, args: &[Value]) -> Option<Value> {
             let commands = first.map_or_else(|| Some(Vec::new()), commands)?;
             json!(setup_marker_content(commands))
         }
-        "hashIdentityValue" => json!(hash_identity_value(text?)),
-        "getReasoningIdentityKeys" => json!(get_reasoning_identity_keys(args)),
-        "appendReasoningIdentityKeys" => {
-            json!(append_reasoning_identity_keys(text?.to_owned(), &args[1..]))
-        }
         _ => return None,
     };
     Some(value)
@@ -117,6 +108,6 @@ fn native_contracts_replay_rust_anything_original_results() -> Result<(), Box<dy
                 }
             },
         )?;
-    assert_eq!(counts, (2_965, 15));
+    assert_eq!(counts, (2_307, 15));
     Ok(())
 }

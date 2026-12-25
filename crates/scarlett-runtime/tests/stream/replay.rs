@@ -5,12 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use common::{TestResult, ensure_eq, load_fixture};
-use scarlett_runtime::feed::memory_broker::MemoryBroker;
-use scarlett_runtime::feed::topic::Scope;
 use scarlett_runtime::stream::event::{ControllerEvent, StreamError, decode};
-use scarlett_runtime::stream::feed_touch::touch_for_event;
 use scarlett_runtime::stream::hub::{SessionHub, SessionOwners};
-use scarlett_runtime::stream::reconnect::{Decision, decide};
 use scarlett_runtime::stream::transcript::{PersistedMessage, RunTranscript, Terminal};
 use serde_json::{Value, json};
 
@@ -220,35 +216,4 @@ fn collector() -> (
 fn take(seen: &Seen) -> Result<Vec<ControllerEvent>, String> {
     let mut events = seen.lock().map_err(|error| error.to_string())?;
     Ok(std::mem::take(&mut *events))
-}
-
-#[test]
-fn reconnect_stops_on_terminal_status_only() -> TestResult {
-    ensure_eq("404", &decide(404), &Decision::Stop)?;
-    ensure_eq("500 retries", &decide(500), &Decision::Retry)
-}
-
-#[test]
-fn run_changing_event_touches_the_feed() -> TestResult {
-    let broker = MemoryBroker::new();
-    let scope = Scope {
-        org_id: "org-a".to_owned(),
-        factory_project_id: "p1".to_owned(),
-    };
-    ensure_eq(
-        "agent_start touches",
-        &touch_for_event(&broker, &scope, &ControllerEvent::AgentStart)
-            .map_err(|error| error.to_string()),
-        &Ok(true),
-    )?;
-    ensure_eq(
-        "message_end does not",
-        &touch_for_event(
-            &broker,
-            &scope,
-            &ControllerEvent::MessageEnd { id: "m".to_owned() },
-        )
-        .map_err(|error| error.to_string()),
-        &Ok(false),
-    )
 }

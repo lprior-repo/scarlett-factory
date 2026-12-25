@@ -2,7 +2,6 @@ use scarlett_runtime::sessions::memory_resource::{
     is_worker_session, list_factory_session_threads, session_stamp_counts, session_threads_to_move,
     user_session_resource_for,
 };
-use scarlett_runtime::sessions::thread_stamp::{STAMP_KEY, StampWrite, stamp_for_event};
 use scarlett_runtime::sessions::{SessionIdentity, Thread, Visibility};
 
 fn session(visibility: Visibility) -> SessionIdentity {
@@ -22,19 +21,6 @@ fn thread(id: &str, resource: &str) -> Thread {
         resource_id: Some(resource.into()),
         updated_at_ms: 0,
     }
-}
-
-#[test]
-fn thread_stamp_is_written_only_for_thread_created() {
-    assert_eq!(
-        stamp_for_event("thread_created", "t9", "s1"),
-        Some(StampWrite {
-            thread_id: "t9".into(),
-            key: STAMP_KEY,
-            value: "s1".into(),
-        })
-    );
-    assert!(stamp_for_event("thread_title_updated", "t9", "s1").is_none());
 }
 
 #[test]

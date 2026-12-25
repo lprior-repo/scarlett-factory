@@ -1,4 +1,3 @@
-pub mod disabled_integrations;
 pub mod hono_query;
 pub mod intake_board_compile;
 pub mod intake_board_migrations;

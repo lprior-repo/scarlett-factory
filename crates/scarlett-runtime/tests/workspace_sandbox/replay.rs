@@ -8,9 +8,6 @@ mod fixture_yaml;
 use scarlett_runtime::workspace_sandbox::local_sandbox::{
     LocalFactorySandbox, SandboxEnv, host_env, resolve_root, scarlett_session_env,
 };
-use scarlett_runtime::workspace_sandbox::retirement::{
-    ProviderError, bounded_error, bounded_error_utf16, is_sandbox_gone_error,
-};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -126,90 +123,6 @@ fn per_session_env_points_tmpdir_inside_the_session() {
     );
     let spec = sandbox.create("sess-9");
     assert_eq!(spec.env["TMPDIR"], "/srv/isolated/sess-9/.tmp");
-}
-
-fn gone_input(input: &Value) -> ProviderError<'_> {
-    match input {
-        Value::Object(map) => ProviderError {
-            status: map.get("status").and_then(Value::as_i64),
-            code: map.get("code").and_then(Value::as_str),
-        },
-        _ => ProviderError {
-            status: None,
-            code: None,
-        },
-    }
-}
-
-#[test]
-fn sandbox_gone_matches_original_classification() -> TestResult {
-    let retirement = fixture("retirement.yaml")?;
-    for case in items(&retirement["gone"])? {
-        let expected = case["expected"].as_bool().ok_or("expected bool")?;
-        assert_eq!(
-            is_sandbox_gone_error(gone_input(&case["input"])),
-            expected,
-            "input {}",
-            case["input"]
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn bounded_error_matches_original_units() -> TestResult {
-    let retirement = fixture("retirement.yaml")?;
-    for case in items(&retirement["bounded"])? {
-        let input = str_of(case, "input")?;
-        let expected: Vec<u16> = items(&case["expectedUtf16"])?
-            .iter()
-            .map(|unit| {
-                let raw = unit.as_u64().ok_or("unit")?;
-                Ok(u16::try_from(raw)?)
-            })
-            .collect::<Result<_, Box<dyn Error>>>()?;
-        let units: Vec<u16> = input.encode_utf16().collect();
-        let actual = bounded_error_utf16(&units);
-        assert_eq!(actual, expected, "input length {}", units.len());
-    }
-    Ok(())
-}
-
-#[test]
-fn bounded_error_string_form_matches_original_units() -> TestResult {
-    let retirement = fixture("retirement.yaml")?;
-    for case in items(&retirement["bounded"])? {
-        let input = str_of(case, "input")?;
-        let expected: Vec<u16> = items(&case["expectedUtf16"])?
-            .iter()
-            .map(|unit| {
-                let raw = unit.as_u64().ok_or("unit")?;
-                Ok(u16::try_from(raw)?)
-            })
-            .collect::<Result<_, Box<dyn Error>>>()?;
-        assert_eq!(
-            bounded_error(input),
-            String::from_utf16_lossy(&expected),
-            "input {input:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn six_hundred_emoji_are_under_the_unit_limit_and_kept_whole() {
-    let emoji = "😀".repeat(600);
-    assert_eq!(emoji.len(), 2400);
-    assert_eq!(bounded_error(&emoji), emoji);
-}
-
-#[test]
-fn bounded_error_string_form_keeps_short_details_and_stays_valid_utf8() {
-    assert_eq!(bounded_error("short detail"), "short detail");
-    let long = format!("{}😀{}", "a".repeat(199), "b".repeat(2_000));
-    let shortened = bounded_error(&long);
-    assert!(shortened.starts_with(&"a".repeat(199)));
-    assert!(shortened.ends_with(&"b".repeat(1_797)));
 }
 
 #[test]

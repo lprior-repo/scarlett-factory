@@ -45,15 +45,6 @@ pub async fn load_workflow_run(
     Ok(run)
 }
 
-pub(crate) async fn load_materialized_snapshot(
-    tx: &mut Transaction<'_, Postgres>,
-    workflow_name: &str,
-    run_id: &str,
-    header: Option<Map<String, Value>>,
-) -> Result<Option<Value>, WorkflowFullRunError> {
-    materialize_in_snapshot(tx, workflow_name, run_id, header, None).await
-}
-
 pub(super) async fn load_list_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,
