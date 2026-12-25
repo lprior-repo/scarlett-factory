@@ -1,11 +1,8 @@
-use crate::contracts::factory_board_run::{
-    InvokeSkill, RunState, board_run_id, description,
-};
+use crate::contracts::factory_board_run::{InvokeSkill, RunState, board_run_id, description};
 use serde_json::{Map, Value};
 
 use crate::board_workflow::ports::{
-    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunStore, Transitions,
-    WorkItems,
+    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunStore, Transitions, WorkItems,
 };
 use crate::board_workflow::states::{MoveFacts, state_after_move};
 

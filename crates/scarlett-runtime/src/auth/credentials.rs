@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{Value, };
+use serde_json::Value;
 
 use crate::auth::identity::FactoryAuthTenant;
 

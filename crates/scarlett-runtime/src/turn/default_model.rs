@@ -1,8 +1,5 @@
-
 use crate::turn::FactoryError;
-use crate::turn::ports::{
-    CredentialScope, SessionState,
-    };
+use crate::turn::ports::{CredentialScope, SessionState};
 
 pub trait DefaultModelSession: SessionState {
     fn session_id(&self) -> &str;

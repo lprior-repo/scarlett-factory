@@ -4,7 +4,6 @@ use std::fmt;
 use chrono::DateTime;
 use serde_json::Value;
 
-
 pub const FOLDABLE_UPDATE_STATUSES: [&str; 4] = ["pending", "retry", "leased", "superseded"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

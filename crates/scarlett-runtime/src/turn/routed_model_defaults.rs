@@ -1,7 +1,5 @@
-
 use crate::turn::FactoryError;
-use crate::turn::model_packs::{
-    DEFAULT_THINKING_LEVEL, ModelPackSet, };
+use crate::turn::model_packs::{DEFAULT_THINKING_LEVEL, ModelPackSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutedModelDefaults {

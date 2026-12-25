@@ -1,8 +1,6 @@
 use serde::Serialize;
 
-use scarlett_core::board_engine::rule_eval::{
-    FailedCondition, };
-
+use scarlett_core::board_engine::rule_eval::FailedCondition;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]

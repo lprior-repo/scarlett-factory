@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::memory::js;
-use crate::memory::om::reflector::{validate_compression};
+use crate::memory::om::reflector::validate_compression;
 use crate::memory::om::reflector_output::{ReflectorOutput, parse_reflector_output};
 use crate::memory::om::tokens::estimate_token_count;
 

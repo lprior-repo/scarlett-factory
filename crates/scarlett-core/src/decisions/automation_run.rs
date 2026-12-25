@@ -1,4 +1,4 @@
-use serde_json::{Value, };
+use serde_json::Value;
 
 use crate::decisions::js_compat::{js_string_len, js_trim};
 use crate::decisions::query::is_uuid;

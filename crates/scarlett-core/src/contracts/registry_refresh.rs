@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-
 pub const REFRESH_INTERVAL_MS: i64 = 3_600_000;
 pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 

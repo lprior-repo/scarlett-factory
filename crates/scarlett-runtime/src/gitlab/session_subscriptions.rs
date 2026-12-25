@@ -2,8 +2,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::gitlab::subscriptions::{
-    GitLabId, normalize_subscription_host, };
+use crate::gitlab::subscriptions::{GitLabId, normalize_subscription_host};
 #[cfg(test)]
 use crate::integration_core::subscription_session::non_empty as present;
 

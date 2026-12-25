@@ -1,5 +1,4 @@
-
-use crate::linear::intake::{LinearIssue, };
+use crate::linear::intake::LinearIssue;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueComment {

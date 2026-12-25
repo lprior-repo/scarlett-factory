@@ -2,8 +2,8 @@ use serde_json::{Map, Value, json};
 
 use crate::linear::error::LinearError;
 use crate::linear::queries::{
-    COMMENT_CREATE, ISSUE_DETAIL, ISSUE_FIELDS, PAGE_INFO, PROJECTS,
-    TEAMS, UPDATE_ISSUE_STATE, VIEWER,
+    COMMENT_CREATE, ISSUE_DETAIL, ISSUE_FIELDS, PAGE_INFO, PROJECTS, TEAMS, UPDATE_ISSUE_STATE,
+    VIEWER,
 };
 use crate::linear::transport::{LinearHttp, run, truthy};
 

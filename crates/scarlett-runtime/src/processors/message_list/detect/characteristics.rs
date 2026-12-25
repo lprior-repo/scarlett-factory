@@ -1,3 +1,3 @@
-use super::{TypeDetector};
+use super::TypeDetector;
 
 impl TypeDetector {}

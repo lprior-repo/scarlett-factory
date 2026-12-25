@@ -1,9 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::auth::identity::{
-    FactoryAuthUser, clear_return_to_cookie_header,
-    factory_auth_user_id, percent_encode, read_return_to_cookie, return_to_cookie_header,
-    sanitize_return_to, state_return_to,
+    FactoryAuthUser, clear_return_to_cookie_header, factory_auth_user_id, percent_encode,
+    read_return_to_cookie, return_to_cookie_header, sanitize_return_to, state_return_to,
 };
 use crate::auth::platform_auth_host::{CUSTOM_DOMAIN_UNSUPPORTED_ERROR, PLATFORM_AUTH_PROVIDER};
 

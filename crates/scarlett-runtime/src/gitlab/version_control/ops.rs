@@ -1,16 +1,13 @@
 use serde_json::{Value, json};
 
-use super::inputs::{
-    ListPullRequestsInput, RepositoryRef,
-};
+use super::inputs::{ListPullRequestsInput, RepositoryRef};
 use super::mapping::{is_draft, to_pull_request, truthy};
 use super::validate::{
-    assert_same_instance, normalize_slug, page_cursor, parse_connection,
-    web_base_url,
+    assert_same_instance, normalize_slug, page_cursor, parse_connection, web_base_url,
 };
 use super::{
-    StoredInstallation, StoredRepository, VcContext, VcError,
-    VersionControlContexts, VersionControlStore,
+    StoredInstallation, StoredRepository, VcContext, VcError, VersionControlContexts,
+    VersionControlStore,
 };
 
 const MERGE_REQUEST_PAGE_SIZE: usize = 30;

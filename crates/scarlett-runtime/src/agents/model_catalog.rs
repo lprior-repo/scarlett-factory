@@ -1,10 +1,8 @@
-
 use rig_core::catalog::{Catalog, ModelSpec};
 use rig_core::completion::CacheRetention;
 use rig_core::providers::registry::ProviderId;
 use serde::Serialize;
 use serde_json::Value;
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogError(pub String);

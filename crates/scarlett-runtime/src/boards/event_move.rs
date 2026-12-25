@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use scarlett_core::board_engine::intake_routes::IntakeRoute;
-use scarlett_core::board_engine::rule_eval::{FailedCondition, };
+use scarlett_core::board_engine::rule_eval::FailedCondition;
 
 use crate::boards::board::Board;
 use crate::boards::intake_order::Winner;

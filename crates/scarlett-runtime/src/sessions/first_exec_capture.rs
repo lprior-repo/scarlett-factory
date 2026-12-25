@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-
 const WORKSPACE_TOOLS_PREFIX: &str = "scarlett_workspace_";
 const MEANINGFUL_TOOL_NAMES: &[&str] = &[
     "view",

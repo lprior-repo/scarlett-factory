@@ -1,6 +1,6 @@
 use crate::sessions::suspended_runs::belongs_to_thread;
 use serde_json::Value;
-use sqlx::{PgPool, };
+use sqlx::PgPool;
 
 use crate::pg::workflow_step_reads::{
     SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,

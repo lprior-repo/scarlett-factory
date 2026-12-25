@@ -5,7 +5,6 @@ use scarlett_core::board_engine::board_events::{ArrivalKind, arrival_kinds};
 use scarlett_core::board_engine::intake_routes::IntakeRoute;
 use scarlett_core::board_engine::rule_eval::{Condition, FailedCondition};
 
-
 pub const INTAKE_ROUTE_METADATA_KEY: &str = "intakeRouteId";
 
 const SOURCE_KIND: &str = "source.kind";

@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use tokio::sync::watch;
 
-use crate::observation::commit_queue::{
-    CommitQueue, };
+use crate::observation::commit_queue::CommitQueue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OpId(pub(crate) u64);

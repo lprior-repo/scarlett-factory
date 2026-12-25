@@ -1,5 +1,3 @@
-
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSource {
     pub workspace_id: String,

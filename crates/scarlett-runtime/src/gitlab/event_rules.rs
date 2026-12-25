@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use scarlett_core::contracts::factory_contract_events::{
-    is_pull_request_event, is_update_event,
-};
+use scarlett_core::contracts::factory_contract_events::{is_pull_request_event, is_update_event};
 use serde_json::{Map, Value, json};
 
 pub type Handler = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;

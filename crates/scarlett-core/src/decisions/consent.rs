@@ -1,9 +1,7 @@
 use chrono::{DateTime, Utc};
 
-use crate::decisions::applicability::{
-    SiblingDecision, WorkItemView, };
-use crate::decisions::decision::{
-    DecisionRecord, UnknownFailureCode, };
+use crate::decisions::applicability::{SiblingDecision, WorkItemView};
+use crate::decisions::decision::{DecisionRecord, UnknownFailureCode};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {

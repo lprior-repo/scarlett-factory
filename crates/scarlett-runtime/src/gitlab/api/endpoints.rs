@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use super::encode::{project_path};
+use super::encode::project_path;
 use super::{GitLabApiClient, GitLabApiError, GitLabClientError};
 use scarlett_core::contracts::gitlab_api_issue_normalization::normalize_issue;
 

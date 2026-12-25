@@ -1,7 +1,6 @@
 use std::fmt::Display;
 
-use serde_json::{Value, };
-
+use serde_json::Value;
 
 pub enum RuleCommit {
     Committed,

@@ -6,7 +6,8 @@ use crate::integration_core::session_resolve::SessionController;
 use crate::integration_core::subscription_session::{SessionLookup, TenantCredentialPrimer};
 use scarlett_core::contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use scarlett_core::contracts::gitlab_webhook_request::{
-    GitLabWebhookRequestError, ParsedGitLabWebhook, };
+    GitLabWebhookRequestError, ParsedGitLabWebhook,
+};
 use serde_json::{Map, Value, json};
 
 use crate::gitlab::subscriptions::{Subscription, SubscriptionStore};

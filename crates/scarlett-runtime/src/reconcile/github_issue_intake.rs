@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalRepositoryKey {
     pub installation_external_id: String,

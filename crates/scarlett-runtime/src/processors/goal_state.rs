@@ -1,4 +1,4 @@
-use crate::processors::js::{TypeError, length_prefixed, opt_prop, };
+use crate::processors::js::{TypeError, length_prefixed, opt_prop};
 use serde_json::{Value, json};
 
 pub const GOAL_STATE_ID: &str = "goal";

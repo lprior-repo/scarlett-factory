@@ -1,7 +1,6 @@
-use serde_json::{Value, };
+use serde_json::Value;
 
-use super::attachments::{
-    PartKind, };
+use super::attachments::PartKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttachmentCounter {
