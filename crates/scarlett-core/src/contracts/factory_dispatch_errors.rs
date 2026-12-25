@@ -36,6 +36,7 @@ pub enum FailureCode {
     FactoryOrgKeyMissing,
     ManualApprovalRequired,
     RunFailed,
+    RunAllowanceSpent,
     Unknown,
     PlanAwaitingApproval,
     RunAwaitingInput,
@@ -49,7 +50,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureCode {
-    pub const ALL: [FailureCode; 29] = [
+    pub const ALL: [FailureCode; 30] = [
         Self::SessionUnavailable,
         Self::SourceControlMissing,
         Self::SourceRepositoryMissing,
@@ -76,6 +77,7 @@ impl FailureCode {
         Self::FactoryOrgKeyMissing,
         Self::ManualApprovalRequired,
         Self::RunFailed,
+        Self::RunAllowanceSpent,
         Self::Unknown,
         Self::PlanAwaitingApproval,
         Self::RunAwaitingInput,
@@ -109,6 +111,7 @@ impl FailureCode {
             Self::FactoryOrgKeyMissing => "factory_org_key_missing",
             Self::ManualApprovalRequired => "manual_approval_required",
             Self::RunFailed => "run_failed",
+            Self::RunAllowanceSpent => "run_allowance_spent",
             Self::Unknown => "unknown",
             Self::PlanAwaitingApproval => "plan_awaiting_approval",
             Self::RunAwaitingInput => "run_awaiting_input",
@@ -166,6 +169,11 @@ impl FailureCode {
                 "Manual approval is required to authorize work-item spending",
             ),
             RunFailed => (true, None, "Agent run ended in error"),
+            RunAllowanceSpent => (
+                true,
+                Some(false),
+                "Agent used up its model allowance before finishing",
+            ),
             Unknown => (true, None, "Factory automation failed"),
             PlanAwaitingApproval => (false, None, "Plan waiting for review"),
             RunAwaitingInput => (false, None, "Agent is waiting for an answer"),
@@ -305,7 +313,7 @@ mod tests {
         assert_eq!(org_key.auto_retry, Some(false));
         assert!(org_key.can_retry);
         assert!(!FailureCode::RunOverdue.metadata().can_retry);
-        assert_eq!(FailureCode::ALL.len(), 29);
+        assert_eq!(FailureCode::ALL.len(), 30);
         for code in FailureCode::ALL {
             assert_eq!(FailureCode::parse(code.as_str()), Some(code));
         }
@@ -321,6 +329,7 @@ mod tests {
         assert!(is_terminal_failure(2, FailureCode::RunIncomplete));
         assert!(is_terminal_failure(1, FailureCode::RunOverdue));
         assert!(is_terminal_failure(1, FailureCode::FactoryOrgKeyMissing));
+        assert!(is_terminal_failure(1, FailureCode::RunAllowanceSpent));
     }
 
     #[test]

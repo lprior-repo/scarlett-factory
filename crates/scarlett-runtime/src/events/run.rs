@@ -81,6 +81,7 @@ pub struct RunEnd<'a> {
     pub failure: Option<FailureClass>,
     pub model: Option<&'a str>,
     pub usage: Option<Usage>,
+    pub allowance_spent: bool,
 }
 
 impl RunEnd<'_> {
@@ -383,6 +384,7 @@ pub struct RunCompletion {
     model: Option<String>,
     failure: Option<FailureClass>,
     usage: Option<Usage>,
+    allowance_spent: bool,
 }
 
 impl RunCompletion {
@@ -392,6 +394,7 @@ impl RunCompletion {
             model: self.model.as_deref(),
             failure: self.failure,
             usage: self.usage,
+            allowance_spent: self.allowance_spent,
         }
     }
 }
@@ -407,8 +410,9 @@ pub async fn save_run_completion(
     timestamp(at_ms)?;
     let inserted = sqlx::query(
         "INSERT INTO scarlett.kickoff_completion
-         (run_id, owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (run_id) DO NOTHING",
+         (run_id, owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd,
+          allowance_spent)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (run_id) DO NOTHING",
     )
     .bind(run_id)
     .bind(owner_id)
@@ -418,6 +422,7 @@ pub async fn save_run_completion(
     .bind(end.failure.map(FailureClass::code))
     .bind(end.usage.and_then(|usage| usage.tokens))
     .bind(end.usage.and_then(|usage| usage.cost_usd))
+    .bind(end.allowance_spent)
     .execute(&mut **transaction)
     .await?;
     if inserted.rows_affected() == 1
@@ -439,7 +444,8 @@ async fn same_receipt(
         "SELECT EXISTS (SELECT 1 FROM scarlett.kickoff_completion
          WHERE run_id = $1 AND owner_id = $2 AND at_ms = $3 AND outcome = $4
            AND model IS NOT DISTINCT FROM $5 AND failure_class IS NOT DISTINCT FROM $6
-           AND tokens IS NOT DISTINCT FROM $7 AND cost_usd IS NOT DISTINCT FROM $8)",
+           AND tokens IS NOT DISTINCT FROM $7 AND cost_usd IS NOT DISTINCT FROM $8
+           AND allowance_spent = $9)",
     )
     .bind(run_id)
     .bind(owner_id)
@@ -449,6 +455,7 @@ async fn same_receipt(
     .bind(end.failure.map(FailureClass::code))
     .bind(end.usage.and_then(|usage| usage.tokens))
     .bind(end.usage.and_then(|usage| usage.cost_usd))
+    .bind(end.allowance_spent)
     .fetch_one(connection)
     .await?)
 }
@@ -461,6 +468,7 @@ type CompletionRow = (
     Option<String>,
     Option<i64>,
     Option<f64>,
+    bool,
 );
 
 pub async fn delete_run_completion(
@@ -479,7 +487,8 @@ pub async fn lock_run_completion(
     run_id: &str,
 ) -> Result<Option<RunCompletion>, EventError> {
     let row = sqlx::query_as::<_, CompletionRow>(
-        "SELECT owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd
+        "SELECT owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd,
+                allowance_spent
          FROM scarlett.kickoff_completion WHERE run_id = $1 FOR UPDATE",
     )
     .bind(run_id)
@@ -490,7 +499,7 @@ pub async fn lock_run_completion(
 }
 
 fn parse_completion(run_id: &str, row: CompletionRow) -> Result<Option<RunCompletion>, EventError> {
-    let (owner_id, at_ms, outcome, model, failure, tokens, cost_usd) = row;
+    let (owner_id, at_ms, outcome, model, failure, tokens, cost_usd, allowance_spent) = row;
     let invalid = || EventError::InvalidReceipt(run_id.to_owned());
     let outcome = RunOutcome::from_reason(&outcome).ok_or_else(invalid)?;
     let failure = failure
@@ -504,5 +513,6 @@ fn parse_completion(run_id: &str, row: CompletionRow) -> Result<Option<RunComple
         model,
         failure,
         usage: (tokens.is_some() || cost_usd.is_some()).then_some(Usage { tokens, cost_usd }),
+        allowance_spent,
     }))
 }

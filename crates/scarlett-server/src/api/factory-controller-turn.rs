@@ -174,6 +174,7 @@ pub(in crate::units) struct TurnMeter {
     pub(in crate::units) model: Option<String>,
     pub(in crate::units) failure: Option<FailureClass>,
     pub(in crate::units) interrupted: bool,
+    pub(in crate::units) allowance_spent: bool,
     steps: u64,
     tokens: Option<u64>,
     cost: Option<f64>,
@@ -413,9 +414,9 @@ struct ResumeTurn {
     authorization: Value,
 }
 
-const MAX_STEPS: usize = 24;
+const MAX_STEPS: usize = 48;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
-const TURN_TIMEOUT: Duration = Duration::from_secs(600);
+const TURN_TIMEOUT: Duration = Duration::from_secs(1_800);
 
 /// Shown on the card when a run's time ends while it waits for a person.
 pub(in crate::units) const UNANSWERED_REQUEST: &str = "Nobody answered the run's approval request in time. Start it again and answer sooner, or set `unattended` for this repository.";
@@ -2881,7 +2882,12 @@ impl TurnRuntime {
                         metered(Some(&turn_meter), |meter| meter.interrupted = true);
                     }
                     let class = turn_failure_class(&outcome);
-                    metered(Some(&turn_meter), |meter| meter.failure = class);
+                    let allowance_spent =
+                        matches!(&outcome, Ok(TurnTerminalReason::BudgetExhausted));
+                    metered(Some(&turn_meter), |meter| {
+                        meter.failure = class;
+                        meter.allowance_spent = allowance_spent;
+                    });
                     match outcome {
                         Err(error) => {
                             emit(json!({"type": "error", "error": "controller turn failed"}));
