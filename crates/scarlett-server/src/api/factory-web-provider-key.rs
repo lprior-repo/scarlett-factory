@@ -174,8 +174,8 @@ fn parse_key(text: &str) -> Result<KeyBody, Refusal> {
     };
     match &value {
         Value::Null => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "internal_error", "message": NULL_BODY_MESSAGE}),
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_request", "message": NULL_BODY_MESSAGE}),
         )),
         Value::Object(fields) => match fields.get("key").and_then(Value::as_str) {
             Some(key) if !key.trim().is_empty() => Ok(KeyBody {

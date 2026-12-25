@@ -1,9 +1,18 @@
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ConnectionCredential {
     pub r#type: String,
     pub access_token: String,
+}
+
+impl std::fmt::Debug for ConnectionCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionCredential")
+            .field("type", &self.r#type)
+            .field("access_token", &"[redacted]")
+            .finish()
+    }
 }
 
 impl From<ConnectionCredential> for Value {

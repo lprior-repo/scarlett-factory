@@ -45,6 +45,8 @@ pub mod routed_model_defaults;
 pub mod sandbox_tool_runner;
 pub mod state_signal;
 pub mod step_observer;
+#[cfg(test)]
+mod stream_fault_tests;
 pub mod suspension_mirror;
 pub mod task_state;
 pub mod text_token_estimate;

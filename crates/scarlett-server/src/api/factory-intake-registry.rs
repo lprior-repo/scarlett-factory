@@ -171,6 +171,10 @@ pub(super) struct RegistrySnapshot {
 }
 
 impl RegistrySnapshot {
+    pub(super) fn review_target_available(&self) -> bool {
+        self.stored.iter().any(|board| board.key == REVIEW) || !self.retired_review_in_use
+    }
+
     pub(super) fn keeps_review_placements(&self) -> bool {
         self.retired_review_in_use || self.stored.iter().any(|board| board.key == REVIEW)
     }

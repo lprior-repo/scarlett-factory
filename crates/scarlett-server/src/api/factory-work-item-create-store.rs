@@ -7,7 +7,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_wire::{CardWireError, card_wire};
+use super::factory_work_item_wire::{CardWireError, card_wire, retained_review_card_wire};
 
 #[cfg(test)]
 #[path = "factory-work-item-create-route-tests.rs"]
@@ -302,9 +302,15 @@ async fn enter_work_item<'e>(
     .bind(entry.initial)
     .fetch_optional(executor)
     .await?;
-    rows.map(|(board, work, Json(sources))| card_wire(&board, &work, &sources))
-        .transpose()
-        .map_err(Error::from)
+    rows.map(|(board, work, Json(sources))| {
+        if entry.key == "review" && board["board"].as_str() == Some("review") {
+            retained_review_card_wire(&board, &work, &sources)
+        } else {
+            card_wire(&board, &work, &sources)
+        }
+    })
+    .transpose()
+    .map_err(Error::from)
 }
 
 #[cfg(test)]

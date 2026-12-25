@@ -114,6 +114,9 @@ fn parse_name(value: &Value) -> Option<&str> {
 
 fn bounded_text(value: &Value, max: usize) -> Option<&str> {
     let value = value.as_str()?.trim_matches(js_space);
+    if value.contains('\0') {
+        return None;
+    }
     (value.len() <= max || value.chars().take(max + 1).count() <= max).then_some(value)
 }
 

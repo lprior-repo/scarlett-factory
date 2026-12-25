@@ -9,6 +9,8 @@ mod logging;
 mod factory_spa;
 #[path = "api/factory-host-gate.rs"]
 mod host_gate;
+#[path = "api/factory-input-guard.rs"]
+mod input_guard;
 #[path = "api/factory-units.rs"]
 mod units;
 pub(crate) use units::original;
@@ -959,6 +961,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = tower::ServiceBuilder::new()
         .map_request(|request: Request<Incoming>| request.map(Body::new))
         .layer(middleware::from_fn(host_gate::host_gate))
+        .layer(middleware::from_fn(input_guard::input_guard))
         .map_request(units::route_on_hono_path)
         .service(app);
     let serving = http1_serve::serve(listener, app, async move {

@@ -566,7 +566,7 @@ async fn list_scoped(
             Value::Object(projected)
         })
         .collect();
-    let has_more = offset + per_page < total;
+    let has_more = offset.saturating_add(per_page) < total;
     if let Err(error) = transaction.rollback().await {
         eprintln!("Native score read transaction cleanup failed: {error}");
         return internal_error(headers);

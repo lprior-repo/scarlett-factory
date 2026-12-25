@@ -334,7 +334,7 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
         .bind(author_filter_present)
         .bind(author_id.as_deref())
         .bind(metadata.as_ref())
-        .bind(page * per_page)
+        .bind(page.saturating_mul(per_page))
         .bind(per_page)
         .fetch_all(pool)
         .await
@@ -379,7 +379,7 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
         .collect::<Vec<_>>();
     native_json(
         StatusCode::OK,
-        json!({"mcpClients":clients,"total":total,"page":page,"perPage":per_page,"hasMore":(page+1)*per_page<total}),
+        json!({"mcpClients":clients,"total":total,"page":page,"perPage":per_page,"hasMore":page.saturating_add(1).saturating_mul(per_page)<total}),
         headers,
     )
 }
