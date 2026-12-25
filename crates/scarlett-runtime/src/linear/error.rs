@@ -34,19 +34,6 @@ pub enum LinearError {
 }
 
 impl LinearError {
-    pub fn is_reauth(&self) -> bool {
-        matches!(self, Self::ReauthRequired)
-    }
-
-    pub fn is_rate_limited(&self) -> bool {
-        match self {
-            Self::Graphql { status, code, .. } => {
-                *status == Some(429) || code.as_deref() == Some("RATELIMITED")
-            }
-            _ => false,
-        }
-    }
-
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Graphql { message, code, .. } => {

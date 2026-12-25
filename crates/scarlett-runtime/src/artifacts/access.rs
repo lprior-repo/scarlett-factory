@@ -153,20 +153,6 @@ fn invalid_binding<T>() -> io::Result<T> {
 #[cfg(test)]
 use ring::signature::KeyPair;
 
-#[cfg(test)]
-pub fn test_signed_caller(tenant: &str, resource: &str) -> io::Result<TrustedCallerScope> {
-    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
-        .map_err(|_| io::Error::other("invalid test signing seed"))?;
-    let scope = ArtifactAccessScope::new(tenant, resource)?;
-    let signature = private.sign(&signed_scope_payload(&scope));
-    TrustedCallerScope::from_signed_binding(
-        tenant,
-        resource,
-        signature.as_ref(),
-        private.public_key().as_ref(),
-    )
-}
-
 fn update_component_bytes(payload: &mut Vec<u8>, value: &str) {
     payload.extend_from_slice(&(value.len() as u64).to_be_bytes());
     payload.extend_from_slice(value.as_bytes());

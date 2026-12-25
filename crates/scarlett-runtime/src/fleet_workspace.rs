@@ -217,12 +217,6 @@ impl WorkspaceScopes {
         Ok(fence)
     }
 
-    pub fn has_scope(&self, repo_id: &str, owner_id: &str) -> bool {
-        self.scopes
-            .iter()
-            .any(|scope| scope.repo_id == repo_id && scope.owner_id == owner_id)
-    }
-
     pub fn fence_for_reservation(
         &self,
         repo_id: &str,
@@ -323,10 +317,6 @@ impl WorkspaceFence {
             return Err(WorkspaceError::NonCanonical(self.checkout.clone()));
         }
         Ok(())
-    }
-
-    pub fn review_checkout_directory(&self) -> Option<&File> {
-        self.read_only.then_some(&self.pinned_checkout)
     }
 }
 

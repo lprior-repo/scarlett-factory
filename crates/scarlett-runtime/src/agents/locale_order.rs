@@ -30,22 +30,3 @@ pub fn catalog_order(
         collation.compare(a_provider, b_provider)
     }
 }
-
-pub fn js_locale_compare(a: &str, b: &str) -> Result<Ordering, CatalogError> {
-    Ok(collator()?.compare(a, b))
-}
-
-pub fn js_catalog_order(
-    a_provider: &str,
-    a_id: &str,
-    b_provider: &str,
-    b_id: &str,
-) -> Result<Ordering, CatalogError> {
-    Ok(catalog_order(
-        collator()?,
-        a_provider,
-        a_id,
-        b_provider,
-        b_id,
-    ))
-}

@@ -297,10 +297,6 @@ impl RunAudit {
         }
     }
 
-    pub fn list_thread_open_runs(&mut self, thread: &str) -> Result<Vec<Run>, String> {
-        self.open_runs_on(thread)
-    }
-
     fn open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         let live = self.legacy_open_runs_on(thread)?;
         let mut runs = self.ledger.list_by_thread(thread)?;

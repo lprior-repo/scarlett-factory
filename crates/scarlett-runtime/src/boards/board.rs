@@ -197,13 +197,6 @@ impl Board {
         self.phase(key).and_then(Phase::role)
     }
 
-    pub fn phase_for_role(&self, role: &str) -> Option<&str> {
-        self.phases
-            .iter()
-            .find(|phase| phase.kind == PhaseKind::Working && phase.role() == Some(role))
-            .map(|phase| phase.key.as_str())
-    }
-
     pub fn starts_automatically<R: RuleEvaluator>(
         &self,
         key: &str,

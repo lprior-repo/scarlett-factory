@@ -895,10 +895,12 @@ impl ArtifactStore {
         open_directory_at(&area, shard, create)
     }
 
+    #[cfg(any(test, not(unix)))]
     fn object_path(&self, digest: &str) -> PathBuf {
         self.root.join("objects").join(&digest[..2]).join(digest)
     }
 
+    #[cfg(any(test, not(unix)))]
     fn index_path(&self, digest: &str) -> PathBuf {
         self.root
             .join("indexes")
@@ -1286,6 +1288,7 @@ fn encode_index(index: &ArtifactIndex) -> io::Result<Vec<u8>> {
     Ok(encoded.to_vec())
 }
 
+#[cfg(not(unix))]
 fn read_artifact_index(path: &Path) -> io::Result<ArtifactIndex> {
     let bytes = read_bounded(path, MAX_INDEX_BYTES)?;
     rkyv::from_bytes::<ArtifactIndex, rkyv::rancor::Error>(&bytes)
@@ -1314,6 +1317,7 @@ fn publish_immutable(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     }
 }
 
+#[cfg(not(unix))]
 fn create_parent(path: &Path) -> io::Result<()> {
     let parent = path
         .parent()
@@ -1533,6 +1537,7 @@ fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
 /// then clears the live slot so the address can be re-ingested. Concurrent
 /// quarantiners are idempotent: a missing source or destination means the
 /// evidence is already preserved.
+#[cfg(not(unix))]
 fn quarantine_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
     create_parent(destination)?;
     match fs::hard_link(source, destination) {
@@ -1543,6 +1548,7 @@ fn quarantine_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(not(unix))]
 fn remove_file_if_exists(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),

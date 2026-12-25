@@ -49,12 +49,6 @@ pub struct MergedPlugin {
     pub blocked: bool,
 }
 
-pub fn load_registry_text(text: Option<&str>) -> PluginRegistry {
-    text.and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .map(|raw| validate_registry(&raw))
-        .unwrap_or_default()
-}
-
 pub fn validate_registry(raw: &Value) -> PluginRegistry {
     let Some(plugins) = raw.get("plugins").and_then(Value::as_object) else {
         return PluginRegistry::default();

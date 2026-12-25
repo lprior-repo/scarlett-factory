@@ -670,30 +670,6 @@ pub(super) async fn validate_agent_execution_body(
     Ok((request, payload))
 }
 
-#[allow(dead_code)]
-pub(super) async fn validate_agent_legacy_execution_body(
-    request: Request,
-) -> Result<(Request, Value), Response> {
-    let (request, payload) = parse_agent_execution_request(request).await?;
-    validate_agent_execution_value(&payload, true, request.headers())?;
-    Ok((request, payload))
-}
-
-#[allow(dead_code)]
-pub(super) fn validate_agent_legacy_memory_pair(
-    has_thread_id: bool,
-    has_resource_id: bool,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    (has_thread_id != has_resource_id).then(|| {
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Both threadId or resourceId must be provided"}),
-            headers,
-        )
-    })
-}
-
 fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
     let mut plain: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();

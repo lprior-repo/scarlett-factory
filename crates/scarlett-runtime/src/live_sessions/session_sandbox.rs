@@ -196,19 +196,6 @@ impl SessionSandboxes {
         self.failed_setup.remove(session_id);
     }
 
-    pub fn record_failed_setup(&mut self, session_id: &str, command: &str) {
-        self.failed_setup
-            .entry(session_id.to_owned())
-            .or_default()
-            .insert(command.to_owned());
-    }
-
-    pub fn has_failed_setup(&self, session_id: &str, command: &str) -> bool {
-        self.failed_setup
-            .get(session_id)
-            .is_some_and(|failed| failed.contains(command))
-    }
-
     pub fn clear_failed_setup(&mut self, session_id: &str) {
         self.failed_setup.remove(session_id);
     }

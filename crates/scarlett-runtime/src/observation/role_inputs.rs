@@ -170,10 +170,6 @@ pub struct FactoryMemorySettings {
     pub reflector_model_id: Option<String>,
 }
 
-pub fn factory_project_settings_user_id(factory_project_id: &str) -> String {
-    format!("factory-project:{factory_project_id}")
-}
-
 pub const LOCAL_SCOPE: &str = "local";
 
 pub fn factory_memory(store: &impl OmSettingsStore, org_id: &str, user_id: &str) -> FactoryMemory {

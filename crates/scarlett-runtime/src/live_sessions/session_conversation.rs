@@ -69,13 +69,6 @@ pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     Ok(())
 }
 
-pub fn user_session_resource(session: &StartSession, org_visibility: bool) -> String {
-    match non_empty(session.factory_project_id.as_deref()) {
-        Some(project) if org_visibility => project.to_owned(),
-        _ => session.user_id.clone(),
-    }
-}
-
 pub fn open_user_session_conversation<C: ConversationController>(
     controller: &C,
     session: &StartSession,

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::memory::js;
-use crate::memory::om::reflector::{build_reflector_prompt, validate_compression};
+use crate::memory::om::reflector::validate_compression;
 use crate::memory::om::reflector_output::{ReflectorOutput, parse_reflector_output};
 use crate::memory::om::tokens::estimate_token_count;
 
@@ -107,17 +107,6 @@ impl<'a> LadderStepper<'a> {
         }
     }
 
-    pub fn next_prompt(&self) -> Option<String> {
-        (!self.done && self.current_level <= self.max_level).then(|| {
-            build_reflector_prompt(
-                self.observations,
-                self.manual_prompt,
-                self.current_level,
-                self.skip_continuation_hints,
-            )
-        })
-    }
-
     pub fn accept(
         &mut self,
         reply: ModelReply,
@@ -166,27 +155,4 @@ impl<'a> LadderStepper<'a> {
             usage: (self.usage.total_tokens > 0).then_some(self.usage),
         })
     }
-}
-
-pub fn run_reflector_ladder<E>(
-    observations: &str,
-    manual_prompt: Option<&str>,
-    skip_continuation_hints: bool,
-    target_threshold: f64,
-    start_level: u8,
-    mut model: impl FnMut(&str) -> Result<ModelReply, E>,
-    mut new_anchor_id: impl FnMut() -> String,
-) -> Result<LadderResult, LadderError<E>> {
-    let mut stepper = LadderStepper::new(
-        observations,
-        manual_prompt,
-        skip_continuation_hints,
-        target_threshold,
-        start_level,
-    );
-    while let Some(prompt) = stepper.next_prompt() {
-        let reply = model(&prompt).map_err(LadderError::Model)?;
-        stepper.accept(reply, &mut new_anchor_id);
-    }
-    stepper.finish()
 }

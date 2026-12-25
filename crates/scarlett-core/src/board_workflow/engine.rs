@@ -1,13 +1,8 @@
-use crate::contracts::factory_board_run::{
-    CardRunState, InvokeSkill, PauseInput, PhaseOutcome, RunAgain, RunEndInput, RunState, WorkKind,
-    after_run_end, after_run_pause, board_run_id, description,
-};
-use crate::contracts::factory_phase_outcomes::pending_phase_outcome;
+use crate::contracts::factory_board_run::{InvokeSkill, RunState, board_run_id, description};
 use serde_json::{Map, Value};
 
 use crate::board_workflow::ports::{
-    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore, Transitions,
-    WorkItems,
+    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunStore, Transitions, WorkItems,
 };
 use crate::board_workflow::states::{MoveFacts, state_after_move};
 
@@ -121,110 +116,11 @@ impl Engine<'_> {
             })
     }
 
-    pub fn run_ended(&self, end: &RunEnd) -> Result<bool, String> {
-        let Some(item) = self.work_items.get(&end.org_id, &end.work_item_id)? else {
-            return Ok(false);
-        };
-        let run_id = board_run_id(&end.work_item_id);
-        self.ensure_run(&run_id)?;
-        let previous = self.load(&run_id)?;
-        let Some(next) = self.state_after_run_end(end, &item, &previous)? else {
-            return Ok(false);
-        };
-        let outcome_pending =
-            next.state == Some(CardRunState::Running) && next.last_outcome.is_some();
-        self.store.put(&run_id, to_payload(&next)?)?;
-        if !outcome_pending {
-            return Ok(false);
-        }
-        self.outcomes.apply(end, self)
-    }
-
-    pub fn run_paused(&self, pause: &RunPause) -> Result<(), String> {
-        let Some(item) = self.work_items.get(&pause.org_id, &pause.work_item_id)? else {
-            return Ok(());
-        };
-        let Some(phase) = single_stage(&item) else {
-            return Ok(());
-        };
-        let run_id = board_run_id(&pause.work_item_id);
-        self.ensure_run(&run_id)?;
-        let previous = self.load(&run_id)?;
-        let board_id = board_id_of(&item);
-        let Some(board) = self
-            .boards
-            .board(&pause.org_id, &pause.factory_project_id, board_id)?
-        else {
-            return Ok(());
-        };
-        let Some(kind) = board.phase_kind(phase) else {
-            return Ok(());
-        };
-        let input = PauseInput {
-            phase,
-            board: board_id,
-            current_phase: phase,
-            current_board: board_id,
-            kind,
-            role_matches: board.role_for_phase(phase) == Some(pause.role.as_str()),
-        };
-        if let Some(next) = after_run_pause(&previous, input) {
-            self.store.put(&run_id, to_payload(&next)?)?;
-        }
-        Ok(())
-    }
-
-    pub fn card_deleted(&self, work_item_id: &str) -> Result<(), String> {
-        self.store.delete(&board_run_id(work_item_id))
-    }
-
     fn ensure_run(&self, run_id: &str) -> Result<(), String> {
         if self.store.get(run_id)?.is_none() {
             self.store.put(run_id, Value::Object(Map::new()))?;
         }
         Ok(())
-    }
-
-    fn state_after_run_end(
-        &self,
-        end: &RunEnd,
-        item: &Value,
-        previous: &RunState,
-    ) -> Result<Option<RunState>, String> {
-        let Some(phase) = single_stage(item) else {
-            return Ok(None);
-        };
-        let board_id = board_id_of(item);
-        let Some(board) = self
-            .boards
-            .board(&end.org_id, &end.factory_project_id, board_id)?
-        else {
-            return Ok(None);
-        };
-        if board.phase_kind(phase) != Some(WorkKind::Working) {
-            return Ok(None);
-        }
-        let pending = pending_phase_outcome(board.phases(), item).map(|pending| PhaseOutcome {
-            outcome: pending.outcome.to_owned(),
-        });
-        let runs_again = match end.runs_again {
-            None => RunAgain::Unknown,
-            Some(true) => RunAgain::Yes,
-            Some(false) => RunAgain::No,
-        };
-        Ok(after_run_end(
-            previous,
-            RunEndInput {
-                phase,
-                board: board.id(),
-                kind: WorkKind::Working,
-                role_matches: board.role_for_phase(phase) == Some(end.role.as_str()),
-                run_end_id: end.run_end.as_deref().filter(|id| !id.is_empty()),
-                runs_again,
-                pending_outcome: pending,
-                can_probe: board.can_probe(phase),
-            },
-        ))
     }
 
     pub fn describe(&self, work_item_id: &str) -> Result<Option<Value>, String> {
@@ -240,17 +136,6 @@ impl Engine<'_> {
             None => Ok(RunState::default()),
         }
     }
-}
-
-fn single_stage(item: &Value) -> Option<&str> {
-    match item.get("stages")?.as_array()?.as_slice() {
-        [stage] => stage.as_str(),
-        _ => None,
-    }
-}
-
-fn board_id_of(item: &Value) -> &str {
-    item.get("board").and_then(Value::as_str).unwrap_or("work")
 }
 
 fn to_payload(state: &RunState) -> Result<Value, String> {

@@ -1,11 +1,9 @@
-use crate::pg::factory_dispatch_cycle::ClaimedDecision;
 use crate::pg::factory_dispatch_lease_renewal::{LeaseError, LeaseFailure, with_lease};
 use crate::pg::factory_dispatch_leases::{
     DecisionFailure, DeferredDecisionRow, LeaseIdentity, complete_deferred_decision,
     fail_deferred_decision, postpone_deferred_decision, propose_deferred_decision,
     renew_deferred_decision, supersede_leased_decision,
 };
-use scarlett_core::contracts::factory_dispatch_policy::SlotsInUse;
 use scarlett_core::contracts::factory_dispatch_settle::{AttemptError, Settled, settle_attempt};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -275,18 +273,6 @@ pub async fn dispatch_decision<S: DecisionStore, E: DecisionEffects>(
             .await
             .map(Outcome::Settled),
     }
-}
-
-pub async fn dispatch_claimed<S: DecisionStore, E: DecisionEffects>(
-    store: &S,
-    effects: &E,
-    claimed: &ClaimedDecision,
-    attempt: DispatchAttempt<'_>,
-    slots: &mut SlotsInUse,
-) -> Result<Outcome, SettleError<S::Error>> {
-    let outcome = dispatch_decision(store, effects, &claimed.row, attempt).await;
-    slots.release(claimed.slot);
-    outcome
 }
 
 #[cfg(test)]

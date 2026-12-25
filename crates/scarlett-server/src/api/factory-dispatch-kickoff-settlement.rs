@@ -329,8 +329,15 @@ impl Attempt<'_> {
         if end.outcome == RunOutcome::Complete {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
-        let terminal = end.outcome == RunOutcome::Interrupted || terminal_failure(run.attempt);
-        self.acknowledge_run_failure(tx, run.attempt, now, terminal, run_failed())
+        let code = if end.allowance_spent {
+            FailureCode::RunAllowanceSpent
+        } else {
+            FailureCode::RunFailed
+        };
+        let terminal =
+            end.outcome == RunOutcome::Interrupted || is_terminal_failure(run.attempt, code);
+        let message = code.metadata().label;
+        self.acknowledge_failure(tx, run.attempt, now, terminal, code, message)
             .await
     }
 
@@ -722,6 +729,7 @@ fn bare_end(outcome: RunOutcome) -> RunEnd<'static> {
         failure: None,
         model: None,
         usage: None,
+        allowance_spent: false,
     }
 }
 

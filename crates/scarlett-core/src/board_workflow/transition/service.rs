@@ -61,16 +61,6 @@ impl<'s> TransitionService<'s> {
         }
     }
 
-    pub fn with_audit(&mut self, audit: &'s dyn AuditRecorder) -> &mut Self {
-        self.audit = Some(audit);
-        self
-    }
-
-    pub fn with_config_version(&mut self, version: String) -> &mut Self {
-        self.config_version = Some(version);
-        self
-    }
-
     pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
         let identity = call.request.ingress.identity.clone();
         if let Some(stored) =

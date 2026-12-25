@@ -6,7 +6,7 @@ use crate::integration_core::session_resolve::SessionController;
 use crate::integration_core::subscription_session::{SessionLookup, TenantCredentialPrimer};
 use scarlett_core::contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use scarlett_core::contracts::gitlab_webhook_request::{
-    GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
+    GitLabWebhookRequestError, ParsedGitLabWebhook,
 };
 use serde_json::{Map, Value, json};
 
@@ -141,15 +141,6 @@ pub enum WebhookOutcome {
 }
 
 impl WebhookOutcome {
-    fn from_processed(processed: &ProcessedWebhook) -> Self {
-        let ignored = processed
-            .body
-            .get("ignored")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        Self::Accepted { ignored }
-    }
-
     pub fn status(&self) -> u16 {
         match self {
             Self::Accepted { .. } => 202,
@@ -164,31 +155,6 @@ impl WebhookOutcome {
             Self::Refused(error) => json!({ "error": error.code(), "message": error.message() }),
         }
     }
-}
-
-pub fn handle_gitlab_webhook<S, C, I>(
-    secret: &str,
-    headers: GitLabWebhookHeaders<'_>,
-    raw_body: &[u8],
-    webhook: &mut ProcessGitLabWebhook<'_, S, C, I>,
-    on_target_error: &mut dyn TargetErrorJournal,
-) -> Result<WebhookOutcome, ProcessError<I::Error>>
-where
-    S: SubscriptionStore<Error = Failure>,
-    C: SessionController,
-    C::Session: NotificationSender,
-    I: FactoryEventIngest,
-{
-    let parsed = match parse_gitlab_webhook(secret, headers, raw_body) {
-        Ok(parsed) => parsed,
-        Err(error) => return Ok(WebhookOutcome::Refused(error)),
-    };
-    let mut options = ProcessOptions {
-        source_connection_id: None,
-        on_target_error,
-    };
-    let processed = process_gitlab_webhook(webhook, &parsed, &mut options)?;
-    Ok(WebhookOutcome::from_processed(&processed))
 }
 
 fn parsed_metadata(parsed: &ParsedGitLabWebhook) -> Value {

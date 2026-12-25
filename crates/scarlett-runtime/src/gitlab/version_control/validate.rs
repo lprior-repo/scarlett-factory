@@ -39,12 +39,6 @@ pub fn page_cursor(cursor: Option<&Value>) -> Result<i64, VcError> {
         .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))
 }
 
-pub fn require_positive_id(value: &Value, resource: &str) -> Result<i64, VcError> {
-    positive_integer(value)
-        .and_then(|id| i64::try_from(id).ok())
-        .ok_or_else(|| bad_request(&format!("GitLab {resource} id must be a positive integer.")))
-}
-
 pub fn parse_connection(value: Option<&Value>) -> Option<Value> {
     let connection = value?.as_object()?;
     match connection.get("type").and_then(Value::as_str) {

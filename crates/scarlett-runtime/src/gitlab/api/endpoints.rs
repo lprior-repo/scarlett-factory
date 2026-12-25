@@ -1,14 +1,12 @@
 use serde_json::{Map, Value};
 
-use super::encode::{encode_uri_component, project_path};
+use super::encode::project_path;
 use super::{GitLabApiClient, GitLabApiError, GitLabClientError};
 use scarlett_core::contracts::gitlab_api_issue_normalization::normalize_issue;
 
 pub const PROJECTS_PAGE_SIZE: u32 = 100;
 pub const ISSUES_PAGE_SIZE: u32 = 30;
-pub const NOTES_PAGE_SIZE: u32 = 100;
 pub const MERGE_REQUESTS_PAGE_SIZE: u32 = 30;
-pub const DISCUSSIONS_PAGE_SIZE: u32 = 100;
 pub const MIN_ACCESS_LEVEL: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,18 +31,7 @@ pub enum CommitStatusState {
     Skipped,
 }
 
-impl CommitStatusState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Running => "running",
-            Self::Success => "success",
-            Self::Failed => "failed",
-            Self::Canceled => "canceled",
-            Self::Skipped => "skipped",
-        }
-    }
-}
+impl CommitStatusState {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommitStatus<'s> {
@@ -101,19 +88,8 @@ fn object(fields: Vec<(&str, Option<Value>)>) -> Value {
     Value::Object(map)
 }
 
-fn opt<T: Into<Value>>(value: Option<T>) -> Option<Value> {
-    value.map(Into::into)
-}
-
 fn some(value: impl Into<String>) -> Option<String> {
     Some(value.into())
-}
-
-fn page_query(page: Option<i64>, per_page: u32) -> [(&'static str, Option<String>); 2] {
-    [
-        ("page", some(page.unwrap_or(1).to_string())),
-        ("per_page", some(per_page.to_string())),
-    ]
 }
 
 fn into_array(value: Option<Value>, action: &str) -> Result<Vec<Value>, GitLabClientError> {
@@ -131,10 +107,6 @@ fn into_array(value: Option<Value>, action: &str) -> Result<Vec<Value>, GitLabCl
 impl GitLabApiClient<'_> {
     pub fn get_current_user(&self) -> Result<Option<Value>, GitLabClientError> {
         self.request("GET", "/api/v4/user", &[], None)
-    }
-
-    pub fn get_project(&self, project_id: &str) -> Result<Option<Value>, GitLabClientError> {
-        self.request("GET", &project_path(project_id), &[], None)
     }
 
     pub fn list_projects(&self, page: Option<i64>) -> Result<Option<Value>, GitLabClientError> {
@@ -216,22 +188,6 @@ impl GitLabApiClient<'_> {
         )))
     }
 
-    pub fn list_notes(
-        &self,
-        project_id: &str,
-        issue_iid: i64,
-        page: Option<i64>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!("{}/issues/{issue_iid}/notes", project_path(project_id));
-        let query = [
-            ("order_by", some("created_at")),
-            ("sort", some("asc")),
-            ("page", some(page.unwrap_or(1).to_string())),
-            ("per_page", some(NOTES_PAGE_SIZE.to_string())),
-        ];
-        self.request("GET", &path, &query, None)
-    }
-
     pub fn create_note(
         &self,
         project_id: &str,
@@ -281,383 +237,6 @@ impl GitLabApiClient<'_> {
             ("per_page", some(MERGE_REQUESTS_PAGE_SIZE.to_string())),
         ];
         self.request("GET", &path, &query, None)
-    }
-
-    pub fn get_merge_request(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}",
-            project_path(project_id)
-        );
-        self.request("GET", &path, &[], None)
-    }
-
-    pub fn create_merge_request(
-        &self,
-        project_id: &str,
-        input: &CreateMergeRequest<'_>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!("{}/merge_requests", project_path(project_id));
-        let body = object(vec![
-            ("source_branch", some_value(input.source_branch)),
-            ("target_branch", some_value(input.target_branch)),
-            ("title", some_value(input.title)),
-            ("description", opt(input.description.map(str::to_owned))),
-            ("remove_source_branch", opt(input.remove_source_branch)),
-            ("squash", opt(input.squash)),
-        ]);
-        self.request("POST", &path, &[], Some(body))
-    }
-
-    pub fn update_merge_request(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        input: &UpdateMergeRequest<'_>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}",
-            project_path(project_id)
-        );
-        let state_event = input.state_event.map(|event| match event {
-            MergeRequestStateEvent::Close => "close",
-            MergeRequestStateEvent::Reopen => "reopen",
-        });
-        let body = object(vec![
-            ("title", opt(input.title.map(str::to_owned))),
-            ("description", opt(input.description.map(str::to_owned))),
-            ("target_branch", opt(input.target_branch.map(str::to_owned))),
-            ("state_event", opt(state_event)),
-            ("remove_source_branch", opt(input.remove_source_branch)),
-            ("squash", opt(input.squash)),
-            ("reviewer_ids", opt(input.reviewer_ids.clone())),
-        ]);
-        self.request("PUT", &path, &[], Some(body))
-    }
-
-    pub fn merge_merge_request(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        options: &MergeOptions<'_>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/merge",
-            project_path(project_id)
-        );
-        let body = object(vec![
-            ("squash", opt(options.squash)),
-            (
-                "merge_commit_message",
-                opt(options.merge_commit_message.map(str::to_owned)),
-            ),
-            (
-                "squash_commit_message",
-                opt(options.squash_commit_message.map(str::to_owned)),
-            ),
-            (
-                "should_remove_source_branch",
-                opt(options.should_remove_source_branch),
-            ),
-        ]);
-        self.request("PUT", &path, &[], Some(body))
-    }
-
-    pub fn list_merge_request_notes(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        page: Option<i64>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/notes",
-            project_path(project_id)
-        );
-        let query = [
-            ("order_by", some("created_at")),
-            ("sort", some("asc")),
-            ("page", some(page.unwrap_or(1).to_string())),
-            ("per_page", some(NOTES_PAGE_SIZE.to_string())),
-        ];
-        self.request("GET", &path, &query, None)
-    }
-
-    pub fn create_merge_request_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        body: &str,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/notes",
-            project_path(project_id)
-        );
-        self.request(
-            "POST",
-            &path,
-            &[],
-            Some(object(vec![("body", some_value(body))])),
-        )
-    }
-
-    pub fn get_merge_request_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        note_id: i64,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/notes/{note_id}",
-            project_path(project_id)
-        );
-        self.request("GET", &path, &[], None)
-    }
-
-    pub fn update_merge_request_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        note_id: i64,
-        body: &str,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/notes/{note_id}",
-            project_path(project_id)
-        );
-        self.request(
-            "PUT",
-            &path,
-            &[],
-            Some(object(vec![("body", some_value(body))])),
-        )
-    }
-
-    pub fn delete_merge_request_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        note_id: i64,
-    ) -> Result<(), GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/notes/{note_id}",
-            project_path(project_id)
-        );
-        self.request("DELETE", &path, &[], None).map(drop)
-    }
-
-    pub fn list_merge_request_discussions(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        page: Option<i64>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions",
-            project_path(project_id)
-        );
-        let query = page_query(page, DISCUSSIONS_PAGE_SIZE);
-        self.request("GET", &path, &query, None)
-    }
-
-    pub fn get_merge_request_discussion(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        discussion_id: &str,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions/{}",
-            project_path(project_id),
-            encode_uri_component(discussion_id)
-        );
-        self.request("GET", &path, &[], None)
-    }
-
-    pub fn resolve_merge_request_discussion(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        discussion_id: &str,
-        resolved: bool,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions/{}",
-            project_path(project_id),
-            encode_uri_component(discussion_id)
-        );
-        self.request(
-            "PUT",
-            &path,
-            &[],
-            Some(object(vec![("resolved", opt(Some(resolved)))])),
-        )
-    }
-
-    pub fn set_commit_status(
-        &self,
-        project_id: &str,
-        sha: &str,
-        status: &CommitStatus<'_>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/statuses/{}",
-            project_path(project_id),
-            encode_uri_component(sha)
-        );
-        let body = object(vec![
-            ("state", some_value(status.state.as_str())),
-            ("name", some_value(status.name)),
-            ("ref", opt(status.git_ref.map(str::to_owned))),
-            ("description", opt(status.description.map(str::to_owned))),
-            ("target_url", opt(status.target_url.map(str::to_owned))),
-        ]);
-        self.request("POST", &path, &[], Some(body))
-    }
-
-    pub fn create_merge_request_discussion(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        input: &CreateDiscussion<'_>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions",
-            project_path(project_id)
-        );
-        let body = object(vec![
-            ("body", some_value(input.body)),
-            ("commit_id", opt(input.commit_id.map(str::to_owned))),
-            ("position", input.position.clone()),
-        ]);
-        self.request("POST", &path, &[], Some(body))
-    }
-
-    pub fn add_merge_request_discussion_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        discussion_id: &str,
-        body: &str,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions/{}/notes",
-            project_path(project_id),
-            encode_uri_component(discussion_id)
-        );
-        self.request(
-            "POST",
-            &path,
-            &[],
-            Some(object(vec![("body", some_value(body))])),
-        )
-    }
-
-    pub fn update_merge_request_discussion_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        discussion_id: &str,
-        note_id: i64,
-        body: &str,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions/{}/notes/{note_id}",
-            project_path(project_id),
-            encode_uri_component(discussion_id)
-        );
-        self.request(
-            "PUT",
-            &path,
-            &[],
-            Some(object(vec![("body", some_value(body))])),
-        )
-    }
-
-    pub fn delete_merge_request_discussion_note(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        discussion_id: &str,
-        note_id: i64,
-    ) -> Result<(), GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/discussions/{}/notes/{note_id}",
-            project_path(project_id),
-            encode_uri_component(discussion_id)
-        );
-        self.request("DELETE", &path, &[], None).map(drop)
-    }
-
-    pub fn get_merge_request_approvals(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/approvals",
-            project_path(project_id)
-        );
-        self.request("GET", &path, &[], None)
-    }
-
-    pub fn approve_merge_request(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        sha: Option<&str>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/approve",
-            project_path(project_id)
-        );
-        let body = sha
-            .filter(|sha| !sha.is_empty())
-            .map(|sha| object(vec![("sha", some_value(sha))]));
-        self.request("POST", &path, &[], body)
-    }
-
-    pub fn unapprove_merge_request(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}/unapprove",
-            project_path(project_id)
-        );
-        self.request("POST", &path, &[], None)
-    }
-
-    pub fn set_merge_request_reviewers(
-        &self,
-        project_id: &str,
-        merge_request_iid: i64,
-        reviewer_ids: &[i64],
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!(
-            "{}/merge_requests/{merge_request_iid}",
-            project_path(project_id)
-        );
-        let body = object(vec![("reviewer_ids", opt(Some(reviewer_ids.to_vec())))]);
-        self.request("PUT", &path, &[], Some(body))
-    }
-
-    pub fn list_project_members(
-        &self,
-        project_id: &str,
-        query: Option<&str>,
-        page: Option<i64>,
-    ) -> Result<Option<Value>, GitLabClientError> {
-        let path = format!("{}/members/all", project_path(project_id));
-        let request_query = [
-            ("query", query.map(str::to_owned)),
-            ("page", some(page.unwrap_or(1).to_string())),
-            ("per_page", some(NOTES_PAGE_SIZE.to_string())),
-        ];
-        self.request("GET", &path, &request_query, None)
     }
 }
 

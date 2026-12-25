@@ -268,6 +268,7 @@ async fn spec_206_run_start_and_end_are_recorded_once(pool: PgPool) {
             tokens: Some(1200),
             cost_usd: Some(0.0125),
         }),
+        allowance_spent: false,
     };
     assert!(
         record_run_end(&pool, &r, 1_797_210_060_000, &end)
@@ -316,6 +317,7 @@ async fn spec_207_every_failure_class_fits_the_table(pool: PgPool) {
             failure: Some(*class),
             model: None,
             usage: None,
+            allowance_spent: false,
         };
         assert!(
             record_run_end(&pool, &run(&id), 1_797_210_000_000, &end)
@@ -438,6 +440,7 @@ async fn spec_208_invalid_run_ends_are_refused_before_the_database(pool: PgPool)
         failure: Some(FailureClass::FlakyTest),
         model: None,
         usage: None,
+        allowance_spent: false,
     };
     assert!(matches!(
         record_run_end(&pool, &run("r1"), 1_797_210_000_000, &end).await,
@@ -464,6 +467,7 @@ async fn a_cost_the_event_store_cannot_hold_is_refused_before_anything_is_saved(
                 tokens: Some(1),
                 cost_usd: Some(cost),
             }),
+            allowance_spent: false,
         };
         let mut tx = pool.begin().await.unwrap();
         assert!(
@@ -493,6 +497,7 @@ async fn a_cost_the_event_store_cannot_hold_is_refused_before_anything_is_saved(
             tokens: None,
             cost_usd: Some(99_999_999.999_999),
         }),
+        allowance_spent: false,
     };
     assert!(record_run_end(&pool, &run("r1"), at, &end).await.unwrap());
 }

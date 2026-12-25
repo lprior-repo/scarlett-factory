@@ -67,8 +67,4 @@ impl RunTranscript {
             _ => {}
         }
     }
-
-    pub fn open_message(&self) -> Option<&PersistedMessage> {
-        self.open.as_ref()
-    }
 }

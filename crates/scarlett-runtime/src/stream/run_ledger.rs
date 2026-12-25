@@ -101,13 +101,6 @@ pub trait OpenRunLedger {
     fn take_over(&mut self, lost: &[Run], resume: &Run, at: i64) -> Result<bool, String>;
 }
 
-pub fn is_live_elsewhere(run: &Run, owner_id: &str, now: i64) -> bool {
-    match (run.owner_id(), run.heartbeat_at()) {
-        (Some(owner), Some(at)) => owner != owner_id && now as f64 - at < STALE_MS as f64,
-        _ => false,
-    }
-}
-
 pub fn parse_legacy(stored: &Value) -> Option<Vec<Run>> {
     let entries = stored.as_array()?;
     let tail = &entries[entries.len().saturating_sub(LEGACY_READ_LIMIT)..];

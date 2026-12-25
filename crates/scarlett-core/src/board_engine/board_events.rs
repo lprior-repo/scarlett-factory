@@ -6,42 +6,7 @@ const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: au
 
 const UPDATE_EVENTS: [&str; 2] = ["work_item.updated", "pull_request.updated"];
 
-const ACTIVITY_EVENTS: [&str; 2] = ["work_item.commented", "work_item.edited"];
-
 const LEGACY_ARRIVAL_EVENT: &str = "work_item.created";
-
-const ROUTE_EVENTS: [&str; 12] = [
-    "work_item.opened",
-    "work_item.reopened",
-    "work_item.updated",
-    "work_item.closed",
-    "pull_request.opened",
-    "pull_request.reopened",
-    "pull_request.updated",
-    "pull_request.synchronized",
-    "pull_request.review_requested",
-    "pull_request.merged",
-    "pull_request.closed",
-    LEGACY_ARRIVAL_EVENT,
-];
-
-const CHANGE_RULE_FIELDS: [&str; 4] = [
-    "event.labels.added",
-    "event.labels.removed",
-    "event.assignees.added",
-    "event.assignees.removed",
-];
-
-const EVENT_RULE_FIELDS: [&str; 6] = [
-    "event.type",
-    "event.reason",
-    "event.labels.added",
-    "event.labels.removed",
-    "event.assignees.added",
-    "event.assignees.removed",
-];
-
-const CARD_MOVE_RULE_FIELDS: [&str; 1] = ["card.phase"];
 
 pub const UNTRUSTED_PULL_REQUESTS_KEY: &str = "untrustedPullRequests";
 
@@ -371,60 +336,4 @@ pub fn event_rule_facts(event: &RouteEvent) -> Map<String, Value> {
         );
     }
     facts
-}
-
-fn is_route_event(name: &str) -> bool {
-    ROUTE_EVENTS.contains(&name)
-}
-
-fn only_files_new_cards(event: &str) -> bool {
-    event == "work_item.opened" || event == LEGACY_ARRIVAL_EVENT
-}
-
-fn names_field(group: &RuleGroup, fields: &[&str]) -> bool {
-    group.conditions.iter().any(|condition| match condition {
-        RuleCondition::Group(nested) => names_field(nested, fields),
-        RuleCondition::Field { field } => fields.contains(&field.as_str()),
-    })
-}
-
-pub fn route_events_problem(on: &[String], when: Option<&RuleGroup>) -> Option<String> {
-    if on.is_empty() {
-        return Some("`on` must name at least one event.".into());
-    }
-    let distinct: HashSet<&String> = on.iter().collect();
-    if distinct.len() != on.len() {
-        return Some("`on` may name each event only once.".into());
-    }
-    for event in on {
-        if ACTIVITY_EVENTS.contains(&event.as_str()) {
-            return Some(format!(
-                "\"{event}\" is activity, not a status change: it notifies the card's session and can't move a card, so a route can't name it."
-            ));
-        }
-        if !is_route_event(event) {
-            return Some(format!(
-                "\"{event}\" is not a board event; use one of {}.",
-                ROUTE_EVENTS.join(", ")
-            ));
-        }
-    }
-    let only_new_cards = on.iter().all(|e| only_files_new_cards(e));
-    if let Some(when) = when {
-        if only_new_cards && names_field(when, &EVENT_RULE_FIELDS) {
-            return Some("`event.*` filters only apply to routes that handle an event besides work_item.opened and work_item.created.".into());
-        }
-        if only_new_cards && names_field(when, &CARD_MOVE_RULE_FIELDS) {
-            return Some("`card.phase` only applies to routes that move an existing card: a new item has no card yet.".into());
-        }
-        let handles_update = on.iter().any(|e| is_update_event(e));
-        if !handles_update && names_field(when, &CHANGE_RULE_FIELDS) {
-            return Some("What changed (`event.labels.*`, `event.assignees.*`) only applies to routes that handle work_item.updated or pull_request.updated.".into());
-        }
-        let handles_closed = on.iter().any(|e| e == "work_item.closed");
-        if !handles_closed && names_field(when, &["event.reason"]) {
-            return Some("`event.reason` only applies to routes that handle work_item.closed: no other event carries a reason.".into());
-        }
-    }
-    None
 }

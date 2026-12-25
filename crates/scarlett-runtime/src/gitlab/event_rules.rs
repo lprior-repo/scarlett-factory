@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use scarlett_core::contracts::factory_contract_events::{
-    close_reason, is_pull_request_card, is_pull_request_event, is_update_event,
-};
+use scarlett_core::contracts::factory_contract_events::{is_pull_request_event, is_update_event};
 use serde_json::{Map, Value, json};
 
 pub type Handler = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
@@ -91,16 +89,6 @@ pub fn is_status_event_decision(decision: &Value) -> bool {
     })
 }
 
-pub fn unreviewed_pull_request_card(item: Option<&Value>, flow: Option<&Value>) -> bool {
-    let Some(item) = item.filter(|item| !item.is_null()) else {
-        return false;
-    };
-    is_pull_request_card(item)
-        && flow
-            .and_then(|flow| flow.get("pullRequestReview"))
-            .is_none()
-}
-
 pub fn route_event(ingress_id: &str, event: Value) -> Value {
     json!({
         "type": "routeEvent",
@@ -117,10 +105,6 @@ pub fn card_update_decision(ingress_id: &str, event: Value, from_card_session: b
     decision
 }
 
-pub fn routed_only(terminal: bool, ingress_id: &str, event: &str) -> Option<Value> {
-    (!terminal).then(|| route_event(ingress_id, json!({ "type": event })))
-}
-
 fn transition_with(mv: &Value, event: Value) -> Value {
     let mut out = Map::new();
     out.insert("type".into(), json!("transition"));
@@ -129,13 +113,6 @@ fn transition_with(mv: &Value, event: Value) -> Value {
     }
     out.insert("event".into(), event);
     Value::Object(out)
-}
-
-pub fn closed_by_routes(canceled: bool, mv: &Value) -> Value {
-    transition_with(
-        mv,
-        json!({"type": "work_item.closed", "reason": close_reason(canceled)}),
-    )
 }
 
 pub fn pull_request_move_by_routes(event: &str, mv: &Value) -> Value {

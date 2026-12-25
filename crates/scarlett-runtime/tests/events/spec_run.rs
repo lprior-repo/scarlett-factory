@@ -14,6 +14,7 @@ fn end(
         failure,
         model: None,
         usage,
+        allowance_spent: false,
     }
 }
 

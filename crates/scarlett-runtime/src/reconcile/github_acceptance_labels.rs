@@ -1,9 +1,6 @@
 use crate::reconcile::platform_error::JavaScriptOptionalNumber;
 use async_trait::async_trait;
-use scarlett_core::reconcile::card::Card;
 use scarlett_core::reconcile::config::js_to_number;
-
-pub const NEEDS_APPROVAL_LABEL: &str = "status: needs approval";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GithubAcceptanceError {
@@ -11,11 +8,7 @@ pub struct GithubAcceptanceError {
     pub message: String,
 }
 
-impl GithubAcceptanceError {
-    fn is_not_found(&self) -> bool {
-        matches!(self.status, JavaScriptOptionalNumber::Number(status) if status == 404.0)
-    }
-}
+impl GithubAcceptanceError {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcceptanceConnection {
@@ -72,27 +65,6 @@ pub trait AcceptanceSourceControl: Send + Sync {
     ) -> Result<Option<AcceptanceRepository>, GithubAcceptanceError>;
 }
 
-#[async_trait]
-pub trait GithubAcceptanceLabelWriter: Send + Sync {
-    async fn remove_issue_label(
-        &self,
-        installation_id: f64,
-        repo_full_name: &str,
-        issue_number: f64,
-        label: &str,
-    ) -> Result<(), GithubAcceptanceError>;
-}
-
-pub trait AcceptanceLabelConsole: Send + Sync {
-    fn warn(&self, message: &str, error: &GithubAcceptanceError);
-}
-
-pub struct AcceptanceLabelsInput<'a> {
-    pub org_id: &'a str,
-    pub factory_project_id: &'a str,
-    pub item: &'a Card,
-}
-
 fn js_is_integer(value: f64) -> bool {
     value.is_finite() && value.fract() == 0.0
 }
@@ -137,65 +109,4 @@ pub async fn resolve_repository(
         }
     }
     Ok(None)
-}
-
-pub async fn reconcile_github_acceptance_labels(
-    github: &dyn GithubAcceptanceLabelWriter,
-    source_control: &dyn AcceptanceSourceControl,
-    console: &dyn AcceptanceLabelConsole,
-    input: AcceptanceLabelsInput<'_>,
-) {
-    if input.item.external_source_str("integrationId") != Some("github")
-        || input.item.external_source_str("type") != Some("issue")
-    {
-        return;
-    }
-    let metadata = &input.item.work_item_metadata;
-    let (Some(repository_id), Some(issue_number)) = (
-        metadata
-            .get("githubRepositoryId")
-            .and_then(|value| value.as_f64()),
-        metadata
-            .get("githubIssueNumber")
-            .and_then(|value| value.as_f64()),
-    ) else {
-        return;
-    };
-    if issue_number < 1.0 {
-        return;
-    }
-    let outcome: Result<(), GithubAcceptanceError> = async {
-        let Some(target) = resolve_repository(
-            source_control,
-            input.org_id,
-            input.factory_project_id,
-            repository_id,
-        )
-        .await?
-        else {
-            return Ok(());
-        };
-        github
-            .remove_issue_label(
-                target.installation_id,
-                &target.slug,
-                issue_number,
-                NEEDS_APPROVAL_LABEL,
-            )
-            .await
-    }
-    .await;
-    match outcome {
-        Ok(()) => {}
-        Err(error) if error.is_not_found() => {}
-        Err(error) => {
-            console.warn(
-                &format!(
-                    "[factory] could not clear \"{}\" for work item {}:",
-                    NEEDS_APPROVAL_LABEL, input.item.id
-                ),
-                &error,
-            );
-        }
-    }
 }

@@ -61,12 +61,3 @@ pub struct AuditEntry {
 pub trait AuditRecorder {
     fn record(&self, entry: AuditEntry);
 }
-
-pub struct TransitionCommittedEvent<'a> {
-    pub transition_id: &'a str,
-    pub board: &'a str,
-    pub stage: &'a str,
-    pub work_item_id: &'a str,
-    pub revision: i32,
-    pub from: &'a str,
-}

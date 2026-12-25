@@ -94,11 +94,6 @@ impl ActionIdentity {
         }
     }
 
-    /// Returns whether this is a valid, pinned identity.
-    pub fn is_immutable(&self) -> bool {
-        matches!(&self.state, IdentityState::Immutable(identity) if valid_identity(identity))
-    }
-
     /// Returns whether this input is unresolved.
     pub fn is_unresolved(&self) -> bool {
         matches!(&self.state, IdentityState::Unresolved)
@@ -303,11 +298,6 @@ impl ActionInputs {
         Ok(self)
     }
 
-    /// The external inputs sorted by name.
-    pub fn external_inputs(&self) -> &[(String, ActionIdentity)] {
-        &self.external
-    }
-
     /// Returns the canonical versioned BLAKE3 digest, or `None` if any
     /// standard or external input is unresolved, mutable, empty, or too large.
     ///
@@ -428,10 +418,6 @@ const FIELD_GENERATOR: u8 = 14;
 const FIELD_TESTS: u8 = 15;
 const FIELD_POLICY: u8 = 16;
 const FIELD_EXTERNAL: u8 = 0;
-
-fn valid_identity(identity: &str) -> bool {
-    !identity.is_empty() && identity.len() <= MAX_IDENTITY_BYTES
-}
 
 fn account(total: &mut usize, length: usize, field_limit: usize) -> Option<()> {
     if length == 0 || length > field_limit {

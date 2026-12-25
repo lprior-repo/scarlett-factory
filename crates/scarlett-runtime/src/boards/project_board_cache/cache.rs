@@ -491,45 +491,6 @@ impl ProjectBoardCache {
         self.inner.seeds_now()
     }
 
-    pub fn seed_for(&self, key: &str, row: Option<&StoredBoard>) -> Option<StoredBoard> {
-        let app = self
-            .inner
-            .state
-            .borrow()
-            .app_boards
-            .iter()
-            .find(|board| board.key == key)
-            .cloned();
-        if app.is_some() {
-            return app;
-        }
-        let seed = self
-            .inner
-            .seeds
-            .iter()
-            .find(|(seed_key, _)| seed_key == key)?
-            .1
-            .clone();
-        let created_by_new_project =
-            row.is_some_and(|row| row.created_by == NEW_PROJECT_SEED_ACTOR);
-        if !self.inner.is_factory_work(key) || created_by_new_project {
-            return Some(seed);
-        }
-        Some(work_seed_with_triage())
-    }
-
-    pub fn remember_board_for_all_projects(&self, board: StoredBoard) {
-        let mut state = self.inner.state.borrow_mut();
-        match state
-            .app_boards
-            .iter_mut()
-            .find(|known| known.key == board.key)
-        {
-            Some(known) => *known = board,
-            None => state.app_boards.push(board),
-        }
-    }
-
     pub async fn seed_new_project(&self, scope: &Scope) -> LoadResult {
         let inner = Rc::clone(&self.inner);
         let scope = scope.clone();

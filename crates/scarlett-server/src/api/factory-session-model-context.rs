@@ -226,26 +226,6 @@ fn principal_context(principal: &Principal) -> PolicyContext {
     }
 }
 
-pub(super) async fn resolve_model_defaults(
-    pool: &PgPool,
-    policy: PolicyContext,
-) -> Result<ModelDefaults, sqlx::Error> {
-    if policy.tenant.credential_scope == Scope::Factory {
-        return Ok(ModelDefaults {
-            default_model_id: policy.factory_default_model_id,
-            personal_thinking_level: None,
-            packs: policy.factory_packs,
-        });
-    }
-    let defaults =
-        factory_personal_models::get(pool, &policy.tenant.org_id, &policy.tenant.user_id).await?;
-    Ok(ModelDefaults {
-        default_model_id: defaults.model_id.map(Value::String),
-        personal_thinking_level: defaults.thinking,
-        packs: defaults.packs,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;

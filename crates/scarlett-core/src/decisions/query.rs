@@ -1,8 +1,7 @@
 use crate::decisions::js_compat::{base64url_lenient, js_trim, js_trim_start};
 use crate::decisions::js_date::{parse_js_date, to_iso_string};
+#[cfg(test)]
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
 const STATUSES: [&str; 8] = [
@@ -119,11 +118,6 @@ pub fn is_uuid(value: &str) -> bool {
             .iter()
             .zip(lengths)
             .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
-}
-
-pub fn encode_decision_cursor(created_at: DateTime<Utc>, id: &str) -> String {
-    let iso = created_at.to_rfc3339_opts(SecondsFormat::Millis, true);
-    URL_SAFE_NO_PAD.encode(json!([iso, id]).to_string())
 }
 
 impl DecisionQuery {
