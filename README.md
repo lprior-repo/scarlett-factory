@@ -27,9 +27,11 @@ entry can fund a whole project, with `projectLimitMicrousd` as its spending cap.
 `retryPolicy.reservationMicrousd` is the budget for each attempt, including the
 first. Each call settles at the exact charge Surplus reports. When a reply
 carries none, as after an interruption, Scarlett reads it from Surplus's request
-records and holds the full reservation until they give a final charge. `pricing`
-applies only to providers that report no charge; without it, their calls keep
-the full reservation until an operator settles them. The [spending policy](docs/operations.md#5-spending-policy)
+records. A charge still unknown after ten minutes, or one that can never be
+looked up, settles at the full reservation and is marked as an estimate. A
+charge above the reservation settles at the reservation and is recorded as an
+overrun. `pricing` applies only to providers that report no charge; without it,
+their calls settle at the full reservation. The [spending policy](docs/operations.md#5-spending-policy)
 section gives the prices, the failure rules and the settlement commands.
 
 ## Scarlett Factory v4 specification

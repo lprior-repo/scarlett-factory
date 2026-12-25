@@ -119,7 +119,7 @@ impl Maintenance {
         if held > 0 {
             tracing::warn!(
                 held,
-                "Provider call charges left by dead leases need reconciliation"
+                "Provider calls left by dead leases will be settled automatically"
             );
         }
         self.look_up_costs();
@@ -127,17 +127,15 @@ impl Maintenance {
     }
 
     fn look_up_costs(&self) {
-        let Some(costs) = self.request_costs.clone() else {
-            return;
-        };
         let Ok(running) = Arc::clone(&self.cost_lookup).try_lock_owned() else {
             return;
         };
+        let costs = self.request_costs.clone();
         let pool = self.effects.storage.pool.clone();
         tokio::spawn(async move {
-            match settle_unpriced_calls(&pool, &costs).await {
+            match settle_unpriced_calls(&pool, costs.as_ref()).await {
                 Ok(0) => {}
-                Ok(settled) => tracing::info!(settled, "Provider calls settled at their real cost"),
+                Ok(settled) => tracing::info!(settled, "Provider calls settled after they ended"),
                 Err(error) => tracing::error!(%error, "Provider call costs could not be looked up"),
             }
             drop(running);

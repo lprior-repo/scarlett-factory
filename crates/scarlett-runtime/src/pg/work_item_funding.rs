@@ -1011,6 +1011,7 @@ pub async fn mark_unknown_in(
     sqlx::query(
         "UPDATE factory_work_item_funding_tickets SET status = 'unknown', \
          unknown_reason = COALESCE($2, unknown_reason), \
+         unknown_at = COALESCE(unknown_at, clock_timestamp()), \
          updated_at = clock_timestamp() WHERE ticket_id = $1::uuid AND status IN ('held', 'unknown')",
     )
     .bind(ticket_id)
@@ -1043,8 +1044,9 @@ pub(crate) async fn record_provider_requests(
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub(crate) struct UnpricedCall {
     pub ticket_id: String,
-    pub provider_requests: String,
+    pub provider_requests: Option<String>,
     pub reserved_microusd: i64,
+    pub overdue: bool,
 }
 
 pub(crate) async fn claim_unpriced_calls(
@@ -1053,14 +1055,18 @@ pub(crate) async fn claim_unpriced_calls(
 ) -> Result<Vec<UnpricedCall>, sqlx::Error> {
     sqlx::query_as(
         "WITH due AS ( \
-             SELECT ticket_id FROM factory_work_item_funding_tickets \
-             WHERE status = 'unknown' AND provider_requests !~ '[?](,|$)' \
-             AND (cost_checked_at IS NULL OR clock_timestamp() - cost_checked_at >= \
-                  GREATEST(interval '1 minute', (clock_timestamp() - created_at) / 8)) \
+             SELECT ticket_id, COALESCE(unknown_at, updated_at) \
+                 <= clock_timestamp() - interval '10 minutes' AS overdue \
+             FROM factory_work_item_funding_tickets \
+             WHERE status = 'unknown' \
+             AND (provider_requests IS NOT NULL OR COALESCE(unknown_at, updated_at) \
+                 <= clock_timestamp() - interval '10 minutes') \
+             AND (cost_checked_at IS NULL \
+                 OR cost_checked_at <= clock_timestamp() - interval '1 minute') \
              ORDER BY cost_checked_at NULLS FIRST, created_at LIMIT $1 FOR UPDATE SKIP LOCKED) \
          UPDATE factory_work_item_funding_tickets call SET cost_checked_at = clock_timestamp() \
          FROM due WHERE call.ticket_id = due.ticket_id \
-         RETURNING call.ticket_id::text, call.provider_requests, call.reserved_microusd",
+         RETURNING call.ticket_id::text, call.provider_requests, call.reserved_microusd, due.overdue",
     )
     .bind(i64::from(limit))
     .fetch_all(pool)
@@ -1080,6 +1086,7 @@ pub async fn hold_dead_lease_tickets(pool: &PgPool, limit: u16) -> Result<u64, F
              ORDER BY t.created_at LIMIT $1 FOR UPDATE OF t SKIP LOCKED) \
          UPDATE factory_work_item_funding_tickets held SET status = 'unknown', \
          unknown_reason = 'the lease ended before the call was settled', \
+         unknown_at = clock_timestamp(), \
          updated_at = clock_timestamp() \
          FROM dead WHERE held.ticket_id = dead.ticket_id AND held.status = 'held'"
     ))

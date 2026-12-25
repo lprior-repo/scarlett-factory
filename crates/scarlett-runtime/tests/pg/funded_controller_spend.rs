@@ -275,7 +275,7 @@ async fn an_unreported_cached_count_settles_at_the_higher_input_price() -> TestR
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
-async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
+async fn charges_that_cannot_be_known_settle_at_the_full_reservation() -> TestResult {
     let over = json!({"prompt_tokens":101,"completion_tokens":0,"total_tokens":101,
         "prompt_tokens_details":{"cached_tokens":0}});
     let hidden_reasoning = json!({"prompt_tokens":10,"completion_tokens":2,"total_tokens":92,
@@ -314,7 +314,7 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
             "over reservation",
             Some(unit_pricing()),
             completion("model", Some(over)),
-            "101 micro-USD exceeds the 100 reserved",
+            "exceeds the reservation",
         ),
         (
             "interrupted",
@@ -334,13 +334,33 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
                 name == "interrupted",
                 "{name}: {failure:?}"
             );
-            let stored = tickets(&pool).await?;
-            let [(status, actual, Some(stored_reason))] = stored.as_slice() else {
-                panic!("{name}: expected one ticket with a reason, got {stored:?}");
+            let stored: Vec<(String, Option<i64>, String)> = sqlx::query_as(
+                "SELECT status, actual_microusd, COALESCE(settled_reason, unknown_reason) \
+                 FROM factory_work_item_funding_tickets",
+            )
+            .fetch_all(&pool)
+            .await?;
+            let [(status, actual, stored_reason)] = stored.as_slice() else {
+                panic!("{name}: expected one ticket, got {stored:?}");
             };
-            assert_eq!((status.as_str(), *actual), ("unknown", None), "{name}");
+            assert_eq!((status.as_str(), *actual), ("settled", Some(100)), "{name}");
             assert!(stored_reason.contains(reason), "{name}: {stored_reason}");
-            assert_eq!(ledger(&pool).await?, (100, 0, 0), "{name}");
+            assert_eq!(
+                stored_reason.contains("estimate"),
+                name != "over reservation"
+            );
+            let overrun: Vec<i64> = overruns(&pool, 10)
+                .await?
+                .iter()
+                .map(|overrun| overrun.true_microusd)
+                .collect();
+            let expected: &[i64] = if name == "over reservation" {
+                &[101]
+            } else {
+                &[]
+            };
+            assert_eq!(overrun, expected, "{name}");
+            assert_eq!(ledger(&pool).await?, (0, 100, 0), "{name}");
             let refused = call(&provider).await;
             assert!(
                 refused.is_some_and(|error| error.contains("exceeds this attempt")),
@@ -381,7 +401,6 @@ async fn a_failed_reply_settles_only_when_its_usage_is_complete() -> TestResult 
             "a refused reply is still billed"
         );
 
-        // A caller that walks away before the usage arrives leaves it unknown.
         let body = json!({"model":"model","messages":[{"role":"user","content":"hello"}]});
         let cancel = CancelFlag::default();
         let AsyncChatReply::Stream(mut stream) = provider.stream(&body, &cancel).await? else {
@@ -402,9 +421,9 @@ async fn a_failed_reply_settles_only_when_its_usage_is_complete() -> TestResult 
         let stored = tickets(&pool).await?;
         assert_eq!(
             stored.last().map(|(status, ..)| status.as_str()),
-            Some("unknown")
+            Some("settled")
         );
-        assert_eq!(ledger(&pool).await?, (90, 10, 10));
+        assert_eq!(ledger(&pool).await?, (10, 90, 10));
         Ok(())
     })
     .await
@@ -520,11 +539,11 @@ async fn operator_settles_an_unknown_charge_once_and_unblocks_the_attempt() -> T
         let identity = setup(&pool, 1, GRANT).await?;
         reserve_initial_attempt(&pool, &identity, GRANT).await?;
         let provider = funded(&pool, &identity, 80, Some(unit_pricing()), vec![
-            completion("model", None),
             completion("model", Some(ten_microusd())),
         ])
         .await?;
-        assert_eq!(call(&provider).await, None);
+        let ticket = reserve_next_call(&pool, &identity, 80, "gateway", "model", "s").await?;
+        mark_unknown(&pool, &ticket.ticket_id).await?;
         assert!(call(&provider).await.is_some(), "the unknown charge blocks the next call");
         let [ticket] = &unsettled_tickets(&pool, 10).await?[..] else {
             panic!("expected one unsettled ticket");
@@ -644,7 +663,7 @@ fn failure(terminal: bool) -> PendingStartFailure<'static> {
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
-async fn a_rejected_request_costs_nothing_and_a_server_error_stays_held() -> TestResult {
+async fn a_rejected_request_costs_nothing_and_a_server_error_the_full_reservation() -> TestResult {
     for status in [400_u16, 401, 404, 429, 500, 503] {
         factory_schema::with_factory_pool("http", |pool, _| async move {
             schema_setup(&pool).await?;
@@ -663,9 +682,9 @@ async fn a_rejected_request_costs_nothing_and_a_server_error_stays_held() -> Tes
                 assert!(settled_reason.is_some_and(|why| why.contains(&status.to_string())));
                 assert_eq!(ledger(&pool).await?, (100, 0, 100), "{status}");
             } else {
-                assert_eq!((state.as_str(), actual), ("unknown", None), "{status}");
-                assert_eq!(settled_reason, None);
-                assert_eq!(ledger(&pool).await?, (100, 0, 20), "{status}");
+                assert_eq!((state.as_str(), actual), ("settled", Some(80)), "{status}");
+                assert!(settled_reason.is_some_and(|why| why.contains("estimate")));
+                assert_eq!(ledger(&pool).await?, (20, 80, 20), "{status}");
             }
             Ok(())
         })
@@ -1089,7 +1108,7 @@ async fn a_reported_charge_settles_exactly_whatever_the_policy_price() -> TestRe
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
-async fn an_interrupted_call_settles_only_at_a_certain_final_charge() -> TestResult {
+async fn an_interrupted_call_settles_at_its_real_cost_or_waits_for_it() -> TestResult {
     let over =
         json!({"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"buyer_cost_micro":81});
     for (name, replies, outcome) in [
@@ -1124,8 +1143,13 @@ async fn an_interrupted_call_settles_only_at_a_certain_final_charge() -> TestRes
             Err("not settled"),
         ),
         (
-            "no record",
+            "no record of a refused request",
             vec![routed("r!", &interrupted()), record(404, json!({}))],
+            Ok(0),
+        ),
+        (
+            "no record",
+            vec![routed("r", &interrupted()), record(404, json!({}))],
             Err("no record"),
         ),
         (
@@ -1146,20 +1170,16 @@ async fn an_interrupted_call_settles_only_at_a_certain_final_charge() -> TestRes
             vec![routed("r", &interrupted()), record(500, json!({}))],
             Err("500"),
         ),
-        (
-            "never named",
-            vec![routed("?,r=6", &interrupted())],
-            Err("never came back"),
-        ),
+        ("never named", vec![routed("?,r=6", &interrupted())], Ok(80)),
         (
             "looked up over the reservation",
             vec![routed("r", &interrupted()), settled_at("r", 81)],
-            Err("81 micro-USD exceeds the 80 reserved"),
+            Ok(80),
         ),
         (
             "reported over the reservation",
             vec![routed("r", &completion("model", Some(over)))],
-            Err("81 micro-USD exceeds the 80 reserved"),
+            Ok(80),
         ),
     ] {
         factory_schema::with_factory_pool("lookup", |pool, _| async move {
@@ -1174,6 +1194,17 @@ async fn an_interrupted_call_settles_only_at_a_certain_final_charge() -> TestRes
             };
             match outcome {
                 Ok(cost) => {
+                    let over: Vec<_> = overruns(&pool, 10)
+                        .await?
+                        .iter()
+                        .map(|overrun| (overrun.charged_microusd, overrun.true_microusd))
+                        .collect();
+                    let expected: &[(i64, i64)] = if name.contains("over the") {
+                        &[(80, 81)]
+                    } else {
+                        &[]
+                    };
+                    assert_eq!(over, expected, "{name}");
                     assert_eq!(
                         (status.as_str(), *actual),
                         ("settled", Some(cost)),
@@ -1217,16 +1248,16 @@ async fn a_later_pass_settles_a_call_once_the_provider_has() -> TestResult {
         assert_eq!(ledger(&pool).await?, (100, 0, 20));
 
         let costs = costs(vec![pending("r"), settled_at("r", 6)]).await?;
-        assert_eq!(settle_unpriced_calls(&pool, &costs).await?, 0);
+        assert_eq!(settle_unpriced_calls(&pool, Some(&costs)).await?, 0);
         assert_eq!(ledger(&pool).await?, (100, 0, 20));
-        assert_eq!(settle_unpriced_calls(&pool, &costs).await?, 0);
+        assert_eq!(settle_unpriced_calls(&pool, Some(&costs)).await?, 0);
         sqlx::query("UPDATE factory_work_item_funding_tickets SET cost_checked_at = now() - interval '2 minutes'")
             .execute(&pool)
             .await?;
-        assert_eq!(settle_unpriced_calls(&pool, &costs).await?, 1);
+        assert_eq!(settle_unpriced_calls(&pool, Some(&costs)).await?, 1);
         assert_eq!(ledger(&pool).await?, (92, 8, 92));
         assert_eq!(requests(&pool).await?.as_deref(), Some("a!=2,r=6"));
-        assert_eq!(settle_unpriced_calls(&pool, &costs).await?, 0);
+        assert_eq!(settle_unpriced_calls(&pool, Some(&costs)).await?, 0);
         Ok(())
     })
     .await
@@ -1259,7 +1290,7 @@ async fn a_call_cut_off_by_a_crash_is_priced_from_its_saved_requests() -> TestRe
 
         let costs = costs(vec![settled_at("r", 6)]).await?;
         assert_eq!(
-            settle_unpriced_calls(&pool, &costs).await?,
+            settle_unpriced_calls(&pool, Some(&costs)).await?,
             0,
             "the call still runs"
         );
@@ -1269,9 +1300,65 @@ async fn a_call_cut_off_by_a_crash_is_priced_from_its_saved_requests() -> TestRe
         .execute(&pool)
         .await?;
         assert_eq!(hold_dead_lease_tickets(&pool, 10).await?, 1);
-        assert_eq!(settle_unpriced_calls(&pool, &costs).await?, 1);
+        assert_eq!(settle_unpriced_calls(&pool, Some(&costs)).await?, 1);
         assert_eq!(ledger(&pool).await?, (94, 6, 94));
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_charge_still_unknown_after_ten_minutes_settles_at_the_reservation() -> TestResult {
+    for (name, saved, replies, actual, estimated) in [
+        ("still pending", Some("r"), vec![pending("r")], 40, true),
+        (
+            "just settled",
+            Some("r"),
+            vec![settled_at("r", 6)],
+            6,
+            false,
+        ),
+        ("no saved requests", None, vec![], 40, true),
+    ] {
+        factory_schema::with_factory_pool("overdue", |pool, _| async move {
+            schema_setup(&pool).await?;
+            let identity = setup(&pool, 1, GRANT).await?;
+            reserve_initial_attempt(&pool, &identity, GRANT).await?;
+            let ticket = reserve_next_call(&pool, &identity, 40, "gateway", "model", "s").await?;
+            mark_unknown(&pool, &ticket.ticket_id).await?;
+            if saved.is_none() {
+                assert_eq!(settle_unpriced_calls(&pool, None).await?, 0, "{name}");
+            }
+            sqlx::query(
+                "UPDATE factory_work_item_funding_tickets SET provider_requests = $1, \
+                 unknown_at = unknown_at - interval '11 minutes'",
+            )
+            .bind(saved)
+            .execute(&pool)
+            .await?;
+            let costs = match saved {
+                Some(_) => Some(costs(replies).await?),
+                None => None,
+            };
+            assert_eq!(
+                settle_unpriced_calls(&pool, costs.as_ref()).await?,
+                1,
+                "{name}"
+            );
+            assert_eq!(
+                ledger(&pool).await?,
+                (100 - actual, actual, 100 - actual),
+                "{name}"
+            );
+            let reason: String =
+                sqlx::query_scalar("SELECT settled_reason FROM factory_work_item_funding_tickets")
+                    .fetch_one(&pool)
+                    .await?;
+            assert_eq!(reason.contains("estimate"), estimated, "{name}: {reason}");
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
