@@ -179,3 +179,20 @@ async fn a_failed_summary_falls_back_to_clearing_and_is_not_paid_for_again() {
     );
     assert_exchanges_whole(&sent[6]);
 }
+
+#[tokio::test]
+async fn a_request_the_router_would_refuse_by_size_is_compacted_first() {
+    const ROUTER_LIMIT_BYTES: usize = 377_856;
+    let mut rounds: Vec<Vec<Value>> = (1..=10)
+        .map(|call| tool_round(call, call as u64 * 8_000))
+        .collect();
+    rounds.push(text_round("done"));
+    let sent = requests(rounds).await;
+
+    assert_eq!(sent.len(), 11, "clearing must not cost a request");
+    for messages in &sent {
+        let bytes = serde_json::to_vec(messages).expect("messages").len();
+        assert!(bytes < ROUTER_LIMIT_BYTES, "sent {bytes} bytes");
+        assert_exchanges_whole(messages);
+    }
+}

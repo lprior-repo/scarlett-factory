@@ -21,7 +21,8 @@ use crate::turn::FactoryError;
 use crate::turn::controller_chat::{AsyncChatReply, parse_chunk, usage_report};
 use crate::turn::thread_history::{evaluate_context_budget, serialized_size, wire_message_to_rig};
 
-/// Context size that starts a compaction on a model with a larger window.
+/// Context size that starts a compaction on a model with a larger window. The size is the larger of
+/// the provider's count and the byte estimate, because the router refuses requests by their bytes.
 const TRIGGER_TOKENS: u64 = 100_000;
 /// Window assumed for a model the catalog does not know.
 const UNKNOWN_WINDOW_TOKENS: u64 = 128_000;
@@ -69,13 +70,19 @@ impl AsyncTurn<'_, '_, '_> {
             settings,
             self.usage_anchor,
         );
-        if !report.should_compact {
+        let bytes = serialized_size(chat)
+            .and_then(|chat| Ok(chat.saturating_add(serialized_size(&self.config.tools)?)))
+            .map_err(ControllerRoundError::Direct)?;
+        let estimated_tokens = report
+            .estimated_tokens
+            .max(estimated_request_tokens(bytes) as u64);
+        if !settings.should_compact(estimated_tokens, window) {
             return Ok(());
         }
         let trigger = window.saturating_sub(settings.reserve_tokens);
         let keep = settings.keep_recent_tokens.min(trigger / 4);
         let (stale, freed) = stale_tool_results(chat, keep);
-        let clearing_is_enough = report.estimated_tokens.saturating_sub(freed) <= trigger / 4 * 3;
+        let clearing_is_enough = estimated_tokens.saturating_sub(freed) <= trigger / 4 * 3;
         let summarized = !clearing_is_enough
             && !self.compaction.summary_failed
             && self.summarize(chat, request, remaining, keep).await?;
@@ -90,7 +97,7 @@ impl AsyncTurn<'_, '_, '_> {
         }
         self.usage_anchor = None;
         tracing::info!(
-            tokens_before = report.estimated_tokens,
+            tokens_before = estimated_tokens,
             trigger,
             summarized,
             model = %self.config.model,
