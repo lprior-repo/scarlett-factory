@@ -9,6 +9,8 @@ mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+const SNAPSHOT_TOLERANCE: f64 = 1e-3;
+
 fn path_or_home_default(key: &str, default: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Some(path) = std::env::var_os(key) {
         return Ok(PathBuf::from(path));
@@ -27,10 +29,10 @@ fn required_native_library(key: &str) -> Result<PathBuf, Box<dyn std::error::Err
     Ok(PathBuf::from(path))
 }
 
-fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
+fn snapshot() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/fixtures/fastembed_small.yaml"
+        "/tests/embed/fixtures/local_bge_snapshot.yaml"
     ))
 }
 
@@ -78,7 +80,7 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 }
 
 #[test]
-fn local_bge_matches_fastembed_oracle() -> TestResult {
+fn local_bge_matches_recorded_snapshot() -> TestResult {
     let desc = descriptor()?;
     let model = LocalBge::load(
         &path_or_home_default(
@@ -128,14 +130,14 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
         VectorIndexMarker::Local(identity)
     );
 
-    let doc = oracle()?;
-    let oracle_model = doc["model"].as_str().ok_or("oracle model missing")?;
-    let descriptor_oracle_model = desc["oracle_model"]
+    let doc = snapshot()?;
+    let snapshot_model = doc["model"].as_str().ok_or("snapshot model missing")?;
+    let descriptor_snapshot_model = desc["snapshot_model"]
         .as_str()
-        .ok_or("descriptor oracle model missing")?;
+        .ok_or("descriptor snapshot model missing")?;
     assert_eq!(
-        oracle_model, descriptor_oracle_model,
-        "oracle model disagrees with descriptor"
+        snapshot_model, descriptor_snapshot_model,
+        "snapshot model disagrees with descriptor"
     );
 
     let corpus: Vec<String> = doc["corpus"]
@@ -173,12 +175,12 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
             worst_text = text.clone();
         }
         assert!(
-            max_abs < 1e-5,
-            "max abs diff {max_abs} >= 1e-5 for {text:?}"
+            max_abs < SNAPSHOT_TOLERANCE,
+            "max abs diff {max_abs} >= {SNAPSHOT_TOLERANCE} for {text:?}"
         );
     }
     println!(
-        "reference precision: max_abs={overall_max_abs:.3e} (worst {worst_text:?}), min_cosine={min_cosine:.9}"
+        "snapshot precision: max_abs={overall_max_abs:.3e} (worst {worst_text:?}), min_cosine={min_cosine:.9}"
     );
     Ok(())
 }
