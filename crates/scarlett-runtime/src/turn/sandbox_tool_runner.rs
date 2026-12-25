@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use fabro_redact::redact_string;
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
@@ -278,8 +279,10 @@ fn truncate_cargo_stdout(stdout: &str, max_bytes: usize) -> String {
 }
 
 fn outcome_json(outcome: &JobOutcome) -> Value {
-    let stdout = truncate_cargo_stdout(&outcome.stdout, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
-    let stderr = truncate_head_tail(&outcome.stderr, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+    // Redact first: truncating could cut a secret into a piece no pattern matches.
+    let [stdout, stderr] = [&outcome.stdout, &outcome.stderr].map(|text| redact_string(text));
+    let stdout = truncate_cargo_stdout(&stdout, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
+    let stderr = truncate_head_tail(&stderr, SANDBOX_STREAM_OUTPUT_LIMIT_BYTES);
     json!({
         "status": status_name(&outcome.status),
         "exit_code": outcome.exit_code,
@@ -667,6 +670,32 @@ mod tests {
             }),
         )
         .expect_err("a broken sandbox is not the model's mistake");
+    }
+
+    #[test]
+    fn printed_secrets_reach_neither_the_model_nor_the_log() {
+        let key = "AKIAYRWQG5EJLPZLBYNP";
+        let result = "test result: ok. 3 passed; 0 failed; 0 ignored";
+        // Place one key across the truncation cut, where half of it would survive.
+        let filler = "x".repeat(SANDBOX_STREAM_OUTPUT_LIMIT_BYTES / 3 - 20);
+        let value = outcome_json(&JobOutcome {
+            status: JobStatus::Succeeded,
+            exit_code: Some(0),
+            stdout: format!("{filler} key={key} {}\n{result}\n", "y ".repeat(20_000)),
+            stderr: format!("AWS_ACCESS_KEY_ID={key}\nerror[E0308]: mismatched types\n"),
+            duration_millis: 1,
+            process_group: None,
+        });
+        assert!(!value.to_string().contains("AKIA"), "{}", value["stderr"]);
+        assert!(
+            value["stdout"]
+                .as_str()
+                .is_some_and(|text| text.contains(result))
+        );
+        assert_eq!(
+            value["stderr"],
+            "AWS_ACCESS_KEY_ID=REDACTED\nerror[E0308]: mismatched types\n"
+        );
     }
 
     #[test]

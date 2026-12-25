@@ -1,0 +1,27 @@
+[package]
+name = "petri-frontend-fabro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Fabro's settings files around a workflow."
+publish = false
+
+[lib]
+name = "frontend_fabro"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+frontend = { package = "petri-frontend", path = "../frontend" }
+frontend-attractor = { package = "petri-frontend-attractor", path = "../attractor" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+smol_str = "0.3"
+toml = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

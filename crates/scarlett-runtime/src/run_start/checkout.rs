@@ -13,6 +13,7 @@ use crate::run_start::session::RunBinding;
 use crate::sandbox::{AllowedRoots, Toolchain};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use fabro_checkpoint::trailer::{self, Trailer};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -1350,6 +1351,12 @@ impl Checkout {
             if !active().await {
                 return Err(publication::PublishError::InactiveBinding);
             }
+            let message = candidate_message(
+                message,
+                self.publication_lease
+                    .as_ref()
+                    .map(|lease| lease.task_id.as_str()),
+            );
             let commit = publication::run_bounded(
                 commit_command,
                 &[
@@ -1362,7 +1369,7 @@ impl Checkout {
                     "-p",
                     &self.mapping.revision,
                     "-m",
-                    message,
+                    &message,
                 ],
                 &mut active,
             )
@@ -2191,6 +2198,21 @@ pub fn check_commit_message(message: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Names the task on a candidate commit, so the commit leads back to its run.
+/// Protected commits keep the exact message their release owner authorized.
+fn candidate_message(message: &str, task_id: Option<&str>) -> String {
+    match task_id {
+        Some(value) => trailer::append(
+            message,
+            &Trailer {
+                key: "Scarlett-Task",
+                value,
+            },
+        ),
+        None => message.to_owned(),
+    }
+}
+
 pub fn validate_revision(revision: &str) -> Result<(), String> {
     if matches!(revision.len(), 40 | 64)
         && revision
@@ -2408,6 +2430,14 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::error::Error;
+
+    #[test]
+    fn candidate_commits_name_their_task() {
+        let message = candidate_message("Add a limit", Some("task-7"));
+        assert_eq!(message, "Add a limit\n\nScarlett-Task: task-7\n");
+        assert_eq!(trailer::parse(&message, "Scarlett-Task"), Some("task-7"));
+        assert_eq!(candidate_message("Add a limit", None), "Add a limit");
+    }
 
     #[tokio::test]
     async fn protected_effect_published_acknowledgement_is_idempotent_in_postgres() {

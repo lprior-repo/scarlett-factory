@@ -25,6 +25,7 @@ use crate::turn::controller_rows::{
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
     text_part,
 };
+use crate::turn::loop_detection;
 use crate::turn::retry::is_retryable;
 use crate::turn::round_driver::{self, RoundControl};
 use crate::turn::thread_history::ThreadHistory;
@@ -685,6 +686,12 @@ impl AsyncTurn<'_, '_, '_> {
             return Err(ControllerRoundError::Persist(StepFailure::cancelled(
                 FactoryError::new("controller turn cancelled"),
             )));
+        }
+        if chat.last().is_some_and(|last| last["role"] == "tool")
+            && loop_detection::is_looping(chat)
+        {
+            tracing::warn!(model = %self.config.model, "model is repeating tool calls; telling it");
+            chat.push(json!({"role":"user","content":loop_detection::WARNING}));
         }
         self.compact(chat, request, remaining).await?;
         request["messages"] = Value::Array(std::mem::take(chat));

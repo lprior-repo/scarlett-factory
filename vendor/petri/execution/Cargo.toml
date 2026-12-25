@@ -1,0 +1,39 @@
+[package]
+name = "petri-execution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Invocation and execution coordination for Petri."
+publish = false
+
+[lib]
+name = "execution"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+store = { package = "petri-store", path = "../store" }
+engine = { package = "petri-engine", path = "../engine" }
+driver = { package = "petri-driver", path = "../driver" }
+runtime = { package = "petri-runtime", path = "../runtime" }
+executor = { package = "petri-executor", path = "../executor" }
+steps = { package = "petri-steps", path = "../steps" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+regex = "1"
+
+[dev-dependencies]
+testkit = { package = "petri-testkit", path = "../testkit" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

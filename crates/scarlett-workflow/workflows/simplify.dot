@@ -1,0 +1,35 @@
+// Shrink a change that already passes its tests. Three reviews read it side by
+// side, then one step applies what they found. Adapted from Fabro's
+// `simplify` prompt (MIT).
+digraph Simplify {
+    graph [
+        goal="{{ inputs.card }}",
+        loop_restart_signature_limit=2,
+        model_stylesheet="
+            *     { model: local-coder; }
+            .luna { model: gpt-6-luna; }
+        "
+    ]
+
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+
+    review [shape=component]
+    found  [shape=tripleoctagon]
+
+    reuse [shape=tab, prompt="Read the candidate change. List new code that repeats something the crate or std already does, and name what to use instead. Say 'nothing' if there is none."]
+    quality [shape=tab, prompt="Read the candidate change. List state that could be computed, extra parameters, near-copies, strings where a type exists, and comments that only repeat the code. Say 'nothing' if there is none."]
+    waste [shape=tab, prompt="Read the candidate change. List repeated work, needless clones and allocations, unbounded buffers, and checks before an operation that could just fail. Say 'nothing' if there is none."]
+
+    apply  [on_failure="exit", prompt="Apply the review findings that are right. Skip the wrong ones without arguing. Do not change behavior. The result must have fewer lines than before. Make no change if there is nothing to gain."]
+    test   [script="cargo test --locked -p {{ inputs.package }}"]
+    repair [class="luna", on_failure="exit", prompt="Simplifying broke the tests. Restore the behavior and keep the smaller code where you can."]
+
+    start -> review
+    review -> reuse  -> found
+    review -> quality -> found
+    review -> waste  -> found
+    found -> apply -> test
+    test -> exit [condition="outcome=succeeded"]
+    test -> repair -> test
+}

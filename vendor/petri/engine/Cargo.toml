@@ -1,0 +1,28 @@
+[package]
+name = "petri-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Pure, sans-IO token-flow state machine over the ir crate."
+publish = false
+
+[lib]
+# The package is `petri-engine`; the crate is `engine`, so code reads `engine::…`.
+name = "engine"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

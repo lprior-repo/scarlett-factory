@@ -1013,10 +1013,16 @@ async fn request_budget_rounds_byte_estimates_up_and_debits_tokens_and_rounds() 
 #[tokio::test]
 async fn cumulative_budget_exhausts_early_with_approvals() {
     let instructions = "I".repeat(30_000);
-    let args = json!({"text": "x".repeat(6_000)}).to_string();
+    // Each round asks for something new, so none is reported as a repeat.
+    let steps = (0..50)
+        .map(|round| {
+            let args = json!({"text": "x".repeat(6_000), "round": round}).to_string();
+            vec![tool_chunk(&format!("c{round}"), &args)]
+        })
+        .collect();
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = FakeProvider {
-        steps: tool_rounds(50, &args),
+        steps,
         state: Mutex::new((0, Vec::new())),
         cancel: Arc::clone(&cancel),
     };

@@ -1,0 +1,25 @@
+[package]
+name = "fabro-redact"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+license = "MIT"
+description = "Secret and credential redaction utilities for Fabro"
+
+[lib]
+doctest = false
+
+[dependencies]
+aho-corasick = "1"
+regex = "1"
+# Recognizes ULID-shaped tokens so Fabro's own IDs are never scanned as secrets.
+ulid = "1"
+
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+unfulfilled_lint_expectations = "allow"

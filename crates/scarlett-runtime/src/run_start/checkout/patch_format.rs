@@ -429,6 +429,19 @@ fn locate_chunks<'a>(
     Ok(chunks)
 }
 
+/// Folds the typographic characters a model writes for plain ones. The passes
+/// in `locate` and this table are ported from Pebble's `apply_patch`, which
+/// took them from OpenAI's Codex (Apache-2.0).
+fn plain_char(c: char) -> char {
+    match c {
+        '\u{2018}'..='\u{201B}' => '\'',
+        '\u{201C}'..='\u{201F}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        '\u{00A0}' | '\u{2002}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => ' ',
+        other => other,
+    }
+}
+
 fn locate(
     path: &str,
     file: &[&str],
@@ -463,7 +476,12 @@ fn locate(
     };
     let exact: fn(&str, &str) -> bool = |old, line| old == line;
     let trimmed: fn(&str, &str) -> bool = |old, line| old.trim_end() == line.trim_end();
-    for same in [exact, trimmed] {
+    let unindented: fn(&str, &str) -> bool = |old, line| old.trim() == line.trim();
+    let plain: fn(&str, &str) -> bool = |old, line| {
+        let plain = |text: &str| text.trim().chars().map(plain_char).collect::<String>();
+        plain(old) == plain(line)
+    };
+    for same in [exact, trimmed, unindented, plain] {
         let mut found = candidates(same);
         if let Some(start) = found.next() {
             if !anchored && found.next().is_some() {
@@ -628,6 +646,35 @@ mod tests {
         assert!(!dir.path().join("full").exists());
         assert_eq!(content(&dir, "a")?, "z\n");
         Ok(())
+    }
+
+    #[test]
+    fn a_patch_survives_lost_indentation_and_curly_quotes() -> TestResult {
+        let old = "fn a() {\n    say(\"it's - ok\");\n}\n";
+        for quoted in [
+            "say(\"it's - ok\");",
+            "    say(\u{201C}it\u{2019}s \u{2013} ok\u{201D});",
+        ] {
+            let patch = format!(
+                "*** Begin Patch\n*** Update File: a\n@@\n-{quoted}\n+    done();\n*** End Patch"
+            );
+            let dir = applied(&[("a", old)], &patch)?;
+            assert_eq!(
+                content(&dir, "a")?,
+                "fn a() {\n    done();\n}\n",
+                "{quoted}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_loose_match_in_two_places_is_refused() {
+        let patch = "*** Begin Patch\n*** Update File: a\n@@\n-x\n+y\n*** End Patch";
+        let error = applied(&[("a", "  x\n    x\n")], patch)
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("more than once"), "{error}");
     }
 
     #[test]

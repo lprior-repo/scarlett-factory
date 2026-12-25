@@ -19,6 +19,7 @@ use super::{
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{AsyncChatReply, parse_chunk, usage_report};
+use crate::turn::loop_detection;
 use crate::turn::thread_history::{evaluate_context_budget, serialized_size, wire_message_to_rig};
 
 /// Context size that starts a compaction on a model with a larger window.
@@ -242,7 +243,11 @@ fn stale_tool_results(chat: &[Value], keep: u64) -> (Vec<usize>, u64) {
 /// The user's newest request, when the summary replaces it.
 fn latest_request(chat: &[Value], cut: usize) -> Option<&str> {
     let request = |message: &&Value| {
-        message["role"] == "user" && message["content"].as_str() != Some(EMPTY_REPLY_NOTICE)
+        let notices = [EMPTY_REPLY_NOTICE, loop_detection::WARNING];
+        message["role"] == "user"
+            && !message["content"]
+                .as_str()
+                .is_some_and(|text| notices.contains(&text))
     };
     if chat.get(cut..)?.iter().any(|message| request(&message)) {
         return None;

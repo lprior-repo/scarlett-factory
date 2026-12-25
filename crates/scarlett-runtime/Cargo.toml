@@ -14,6 +14,8 @@ bytes = "1.12.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "=0.10.4"
 clap = { version = "4", features = ["derive", "env"] }
+fabro-checkpoint = { path = "../../vendor/fabro/checkpoint" }
+fabro-redact = { path = "../../vendor/fabro/redact" }
 flate2 = "1"
 form_urlencoded = "1"
 futures = "0.3"
@@ -41,6 +43,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
 ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-workflow = { path = "../scarlett-workflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
@@ -60,6 +63,8 @@ uuid = { version = "1", features = ["v4"] }
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 
 [dev-dependencies]
+store = { package = "petri-store", path = "../../vendor/petri/store" }
+testkit = { package = "petri-testkit", path = "../../vendor/petri/testkit" }
 assert_cmd = "2"
 bytes = "1"
 futures-executor = "0.3"

@@ -1,0 +1,27 @@
+[package]
+name = "petri-executor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "The interface between the driver and the environments that run steps."
+publish = false
+
+[lib]
+name = "executor"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+async-trait = "0.1"
+libc = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

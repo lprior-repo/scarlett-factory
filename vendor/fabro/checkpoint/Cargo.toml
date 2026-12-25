@@ -1,0 +1,14 @@
+[package]
+name = "fabro-checkpoint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "Git commit trailers for workflow checkpoints"
+publish = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

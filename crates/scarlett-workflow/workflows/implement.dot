@@ -1,0 +1,39 @@
+// Build one card. The local model gets two tries, then Luna, then Sol.
+// Only passing tests reach the end. A model that fails is skipped, never tested:
+// the old code would pass.
+digraph Implement {
+    graph [
+        goal="{{ inputs.card }}",
+        model_stylesheet="
+            *     { model: local-coder; }
+            .luna { model: gpt-6-luna; }
+            .sol  { model: gpt-6-sol; }
+        "
+    ]
+
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+
+    local  [prompt="{{ inputs.card }}"]
+    repair [prompt="Fix the failing tests for: {{ inputs.card }}"]
+    luna   [class="luna", prompt="Finish this card and make its tests pass: {{ inputs.card }}"]
+    sol    [class="sol", on_failure="exit", prompt="Finish this card and make its tests pass: {{ inputs.card }}"]
+
+    test_local  [script="cargo test --locked -p {{ inputs.package }}"]
+    test_repair [script="cargo test --locked -p {{ inputs.package }}"]
+    test_luna   [script="cargo test --locked -p {{ inputs.package }}"]
+    // Ends the run as failed, so a card is never done because tries ran out.
+    test_sol    [script="cargo test --locked -p {{ inputs.package }}", on_failure="exit"]
+
+    start -> local -> test_local
+    local -> luna [condition="outcome=failed"]
+    test_local -> exit [condition="outcome=succeeded"]
+    test_local -> repair -> test_repair
+    repair -> luna [condition="outcome=failed"]
+    test_repair -> exit [condition="outcome=succeeded"]
+    test_repair -> luna -> test_luna
+    luna -> sol [condition="outcome=failed"]
+    test_luna -> exit [condition="outcome=succeeded"]
+    test_luna -> sol -> test_sol
+    test_sol -> exit
+}

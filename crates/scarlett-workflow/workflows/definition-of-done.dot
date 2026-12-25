@@ -1,0 +1,31 @@
+// Check a spec clause by clause and close the gaps. Adapted from Fabro's
+// Definition of Done example (MIT).
+digraph DefinitionOfDone {
+    graph [
+        goal="Meet every requirement in {{ inputs.spec }}. Never edit the spec.",
+        loop_restart_signature_limit=2,
+        model_stylesheet="
+            *      { model: local-coder; }
+            .audit { model: gpt-6-luna; }
+        "
+    ]
+
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+
+    audit [
+        shape=tab, class="audit", output_schema="routing", output_retries=1, max_visits=4,
+        on_failure="exit",
+        prompt="Read {{ inputs.spec }} and the code in package {{ inputs.package }}. A requirement is met only if you can name the code and the test that prove it. If all are met, set preferred_next_label to Done. Otherwise set it to Fix and put every unmet requirement with its reason in context_updates.unmet."
+    ]
+    fix  [on_failure="exit", prompt="Meet the most important unmet requirement from the audit. Write its test first, then the smallest change that passes."]
+    test [script="cargo test --locked -p {{ inputs.package }}"]
+
+    start -> audit
+    // Only a clear Done ends the run. Any other answer is another fix.
+    audit -> exit [condition="preferred_label=Done"]
+    audit -> fix
+    fix -> test
+    test -> audit [condition="outcome=succeeded"]
+    test -> fix
+}

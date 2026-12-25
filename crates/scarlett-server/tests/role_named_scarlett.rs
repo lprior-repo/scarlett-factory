@@ -112,11 +112,14 @@ async fn tables(admin: &mut PgConnection, schema: &str) -> Result<Vec<String>, s
     .await
 }
 
-const EVENT_TABLES: [&str; 4] = [
+const EVENT_TABLES: [&str; 7] = [
     "event",
     "kickoff_completion",
     "kickoff_completion_telemetry",
     "kickoff_telemetry_drain",
+    "workflow_blob",
+    "workflow_event",
+    "workflow_run",
 ];
 
 #[tokio::test]

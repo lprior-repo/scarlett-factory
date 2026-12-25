@@ -1,0 +1,26 @@
+[package]
+name = "petri-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Token-flow graph IR: nodes, explicit routing, joins, expressions, validation."
+publish = false
+
+[lib]
+# The package is `petri-ir`; the crate is `ir`, so code reads `ir::…`.
+name = "ir"
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

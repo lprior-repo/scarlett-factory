@@ -9,6 +9,7 @@ use super::super::context_tests::{
 };
 use super::super::{AsyncTurnDeps, TurnConfig, send_async_streaming};
 use super::{CLEARED_TOOL_RESULT, SUMMARY_REQUEST};
+use crate::turn::loop_detection::WARNING;
 
 /// A round calling the tool, reporting `prompt_tokens` for the request it answered.
 fn tool_round(call: usize, prompt_tokens: u64) -> Vec<Value> {
@@ -178,4 +179,27 @@ async fn a_failed_summary_falls_back_to_clearing_and_is_not_paid_for_again() {
             .all(|message| message["content"] != SUMMARY_REQUEST)
     );
     assert_exchanges_whole(&sent[6]);
+}
+
+#[tokio::test]
+async fn a_model_repeating_itself_is_told_once_per_repeat() {
+    let sent = requests(vec![
+        tool_round(1, 1_000),
+        tool_round(1, 1_000),
+        tool_round(2, 1_000),
+        text_round("done"),
+    ])
+    .await;
+
+    let warnings: Vec<usize> = sent
+        .iter()
+        .map(|messages| {
+            messages
+                .iter()
+                .filter(|message| message["content"] == WARNING)
+                .count()
+        })
+        .collect();
+    assert_eq!(warnings, [0, 0, 1, 1]);
+    assert_eq!(sent[2].last().expect("a message")["content"], WARNING);
 }

@@ -16,6 +16,7 @@ pub mod goal_step;
 mod http_endpoint;
 pub mod http_provider;
 pub(crate) mod http_transport;
+mod loop_detection;
 pub mod memory_settings;
 pub mod message_store;
 pub mod messages_provider;
@@ -54,6 +55,7 @@ pub mod thread_history;
 pub mod tool_call;
 pub mod turn_task_tools;
 pub mod turn_wire;
+pub mod workflow_check;
 
 pub use http_endpoint::ResolvedEndpoint;
 

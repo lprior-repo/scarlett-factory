@@ -1,0 +1,33 @@
+[package]
+name = "petri-frontend-attractor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Fabro Graphviz DOT workflows to HIR."
+publish = false
+
+[lib]
+# The package is `petri-frontend-attractor`; the crate is `frontend_attractor`, so code reads `frontend_attractor::…`.
+name = "frontend_attractor"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+frontend = { package = "petri-frontend", path = "../frontend" }
+minijinja = "=2.19.0"
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+shlex = "2"
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+toml = "1"
+
+[dev-dependencies]
+proptest = "1.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"

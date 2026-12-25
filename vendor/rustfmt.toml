@@ -1,0 +1,2 @@
+# Vendored files keep their upstream layout so updates stay easy to diff.
+disable_all_formatting = true

@@ -16,6 +16,7 @@ src/mastr[a]/public/
 /crates/**/target/
 /verification/**/target/
 /verification/**/.lake/
+/vendor/**/.lake/
 test-pg-data/
 .pglab/
 

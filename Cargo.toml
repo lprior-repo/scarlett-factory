@@ -9,6 +9,22 @@ members = [
     "crates/scarlett-types",
     "crates/ai-deals-core",
     "crates/scarlett-router",
+    "crates/scarlett-workflow",
+    "vendor/petri/ir",
+    "vendor/petri/engine",
+    "vendor/petri/frontend",
+    "vendor/petri/attractor",
+    "vendor/petri/store",
+    "vendor/petri/executor",
+    "vendor/petri/steps",
+    "vendor/petri/driver",
+    "vendor/petri/runtime",
+    "vendor/petri/execution",
+    "vendor/petri/attractor-steps",
+    "vendor/petri/fabro",
+    "vendor/petri/testkit",
+    "vendor/fabro/redact",
+    "vendor/fabro/checkpoint",
 ]
 exclude = ["verification", "crates/scarlett-web/proofs"]
 

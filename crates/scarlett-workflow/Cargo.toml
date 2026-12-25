@@ -1,0 +1,32 @@
+[package]
+name = "scarlett-workflow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1"
+attractor_steps = { package = "petri-attractor-steps", path = "../../vendor/petri/attractor-steps" }
+engine = { package = "petri-engine", path = "../../vendor/petri/engine" }
+execution = { package = "petri-execution", path = "../../vendor/petri/execution" }
+frontend = { package = "petri-frontend", path = "../../vendor/petri/frontend" }
+frontend_attractor = { package = "petri-frontend-attractor", path = "../../vendor/petri/attractor" }
+frontend_fabro = { package = "petri-frontend-fabro", path = "../../vendor/petri/fabro" }
+ir = { package = "petri-ir", path = "../../vendor/petri/ir" }
+runtime = { package = "petri-runtime", path = "../../vendor/petri/runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+shlex = "2"
+smol_str = "0.3"
+steps = { package = "petri-steps", path = "../../vendor/petri/steps" }
+store = { package = "petri-store", path = "../../vendor/petri/store" }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

@@ -71,5 +71,6 @@ pub mod workflow_state_reads;
 pub mod workflow_state_writes;
 pub mod workflow_step_merge;
 pub mod workflow_step_reads;
+pub mod workflow_store;
 pub mod workflow_summary_list;
 pub mod workflow_write_fence;

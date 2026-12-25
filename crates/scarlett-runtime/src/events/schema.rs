@@ -1,6 +1,9 @@
 use sqlx::PgPool;
 
-const SCHEMA_SQL: &str = include_str!("schema.sql");
+const SCHEMA_SQL: &str = concat!(
+    include_str!("schema.sql"),
+    include_str!("../pg/workflow_store.sql")
+);
 const SCHEMA_LOCK: i64 = 7_214_013_211;
 
 const BACKFILL_SQL: &str = "SELECT COALESCE(sum(scarlett.stage_moves(id::text, org_id, factory_project_id, \

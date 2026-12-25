@@ -1,0 +1,36 @@
+[package]
+name = "petri-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "The IO loop between the pure core and real processes."
+publish = false
+
+[lib]
+name = "driver"
+
+[dependencies]
+ir = { package = "petri-ir", path = "../ir" }
+engine = { package = "petri-engine", path = "../engine" }
+executor = { package = "petri-executor", path = "../executor" }
+steps = { package = "petri-steps", path = "../steps" }
+store = { package = "petri-store", path = "../store" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+getrandom = "0.3"
+
+[dev-dependencies]
+testkit = { package = "petri-testkit", path = "../testkit" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream lints with clippy::pedantic, so some of its `#[expect]`s name lints
+# that Scarlett does not turn on.
+unfulfilled_lint_expectations = "allow"
