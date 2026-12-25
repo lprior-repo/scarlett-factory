@@ -2,10 +2,13 @@ use super::{
     Attempt, Body, Cause, Extension, Gpu, HeaderMap, Hub, RequestId, Response, Shell, State,
     Upstream, now,
 };
-use ai_deals_core::domain::{Millis, ModelId};
+use ai_deals_core::{
+    domain::{Millis, ModelId},
+    receipt::{self, Receipt},
+};
 use axum::{
     Json,
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::IntoResponse,
 };
 use parking_lot::Mutex;
@@ -175,7 +178,8 @@ pub(super) async fn chat<U: Upstream>(
         id,
         responded: false,
     };
-    let mut response = super::chat(&shell, id, pin, headers, body).await;
+    let mut receipt = Receipt::default();
+    let mut response = super::chat(&shell, id, pin, headers, body, &mut receipt).await;
     pending.responded = true;
     let elapsed = started.elapsed();
     diagnostics.latency.observe(elapsed.as_secs_f64());
@@ -189,6 +193,9 @@ pub(super) async fn chat<U: Upstream>(
     response
         .headers_mut()
         .insert("x-ai-deals-request-id", id.get().into());
+    if let Ok(receipt) = HeaderValue::try_from(receipt.to_string()) {
+        response.headers_mut().insert(receipt::HEADER, receipt);
+    }
     response
 }
 

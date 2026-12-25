@@ -95,6 +95,7 @@ async fn request(shell: &Shell<Counted>) -> anyhow::Result<Response> {
         &headers,
         &body,
         raw.len(),
+        &mut ai_deals_core::receipt::Receipt::default(),
     )
     .await)
 }

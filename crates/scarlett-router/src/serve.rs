@@ -8,6 +8,7 @@ mod drain;
 #[cfg(test)]
 mod grants;
 mod ingress;
+mod requests;
 pub mod retry;
 mod telemetry;
 use crate::benchmark::Benchmarks;
@@ -16,8 +17,9 @@ use crate::plan::{self, Tuning};
 use ai_deals_core::{
     book::Heartbeat,
     core::{Attempt, Cause, Core, Dispatch, Effect, Input, Lane, MAX_TRIED, Refusal, Usage},
-    domain::{Gpu, Millis, RequestId, SellerId, Tokens},
+    domain::{Gpu, Millis, RequestId, SellerId, Spend, Tokens},
     exchange::{Event, Exchange, Failure, Step},
+    receipt::Receipt,
     wire::{Body as Request, Tail},
 };
 use axum::{
@@ -374,6 +376,7 @@ async fn attempt<U: Upstream>(
     dispatch: &Dispatch,
     headers: &HeaderMap,
     tuning: &Tuning,
+    receipt: &mut Receipt,
 ) -> Outcome {
     let hub = &lease.hub;
     let id = lease.id;
@@ -381,6 +384,11 @@ async fn attempt<U: Upstream>(
     let cloud = matches!(dispatch.attempt, Attempt::Cloud(_));
     if cloud && !hub.allow_start(id) {
         return Outcome::Revoked;
+    }
+    if cloud {
+        receipt.sent_to_cloud();
+    } else {
+        receipt.sent_to_local();
     }
     // One deadline covers everything until the reply proves itself.
     let first = lease
@@ -391,10 +399,21 @@ async fn attempt<U: Upstream>(
         Ok(Ok(reply)) => reply,
         Ok(Err(cause)) => {
             let step = exchange.feed(Event::Unreachable(cause));
-            return failure_outcome(step, cloud, false, None);
+            let outcome = failure_outcome(step, cloud, false, None);
+            if matches!(outcome, Outcome::Failed(..)) {
+                receipt.charged(Spend::new(0));
+            }
+            return outcome;
         }
         Err(_) => return failure_outcome(exchange.feed(Event::Expired), cloud, false, None),
     };
+    receipt.answered(
+        reply.request_id.as_ref().and_then(|id| id.to_str().ok()),
+        !reply.status.is_success(),
+    );
+    if reply.status.is_client_error() {
+        receipt.charged(Spend::new(0));
+    }
     // A 429 pauses the cloud as soon as its status lands, however slow its body.
     let mut throttled = cloud
         && reply.status == StatusCode::TOO_MANY_REQUESTS
@@ -686,6 +705,7 @@ fn respond<U: Upstream>(
     dispatch: &Dispatch,
     mut up: Committed,
     tuning: &Tuning,
+    receipt: &mut Receipt,
 ) -> Response {
     let id = lease.id;
     let seller = attributed(&dispatch.attempt, up.seller);
@@ -710,6 +730,9 @@ fn respond<U: Upstream>(
     } else {
         let usage = up.exchange.finish();
         unresolved(id, cloud, usage.as_ref());
+        if let Some(charge) = usage.and_then(|usage| usage.charged) {
+            receipt.charged(charge);
+        }
         lease.hub.apply(Input::Finished { id, usage });
         Body::from(up.head)
     };
@@ -810,6 +833,7 @@ async fn chat<U: Upstream>(
     pin: Option<Extension<Gpu>>,
     headers: HeaderMap,
     upload_body: Body,
+    receipt: &mut Receipt,
 ) -> Response {
     let deadline = Instant::now() + REQUEST_LIMIT;
     let active = match shell.hub.drain.enter() {
@@ -837,7 +861,7 @@ async fn chat<U: Upstream>(
         _active: active,
         deadline,
     };
-    let work = execute(shell, lease, pin, &headers, &body, raw.len());
+    let work = execute(shell, lease, pin, &headers, &body, raw.len(), receipt);
     match tokio::time::timeout_at(deadline, work).await {
         Ok(response) => response,
         Err(_) => error(
@@ -855,6 +879,7 @@ async fn execute<U: Upstream>(
     headers: &HeaderMap,
     body: &Request<'_>,
     len: usize,
+    receipt: &mut Receipt,
 ) -> Response {
     let id = lease.id;
     let (tx, mut rx) = mpsc::channel(1);
@@ -906,15 +931,20 @@ async fn execute<U: Upstream>(
             }
             continue;
         };
-        match attempt(&lease, body, &dispatch, headers, &shell.tuning).await {
+        match attempt(&lease, body, &dispatch, headers, &shell.tuning, receipt).await {
             Outcome::Revoked => shell.hub.with(|l| {
                 l.core.revoke_cloud(shell.hub.at(), id, &mut l.effects);
                 l.flush();
             }),
-            Outcome::Committed(up) => return respond(lease, &dispatch, up, &shell.tuning),
+            Outcome::Committed(up) => {
+                return respond(lease, &dispatch, up, &shell.tuning, receipt);
+            }
             Outcome::Uncertain(cause, bill) => {
                 shell.hub.failed_attempt(id, &dispatch.attempt, cause);
                 if let Some((seller, usage)) = bill {
+                    if let Some(charge) = usage.charged {
+                        receipt.charged(charge);
+                    }
                     shell.hub.apply(Input::Billed { id, seller, usage });
                 }
                 let status = if cause == Cause::Timeout {
@@ -932,6 +962,9 @@ async fn execute<U: Upstream>(
                 shell.hub.failed_attempt(id, &dispatch.attempt, cause);
                 last = detail.or(last);
                 if let Some((seller, usage)) = bill {
+                    if let Some(charge) = usage.charged {
+                        receipt.charged(charge);
+                    }
                     shell.hub.apply(Input::Billed { id, seller, usage });
                 }
                 failures += 1;
@@ -1132,6 +1165,7 @@ fn build_app<U: Upstream>(
             post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx3090)),
         )
         .route("/v1/session", delete(end_session::<U>))
+        .route("/v1/requests/{id}", get(requests::detail::<U>))
         .route("/v1/models", get(models::<U>))
         .route("/status", get(cloud::status::<U>))
         .route("/status.json", get(cloud::status_json::<U>))
