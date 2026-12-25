@@ -512,11 +512,28 @@ impl OutcomeTool {
         pull: &PullRequest,
         head: &str,
     ) -> Result<(), String> {
-        let update = json!({
+        let previous = self.card.metadata["openPullRequestNumber"].as_i64();
+        let mut update = json!({
             "openPullRequestNumber": pull.number,
             "pullRequestHeadSha": head,
             "pullRequestHeadAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         });
+        if previous.is_none_or(|number| Some(number) != pull.number.try_into().ok()) {
+            let metadata = self
+                .card
+                .metadata
+                .as_object_mut()
+                .ok_or("card metadata is not an object")?;
+            for key in [
+                "reviewVerdict",
+                "reviewedHeadSha",
+                "reviewedPullRequestNumber",
+                "reviewedAt",
+                "reviewFindings",
+            ] {
+                metadata.remove(key);
+            }
+        }
         self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
         feed.touch(&self.card.project);
         Ok(())
@@ -545,7 +562,9 @@ impl OutcomeTool {
                   AND r.thread_id=$5 AND r.session_id=$6 AND r.resource_id=$7
                   AND d.id::text=$8 AND d.revision=$9 FOR UPDATE OF r FOR SHARE OF d
              )
-             UPDATE factory_board_items b SET metadata=COALESCE(metadata,'{}'::jsonb) || $10::jsonb,
+             UPDATE factory_board_items b SET metadata=
+                  (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(
+                     COALESCE(metadata,'{}'::jsonb) || $10::jsonb) WHERE value IS NOT NULL),
                   revision=revision+1, updated_at=date_trunc('milliseconds',clock_timestamp()),
                   changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),
                     date_trunc('milliseconds',changed_at) + interval '1 millisecond')

@@ -763,3 +763,68 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_new_pull_request_clears_the_verdict_of_the_one_it_replaces()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let (binding, claim) = seed(&storage).await?;
+    let pool = &storage.pool;
+    const OLD: &str = "57706b823971bbff4d1f0362dad9c8a3332e39c0";
+    sqlx::query("UPDATE factory_board_items SET metadata=$1, revision=3 WHERE id=$2::uuid")
+        .bind(json!({
+            "openPullRequestNumber":11,"pullRequestHeadSha":OLD,
+            "reviewVerdict":"request changes","reviewedHeadSha":OLD,
+            "reviewedPullRequestNumber":11,"reviewedAt":"2000-01-01T00:00:00.000Z",
+            "reviewFindings":"src/lib.rs:4 is missing","reviewRounds":1
+        }))
+        .bind(CARD)
+        .execute(pool)
+        .await?;
+    for (external, number) in [
+        ("pull-request:github:900:pull-request:11", 11i64),
+        ("pull-request:github:900:pull-request:12", 12),
+    ] {
+        sqlx::query(
+            "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
+                 provider, integration_id, source_type, external_id, state, labels, metadata, role,
+                 revision, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'github', 'github', 'pull-request', $3,
+                 'open', '[]', $4, 'attached', 1, now(), now())",
+        )
+        .bind(PROJECT)
+        .bind(WORK)
+        .bind(external)
+        .bind(json!({"githubRepositoryId":900,"githubPullRequestNumber":number,"factoryAuthored":true,"state":"open"}))
+        .execute(pool)
+        .await?;
+    }
+    let run_id = claim.run_id();
+    let mut tool = prepare(&storage, &binding, &run_id)
+        .await?
+        .ok_or("outcome tool missing")?;
+    let pull = PullRequest {
+        url: "https://github.com/o/r/pull/12".into(),
+        number: 12,
+        repository_id: Some(900),
+    };
+    tool.attach_pull_request(&storage, &Feed::default(), &claim, &pull, &{
+        let head = "b".repeat(40);
+        head
+    })
+    .await?;
+    let metadata: Value =
+        sqlx::query_scalar("SELECT metadata FROM factory_board_items WHERE id=$1::uuid")
+            .bind(CARD)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(metadata["openPullRequestNumber"], 12);
+    assert_eq!(metadata["reviewVerdict"], Value::Null);
+    assert_eq!(metadata["reviewedHeadSha"], Value::Null);
+    assert_eq!(metadata["reviewedPullRequestNumber"], Value::Null);
+    assert_eq!(metadata["reviewedAt"], Value::Null);
+    assert_eq!(metadata["reviewFindings"], Value::Null);
+    assert_eq!(metadata["reviewRounds"], 1);
+    Ok(())
+}
