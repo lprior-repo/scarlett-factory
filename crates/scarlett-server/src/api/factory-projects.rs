@@ -528,7 +528,7 @@ pub(super) fn pack_set(
     default_model_id: Option<String>,
     column_level: &str,
 ) -> PackSet {
-    match model_packs.filter(truthy) {
+    match model_packs.filter(Value::is_array) {
         Some(packs) => PackSet {
             packs,
             default_id: default_pack_id.map_or(Value::Null, Value::String),
@@ -548,16 +548,6 @@ pub(super) fn legacy_pack_set(model_id: Option<&str>, thinking_level: &str) -> P
             default_id: json!(LEGACY_MODEL_PACK_ID),
         },
         None => PackSet::empty(),
-    }
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 

@@ -99,7 +99,7 @@ pub(super) fn project_issue(
     );
     let comments = notes
         .iter()
-        .filter(|note| !note.get("system").is_some_and(truthy))
+        .filter(|note| note.get("system").and_then(Value::as_bool) != Some(true))
         .map(project_note)
         .collect::<Result<Vec<_>, _>>()?;
     result.insert("comments".into(), Value::Array(comments));
@@ -122,9 +122,8 @@ fn display_name(user: Option<&Value>) -> Result<Option<Value>, &'static str> {
         return Ok(Some(Value::String(name.into())));
     }
     Ok(user
-        .and_then(|user| user.get("username"))
-        .filter(|value| truthy(value))
-        .cloned())
+        .and_then(username)
+        .map(|name| Value::String(name.to_owned())))
 }
 
 fn label_colors(details: &[Value]) -> Result<Value, &'static str> {
@@ -179,14 +178,10 @@ pub(super) fn trimmed_name(user: Option<&Value>) -> Result<Option<&str>, &'stati
     Ok((!name.is_empty()).then_some(name))
 }
 
-pub(super) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
+pub(super) fn username(user: &Value) -> Option<&str> {
+    user.get("username")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
 }
 
 fn js_string(value: &Value) -> String {

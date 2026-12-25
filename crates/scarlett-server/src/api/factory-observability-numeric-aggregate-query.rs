@@ -399,7 +399,7 @@ async fn fetch(
     let previous_window = request
         .compare_period
         .as_ref()
-        .filter(|period| period.truthy())
+        .filter(|period| period.is_present())
         .and_then(|period| {
             let common = match signal {
                 Signal::Metric => request

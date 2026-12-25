@@ -4,8 +4,7 @@ use serde_json::{Map, Value};
 
 use super::factory_board_shape_issues::rule_group_normalize_error;
 use super::factory_intake_board_compile::{
-    identifier, identifier_of_max, js_length_truthy, js_truthy, only_keys, phase_order_key,
-    valid_text,
+    identifier, identifier_of_max, js_length_truthy, only_keys, phase_order_key, valid_text,
 };
 use super::factory_js_text::json_type;
 
@@ -158,8 +157,11 @@ impl<'a> Phase<'a> {
         let value = self.fields.get(field);
         match field {
             "autoStartWhen" => value.is_some_and(|value| !value.is_null()),
-            "tools" => value.is_some_and(js_length_truthy),
-            _ => value.is_some_and(js_truthy),
+            "tools" => value
+                .and_then(Value::as_array)
+                .is_some_and(|tools| !tools.is_empty()),
+            "autoStart" => value.and_then(Value::as_bool) == Some(true),
+            _ => value.is_some_and(Value::is_object),
         }
     }
 
@@ -442,7 +444,7 @@ fn check_auto_start(phase: &Phase) -> Check {
             phase.key, message
         ));
     }
-    if !phase.fields.get("autoStart").is_some_and(js_truthy) {
+    if phase.fields.get("autoStart").and_then(Value::as_bool) != Some(true) {
         return fail(format!(
             "Phase \"{}\" autoStartWhen needs autoStart.",
             phase.key
