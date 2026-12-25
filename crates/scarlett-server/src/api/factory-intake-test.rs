@@ -115,7 +115,8 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
         trace_arrival(routes, active_keys, &boards, &names, &item.facts);
     if synthetic_review && placement["boardKey"] == "review" {
         placement = Value::Null;
-        reason = Some("The Review board is not installed, so this placement is unavailable.".to_owned());
+        reason =
+            Some("The Review board is not installed, so this placement is unavailable.".to_owned());
     }
     let evaluator = forced_evaluator()
         .or(order.project_evaluator.as_deref())

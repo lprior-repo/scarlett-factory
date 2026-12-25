@@ -119,6 +119,7 @@ fn failure_label(code: Option<&str>) -> Option<&'static str> {
             Some("Add an organization model key to run this automatically")
         }
         Some("run_failed") => Some("Agent run ended in error"),
+        Some("run_allowance_spent") => Some("Agent used up its model allowance before finishing"),
         Some("plan_awaiting_approval") => Some("Plan waiting for review"),
         Some("run_awaiting_input") => Some("Agent is waiting for an answer"),
         Some(_) => None,

@@ -1,6 +1,6 @@
 mod chunk_replay;
 mod embedding_text_replay;
-mod fastembed_replay;
+mod local_bge_snapshot;
 mod observation_index_live;
 mod observation_index_replay;
 mod ort_missing_library;

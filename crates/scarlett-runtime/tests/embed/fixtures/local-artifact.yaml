@@ -4,7 +4,7 @@ embedding_space_sha256: aa6415f2ee70dcc57204c2882172d87fc28b99d50c4fc7fb1d5a8c2a
 dimension: 384
 model_dir: ".cache/scarlett/fastembed-models/fast-bge-small-en-v1.5"
 ort_dylib: ".cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/libonnxruntime.so.1"
-oracle_model: bge-small-en-v1.5
+snapshot_model: bge-small-en-v1.5
 artifact_digests:
   config.json: 13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd
   tokenizer_config.json: 0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53
