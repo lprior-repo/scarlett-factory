@@ -172,10 +172,6 @@ pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, Fact
     configure_http(wire, url.as_str().trim_end_matches('/').to_owned(), None)
 }
 
-pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
-    chat_http_with_scope(provider, wire, None)
-}
-
 pub fn chat_http_scoped(
     provider: ChatProvider,
     wire: &mut WireRequest,

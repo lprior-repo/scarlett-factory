@@ -30,20 +30,12 @@ fn parse_web_search_provider_with_default(value: Option<&Value>, default: Value)
     }
 }
 
-pub fn parse_web_search_provider(value: Option<&Value>) -> Value {
-    parse_web_search_provider_with_default(value, default_value("preferences", "webSearchProvider"))
-}
-
 fn parse_thinking_level_with_default(value: Option<&Value>, default: Value) -> Value {
     if is_thinking_level(value) {
         value.cloned().unwrap_or(default)
     } else {
         default
     }
-}
-
-pub fn parse_thinking_level(value: Option<&Value>) -> Value {
-    parse_thinking_level_with_default(value, default_value("preferences", "thinkingLevel"))
 }
 
 pub fn parse_mode_thinking_defaults(value: Option<&Value>) -> Obj {

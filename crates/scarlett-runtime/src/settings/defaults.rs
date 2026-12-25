@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 
 use crate::settings::js::Obj;
 
-pub const OBSERVABILITY_AUTH_PREFIX: &str = "observability:";
 pub const GITHUB_POLL_INTERVAL_DEFAULT_MS: i64 = 300_000;
 pub const GITHUB_POLL_INTERVAL_MIN_MS: i64 = 10_000;
 pub const GITHUB_POLL_INTERVAL_MAX_MS: i64 = 2_147_483_647;

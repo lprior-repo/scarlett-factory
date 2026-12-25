@@ -156,16 +156,6 @@ impl<T> CommitQueue<T> {
         self.run_next(key)
     }
 
-    pub fn abort_queued(&mut self, key: &str, token: u64) -> bool {
-        let Some(queue) = self.queues.get_mut(key) else {
-            return false;
-        };
-        let before = queue.reflection.len() + queue.normal.len();
-        queue.reflection.retain(|w| w.token != token);
-        queue.normal.retain(|w| w.token != token);
-        before != queue.reflection.len() + queue.normal.len()
-    }
-
     pub fn advance(&mut self, ms: u64) -> Vec<Started<T>> {
         let target = self.now + ms;
         let mut started = Vec::new();

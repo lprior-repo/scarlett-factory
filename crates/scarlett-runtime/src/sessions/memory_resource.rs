@@ -79,15 +79,6 @@ pub fn session_threads_to_move(
     out
 }
 
-pub fn newest_thread(threads: &[Thread]) -> Option<&Thread> {
-    threads
-        .iter()
-        .fold(None, |best: Option<&Thread>, t| match best {
-            Some(b) if b.updated_at_ms >= t.updated_at_ms => Some(b),
-            _ => Some(t),
-        })
-}
-
 pub fn list_factory_session_threads(
     session: &SessionIdentity,
     own: Option<&Thread>,

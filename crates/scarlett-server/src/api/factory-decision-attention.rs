@@ -331,6 +331,7 @@ pub(super) fn failure_metadata(code: &str) -> Option<(&'static str, bool)> {
             (metadata.label, metadata.can_retry)
         }
         "run_failed" => ("Agent run ended in error", true),
+        "run_allowance_spent" => ("Agent used up its model allowance before finishing", true),
         "unknown" => ("Factory automation failed", true),
         "plan_awaiting_approval" => ("Plan waiting for review", false),
         "run_awaiting_input" => ("Agent is waiting for an answer", false),

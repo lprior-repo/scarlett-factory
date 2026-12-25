@@ -2,8 +2,8 @@ use serde_json::{Map, Value, json};
 
 use crate::linear::error::LinearError;
 use crate::linear::queries::{
-    COMMENT_CREATE, ISSUE_COMMENTS, ISSUE_DETAIL, ISSUE_FIELDS, ISSUE_ID, PAGE_INFO, PROJECTS,
-    TEAM_STATES, TEAMS, UPDATE_ISSUE_STATE, VIEWER,
+    COMMENT_CREATE, ISSUE_DETAIL, ISSUE_FIELDS, PAGE_INFO, PROJECTS, TEAMS, UPDATE_ISSUE_STATE,
+    VIEWER,
 };
 use crate::linear::transport::{LinearHttp, run};
 
@@ -168,70 +168,6 @@ impl Client<'_> {
         Ok(Some(mapped))
     }
 
-    pub fn list_issue_comments(
-        &self,
-        id_or_identifier: &str,
-        first: u32,
-        after: &str,
-    ) -> Result<Option<Value>, LinearError> {
-        let variables = json!({ "id": id_or_identifier, "first": first, "after": after });
-        let data = match self.run(ISSUE_COMMENTS, variables) {
-            Ok(data) => data,
-            Err(error) if error.is_root_not_found("issue") => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        match data.get("issue").filter(|v| v.is_object()) {
-            Some(issue) => Ok(Some(to_comment_page(child(issue, "comments")?)?)),
-            None => Ok(None),
-        }
-    }
-
-    pub fn collect_issue_comments(
-        &self,
-        id_or_identifier: &str,
-        first_page: &Value,
-        max_pages: u32,
-        page_size: u32,
-    ) -> Result<Vec<Value>, LinearError> {
-        let mut nodes = nodes_of(first_page)?.clone();
-        let first = PageInfo::of(&pick_one(first_page, "pageInfo"));
-        let (mut has_next, mut end) = (first.has_next, first.end);
-        if has_next && end.is_none() {
-            return Err(LinearError::InvalidCursor);
-        }
-        let mut page = 1;
-        while has_next && page < max_pages {
-            let Some(cursor) = end.clone() else { break };
-            let Some(comments) = self.list_issue_comments(id_or_identifier, page_size, &cursor)?
-            else {
-                break;
-            };
-            nodes.extend(nodes_of(&comments)?.iter().cloned());
-            let info = PageInfo::of(&pick_one(&comments, "pageInfo"));
-            if info.has_next && info.end.as_deref().is_none_or(|next| next == cursor) {
-                return Err(LinearError::InvalidCursor);
-            }
-            has_next = info.has_next;
-            end = info.end;
-            page += 1;
-        }
-        Ok(nodes)
-    }
-
-    pub fn resolve_issue_id(&self, id_or_identifier: &str) -> Result<Option<String>, LinearError> {
-        let variables = json!({ "id": id_or_identifier });
-        let data = match self.run(ISSUE_ID, variables) {
-            Ok(data) => data,
-            Err(error) if error.is_root_not_found("issue") => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        Ok(data
-            .get("issue")
-            .and_then(|issue| issue.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned))
-    }
-
     pub fn create_comment(&self, issue_id: &str, body: &str) -> Result<Value, LinearError> {
         let data = self.run(
             COMMENT_CREATE,
@@ -257,28 +193,6 @@ impl Client<'_> {
         } else {
             Err(LinearError::DidNotAcceptIssueUpdate)
         }
-    }
-
-    pub fn list_workflow_states(&self, team_id: &str) -> Result<Vec<Value>, LinearError> {
-        let data = self.run(TEAM_STATES, json!({ "teamId": team_id }))?;
-        let Some(team) = data.get("team").filter(|t| t.is_object()) else {
-            return Ok(Vec::new());
-        };
-        let resolved = team
-            .get("id")
-            .filter(|id| crate::non_empty_str(id).is_some())
-            .cloned()
-            .unwrap_or_else(|| json!(team_id));
-        nodes_of(child(team, "states")?)?
-            .iter()
-            .map(|state| {
-                let mut out = pick(state, &["id", "name", "type", "position"]);
-                if let Value::Object(map) = &mut out {
-                    map.insert("teamId".into(), resolved.clone());
-                }
-                Ok(out)
-            })
-            .collect()
     }
 }
 

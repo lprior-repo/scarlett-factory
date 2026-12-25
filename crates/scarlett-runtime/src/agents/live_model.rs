@@ -88,22 +88,6 @@ pub fn hydrated_live_model(
         .to_owned()
 }
 
-pub fn seeded_model(
-    preserve_startup: bool,
-    live_model: &str,
-    host_default: &str,
-    mode_default: Option<&str>,
-) -> Option<String> {
-    let base = if preserve_startup {
-        live_model
-    } else {
-        host_default
-    };
-    crate::non_empty(Some(base))
-        .or_else(|| crate::non_empty(mode_default))
-        .map(str::to_owned)
-}
-
 pub trait LiveModelPort {
     fn live_model_id(&self, session_id: &str) -> Option<String>;
 }

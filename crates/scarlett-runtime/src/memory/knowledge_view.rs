@@ -1,8 +1,5 @@
 use serde_json::{Map, Value, json};
 
-use crate::memory::knowledge_params::is_project_uuid;
-use crate::memory::knowledge_scope::{SessionScopes, SessionState, resolve_session_scopes};
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteRefusal {
     pub status: u16,
@@ -15,70 +12,6 @@ fn refusal(status: u16, body: Value) -> RouteRefusal {
 
 pub fn bad_request(message: &str) -> RouteRefusal {
     refusal(400, json!({ "error": "bad_request", "message": message }))
-}
-
-pub fn limit_refusal(name: &str, max: u64) -> RouteRefusal {
-    bad_request(&format!("{name} must be an integer from 1 to {max}."))
-}
-
-pub fn search_query_refusal(limit: usize) -> RouteRefusal {
-    bad_request(&format!("q must be at most {limit} characters."))
-}
-
-pub struct ViewFacts<'a> {
-    pub tenant_present: bool,
-    pub org_id: Option<&'a str>,
-    pub project_id: Option<&'a str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ViewScopes {
-    pub scopes: Vec<String>,
-}
-
-pub fn resolve_view(
-    facts: &ViewFacts<'_>,
-    project_exists: impl FnOnce(&str, &str) -> bool,
-    runtime_available: impl FnOnce() -> bool,
-    host_scopes: &[String],
-) -> Result<ViewScopes, RouteRefusal> {
-    if !facts.tenant_present {
-        return Err(refusal(401, json!({ "error": "unauthorized" })));
-    }
-    let Some(org_id) = facts.org_id.filter(|org| !org.is_empty()) else {
-        return Err(refusal(
-            403,
-            json!({ "error": "organization_required", "message": "Knowledge requires an organization." }),
-        ));
-    };
-    let project_id = match facts.project_id {
-        Some(id) if is_project_uuid(id) => id,
-        _ => return Err(refusal(404, json!({ "error": "Project not found" }))),
-    };
-    if !project_exists(org_id, project_id) {
-        return Err(refusal(404, json!({ "error": "Project not found" })));
-    }
-    if !runtime_available() {
-        return Err(refusal(
-            503,
-            json!({
-                "error": "knowledge_unavailable",
-                "message": "The configured Knowledge runtime is unavailable."
-            }),
-        ));
-    }
-    let scope_input = SessionState {
-        factory_project_id: Some(project_id.to_owned()),
-        factory_org_id: Some(org_id.to_owned()),
-        factory_org_unresolved: false,
-    };
-    match resolve_session_scopes(&scope_input, host_scopes) {
-        SessionScopes::Resolved(scopes) => Ok(ViewScopes { scopes }),
-        SessionScopes::Unresolved { reason } => Err(refusal(
-            403,
-            json!({ "error": "organization_required", "message": reason }),
-        )),
-    }
 }
 
 pub struct ChangeEvent<'a> {

@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use uuid::Uuid;
 
-pub const ORGANIZATION_ID_HEADER: &str = "X-Scarlett-Organization-Id";
 pub const RETURN_TO_COOKIE: &str = "scarlett_factory_return_to";
 pub const SCARLETT_MESSAGE_AUTHOR_KEY: &str = "scarlett__messageAuthor";
 
@@ -97,33 +95,10 @@ pub fn factory_auth_org_id(user: &FactoryAuthUser) -> Option<&str> {
     user.organization_id.as_deref()
 }
 
-pub fn factory_user_org_id(user: &FactoryAuthUser) -> Option<String> {
-    let user_id = factory_auth_user_id(user)?;
-    if user_id.is_empty() {
-        return None;
-    }
-    Some(
-        factory_auth_org_id(user)
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("user:{user_id}")),
-    )
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactoryAuthTenant {
     pub org_id: Option<String>,
     pub user_id: String,
-}
-
-pub fn factory_auth_tenant(user: &FactoryAuthUser) -> Option<FactoryAuthTenant> {
-    let user_id = factory_auth_user_id(user)?;
-    if user_id.is_empty() {
-        return None;
-    }
-    Some(FactoryAuthTenant {
-        org_id: user.organization_id.clone(),
-        user_id: user_id.to_owned(),
-    })
 }
 
 pub fn value_str(value: Option<&Value>, field: &str) -> Option<String> {
@@ -271,24 +246,12 @@ fn decode_jwt_payload(payload: &str) -> Option<Value> {
     serde_json::from_slice(&decoded).ok()
 }
 
-pub fn bearer_audience(token: &str) -> Option<Value> {
-    let payload = token.split('.').nth(1)?;
-    let claims = decode_jwt_payload(payload)?;
-    claims.get("aud").cloned()
-}
-
 pub fn bearer_token_org_claim(token: Option<&str>) -> Option<String> {
     let token = token?;
     let payload = token.split('.').nth(1)?;
     let claims = decode_jwt_payload(payload)?;
     let org_id = claims.get("org_id").and_then(Value::as_str)?;
     (!org_id.is_empty()).then(|| org_id.to_owned())
-}
-
-pub fn is_cross_site_auth(allowed_origins: Option<&str>) -> bool {
-    allowed_origins
-        .map(|value| !value.trim().is_empty())
-        .unwrap_or(false)
 }
 
 pub fn requested_organization(token: &str, organization_header: Option<&str>) -> Option<String> {
@@ -359,36 +322,6 @@ pub fn apply_requested_organization(
     true
 }
 
-pub fn authenticate_request(
-    outcome: Result<Option<Value>, ()>,
-    token: &str,
-    mcp_resource: Option<&Value>,
-    refuse_audience_bound: bool,
-) -> Option<FactoryAuthUser> {
-    let audience = bearer_audience(token);
-    if let Some(mcp_resource) = mcp_resource {
-        let matches = audience.as_ref().is_some_and(|audience| {
-            audience == mcp_resource
-                || audience
-                    .as_array()
-                    .is_some_and(|audiences| audiences.contains(mcp_resource))
-        });
-        if matches {
-            return None;
-        }
-    }
-    let result = outcome.ok()?;
-    if audience.is_some() && result.is_some() && refuse_audience_bound {
-        return None;
-    }
-    to_factory_auth_user(&result?)
-}
-
-pub fn get_factory_auth_user_from_context(context: Option<&Value>) -> Option<FactoryAuthUser> {
-    let user = context?.get("user");
-    to_factory_auth_user(user?)
-}
-
 pub fn percent_encode(value: &str) -> String {
     const UNRESERVED: &[u8] = b"-_.!~*'()";
     let mut out = String::with_capacity(value.len());
@@ -422,10 +355,6 @@ pub fn percent_decode(value: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
-}
-
-pub fn encode_state(return_to: &str) -> String {
-    format!("{}|{}", Uuid::new_v4(), percent_encode(return_to))
 }
 
 pub fn state_return_to(state: &str) -> String {

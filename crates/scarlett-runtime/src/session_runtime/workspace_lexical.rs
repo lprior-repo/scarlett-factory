@@ -99,22 +99,6 @@ struct BaseScore {
 }
 
 impl Checkout {
-    pub fn rank_documents(
-        documents: impl IntoIterator<Item = (String, String)>,
-        query: &str,
-        limit: usize,
-        min_score: f64,
-    ) -> Result<Vec<Match>, FsError> {
-        Self::rank_documents_with_fields(
-            documents
-                .into_iter()
-                .map(|(id, content)| (id, content, String::new())),
-            query,
-            limit,
-            min_score,
-        )
-    }
-
     pub fn rank_documents_with_fields(
         documents: impl IntoIterator<Item = (String, String, String)>,
         query: &str,

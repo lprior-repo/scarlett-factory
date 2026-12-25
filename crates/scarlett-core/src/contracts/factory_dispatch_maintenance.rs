@@ -1,7 +1,3 @@
-pub const STALE_BINDING_SWEEP_INTERVAL_MS: i64 = 600_000;
-pub const STALE_BINDING_TTL_MS: i64 = 86_400_000;
-pub const RECONCILE_INTERVAL_MS: i64 = 30_000;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unreadable;
 

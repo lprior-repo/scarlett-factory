@@ -7,7 +7,6 @@ pub mod js_string;
 pub mod message_list;
 pub mod notice;
 pub mod phase;
-pub mod plan_rejection;
 pub mod process_input;
 pub mod sessions;
 pub mod signal;

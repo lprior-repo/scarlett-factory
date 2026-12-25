@@ -22,17 +22,6 @@ pub(crate) fn resolve_credential_context(auth: &RequestAuth) -> Tenant {
     }
 }
 
-pub(crate) fn write_tenant(auth: &RequestAuth, org_scope: bool) -> Tenant {
-    if org_scope {
-        Tenant {
-            org_id: auth.org_id.clone(),
-            user_id: None,
-        }
-    } else {
-        resolve_credential_context(auth)
-    }
-}
-
 #[derive(Debug, Error)]
 pub(crate) enum CredentialWriteError {
     #[error(transparent)]

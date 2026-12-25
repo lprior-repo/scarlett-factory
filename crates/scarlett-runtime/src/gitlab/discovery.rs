@@ -71,19 +71,6 @@ pub struct Discovery<I, S, G> {
     settled: HashSet<String>,
 }
 
-pub fn attach_gitlab_discovery<I, S, G>(
-    ingest: Option<I>,
-    store: S,
-    reads: G,
-) -> Option<Discovery<I, S, G>> {
-    Some(Discovery {
-        ingest: ingest?,
-        store,
-        reads,
-        settled: HashSet::new(),
-    })
-}
-
 impl<I: ListedIngest, S: DiscoveryStore, G: GitLabReads> Discovery<I, S, G> {
     pub fn sweep(&mut self) -> Result<Summary, Failure> {
         let projects = self.store.list_projects()?;

@@ -2,7 +2,6 @@ pub mod connect_events;
 pub mod error;
 pub mod graphql;
 pub mod intake;
-pub mod intake_integration;
 pub mod issue_ops;
 pub mod oauth;
 pub mod platform_foundation;

@@ -1528,6 +1528,35 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
 }
 
 #[tokio::test]
+async fn kickoff_settlement_never_retries_a_run_that_spent_its_allowance() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let mut meter = TurnMeter::default();
+    meter.failure = Some(FailureClass::ModelCapability);
+    meter.allowance_spent = true;
+    fixture
+        .stage(super::super::metered_end(&meter, RunOutcome::Error))
+        .await?;
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    let settled: (String, i32, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT status, attempts, failure_code, last_error
+         FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(ID)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(
+        settled,
+        (
+            "failed".into(),
+            1,
+            Some("run_allowance_spent".into()),
+            Some("Agent used up its model allowance before finishing".into()),
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_attempt() -> TestResult
 {
     let mut fixture = Fixture::start().await?;

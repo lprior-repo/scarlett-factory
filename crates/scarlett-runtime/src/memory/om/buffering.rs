@@ -284,21 +284,6 @@ pub fn max_message_timestamp_ms(created_ms: &[Option<i64>], now_ms: i64) -> i64 
         .unwrap_or(now_ms)
 }
 
-pub fn async_buffer_last_observed_at_ms(
-    observations: &str,
-    created_ms: &[Option<i64>],
-    now_ms: i64,
-) -> i64 {
-    if observations.is_empty() {
-        return now_ms;
-    }
-    max_message_timestamp_ms(created_ms, now_ms) + 1
-}
-
-pub fn resource_section_boundary_ms(last_observed_ms: Option<i64>, now_ms: i64) -> i64 {
-    last_observed_ms.unwrap_or(now_ms)
-}
-
 pub fn merge_active_observations(
     existing: Option<&str>,
     boundary: &str,

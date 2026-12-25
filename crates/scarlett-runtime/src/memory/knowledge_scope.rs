@@ -1,7 +1,5 @@
 use crate::memory::js::trim;
 
-pub const LOCAL_KNOWLEDGE_ORG_ID: &str = "local";
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionState {
     pub factory_project_id: Option<String>,
