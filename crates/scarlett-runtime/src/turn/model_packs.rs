@@ -4,10 +4,6 @@ pub const FACTORY_MODEL_SELECTION_SETTING: &str = "factoryModelSelection";
 pub const LEGACY_MODEL_PACK_ID: &str = "default";
 pub const LEGACY_MODEL_PACK_NAME: &str = "Default";
 pub const DEFAULT_THINKING_LEVEL: &str = "medium";
-pub const MODEL_PACK_MODELS_MAX: usize = 4;
-pub const MODEL_PACKS_MAX: usize = 8;
-pub const MODEL_PACK_NAME_MAX: usize = 40;
-pub const MODEL_THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 const MODEL_ID_MAX_UTF16: usize = 256;
 
 pub use crate::turn::role_config::{AgentRole, RoleModelConfig, RoleModelSet};
@@ -211,31 +207,6 @@ pub fn with_default_model(
             })
             .collect(),
         default_model_pack_id: set.default_model_pack_id.clone(),
-    }
-}
-
-pub fn parse_model_selection_request(value: &Value) -> Option<ModelSelectionRequest> {
-    let object = value.as_object()?;
-    match object.get("kind")?.as_str()? {
-        "default" => Some(ModelSelectionRequest::Default),
-        "pack" => Some(ModelSelectionRequest::Pack {
-            pack_id: non_empty_string(object.get("packId"))?,
-        }),
-        "model" => {
-            let model_id = parse_model_id(object.get("modelId")?.as_str()?)?;
-            let thinking_level = match object.get("thinkingLevel") {
-                None => None,
-                Some(Value::String(level)) if MODEL_THINKING_LEVELS.contains(&level.as_str()) => {
-                    Some(level.clone())
-                }
-                Some(_) => return None,
-            };
-            Some(ModelSelectionRequest::Model {
-                model_id,
-                thinking_level,
-            })
-        }
-        _ => None,
     }
 }
 

@@ -1,12 +1,12 @@
 mod compose;
 mod es5;
-mod legacy;
+mod free_form;
 mod token;
 
 use chrono::{DateTime, Local, LocalResult, TimeDelta, TimeZone};
 use compose::Fields;
 use es5::{Es5Exit, parse_es5};
-use legacy::parse_legacy;
+use free_form::parse_free_form;
 use token::{Scanner, Token};
 
 const MS_PER_DAY: i64 = 86_400_000;
@@ -20,7 +20,7 @@ pub fn parse_js_date(value: &str, local_to_utc: impl FnOnce(i64) -> Option<i64>)
         Es5Exit::Unhandled(token) => token,
         Es5Exit::Invalid => return None,
     };
-    if !parse_legacy(&mut scanner, first, &mut fields) {
+    if !parse_free_form(&mut scanner, first, &mut fields) {
         return None;
     }
     instant(fields, local_to_utc)

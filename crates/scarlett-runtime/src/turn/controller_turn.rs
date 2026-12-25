@@ -334,31 +334,6 @@ pub async fn send_role_async_streaming<'a>(
     .await
 }
 
-pub async fn send_authenticated_async_streaming<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    authenticated: AuthenticatedTurn<'_>,
-    deps: AsyncTurnDeps<'a>,
-    emit: &'a mut dyn AsyncEventSink,
-) -> Result<TurnCompletion, FactoryError> {
-    AsyncTurn {
-        config,
-        deps,
-        emit,
-        rows: Vec::new(),
-        output_bytes: 0,
-        empty_replies: 0,
-        live: None,
-        open: None,
-        call_ids: BTreeSet::new(),
-        permitted_tools: None,
-        usage_anchor: None,
-        compaction: compaction::Compaction::default(),
-    }
-    .run(text, Some(authenticated), None)
-    .await
-}
-
 pub struct InitialSignal<'a> {
     pub id: &'a str,
     pub created_at: &'a str,
@@ -1260,9 +1235,7 @@ fn redact_urls(text: &str) -> String {
         redacted.push_str(&rest[..start]);
         let tail = &rest[start + scheme.len()..];
         let end = tail
-            .find(|ch: char| {
-                ch.is_whitespace() || matches!(ch, ')' | ']' | '"' | '`')
-            })
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, ')' | ']' | '"' | '`'))
             .unwrap_or(tail.len());
         redacted.push_str("[url]");
         rest = &tail[end..];

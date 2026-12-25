@@ -84,13 +84,6 @@ impl EventFrames {
         }
     }
 
-    pub fn full_only(frame: SseFrame) -> Self {
-        Self {
-            full: SseMessage::raw(frame),
-            lean: None,
-        }
-    }
-
     pub fn display_snapshot(frame: SseFrame, producer_batch: ProducerBatchId) -> Self {
         Self {
             full: SseMessage::display_snapshot(frame, producer_batch),

@@ -1,19 +1,17 @@
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::inputs::{
-    GetPullRequestInput, ListPullRequestsInput, RegisterInstallationInput,
-    RegisterRepositoriesInput, RepositoryInput, RepositoryRef,
+    ListPullRequestsInput, RepositoryRef,
 };
 use super::mapping::{is_draft, to_pull_request, truthy};
 use super::validate::{
-    assert_same_instance, normalize_host, normalize_slug, page_cursor, parse_connection,
-    require_positive_id, web_base_url,
+    assert_same_instance, normalize_slug, page_cursor, parse_connection,
+    web_base_url,
 };
 use super::{
-    InstallationUpsert, RepositoryUpsert, StoredInstallation, StoredRepository, VcContext, VcError,
+    StoredInstallation, StoredRepository, VcContext, VcError,
     VersionControlContexts, VersionControlStore,
 };
-use crate::gitlab::api::GitLabClientError;
 
 const MERGE_REQUEST_PAGE_SIZE: usize = 30;
 
@@ -33,30 +31,6 @@ fn merge_request_array(value: Option<Value>) -> Result<Vec<Value>, VcError> {
             "GitLab merge requests response is not an array.",
         )),
     }
-}
-
-fn installation_metadata(
-    metadata: Option<&Map<String, Value>>,
-    connection: Value,
-    host: String,
-) -> Value {
-    let mut merged = metadata.cloned().unwrap_or_default();
-    merged.insert("connection".into(), connection);
-    merged.insert("host".into(), Value::String(host));
-    Value::Object(merged)
-}
-
-fn repository_upsert(
-    installation_id: &str,
-    repository: &RepositoryInput,
-) -> Result<RepositoryUpsert, VcError> {
-    Ok(RepositoryUpsert {
-        installation_id: installation_id.to_string(),
-        external_id: repository.external_id.clone(),
-        slug: normalize_slug(&repository.slug)?,
-        default_branch: repository.default_branch.clone(),
-        provider_metadata: repository.metadata.clone(),
-    })
 }
 
 pub struct VersionControl<'a> {
@@ -96,82 +70,6 @@ impl<'a> VersionControl<'a> {
             .map(to_pull_request)
             .collect();
         Ok(json!({ "pullRequests": pull_requests, "nextCursor": next_cursor }))
-    }
-
-    pub fn get_pull_request(&self, input: &GetPullRequestInput) -> Result<Value, VcError> {
-        let context = self.contexts.context_for(&input.connection, None)?;
-        let iid = require_positive_id(&input.pull_request_id, "merge request")?;
-        match context.api.get_merge_request(&input.source_id, iid) {
-            Ok(Some(merge_request)) => Ok(to_pull_request(&merge_request)),
-            Ok(None) => Err(VcError::plain("GitLab merge request response is empty.")),
-            Err(GitLabClientError::Api(api)) if api.status == Some(404) => Ok(Value::Null),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    pub fn register_installation(
-        &self,
-        input: &RegisterInstallationInput,
-    ) -> Result<Value, VcError> {
-        let installation = &input.installation;
-        let metadata = installation.metadata.as_ref().and_then(Value::as_object);
-        let connection = parse_connection(metadata.and_then(|map| map.get("connection")))
-            .ok_or_else(|| {
-                VcError::with_status(
-                    400,
-                    "GitLab installation metadata must include a valid connection.",
-                )
-            })?;
-        let context = self.contexts.context_for(&connection, None)?;
-        let linked = self
-            .store
-            .find_installation_by_external_id(&input.org_id, &installation.external_id)?;
-        let linked_host = linked
-            .as_ref()
-            .and_then(|found| found.provider_metadata.get("host"))
-            .and_then(Value::as_str);
-        assert_same_instance(linked_host, &context.host)?;
-        let provider_metadata = installation_metadata(
-            metadata,
-            context.connection.clone(),
-            normalize_host(&context.host)?,
-        );
-        self.store.upsert_installation(&InstallationUpsert {
-            org_id: input.org_id.clone(),
-            connected_by_user_id: input.user_id.clone(),
-            external_id: installation.external_id.clone(),
-            account_name: installation.account_name.clone(),
-            account_type: installation.account_type.clone(),
-            provider_metadata,
-        })
-    }
-
-    pub fn register_repositories(
-        &self,
-        input: &RegisterRepositoriesInput,
-    ) -> Result<Value, VcError> {
-        let upserts = input
-            .repositories
-            .iter()
-            .map(|repository| repository_upsert(&input.installation_id, repository))
-            .collect::<Result<Vec<_>, VcError>>()?;
-        let results: Vec<Result<Value, VcError>> = upserts
-            .iter()
-            .map(|upsert| self.store.upsert_repository(&input.org_id, upsert))
-            .collect();
-        let values = results
-            .into_iter()
-            .collect::<Result<Vec<Value>, VcError>>()?;
-        Ok(Value::Array(values))
-    }
-
-    pub fn get_repository_target(&self, input: &RepositoryRef) -> Result<Value, VcError> {
-        let (repository, installation) = self.load(input)?;
-        let context = self.stored_context(&installation)?;
-        Ok(json!({
-            "connection": context.connection,
-            "sourceId": format!("{}:{}", repository.external_id, repository.slug),
-        }))
     }
 
     pub fn get_repository_access(&self, input: &RepositoryRef) -> Result<Value, VcError> {

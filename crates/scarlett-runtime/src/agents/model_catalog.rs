@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 
 use rig_core::catalog::{Catalog, ModelSpec};
 use rig_core::completion::CacheRetention;
@@ -6,9 +5,6 @@ use rig_core::providers::registry::ProviderId;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::agents::js_text::js_trim;
-use crate::agents::locale_order::{catalog_order, collator};
-use crate::auth::credentials::{credential_label, get_auth_provider_id};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogError(pub String);
@@ -105,16 +101,6 @@ const CODEX_FAST_MODELS: [&str; 11] = [
     "gpt-5.6-sol",
     "gpt-5.5",
     "gpt-5.4",
-];
-
-const DEPLOYMENT_MODEL_PROVIDERS: [&str; 2] = ["amazon-bedrock", "google-vertex"];
-const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
-    "anthropic",
-    "openai",
-    "cerebras",
-    "google",
-    "deepseek",
-    "github-copilot",
 ];
 
 const BEDROCK_CROSS_REGION_PREFIXES: [&str; 8] = [
@@ -265,10 +251,6 @@ fn is_codex_fast_model(model_name: &str) -> bool {
     .any(|spec| spec.details.modes.contains_key("fast"))
 }
 
-fn is_deployment_model_provider(provider: &str) -> bool {
-    DEPLOYMENT_MODEL_PROVIDERS.contains(&provider)
-}
-
 fn strip_gateway_prefix(model_id: &str) -> &str {
     model_id
 }
@@ -300,215 +282,6 @@ pub fn with_codex_fast_models(models: Vec<CatalogModel>, codex_oauth: bool) -> V
         listed.extend(fast_entry);
     }
     listed
-}
-
-fn list_catalog_models(ports: &impl CatalogPorts) -> Result<Vec<ModelEntry>, CatalogError> {
-    ports.available_models()
-}
-
-fn granting_record<'a>(records: &'a [TenantRecord], auth_id: &str) -> Option<&'a TenantRecord> {
-    records
-        .iter()
-        .find(|r| r.scope == TenantScope::User && r.provider == auth_id)
-        .or_else(|| {
-            records
-                .iter()
-                .find(|r| r.scope == TenantScope::Org && r.provider == auth_id)
-        })
-}
-
-fn has_non_blank_key(key: &str) -> bool {
-    !js_trim(key).is_empty()
-}
-
-fn has_model_key(models: &[ModelEntry], provider: &str) -> bool {
-    models
-        .iter()
-        .any(|m| m.provider == provider && m.has_api_key)
-}
-
-fn tenant_access(
-    records: &[TenantRecord],
-    models: &[ModelEntry],
-    deployment_providers: &BTreeSet<String>,
-    provider: &str,
-) -> Option<Access> {
-    if is_deployment_model_provider(provider) {
-        return (deployment_providers.contains(provider) && has_model_key(models, provider))
-            .then_some(Access::ApiKey);
-    }
-    match granting_record(records, get_auth_provider_id(provider)).map(|r| &r.credential) {
-        Some(TenantCredential::OAuth) => return Some(Access::OAuth),
-        Some(TenantCredential::ApiKey { key }) if has_non_blank_key(key) => {
-            return Some(Access::ApiKey);
-        }
-        _ => {}
-    }
-    None
-}
-
-fn local_access(
-    ports: &impl CatalogPorts,
-    models: &[ModelEntry],
-    provider: &str,
-) -> Option<Access> {
-    let auth_id = get_auth_provider_id(provider);
-    if ports.stored_credential(auth_id) == Some(StoredCredential::OAuth) {
-        return Some(Access::OAuth);
-    }
-    if ports.has_stored_api_key(provider) {
-        return Some(Access::ApiKey);
-    }
-    if let Some(StoredCredential::ApiKey { key }) = ports.stored_credential(provider)
-        && has_non_blank_key(&key)
-    {
-        return Some(Access::ApiKey);
-    }
-    has_model_key(models, provider).then_some(Access::ApiKey)
-}
-
-fn access_from_models(
-    ports: &impl CatalogPorts,
-    models: &[ModelEntry],
-    mode: Mode<'_>,
-    deployment_providers: &BTreeSet<String>,
-) -> BTreeMap<String, Option<Access>> {
-    let access_level = |provider: &str| -> Option<Access> {
-        match mode {
-            Mode::Tenant(records) => tenant_access(records, models, deployment_providers, provider),
-            Mode::Local => local_access(ports, models, provider),
-        }
-    };
-    let mut access: BTreeMap<String, Option<Access>> = FIXED_ACCESS_PROVIDERS
-        .iter()
-        .map(|p| ((*p).to_owned(), access_level(p)))
-        .collect();
-    for model in models {
-        access
-            .entry(model.provider.clone())
-            .or_insert_with(|| access_level(&model.provider));
-    }
-    access
-}
-
-pub fn build_provider_access(
-    ports: &impl CatalogPorts,
-    mode: Mode<'_>,
-    deployment_providers: &BTreeSet<String>,
-) -> Result<BTreeMap<String, Option<Access>>, CatalogError> {
-    let models = list_catalog_models(ports)?;
-    Ok(access_from_models(
-        ports,
-        &models,
-        mode,
-        deployment_providers,
-    ))
-}
-
-fn tenant_model_credential(
-    mode: Mode<'_>,
-    provider: &str,
-) -> (Option<String>, Option<&'static str>) {
-    let Mode::Tenant(records) = mode else {
-        return (None, None);
-    };
-    if is_deployment_model_provider(provider) {
-        return (None, Some("deployment"));
-    }
-    match granting_record(records, get_auth_provider_id(provider)) {
-        None => (None, None),
-        Some(record) => {
-            let credential_type = match &record.credential {
-                TenantCredential::OAuth => "oauth",
-                TenantCredential::ApiKey { .. } => "api_key",
-                TenantCredential::Other(kind) => kind.as_str(),
-            };
-            let holder = match record.scope {
-                TenantScope::User => "personal",
-                TenantScope::Org => "organization",
-            };
-            (credential_label(provider, credential_type), Some(holder))
-        }
-    }
-}
-
-pub fn build_model_catalog(
-    ports: &impl CatalogPorts,
-    mode: Mode<'_>,
-    deployment_providers: &BTreeSet<String>,
-) -> Result<Vec<CatalogModel>, CatalogError> {
-    let models = list_catalog_models(ports)?;
-    let access = access_from_models(ports, &models, mode, deployment_providers);
-    let usable = |provider: &str| access.get(provider).copied().flatten().is_some();
-    let codex_oauth = access.get("openai").copied().flatten() == Some(Access::OAuth);
-
-    let built_in: Vec<CatalogModel> = models
-        .iter()
-        .filter(|m| usable(&m.provider))
-        .map(|m| built_in_model(ports, mode, m))
-        .collect();
-    let mut catalog = with_codex_fast_models(built_in, codex_oauth);
-
-    let mut known: BTreeSet<String> = catalog.iter().map(|m| m.id.clone()).collect();
-    if let Ok(records) = ports.custom_providers() {
-        for record in records {
-            push_custom_models(&mut catalog, &mut known, mode, record);
-        }
-    }
-
-    let collation = collator()?;
-    catalog.sort_by(|a, b| catalog_order(collation, &a.provider, &a.id, &b.provider, &b.id));
-    Ok(catalog)
-}
-
-fn built_in_model(ports: &impl CatalogPorts, mode: Mode<'_>, model: &ModelEntry) -> CatalogModel {
-    let (credential_label, credential_holder) = tenant_model_credential(mode, &model.provider);
-    CatalogModel {
-        id: model.id.clone(),
-        provider: model.provider.clone(),
-        model_name: model.model_name.clone(),
-        release_date: model.release_date.clone(),
-        has_api_key: true,
-        reasoning_options: ports.reasoning_options(&model.id),
-        credential_label,
-        credential_holder,
-    }
-}
-
-fn custom_holder(mode: Mode<'_>, record: &CustomProviderRecord) -> Option<&'static str> {
-    match mode {
-        Mode::Tenant(_) => Some(if record.user_id.is_none() {
-            "organization"
-        } else {
-            "personal"
-        }),
-        Mode::Local => None,
-    }
-}
-
-fn push_custom_models(
-    catalog: &mut Vec<CatalogModel>,
-    known: &mut BTreeSet<String>,
-    mode: Mode<'_>,
-    record: CustomProviderRecord,
-) {
-    let holder = custom_holder(mode, &record);
-    for model in record.models {
-        let id = format!("{}/{}", record.provider_id, model);
-        if !known.insert(id.clone()) {
-            continue;
-        }
-        catalog.push(CatalogModel {
-            id,
-            provider: record.provider_id.clone(),
-            model_name: model,
-            release_date: None,
-            has_api_key: true,
-            reasoning_options: None,
-            credential_label: None,
-            credential_holder: holder,
-        });
-    }
 }
 
 #[cfg(test)]

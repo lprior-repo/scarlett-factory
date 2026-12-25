@@ -33,18 +33,8 @@ impl Board {
         }
     }
 
-    pub fn with_initial_phase(mut self, phase: &str) -> Self {
-        self.initial_phase = Some(phase.to_owned());
-        self
-    }
-
     pub fn initial_phase(&self) -> Option<&str> {
         self.initial_phase.as_deref()
-    }
-
-    pub fn with_source_closed_completed(mut self, phase: &str) -> Self {
-        self.source_closed_completed = Some(phase.to_owned());
-        self
     }
 
     pub fn source_closed_completed(&self) -> Option<&str> {

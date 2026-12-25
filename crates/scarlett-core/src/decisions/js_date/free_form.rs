@@ -1,9 +1,12 @@
+//! Dates outside the ISO 8601 grammar, read as V8's `Date.parse` reads them.
+//! Webhooks send some, such as `2013-12-03 17:15:43 UTC`.
+
 use super::compose::Fields;
 use super::token::{Kind, Scanner, Token, read_milliseconds};
 
-pub(super) fn parse_legacy(scanner: &mut Scanner, first: Token, fields: &mut Fields) -> bool {
+pub(super) fn parse_free_form(scanner: &mut Scanner, first: Token, fields: &mut Fields) -> bool {
     let has_read = !fields.day.is_empty();
-    Legacy {
+    FreeForm {
         scanner,
         fields,
         has_read,
@@ -11,13 +14,13 @@ pub(super) fn parse_legacy(scanner: &mut Scanner, first: Token, fields: &mut Fie
     .run(first)
 }
 
-struct Legacy<'a> {
+struct FreeForm<'a> {
     scanner: &'a mut Scanner,
     fields: &'a mut Fields,
     has_read: bool,
 }
 
-impl Legacy<'_> {
+impl FreeForm<'_> {
     fn run(&mut self, first: Token) -> bool {
         let mut token = first;
         while !token.is_end() {

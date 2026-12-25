@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Value, };
 
 use crate::auth::identity::FactoryAuthTenant;
 
@@ -108,26 +108,6 @@ pub fn run_scope_for(stored_scope: &str) -> &'static str {
     }
 }
 
-pub fn secret_key_mismatch_hint(missing_key: Option<bool>) -> Option<String> {
-    let missing_key = missing_key?;
-    let message = if missing_key {
-        "This deployment doesn't have one set."
-    } else {
-        "This deployment is using a different one than before."
-    };
-    Some(format!(
-        "Factory needs its encryption key. {message} Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy."
-    ))
-}
-
-pub fn credentials_unavailable_body(hint: Option<&str>) -> Value {
-    let message = match hint {
-        Some(hint) => format!("Provider credentials are unavailable. {hint}"),
-        None => "Provider credentials are unavailable. The app database is not configured or failed to start. The server log line \"[factory] model credential storage is unavailable\" has the cause.".to_owned(),
-    };
-    json!({"error": "credentials_unavailable", "message": message})
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CredentialContext {
     Local,
@@ -162,24 +142,4 @@ pub fn resolve_credential_context(
 pub struct CredentialRecord {
     pub provider: String,
     pub credential: Value,
-}
-
-pub trait CredentialStorage: Send + Sync {
-    fn list_credentials(&self, org_id: &str, user_id: &str) -> Vec<CredentialRecord>;
-}
-
-pub fn list_tenant_credentials_for_request(
-    tenant: Option<&FactoryAuthTenant>,
-    auth_enabled: bool,
-    storage: Option<&dyn CredentialStorage>,
-    user_id: Option<&str>,
-) -> Option<Vec<CredentialRecord>> {
-    let Some(tenant) = tenant else {
-        return if auth_enabled { Some(Vec::new()) } else { None };
-    };
-    let Some(storage) = storage else {
-        return Some(Vec::new());
-    };
-    let org_id = tenant_org_id(tenant.org_id.as_deref(), &tenant.user_id);
-    Some(storage.list_credentials(&org_id, user_id.unwrap_or(&tenant.user_id)))
 }

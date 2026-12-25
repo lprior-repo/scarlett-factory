@@ -436,25 +436,6 @@ impl PackSet {
             default_id: Value::Null,
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn for_person(
-        packs: Option<Value>,
-        default_id: Option<String>,
-        model_id: &str,
-        level: &str,
-    ) -> Self {
-        let packs = match packs {
-            Some(packs) if !packs.is_null() => packs,
-            _ => pack_set(None, None, Some(model_id.to_owned()), level).packs,
-        };
-        Self {
-            packs,
-            default_id: Value::String(
-                default_id.unwrap_or_else(|| LEGACY_MODEL_PACK_ID.to_owned()),
-            ),
-        }
-    }
 }
 
 #[cfg(test)]

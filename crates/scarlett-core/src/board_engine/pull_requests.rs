@@ -86,10 +86,6 @@ fn pull_request_sources(
     })
 }
 
-pub fn pull_request_source_indices(item: &PullRequestItem) -> Vec<usize> {
-    pull_request_sources(item).map(|(index, _)| index).collect()
-}
-
 fn pointer_number(item: &PullRequestItem) -> Option<f64> {
     item.metadata_map()
         .and_then(|m| m.get(OPEN_PULL_REQUEST_NUMBER_KEY))

@@ -9,7 +9,6 @@ use std::task::{Context, Poll, Wake, Waker};
 use serde_json::{Value, json};
 
 use crate::linear::error::LinearError;
-use crate::linear::oauth::{TokenSet, is_expiring, normalize_token_response, token_form, usable};
 use crate::linear::transport::HttpResponse;
 
 pub type Fut<T> = Pin<Box<dyn Future<Output = T>>>;
@@ -143,16 +142,6 @@ pub struct RefreshFlight {
 }
 
 impl RefreshFlight {
-    fn new(running: Fut<RefreshResult>) -> Self {
-        Self {
-            shared: Rc::new(Shared {
-                result: RefCell::new(None),
-                running: RefCell::new(Some(running)),
-                waiters: Arc::default(),
-            }),
-        }
-    }
-
     fn drive(&self) -> Option<RefreshResult> {
         if let Some(done) = self.shared.result.borrow().clone() {
             return Some(done);
@@ -220,98 +209,5 @@ impl RefreshCoordinator {
             store,
             state: Rc::default(),
         })
-    }
-
-    pub fn get_fresh_access_token(
-        self: &Rc<Self>,
-        org_id: &str,
-        connection: StoredConnection,
-    ) -> Fut<RefreshResult> {
-        let me = Rc::clone(self);
-        let org_key = org_id.to_owned();
-        Box::pin(async move {
-            if !is_expiring(connection.expires_at_ms, me.now_ms) {
-                return Ok(connection.access_token);
-            }
-            if usable(connection.refresh_token.as_deref()).is_none() {
-                return Err(LinearError::ReauthRequired);
-            }
-            let existing = me.state.borrow().get(&org_key).cloned();
-            if let Some(flight) = existing {
-                return flight.wait().await;
-            }
-            let latest = match me.store.load(&org_key).await {
-                Ok(Some(latest)) => latest,
-                Ok(None) => return Err(LinearError::ReauthRequired),
-                Err(error) => return Err(error),
-            };
-            let existing = me.state.borrow().get(&org_key).cloned();
-            if let Some(flight) = existing {
-                return flight.wait().await;
-            }
-            if !is_expiring(latest.expires_at_ms, me.now_ms) {
-                return Ok(latest.access_token);
-            }
-            let refresh_token = match usable(latest.refresh_token.as_deref()) {
-                Some(token) => token.to_owned(),
-                None => return Err(LinearError::ReauthRequired),
-            };
-            let flight = me.start_refresh(&org_key, &refresh_token);
-            me.state
-                .borrow_mut()
-                .insert(org_key.clone(), Rc::clone(&flight));
-            flight.wait().await
-        })
-    }
-
-    fn start_refresh(self: &Rc<Self>, org_key: &str, refresh_token: &str) -> Rc<RefreshFlight> {
-        let state = Rc::clone(&self.state);
-        let store = Rc::clone(&self.store);
-        let token_fetch = Rc::clone(&self.token_fetch);
-        let client_id = Rc::clone(&self.client_id);
-        let client_secret = Rc::clone(&self.client_secret);
-        let now_ms = self.now_ms;
-        let org = org_key.to_owned();
-        let refresh = refresh_token.to_owned();
-        let running: Fut<RefreshResult> = Box::pin(async move {
-            let outcome = async {
-                let form = token_form(
-                    &[
-                        ("grant_type", "refresh_token"),
-                        ("refresh_token", refresh.as_str()),
-                    ],
-                    &client_id,
-                    &client_secret,
-                );
-                let response = token_fetch.fetch_tokens(form).await?;
-                let tokens = normalize_token_response(&response, "token refresh", now_ms)?;
-                let access_token = tokens.access_token.clone();
-                let merge: Rc<dyn Fn(StoredConnection) -> StoredConnection> =
-                    Rc::new(move |row| apply_tokens_stored(row, &tokens));
-                store.update(&org, merge).await?;
-                Ok::<String, LinearError>(access_token)
-            }
-            .await;
-            let outcome = match outcome {
-                Err(LinearError::TokenRequest {
-                    status: 400 | 401, ..
-                }) => Err(LinearError::ReauthRequired),
-                other => other,
-            };
-            state.borrow_mut().remove(&org);
-            outcome
-        });
-        Rc::new(RefreshFlight::new(running))
-    }
-}
-
-fn apply_tokens_stored(row: StoredConnection, tokens: &TokenSet) -> StoredConnection {
-    StoredConnection {
-        access_token: tokens.access_token.clone(),
-        refresh_token: tokens.refresh_token.clone(),
-        expires_at_ms: tokens.expires_at_ms,
-        scope: tokens.scope.clone().or(row.scope),
-        workspace_name: row.workspace_name,
-        workspace_url_key: row.workspace_url_key,
     }
 }

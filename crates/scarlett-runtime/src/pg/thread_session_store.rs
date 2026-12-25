@@ -1,7 +1,6 @@
-use crate::sessions::Thread;
 use crate::sessions::suspended_runs::belongs_to_thread;
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, };
 
 use crate::pg::workflow_step_reads::{
     SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,
@@ -23,24 +22,6 @@ pub struct SuspendedRun {
     pub run_id: String,
     pub workflow_name: String,
     pub snapshot: Value,
-}
-
-pub async fn load_thread(pool: &PgPool, thread_id: &str) -> Result<Option<Thread>, sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT id, \"resourceId\", (EXTRACT(EPOCH FROM \"updatedAt\") * 1000)::bigint AS updated_at_ms \
-         FROM scarlett_threads WHERE id = $1",
-    )
-    .bind(thread_id)
-    .fetch_optional(pool)
-    .await?;
-    row.map(|row| {
-        Ok(Thread {
-            id: row.try_get("id")?,
-            resource_id: row.try_get("resourceId")?,
-            updated_at_ms: row.try_get("updated_at_ms")?,
-        })
-    })
-    .transpose()
 }
 
 #[derive(Clone, Debug, PartialEq)]

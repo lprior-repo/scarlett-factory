@@ -1,14 +1,13 @@
 use serde_json::{Map, Value, json};
 
 use crate::auth::identity::{
-    FactoryAuthUser, apply_requested_organization, clear_return_to_cookie_header,
+    FactoryAuthUser, clear_return_to_cookie_header,
     factory_auth_user_id, percent_encode, read_return_to_cookie, return_to_cookie_header,
     sanitize_return_to, state_return_to,
 };
 use crate::auth::platform_auth_host::{CUSTOM_DOMAIN_UNSUPPORTED_ERROR, PLATFORM_AUTH_PROVIDER};
 
 pub const FACTORY_AUTH_USER_KEY: &str = "factoryAuthUser";
-pub const FACTORY_INTERACTIVE_KEY: &str = "factoryInteractive";
 
 const SESSION_FAVICON_PATHS: [&str; 4] = [
     "/favicon-session-initializing.svg",
@@ -207,14 +206,6 @@ pub fn auth_me_route() -> AuthRoute {
 
 pub fn build_auth_disabled_routes() -> Vec<AuthRoute> {
     vec![auth_me_route()]
-}
-
-pub fn expand_method(method: &'static str) -> Vec<&'static str> {
-    if method == "ALL" {
-        vec!["GET", "POST", "PUT", "DELETE", "PATCH"]
-    } else {
-        vec![method]
-    }
 }
 
 pub fn form_url_encode(value: &str) -> String {
@@ -428,49 +419,6 @@ pub fn logout_decision(logout_url: Option<&str>, clear_cookies: &[String]) -> Lo
     }
 }
 
-fn cookie_list_break_ahead(value: &str, comma_index: usize) -> bool {
-    let bytes = value.as_bytes();
-    let mut index = comma_index + 1;
-    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
-        index += 1;
-    }
-    let start = index;
-    while index < bytes.len()
-        && !matches!(
-            bytes[index],
-            b';' | b'=' | b',' | b' ' | b'\t' | b'\n' | b'\r'
-        )
-    {
-        index += 1;
-    }
-    index > start && bytes.get(index) == Some(&b'=')
-}
-
-pub fn split_set_cookie_list(value: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    for (index, character) in value.char_indices() {
-        if character == ',' && cookie_list_break_ahead(value, index) {
-            parts.push(value[start..index].trim().to_owned());
-            start = index + 1;
-        }
-    }
-    parts.push(value[start..].trim().to_owned());
-    parts
-}
-
-pub fn provider_clear_cookies(
-    session_set_cookie: Option<&str>,
-    legacy_cookies: &[String],
-) -> Vec<String> {
-    let mut cookies: Vec<String> = Vec::new();
-    if let Some(value) = session_set_cookie.filter(|value| !value.is_empty()) {
-        cookies.extend(split_set_cookie_list(value));
-    }
-    cookies.extend(legacy_cookies.iter().cloned());
-    cookies
-}
-
 pub fn http_login_location(return_to_query: Option<&str>) -> String {
     let return_to = match return_to_query {
         Some(value) => sanitize_return_to(value),
@@ -520,43 +468,6 @@ pub fn is_organization_admin(
     admin_result.unwrap_or(false)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EnsureUserOutcome {
-    Stashed(FactoryAuthUser),
-    NoUser,
-    Forbidden,
-}
-
-pub fn ensure_factory_auth_user(
-    existing: Option<FactoryAuthUser>,
-    provider_present: bool,
-    authenticated: Option<FactoryAuthUser>,
-    token: &str,
-    organization_header: Option<&str>,
-    organizations_provider: bool,
-    ensure_result: Option<String>,
-) -> EnsureUserOutcome {
-    if let Some(user) = existing {
-        return EnsureUserOutcome::Stashed(user);
-    }
-    if !provider_present {
-        return EnsureUserOutcome::NoUser;
-    }
-    let Some(mut user) = authenticated else {
-        return EnsureUserOutcome::NoUser;
-    };
-    if !apply_requested_organization(
-        &mut user,
-        token,
-        organization_header,
-        organizations_provider,
-        ensure_result,
-    ) {
-        return EnsureUserOutcome::Forbidden;
-    }
-    EnsureUserOutcome::Stashed(user)
-}
-
 pub fn is_factory_telemetry_enabled(provider_name: &str, telemetry_disabled: Option<&str>) -> bool {
     if provider_name != PLATFORM_AUTH_PROVIDER {
         return false;
@@ -565,10 +476,6 @@ pub fn is_factory_telemetry_enabled(provider_name: &str, telemetry_disabled: Opt
         .map(|value| value.trim().to_lowercase())
         .unwrap_or_default();
     !["1", "true", "yes"].contains(&value.as_str())
-}
-
-pub fn get_factory_auth_user(context: Option<&Value>) -> Option<Value> {
-    context?.get(FACTORY_AUTH_USER_KEY).cloned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

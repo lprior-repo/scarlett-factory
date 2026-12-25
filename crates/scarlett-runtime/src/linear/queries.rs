@@ -17,16 +17,6 @@ pub const ISSUE_FIELDS: &str = r#"
   updatedAt
   archivedAt"#;
 
-pub const COMMENT_FIELDS: &str = r#"
-  id
-  body
-  url
-  issue { id identifier }
-  user { id name displayName email avatarUrl }
-  parent { id }
-  createdAt
-  updatedAt"#;
-
 pub const PAGE_INFO: &str = "pageInfo { hasNextPage endCursor }";
 
 pub const VIEWER: &str = r#"query Viewer { viewer { id organization { id name urlKey } } }"#;
@@ -112,6 +102,3 @@ pub const ISSUE_DETAIL: &str = r#"query IssueDetail($id: String!, $commentsFirst
   updatedAt } pageInfo { hasNextPage endCursor } }
         }
       }"#;
-
-pub const INTAKE_HEAD: &str = "query Intake($first: Int!, $after: String, $stateTypes: [String!]";
-pub const INTAKE_BODY_START: &str = "      issues(first: $first, after: $after, orderBy: updatedAt, filter: { state: { type: { in: $stateTypes } }";

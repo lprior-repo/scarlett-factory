@@ -105,14 +105,6 @@ impl FundedControllerProvider {
     pub fn logical_turn_id(&self) -> &str {
         &self.logical_turn_id
     }
-
-    pub fn observe_settlements(
-        mut self,
-        observe: impl Fn(&str, &CompletedUsage) + Send + Sync + 'static,
-    ) -> Self {
-        self.observe_settlement = Some(Arc::new(observe));
-        self
-    }
 }
 
 impl AsyncChatProvider for FundedControllerProvider {

@@ -20,18 +20,6 @@ impl OwedReconcile {
         }
     }
 
-    pub fn note_bound_thread_run(&mut self, now_ms: i64) -> bool {
-        if !self.enabled {
-            return false;
-        }
-        self.last_bound_ms = Some(now_ms);
-        if self.owed {
-            return false;
-        }
-        self.owed = true;
-        true
-    }
-
     pub fn begin_cycle(&mut self, now_ms: i64, busy: bool, reconcile_in_flight: bool) -> bool {
         let active = busy || self.bound_window_open(now_ms);
         if !self.enabled {

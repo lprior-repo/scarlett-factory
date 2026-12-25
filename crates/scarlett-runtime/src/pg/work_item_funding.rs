@@ -426,21 +426,6 @@ async fn check_project_limit(
     Ok(())
 }
 
-pub async fn lock_retry_reservation(
-    tx: &mut Transaction<'_, Postgres>,
-    identity: &AttemptIdentity,
-) -> Result<Option<RetryReservation>, FundingError> {
-    identity.validate()?;
-    assert_current_attempt(tx, identity).await?;
-    let found = read_reservation(tx, identity, true).await?;
-    if let Some(reservation) = &found
-        && reservation.identity != *identity
-    {
-        return Err(FundingError::ReservationConflict);
-    }
-    Ok(found)
-}
-
 pub async fn reserve_call(
     pool: &PgPool,
     identity: &AttemptIdentity,
@@ -617,62 +602,6 @@ pub async fn fund_attempt_in(
     .await?;
     reserve_retry_in(tx, &retry, amount_microusd, project_limit_microusd).await?;
     Ok(retry)
-}
-
-pub async fn adopt_retry_in(
-    tx: &mut Transaction<'_, Postgres>,
-    previous: &AttemptIdentity,
-    current: &AttemptIdentity,
-) -> Result<RetryReservation, FundingError> {
-    previous.validate()?;
-    current.validate()?;
-    if previous.pending_start_id != current.pending_start_id
-        || previous.org_id != current.org_id
-        || previous.factory_project_id != current.factory_project_id
-        || previous.work_item_id != current.work_item_id
-        || previous.work_item_generation != current.work_item_generation
-        || previous.attempt_ordinal != current.attempt_ordinal
-        || previous.parent != current.parent
-        || previous.lease_owner == current.lease_owner
-        || previous.claim_generation >= current.claim_generation
-    {
-        return Err(FundingError::ReservationConflict);
-    }
-    assert_current_attempt(tx, current).await?;
-    let reservation = read_reservation(tx, previous, true)
-        .await?
-        .ok_or(FundingError::MissingReservation)?;
-    if reservation.identity != *previous || reservation.status != ReservationStatus::Reserved {
-        return Err(FundingError::ReservationConflict);
-    }
-    let changed = sqlx::query(
-        "UPDATE factory_work_item_funding_reservations SET lease_owner = $4, \
-         claim_generation = $5, updated_at = clock_timestamp() \
-         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3 \
-         AND lease_owner = $6 AND claim_generation = $7 AND org_id = $8 \
-         AND factory_project_id = $9 AND work_item_id = $10 AND parent IS NOT DISTINCT FROM $11 \
-         AND status = 'reserved'",
-    )
-    .bind(&current.pending_start_id)
-    .bind(current.work_item_generation)
-    .bind(current.attempt_ordinal)
-    .bind(&current.lease_owner)
-    .bind(current.claim_generation)
-    .bind(&previous.lease_owner)
-    .bind(previous.claim_generation)
-    .bind(&current.org_id)
-    .bind(&current.factory_project_id)
-    .bind(&current.work_item_id)
-    .bind(&current.parent)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    if changed != 1 {
-        return Err(FundingError::ReservationConflict);
-    }
-    read_reservation(tx, current, true)
-        .await?
-        .ok_or(FundingError::MissingReservation)
 }
 
 pub async fn reserve_call_in(

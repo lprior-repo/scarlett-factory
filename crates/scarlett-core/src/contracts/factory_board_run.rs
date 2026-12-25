@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 pub const FACTORY_BOARD_WORKFLOW_ID: &str = "factory-board";
-pub const COUNTED_RUN_ENDS: usize = 8;
 pub const APPLIED_MOVES: usize = 8;
 const RUN_ID_PREFIX: &str = "factory-board:";
 const NOT_RUN_AGAIN_REASON: &str =

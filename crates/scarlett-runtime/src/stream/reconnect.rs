@@ -1,6 +1,3 @@
-use std::time::Duration;
-
-pub const RECONNECT_DELAY: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
