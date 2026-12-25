@@ -94,6 +94,8 @@ fn coherent_runs(runs: &Runs) -> bool {
                 Some(rate) => {
                     finished > 0
                         && (0.0..=1.0).contains(&rate)
+                        && ((rate == 0.0) == (runs.complete == 0))
+                        && ((rate == 1.0) == (runs.complete == finished))
                         && (rate - f64::from(runs.complete) / f64::from(finished)).abs() < 1e-9
                 }
                 None => finished == 0,
@@ -320,6 +322,9 @@ fn render_export(value: &Export) -> Element {
 }
 
 fn report_percent(fraction: f64) -> String {
+    if fraction == 0.0 {
+        return "0.0%".to_owned();
+    }
     let displayed = scarlett_core::flow::percent(fraction);
     if fraction > 0.0 && displayed == "0.0%" {
         "<0.1%".to_owned()
@@ -432,6 +437,34 @@ mod tests {
         assert_eq!(report_percent(0.5), "50.0%");
         assert_eq!(report_percent(2000.0 / 2001.0), ">99.9%");
         assert_eq!(report_percent(1.0), "100.0%");
+    }
+
+    #[test]
+    fn success_rate_must_agree_with_exact_count_endpoints() {
+        for (finished, complete, supplied) in [
+            (1, 0, 5e-10),
+            (1, 1, 0.9999999995),
+            (u32::MAX, 1, 0.0),
+            (u32::MAX, u32::MAX - 1, 1.0),
+        ] {
+            let mut runs = Runs {
+                started: finished,
+                complete,
+                error: finished.saturating_sub(complete),
+                interrupted: 0,
+                unknown: 0,
+                running: 0,
+                success_rate: Some(supplied),
+            };
+            assert!(!coherent_runs(&runs));
+            runs.success_rate = Some(f64::from(complete) / f64::from(finished));
+            assert!(coherent_runs(&runs));
+        }
+    }
+
+    #[test]
+    fn signed_zero_does_not_display_as_negative_success() {
+        assert_eq!(report_percent(-0.0), "0.0%");
     }
 
     #[test]
