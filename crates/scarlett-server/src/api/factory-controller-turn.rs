@@ -2882,8 +2882,7 @@ impl TurnRuntime {
                         metered(Some(&turn_meter), |meter| meter.interrupted = true);
                     }
                     let class = turn_failure_class(&outcome);
-                    let allowance_spent =
-                        matches!(&outcome, Ok(TurnTerminalReason::BudgetExhausted));
+                    let allowance_spent = spent_allowance(&outcome);
                     metered(Some(&turn_meter), |meter| {
                         meter.failure = class;
                         meter.allowance_spent = allowance_spent;
@@ -3468,6 +3467,13 @@ fn turn_failure_class(outcome: &Result<TurnTerminalReason, FactoryError>) -> Opt
         ) => None,
         Err(error) => error.answered_status().map(|_| FailureClass::EnvFailure),
     }
+}
+
+fn spent_allowance(outcome: &Result<TurnTerminalReason, FactoryError>) -> bool {
+    matches!(
+        outcome,
+        Ok(TurnTerminalReason::BudgetExhausted | TurnTerminalReason::FailedRepair(_))
+    )
 }
 
 /// What a turn error may say in the log: one of [`FAILURE_KINDS`] and the HTTP
