@@ -93,6 +93,7 @@ fn coherent_runs(runs: &Runs) -> bool {
             && match runs.success_rate {
                 Some(rate) => {
                     finished > 0
+                        && (0.0..=1.0).contains(&rate)
                         && (rate - f64::from(runs.complete) / f64::from(finished)).abs() < 1e-9
                 }
                 None => finished == 0,
@@ -318,10 +319,21 @@ fn render_export(value: &Export) -> Element {
     }
 }
 
+fn report_percent(fraction: f64) -> String {
+    let displayed = scarlett_core::flow::percent(fraction);
+    if fraction > 0.0 && displayed == "0.0%" {
+        "<0.1%".to_owned()
+    } else if fraction < 1.0 && displayed == "100.0%" {
+        ">99.9%".to_owned()
+    } else {
+        displayed
+    }
+}
+
 fn render_runs(runs: &Runs) -> Element {
     let success = runs
         .success_rate
-        .map_or_else(|| "Not measured".into(), scarlett_core::flow::percent);
+        .map_or_else(|| "Not measured".into(), report_percent);
     rsx! {
         dl { class: "metrics-tiles",
             div { dt { "Run success" } dd { "{success}" } }
@@ -341,7 +353,7 @@ fn render_board(board: &Board) -> Element {
     let p85 = optional_duration(board.flow_time_p85_ms);
     let efficiency = board
         .efficiency
-        .map_or_else(|| "Not measured".into(), scarlett_core::flow::percent);
+        .map_or_else(|| "Not measured".into(), report_percent);
     let constraint = board.constraint.as_deref().unwrap_or("Not measured");
     rsx! {
         article { key: "{board.board}", class: "flow-board",
@@ -390,6 +402,37 @@ fn render_board(board: &Board) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_success_rejects_values_outside_the_fraction_domain() {
+        let mut runs = Runs {
+            started: 1,
+            complete: 0,
+            error: 1,
+            interrupted: 0,
+            unknown: 0,
+            running: 0,
+            success_rate: Some(0.0),
+        };
+        assert!(coherent_runs(&runs));
+        runs.success_rate = Some(-5e-10);
+        assert!(!coherent_runs(&runs));
+        runs.complete = 1;
+        runs.error = 0;
+        runs.success_rate = Some(1.0);
+        assert!(coherent_runs(&runs));
+        runs.success_rate = Some(1.0 + 5e-10);
+        assert!(!coherent_runs(&runs));
+    }
+
+    #[test]
+    fn report_percent_distinguishes_partial_from_exact_endpoints() {
+        assert_eq!(report_percent(0.0), "0.0%");
+        assert_eq!(report_percent(1.0 / 2001.0), "<0.1%");
+        assert_eq!(report_percent(0.5), "50.0%");
+        assert_eq!(report_percent(2000.0 / 2001.0), ">99.9%");
+        assert_eq!(report_percent(1.0), "100.0%");
+    }
 
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
