@@ -467,6 +467,39 @@ mod tests {
         assert_eq!(report_percent(-0.0), "0.0%");
     }
 
+    fn endpoint_report_json(finished: u32, complete: u32, success_rate: Option<f64>) -> String {
+        serde_json::json!({
+            "report": {
+                "window": {"since_ms": 0, "until_ms": 1},
+                "runs": {"started":finished, "complete":complete, "error":finished.saturating_sub(complete),
+                    "interrupted":0,"unknown":0,"running":0,"success_rate":success_rate},
+                "boards":[], "unknown_board_cards":0,"unknown_phase_stays":0
+            },
+            "malformed":[]
+        })
+        .to_string()
+    }
+    #[test]
+    fn local_import_rejects_contradictions_and_accepts_correct_controls() {
+        let cases = [
+            (1, 0, 5e-10),
+            (1, 1, 0.9999999995),
+            (u32::MAX, 1, 0.0),
+            (u32::MAX, u32::MAX - 1, 1.0),
+        ];
+        let rejected: Vec<_> = cases
+            .iter()
+            .map(|&(f, c, r)| read_export(&endpoint_report_json(f, c, Some(r))).is_err())
+            .collect();
+        assert_eq!(rejected, vec![true; 4]);
+        for (f, c, _) in cases {
+            let r = f64::from(c) / f64::from(f);
+            assert!(read_export(&endpoint_report_json(f, c, Some(r))).is_ok());
+        }
+        assert!(read_export(&endpoint_report_json(0, 0, None)).is_ok());
+        assert!(read_export(&endpoint_report_json(0, 0, Some(0.0))).is_err());
+    }
+
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
         assert_eq!(duration(0), "0s");
