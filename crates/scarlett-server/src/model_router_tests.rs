@@ -56,12 +56,35 @@ fn marketplace(calls: Arc<AtomicUsize>) -> Router {
             }),
         )
         .route(
+            "/v1/requests/{id}",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>, headers: HeaderMap| async move {
+                    if headers.get(header::AUTHORIZATION).map(|v| v.as_bytes())
+                        != Some(b"Bearer synthetic-key")
+                    {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    if id != "req-1" {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    Json(json!({
+                        "request_id": id,
+                        "settlement_group": "settled",
+                        "buyer_cost_micro": 7,
+                    }))
+                    .into_response()
+                },
+            ),
+        )
+        .route(
             "/{floor}/v1/chat/completions",
             post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
-                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                let id = format!("req-{call}");
+                if call == 0 {
                     return (
                         StatusCode::SERVICE_UNAVAILABLE,
-                        [("x-si-provider-family", "s1")],
+                        [("x-si-provider-family", "s1"), ("x-request-id", id.as_str())],
                     )
                         .into_response();
                 }
@@ -75,12 +98,15 @@ fn marketplace(calls: Arc<AtomicUsize>) -> Router {
                     json!({"choices": [{"delta": {"content": reply}}]}),
                     json!({
                         "choices": [{"delta": {}, "finish_reason": "stop"}],
-                        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12, "buyer_cost_micro": 7},
                     }),
                 ];
                 let body: String = events.map(|event| format!("data: {event}\n\n")).concat();
                 (
-                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    [
+                        (header::CONTENT_TYPE.as_str(), "text/event-stream"),
+                        ("x-request-id", id.as_str()),
+                    ],
                     body + "data: [DONE]\n\n",
                 )
                     .into_response()
@@ -137,6 +163,67 @@ async fn a_rig_turn_gets_a_market_model_and_survives_a_failed_seller() -> TestRe
         tokio::net::TcpStream::connect(url.trim_start_matches("http://").trim_end_matches("/v1"))
             .await;
     assert!(refused.is_err(), "the router still listens after shutdown");
+    market.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reply_names_every_request_and_their_records_can_be_read() -> TestResult {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let surplus = format!("http://{}", listener.local_addr()?);
+    let market = tokio::spawn(axum::serve(listener, marketplace(calls)).into_future());
+    let state = tempfile::tempdir()?;
+    write_scores(state.path())?;
+    let router = Embedded::start(Config {
+        listen: "127.0.0.1:0".parse()?,
+        state_dir: state.path().to_owned(),
+        tuning: Tuning {
+            no_local: true,
+            surplus,
+            ..Tuning::default()
+        },
+        grace: GRACE,
+    })
+    .await?;
+    let base = router.base_url();
+    let http = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+
+    let body = json!({
+        "model": "auto",
+        "messages": [{"role": "user", "content": "hello"}],
+        "stream": true,
+    });
+    let reply = http
+        .post(format!("{base}/chat/completions"))
+        .bearer_auth("synthetic-key")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await?;
+    assert_eq!(reply.headers()["x-ai-deals-requests"], "req-0!,req-1");
+    assert!(reply.text().await?.contains(r#""buyer_cost_micro":7"#));
+
+    for (id, key, status) in [
+        ("req-1", Some("synthetic-key"), 200),
+        ("req-0", Some("synthetic-key"), 404),
+        ("req-1", Some("other-key"), 401),
+        ("req-1", None, 401),
+        ("a.b", Some("synthetic-key"), 400),
+    ] {
+        let mut request = http.get(format!("{base}/requests/{id}"));
+        if let Some(key) = key {
+            request = request.bearer_auth(key);
+        }
+        let reply = request.send().await?;
+        assert_eq!(reply.status().as_u16(), status, "{id} {key:?}");
+        if status == 200 {
+            let record: Value = serde_json::from_str(&reply.text().await?)?;
+            assert_eq!(record["request_id"], "req-1");
+            assert_eq!(record["buyer_cost_micro"], 7);
+        }
+    }
+    router.shutdown().await?;
     market.abort();
     Ok(())
 }

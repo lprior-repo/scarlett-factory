@@ -9,6 +9,7 @@ use scarlett_runtime::dispatcher::effects::SystemClock;
 use scarlett_runtime::fleet_metrics::{has_events_before_in_tx, prune_before_in_tx};
 use scarlett_runtime::pg::fleet::recover_expired;
 use scarlett_runtime::pg::work_item_funding::{hold_dead_lease_tickets, release_ended_attempts};
+use scarlett_runtime::providers::{RequestCosts, funded_controller::settle_unpriced_calls};
 
 const METRICS_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 const METRICS_RETENTION_BATCH: u32 = 10_000;
@@ -38,11 +39,15 @@ pub(super) struct Maintenance {
     metrics_retention: Arc<Mutex<RetentionProgress>>,
     fleet_recovery: Arc<Mutex<RecoveryProgress>>,
     funding_recovery: Arc<Mutex<RecoveryProgress>>,
+    request_costs: Option<RequestCosts>,
+    cost_lookup: Arc<Mutex<()>>,
 }
 
 impl Maintenance {
     pub(super) fn new(effects: Effects) -> Self {
         Self {
+            request_costs: effects.runtime.turns.request_costs(),
+            cost_lookup: Arc::default(),
             effects,
             approval_cursor: std::sync::Arc::new(Mutex::new(None)),
             route_scan: std::sync::Arc::new(Mutex::new(
@@ -117,7 +122,26 @@ impl Maintenance {
                 "Provider call charges left by dead leases need reconciliation"
             );
         }
+        self.look_up_costs();
         Ok(())
+    }
+
+    fn look_up_costs(&self) {
+        let Some(costs) = self.request_costs.clone() else {
+            return;
+        };
+        let Ok(running) = Arc::clone(&self.cost_lookup).try_lock_owned() else {
+            return;
+        };
+        let pool = self.effects.storage.pool.clone();
+        tokio::spawn(async move {
+            match settle_unpriced_calls(&pool, &costs).await {
+                Ok(0) => {}
+                Ok(settled) => tracing::info!(settled, "Provider calls settled at their real cost"),
+                Err(error) => tracing::error!(%error, "Provider call costs could not be looked up"),
+            }
+            drop(running);
+        });
     }
 }
 

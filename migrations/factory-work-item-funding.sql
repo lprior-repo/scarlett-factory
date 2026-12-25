@@ -95,7 +95,9 @@ WHERE r.pending_start_id = calls.pending_start_id
 
 ALTER TABLE factory_work_item_funding_tickets
     ADD COLUMN IF NOT EXISTS unknown_reason text,
-    ADD COLUMN IF NOT EXISTS settled_reason text;
+    ADD COLUMN IF NOT EXISTS settled_reason text,
+    ADD COLUMN IF NOT EXISTS provider_requests text,
+    ADD COLUMN IF NOT EXISTS cost_checked_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS factory_work_item_funding_reconciliations (
     ticket_id uuid PRIMARY KEY REFERENCES factory_work_item_funding_tickets (ticket_id),

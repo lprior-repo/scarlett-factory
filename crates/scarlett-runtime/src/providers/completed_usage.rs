@@ -14,10 +14,7 @@ pub struct CompletedUsage {
     pub model: Option<String>,
     pub started_at: SystemTime,
     pub ended_at: SystemTime,
-    /// An exact USD charge stated by the provider. No supported provider API
-    /// states one: OpenAI and Anthropic report only tokens, and a `cost` from
-    /// an arbitrary compatible gateway has no known currency or basis.
-    pub provider_reported_cost: Option<String>,
+    pub provider_reported_cost: Option<i64>,
     pub billable: BillableTokens,
     pub usage: Usage,
 }
@@ -131,7 +128,7 @@ impl ObservedInvocation {
             model: reported_model(response, redact),
             started_at: self.started_at,
             ended_at,
-            provider_reported_cost: None,
+            provider_reported_cost: reported_cost(response),
             billable: billable_tokens(response),
             usage: reported_usage(response),
         };
@@ -175,18 +172,30 @@ mod tests {
 
     #[test]
     fn completed_usage_keeps_only_exact_provider_cost_provenance() {
-        let observer = CompletionObserver::new("openai", |_| {});
-        let invocation = ObservedInvocation::begin(Some(observer), None);
-        let response = CompletionResponse::new(
-            Vec::new(),
-            Usage::new(),
-            rig_core::completion::message::Origin::new("openai.chat", "openai", "model"),
-            serde_json::json!({"usage":{"prompt_tokens":10,"cost":0.2}}),
-        );
-        let completed = invocation.complete(&response, SystemTime::now(), None);
-        assert_eq!(completed.provider.as_deref(), Some("openai"));
-        assert_eq!(completed.provider_reported_cost, None);
-        assert_eq!(completed.usage.cost, None);
+        for (usage, expected) in [
+            (serde_json::json!({"prompt_tokens":10,"cost":0.2}), None),
+            (
+                serde_json::json!({"cost":0.2,"buyer_cost_micro":412}),
+                Some(412),
+            ),
+            (serde_json::json!({"buyer_cost_micro":0}), Some(0)),
+            (serde_json::json!({"buyer_cost_micro":-1}), None),
+            (serde_json::json!({"buyer_cost_micro":1.5}), None),
+            (serde_json::json!({"buyer_cost_micro":null}), None),
+        ] {
+            let observer = CompletionObserver::new("openai", |_| {});
+            let invocation = ObservedInvocation::begin(Some(observer), None);
+            let response = CompletionResponse::new(
+                Vec::new(),
+                Usage::new(),
+                rig_core::completion::message::Origin::new("openai.chat", "openai", "model"),
+                serde_json::json!({"usage":usage}),
+            );
+            let completed = invocation.complete(&response, SystemTime::now(), None);
+            assert_eq!(completed.provider.as_deref(), Some("openai"));
+            assert_eq!(completed.provider_reported_cost, expected);
+            assert_eq!(completed.usage.cost, None);
+        }
     }
 
     #[test]
@@ -414,6 +423,14 @@ fn chat_usage(raw: &Value) -> Option<&Value> {
             None
         }
     })
+}
+
+fn reported_cost(response: &CompletionResponse) -> Option<i64> {
+    if response.origin.api.as_str() != "openai.chat" {
+        return None;
+    }
+    let charge = chat_usage(&response.raw)?.get("buyer_cost_micro")?;
+    i64::try_from(charge.as_u64()?).ok()
 }
 
 fn reported_output(response: &CompletionResponse) -> Option<u64> {

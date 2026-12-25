@@ -349,9 +349,9 @@ async fn request_deadline_limits_reads_writes_and_uncommitted_spend() -> Result<
 
 #[tokio::test(start_paused = true)]
 async fn ambiguous_attempts_never_replay_or_lose_a_received_bill() -> Result<()> {
-    for (case, expected, spend) in [
-        (Case::PrecommitLost, StatusCode::BAD_GATEWAY, 9),
-        (Case::BufferedTimeout, StatusCode::GATEWAY_TIMEOUT, 0),
+    for (case, expected, spend, requests) in [
+        (Case::PrecommitLost, StatusCode::BAD_GATEWAY, 9, "?=9"),
+        (Case::BufferedTimeout, StatusCode::GATEWAY_TIMEOUT, 0, "?"),
     ] {
         let (router, background, _) = app(
             PathBuf::new(),
@@ -374,6 +374,7 @@ async fn ambiguous_attempts_never_replay_or_lose_a_received_bill() -> Result<()>
         };
         assert!(started.elapsed() < Duration::from_secs(3));
         assert_eq!(reply.status(), expected);
+        assert_eq!(reply.headers()["x-ai-deals-requests"], requests);
         let body: serde_json::Value =
             serde_json::from_slice(&to_bytes(reply.into_body(), 1024).await?)?;
         assert_eq!(body["error"]["code"], "outcome_unknown");

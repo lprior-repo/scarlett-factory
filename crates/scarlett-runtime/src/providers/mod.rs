@@ -50,6 +50,7 @@ struct SessionHeaderClient<C> {
     inner: C,
     router_session_id: Option<String>,
     captured_usage: Option<CapturedUsage>,
+    receipt: CapturedReceipt,
 }
 
 impl<C> SessionHeaderClient<C> {
@@ -58,7 +59,13 @@ impl<C> SessionHeaderClient<C> {
             inner,
             router_session_id: None,
             captured_usage: None,
+            receipt: CapturedReceipt::default(),
         }
+    }
+
+    fn with_receipt_capture(mut self, receipt: CapturedReceipt) -> Self {
+        self.receipt = receipt;
+        self
     }
 
     fn with_usage_capture(mut self, captured_usage: CapturedUsage) -> Self {
@@ -119,13 +126,18 @@ where
         request: Request<Bytes>,
     ) -> http_client::Result<StreamingResponse> {
         let request = self.apply_router_session_header(request);
-        let Some(captured_usage) = self.captured_usage.clone() else {
-            return self.inner.send_streaming(request).await;
-        };
-        if request.headers().get("anthropic-version").is_none() {
-            return self.inner.send_streaming(request).await;
+        let anthropic = request.headers().contains_key("anthropic-version");
+        let response = self.inner.send_streaming(request).await;
+        if let Some(headers) = match &response {
+            Ok(response) => Some(response.headers()),
+            Err(error) => error.non_success_headers(),
+        } {
+            self.receipt.capture(headers);
         }
-        let response = self.inner.send_streaming(request).await?;
+        let Some(captured_usage) = self.captured_usage.clone().filter(|_| anthropic) else {
+            return response;
+        };
+        let response = response?;
         let parser = Arc::new(Mutex::new(SseUsageParser::new(captured_usage)));
         let (parts, mut body) = response.into_parts();
         let mut prefetched = Vec::new();
@@ -418,6 +430,10 @@ use rig_core::completion::message::{
 };
 use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 
+mod call_costs;
+pub(crate) use call_costs::CallReceipt;
+use call_costs::CapturedReceipt;
+pub use call_costs::RequestCosts;
 mod completed_usage;
 pub use completed_usage::{BillableTokens, CompletedUsage, PartialUsage};
 use completed_usage::{CompletionObserver, InterruptedCompletionObserver, ObservedInvocation};
@@ -752,9 +768,11 @@ impl RigChatProvider {
             .then(|| self.session_id.clone())
             .flatten();
         let captured_usage = CapturedUsage::default();
+        let receipt = CapturedReceipt::default();
         let model_client = || {
             SessionHeaderClient::new(ReqwestClient::from(self.client.clone()))
                 .with_router_session_id(router_session_id.clone())
+                .with_receipt_capture(receipt.clone())
         };
         let openai = || {
             OpenAIConfig::new(self.api_key.clone())
@@ -809,6 +827,7 @@ impl RigChatProvider {
         Ok(OpenedStream {
             streamed,
             captured_usage,
+            receipt,
             error_redactor,
             stream_redactor,
         })
@@ -837,6 +856,7 @@ impl RigChatProvider {
 struct OpenedStream {
     streamed: CompletionStream,
     captured_usage: CapturedUsage,
+    receipt: CapturedReceipt,
     error_redactor: Option<ErrorRedactor>,
     stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
 }
@@ -871,7 +891,7 @@ impl FundableAsyncChatProvider for RigChatProvider {
             }
             let (request, model_name) = rig_request(body)?;
             let opened = self.open_stream(request, model_name)?;
-            let handle = UsageHandle::default();
+            let handle = UsageHandle::with_receipt(opened.receipt);
             let stream = RigAsyncChatStream::new(
                 opened.streamed,
                 opened.captured_usage,
@@ -887,7 +907,13 @@ impl FundableAsyncChatProvider for RigChatProvider {
             Ok((AsyncChatReply::Stream(stream), handle))
         })
     }
+
+    fn request_costs(&self) -> Option<RequestCosts> {
+        matches!(self.route, RigChatRoute::Chat)
+            .then(|| RequestCosts::new(self.client.clone(), &self.base_url, &self.api_key))
+    }
 }
+
 impl ChatProvider for RigChatProvider {
     fn stream(
         &self,
@@ -969,8 +995,7 @@ fn anthropic_session_request(
         let option = match spec.map(|s| &s.reasoning) {
             Some(support) if !support.supported() => None,
             Some(support)
-                if support.budget().is_some()
-                    && support.levels().is_some_and(<[_]>::is_empty) =>
+                if support.budget().is_some() && support.levels().is_some_and(<[_]>::is_empty) =>
             {
                 let tokens = match level {
                     "low" => Some(4096),
@@ -1958,12 +1983,8 @@ mod tests {
             ("gpt-5-private-deployment", true),
             ("private-deployment", false),
         ] {
-            let request = openai_session_request(
-                CompletionRequest::new("hello"),
-                model,
-                Some("high"),
-                None,
-            );
+            let request =
+                openai_session_request(CompletionRequest::new("hello"), model, Some("high"), None);
             assert_eq!(
                 request.options.reasoning,
                 supported.then_some(Reasoning::Effort(Effort::High)),
