@@ -12,6 +12,7 @@ use axum::routing::get;
 #[path = "../../scarlett-runtime/tests/fixture_yaml.rs"]
 mod fixture_yaml;
 
+use scarlett_runtime::provider_registry_sync::write::resolve_generation;
 use scarlett_runtime::provider_registry_sync::{
     Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled, read_refresh_time,
     run_auto_refresh, sync_once,
@@ -108,7 +109,11 @@ fn assert_registry_files(targets: &Targets, set: &str) -> TestResult {
         ("global", &targets.global_json, &targets.global_types),
         ("dist", &targets.dist_json, &targets.dist_types),
     ] {
-        let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(json)?)?;
+        let root = json.parent().ok_or("missing registry root")?;
+        let generation = resolve_generation(root)?;
+        let json = generation.join(json.strip_prefix(root)?);
+        let types = generation.join(types.strip_prefix(root)?);
+        let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(&json)?)?;
         let expected: serde_json::Value = fixture_yaml::read(
             fixtures()
                 .join(set)
@@ -326,8 +331,13 @@ async fn dist_write_failure_propagates_and_skips_the_stamp() -> TestResult {
     let result = sync_once(&reqwest::Client::new(), &upstreams, &targets).await;
 
     assert!(matches!(result, Err(SyncError::DistWrite(_))));
+    let global_root = targets
+        .global_json
+        .parent()
+        .ok_or("missing global cache root")?;
+    let global = resolve_generation(global_root)?;
     assert!(
-        targets.global_json.exists(),
+        global.join("provider-registry.json").exists(),
         "the global cache write still happens before the dist failure"
     );
     assert_eq!(
@@ -367,13 +377,22 @@ async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult 
     let dir = tempfile::tempdir()?;
     let targets = targets(dir.path());
     let client = reqwest::Client::new();
-    let written_path = targets.global_json.clone();
+    let global_root = targets
+        .global_json
+        .parent()
+        .ok_or("missing global cache root")?
+        .to_path_buf();
     let task = tokio::spawn(async move {
         run_auto_refresh(&client, &upstreams, &targets, Duration::from_secs(3600)).await;
     });
 
     let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while !written_path.exists() {
+        loop {
+            if resolve_generation(&global_root)
+                .is_ok_and(|generation| generation.join("provider-registry.json").exists())
+            {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -381,7 +400,8 @@ async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult 
     task.abort();
 
     waited?;
-    assert!(written_path.exists());
+    let global = resolve_generation(&global_root)?;
+    assert!(global.join("provider-registry.json").exists());
     Ok(())
 }
 
