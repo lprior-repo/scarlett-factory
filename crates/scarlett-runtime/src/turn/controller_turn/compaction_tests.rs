@@ -8,7 +8,7 @@ use super::super::context_tests::{
     StaticClock, StaticIds,
 };
 use super::super::{AsyncTurnDeps, TurnConfig, send_async_streaming};
-use super::{CLEARED_TOOL_RESULT, SUMMARY_REQUEST};
+use super::{CLEARED_TOOL_RESULT, DROPPED_HISTORY, SUMMARY_REQUEST};
 
 /// The request size from which the router answers 400.
 const ROUTER_LIMIT_BYTES: usize = 377_856;
@@ -229,6 +229,36 @@ async fn a_summary_request_fits_the_router_after_a_jump_in_size() {
     let summary = sent[7][1]["content"].as_str().expect("summary");
     assert!(summary.contains("checkpoint: page 10 is next"));
     assert_router_accepts(&sent);
+}
+
+#[tokio::test]
+async fn long_replies_after_a_failed_summary_drop_the_oldest_rounds() {
+    let wordy = |call: usize| {
+        let mut round = tool_round(call, call as u64 * 8_000);
+        round.insert(
+            0,
+            json!({"choices":[{"delta":{"content":"y".repeat(60_000)},"finish_reason":null}]}),
+        );
+        round
+    };
+    let mut rounds: Vec<Vec<Value>> = (1..=3).map(wordy).collect();
+    rounds.push(text_round(""));
+    rounds.extend((4..=10).map(wordy));
+    rounds.push(text_round("done"));
+    let sent = requests(rounds).await;
+
+    assert_eq!(sent.len(), 12);
+    assert_eq!(
+        sent[3].last().expect("instruction")["content"],
+        SUMMARY_REQUEST
+    );
+    assert_router_accepts(&sent);
+    let dropped = sent
+        .iter()
+        .filter_map(|messages| messages[1]["content"].as_str())
+        .find(|content| content.starts_with(DROPPED_HISTORY))
+        .expect("the oldest rounds are dropped");
+    assert!(dropped.contains("fix the failing build"));
 }
 
 #[tokio::test]
