@@ -53,10 +53,6 @@ pub fn number_to_string(value: f64) -> String {
     }
 }
 
-pub fn js_truthy(value: Option<&Value>) -> bool {
-    value.is_some_and(scarlett_core::domain::js_text::js_truthy)
-}
-
 pub fn js_to_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".to_owned(),

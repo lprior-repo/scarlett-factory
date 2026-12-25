@@ -322,7 +322,7 @@ pub fn parse_created_merge_request(context: &Value) -> Option<String> {
     if context.get("toolName").and_then(Value::as_str) != Some(CREATE_CHANGE_REQUEST_TOOL) {
         return None;
     }
-    if js_truthy(context.get("error")) {
+    if context.get("error").is_some_and(|error| !error.is_null()) {
         return None;
     }
     let url = context.get("output")?.get("url")?.as_str()?;
@@ -573,16 +573,6 @@ fn subscribe_input(target: &SessionTarget, iid: u64, source: SubscriptionSource)
 
 fn refused<E>(message: impl Into<String>) -> SessionSubscriptionError<E> {
     SessionSubscriptionError::Refused(message.into())
-}
-
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
-    }
 }
 
 fn normalize_path(value: &str) -> String {
