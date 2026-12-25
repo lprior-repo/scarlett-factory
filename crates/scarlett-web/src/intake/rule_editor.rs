@@ -1,15 +1,14 @@
-use dioxus::prelude::*;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use super::{
-    ApiError, ErrorNotice, IntakeRoute, LEGACY_EVENT, NewRoute, NewTarget, RoutePatch, Routes,
-    STATUS_EVENTS, Target, conditions::{
+    ApiError, ErrorNotice, IntakeRoute, LEGACY_EVENT, NAME_MAX, NewRoute, NewTarget, RoutePatch,
+    Routes, STATUS_EVENTS, Target,
+    conditions::{
         CONDITION_FIELDS, CONDITION_OPERATORS, condition_drafts, condition_group_editable,
-        condition_group_operator, condition_patch, conditions_match, empty_condition_draft, read_when,
+        condition_group_operator, condition_patch, conditions_match, empty_condition_draft,
+        read_when,
     },
-    form_text, load_routes, update_route, create_route, delete_route, NAME_MAX, retest,
+    create_route, delete_route, form_text, load_routes, retest, update_route,
 };
+use dioxus::prelude::*;
 
 fn rule_problem(name: &str, on: &[&str]) -> Option<&'static str> {
     if name.is_empty() {
@@ -24,7 +23,7 @@ fn rule_problem(name: &str, on: &[&str]) -> Option<&'static str> {
     None
 }
 
-struct RuleFields {
+pub(super) struct RuleFields {
     name: String,
     enabled: bool,
     on: Vec<&'static str>,
@@ -32,9 +31,9 @@ struct RuleFields {
     phase: Option<String>,
     move_to_board: Option<String>,
     join_closed_issue: bool,
-    when: Option<serde_json::Value>,
-    replace_when: bool,
-    clear_when: bool,
+    pub(super) when: Option<serde_json::Value>,
+    pub(super) replace_when: bool,
+    pub(super) clear_when: bool,
 }
 
 impl RuleFields {
@@ -53,25 +52,40 @@ impl RuleFields {
             .unwrap_or_default();
         let enabled = event.get_first("enabled").is_some();
         let target_board_selection = form_text(event, "target-board");
-        let target_board = target_board_selection.clone()
+        let target_board = target_board_selection
+            .clone()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| initial_target.board_key.clone());
         let phase_was_selected = event.get_first("target-phase").is_some();
         let phase_selection = form_text(event, "target-phase").filter(|value| !value.is_empty());
-        let phase = phase_selection.as_deref().and_then(|value| value.split_once("::"));
+        let phase = phase_selection
+            .as_deref()
+            .and_then(|value| value.split_once("::"));
         let phase = match phase {
-            Some((phase_board, phase_key)) if phase_board == target_board => Some(phase_key.to_owned()),
+            Some((phase_board, phase_key)) if phase_board == target_board => {
+                Some(phase_key.to_owned())
+            }
             Some(_) => return Err("Choose a phase on the selected target board.".to_owned()),
-            None if phase_selection.is_some() => return Err("Choose a valid target phase.".to_owned()),
-            None if !phase_was_selected && target_board == initial_target.board_key => initial_target.phase_key.clone(),
+            None if phase_selection.is_some() => {
+                return Err("Choose a valid target phase.".to_owned());
+            }
+            None if !phase_was_selected && target_board == initial_target.board_key => {
+                initial_target.phase_key.clone()
+            }
             None => None,
         };
         let move_to_selection = form_text(event, "target-move-board");
-        let move_to_board = move_to_selection.as_deref().filter(|value| !value.is_empty());
+        let move_to_board = move_to_selection
+            .as_deref()
+            .filter(|value| !value.is_empty());
         let replace_when = event.get_first("replace-conditions").is_some()
             || event.get_first("conditions-enabled").is_some();
         let clear_when = event.get_first("clear-conditions").is_some();
-        let when = if replace_when && !clear_when { read_when(event)? } else { None };
+        let when = if replace_when && !clear_when {
+            read_when(event)?
+        } else {
+            None
+        };
         let join_closed_issue = if event.get_first("target-join-closed").is_some() {
             true
         } else if event.get_first("target-join-closed-present").is_some() {
@@ -149,13 +163,14 @@ fn route_patch<'a>(
         name: (fields.name != saved_name).then_some(fields.name.as_str()),
         enabled: (fields.enabled != saved_enabled).then_some(fields.enabled),
         when: condition_patch(fields, conditions_edited),
-        target: target_changed.then(|| fields.target(fields.join_closed_issue, &saved_target.extra)),
+        target: target_changed
+            .then(|| fields.target(fields.join_closed_issue, &saved_target.extra)),
         on: (fields.on.as_slice() != saved_events).then_some(fields.on.as_slice()),
         expected_revision: revision,
     }
 }
 #[component]
-fn RouteEditor(
+pub(super) fn RouteEditor(
     project_id: String,
     route: IntakeRoute,
     retest: Option<retest::Subject>,
@@ -189,20 +204,26 @@ fn RouteEditor(
     let saved_target = route.target.clone();
     let saved_when = route.when.clone();
     let mut edited_target_board = use_signal(|| saved_target.board_key.clone());
-    let saved_phase_selection = saved_target.phase_key.as_deref()
-        .map(|phase| format!("{}::{phase}", saved_target.board_key)).unwrap_or_default();
+    let saved_phase_selection = saved_target
+        .phase_key
+        .as_deref()
+        .map(|phase| format!("{}::{phase}", saved_target.board_key))
+        .unwrap_or_default();
     let mut edited_target_phase = use_signal(|| saved_phase_selection.clone());
-    let mut edited_target_move = use_signal(|| saved_target.move_to_board_key.clone().unwrap_or_default());
+    let mut edited_target_move =
+        use_signal(|| saved_target.move_to_board_key.clone().unwrap_or_default());
     let mut edited_target_join_closed = use_signal(|| saved_target.join_closed_issue);
     let condition_editable = condition_group_editable(route.when.as_ref());
-    let catalog = use_context::<crate::FactoryShellData>().read().as_ref()
+    let catalog = use_context::<crate::FactoryShellData>()
+        .read()
+        .as_ref()
         .and_then(|result| result.as_ref().ok())
         .map(|(_, catalog)| catalog.clone());
-    let condition_rows = use_signal(|| condition_drafts(route.when.as_ref()));
-    let condition_operator = use_signal(|| condition_group_operator(route.when.as_ref()));
+    let mut condition_rows = use_signal(|| condition_drafts(route.when.as_ref()));
+    let mut condition_operator = use_signal(|| condition_group_operator(route.when.as_ref()));
     let mut conditions_edited = use_signal(|| false);
     let mut clear_conditions = use_signal(|| false);
-    let reset_conditions = {
+    let mut reset_conditions = {
         let when = saved_when.clone();
         let mut condition_rows = condition_rows;
         let mut condition_operator = condition_operator;
@@ -222,17 +243,38 @@ fn RouteEditor(
     let enabled_value = enabled();
     let triggers_changed = checked != saved_events;
     let when_changed = conditions_edited();
-    let condition_rows_changed = condition_editable
-        && !conditions_match(&rows, condition_op, route.when.as_ref());
+    let condition_rows_changed =
+        condition_editable && !conditions_match(&rows, condition_op, route.when.as_ref());
     let target_changed = edited_target_board() != saved_target.board_key
         || edited_target_phase() != saved_phase_selection
         || edited_target_move() != saved_target.move_to_board_key.clone().unwrap_or_default()
         || edited_target_join_closed() != saved_target.join_closed_issue;
-    let changed = name != route.name || triggers_changed || enabled_value != route.enabled || when_changed || condition_rows_changed || target_changed || clear_conditions();
+    let changed = name != route.name
+        || triggers_changed
+        || enabled_value != route.enabled
+        || when_changed
+        || condition_rows_changed
+        || target_changed
+        || clear_conditions();
     let preview = triggers_changed && rule_problem(name.trim(), &checked).is_none();
     let back_to_test = retest
         .as_ref()
         .map(|test| (test.on_back, test.subject.clone()));
+    let shown = catalog.clone();
+    let missing_phase = route.target.phase_key.clone().filter(|phase_key| {
+        edited_target_board() == saved_target.board_key
+            && !shown.as_ref().is_some_and(|catalog| {
+                catalog.boards.iter().any(|board| {
+                    board.id == route.target.board_key
+                        && board.phases.iter().any(|phase| phase.id == *phase_key)
+                })
+            })
+    });
+    let missing_move = route.target.move_to_board_key.clone().filter(|move_to| {
+        !shown
+            .as_ref()
+            .is_some_and(|catalog| catalog.boards.iter().any(|board| board.id == *move_to))
+    });
     let save_project = project_id.clone();
     let reload = {
         let project = project_id.clone();
@@ -259,6 +301,10 @@ fn RouteEditor(
     };
     let discard = {
         let name = route.name.clone();
+        let saved_events = saved_events.clone();
+        let saved_target = saved_target.clone();
+        let saved_phase_selection = saved_phase_selection.clone();
+        let saved_when = saved_when.clone();
         move |_| {
             edited_name.set(name.clone());
             enabled.set(route.enabled);
@@ -267,8 +313,8 @@ fn RouteEditor(
             edited_target_phase.set(saved_phase_selection.clone());
             edited_target_move.set(saved_target.move_to_board_key.clone().unwrap_or_default());
             edited_target_join_closed.set(saved_target.join_closed_issue);
-            condition_rows.set(condition_drafts(route.when.as_ref()));
-            condition_operator.set(condition_group_operator(route.when.as_ref()));
+            condition_rows.set(condition_drafts(saved_when.as_ref()));
+            condition_operator.set(condition_group_operator(saved_when.as_ref()));
             conditions_edited.set(false);
             clear_conditions.set(false);
             error.set(None);
@@ -317,7 +363,6 @@ fn RouteEditor(
                     return;
                 }
                 let conditions_edited = conditions_edited();
-                let clear_conditions = clear_conditions();
                 let fields = match RuleFields::read(&event, &events, &saved_target) {
                     Ok(fields) => fields,
                     Err(problem) => {
@@ -344,10 +389,12 @@ fn RouteEditor(
                 busy.set(true);
                 error.set(None);
                 let (project, id) = (save_project.clone(), route_id.clone());
+                let (saved_name, saved_enabled, target, events) =
+                    (route.name.clone(), route.enabled, saved_target.clone(), saved_events.clone());
                 spawn(async move {
-                    let fields = RuleFields { join_closed_issue: saved_target.join_closed_issue, ..fields };
+                    let fields = RuleFields { join_closed_issue: target.join_closed_issue, ..fields };
                     let patch = route_patch(
-                        &fields, &route.name, route.enabled, &route.target, &saved_events,
+                        &fields, &saved_name, saved_enabled, &target, &events,
                         conditions_edited, revision,
                     );
                     let outcome = update_route(&project, &id, &patch).await;
@@ -376,7 +423,11 @@ fn RouteEditor(
                 "Enabled" }
             label { r#for: "edit-target-board-{route.id}", "Board" }
             select { id: "edit-target-board-{route.id}", name: "target-board", value: "{edited_target_board}", disabled: busy(),
-            if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                oninput: move |event| {
+                    edited_target_board.set(event.value());
+                    edited_target_phase.set(String::new());
+                },
+            if let Some(catalog) = &shown {
                 if !catalog.boards.iter().any(|board| board.id == route.target.board_key) {
                         option { value: "{route.target.board_key}", "Unavailable board: {route.target.board_key}" }
                     }
@@ -386,24 +437,15 @@ fn RouteEditor(
                 } else {
                     option { value: "{route.target.board_key}", "{route.target.board_key}" }
                 }
-                oninput: move |event| {
-                    edited_target_board.set(event.value());
-                    edited_target_phase.set(String::new());
-                }
             }
             label { r#for: "edit-target-phase-{route.id}", "Phase" }
             select { id: "edit-target-phase-{route.id}", name: "target-phase", value: "{edited_target_phase}", disabled: busy(),
+                oninput: move |event| edited_target_phase.set(event.value()),
                 option { value: "", "No phase" }
-                if let Some(phase_key) = route.target.phase_key.as_deref()
-                    && edited_target_board() == saved_target.board_key {
-                    let available = use_context::<crate::FactoryShellData>().read().as_ref()
-                        .and_then(|result| result.as_ref().ok())
-                        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == route.target.board_key && board.phases.iter().any(|phase| phase.id == phase_key)));
-                    if !available {
-                        option { value: "{route.target.board_key}::{phase_key}", selected: true, "Unavailable phase: {phase_key}" }
-                    }
+                if let Some(phase_key) = &missing_phase {
+                    option { value: "{route.target.board_key}::{phase_key}", selected: true, "Unavailable phase: {phase_key}" }
                 }
-                if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                if let Some(catalog) = &shown {
                     for board in &catalog.boards {
                         if board.id == edited_target_board() {
                             for phase in &board.phases {
@@ -413,20 +455,14 @@ fn RouteEditor(
                         }
                     }
                 }
-                oninput: move |event| edited_target_phase.set(event.value())
             }
             label { r#for: "edit-target-move-{route.id}", "Move existing card to board" }
             select { id: "edit-target-move-{route.id}", name: "target-move-board", value: "{edited_target_move}", disabled: busy(),
                 option { value: "", "Do not move" }
-                if let Some(move_to) = route.target.move_to_board_key.as_deref() {
-                    let available = use_context::<crate::FactoryShellData>().read().as_ref()
-                        .and_then(|result| result.as_ref().ok())
-                        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == move_to));
-                    if !available {
-                        option { value: "{move_to}", selected: true, "Unavailable board: {move_to}" }
-                    }
+                if let Some(move_to) = &missing_move {
+                    option { value: "{move_to}", selected: true, "Unavailable board: {move_to}" }
                 }
-                if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                if let Some(catalog) = &shown {
                     for board in &catalog.boards {
                         option { key: "{board.id}", value: "{board.id}", "{board.title}" }
                     }
@@ -463,12 +499,12 @@ fn RouteEditor(
                 fieldset {
                     legend { "Conditions (AND or OR)" }
                 select { name: "conditions-operator", disabled: busy(), value: "{condition_op}",
-                    option { value: "AND", "AND" }
-                    option { value: "OR", "OR" }
                     oninput: move |event| {
                         condition_operator.set(if event.value() == "OR" { "OR" } else { "AND" });
                         conditions_edited.set(true);
                     },
+                    option { value: "AND", "AND" }
+                    option { value: "OR", "OR" }
                 }
                 input { r#type: "hidden", name: "condition-count", value: "{rows.len()}" }
                 for (index, row) in rows.iter().enumerate() {
@@ -476,31 +512,31 @@ fn RouteEditor(
                         input { r#type: "hidden", name: "condition-{index}-original-field", value: "{row.field}" }
                         input { r#type: "hidden", name: "condition-{index}-original-operator", value: "{row.operator}" }
                         select { name: "condition-{index}-field", disabled: busy(), value: "{row.field}",
-                            for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
                             oninput: move |event| {
                                 condition_rows.with_mut(|rows| rows[index].field = event.value());
                                 conditions_edited.set(true);
                             },
+                            for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
                         }
                         select { name: "condition-{index}-operator", disabled: busy(), value: "{row.operator}",
-                            for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
                             oninput: move |event| {
                                 condition_rows.with_mut(|rows| rows[index].operator = event.value());
                                 conditions_edited.set(true);
                             },
+                            for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
                         }
                         if !matches!(row.operator.as_str(), "exists" | "not_exists") {
                             select { name: "condition-{index}-value-type", disabled: busy(), value: "{row.value_type}",
+                                oninput: move |event| {
+                                    condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" });
+                                    conditions_edited.set(true);
+                                },
                                 option { value: "string", "Text" }
                                 option { value: "number", "Number" }
                                 option { value: "boolean", "True / false" }
                                 if matches!(row.operator.as_str(), "in" | "not_in") {
                                     option { value: "mixed", "Mixed scalar list" }
                                 }
-                                oninput: move |event| {
-                                    condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" });
-                                    conditions_edited.set(true);
-                                },
                             }
                             label { "Value (lists: one value per line)"
                                 textarea { name: "condition-{index}-value", disabled: busy(), value: "{row.value}",
@@ -555,13 +591,15 @@ fn RouteEditor(
                     retest::Comparison { project_id, subject: test, on: checked }
                 }
             }
-            button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
-            if changed {
-                button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
-            } else if !conflict() {
-                button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+            crate::ui::Actions {
+                crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict(), "Save rule" }
+                if changed {
+                    button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+                } else if !conflict() {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+                }
+                button { class: "danger", r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             }
-            button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             if conflict() {
                 p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
                     "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
@@ -577,7 +615,7 @@ fn RouteEditor(
 mod intake_rule_tests;
 
 #[component]
-fn RuleForm(
+pub(super) fn RuleForm(
     project_id: String,
     board_key: String,
     notice: Signal<Option<String>>,
@@ -587,12 +625,28 @@ fn RuleForm(
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let shell = use_context::<crate::FactoryShellData>();
-    let catalog = shell.read().as_ref().and_then(|result| result.as_ref().ok()).map(|(_, catalog)| catalog.clone());
+    let catalog = shell
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|(_, catalog)| catalog.clone());
     let mut draft_board = use_signal(|| board_key.clone());
     let mut draft_phase = use_signal(String::new);
     let mut draft_condition_rows = use_signal(|| vec![empty_condition_draft()]);
     let mut draft_condition_operator = use_signal(|| "AND".to_owned());
     let mut draft_conditions_enabled = use_signal(|| false);
+    let missing_draft_phase = draft_phase()
+        .split_once("::")
+        .filter(|(board_id, phase_key)| {
+            *board_id == draft_board()
+                && !catalog.as_ref().is_some_and(|catalog| {
+                    catalog.boards.iter().any(|board| {
+                        board.id == *board_id
+                            && board.phases.iter().any(|phase| phase.id == *phase_key)
+                    })
+                })
+        })
+        .map(|(_, phase_key)| phase_key.to_owned());
     rsx! {
         form { class: "intake-editor", "data-testid": "intake-draft-form",
             onsubmit: move |event: Event<FormData>| {
@@ -653,18 +707,19 @@ fn RuleForm(
             label { r#for: "draft-target-board", "Target board" }
             select { id: "draft-target-board", name: "target-board", required: true,
                 value: "{draft_board}", disabled: busy(),
+                oninput: move |event| {
+                    draft_board.set(event.value());
+                    draft_phase.set(String::new());
+                },
                 if let Some(catalog) = &catalog {
                     for board in &catalog.boards {
                         option { key: "{board.id}", value: "{board.id}", "{board.title}" }
                     }
                 }
-                oninput: move |event| {
-                    draft_board.set(event.value());
-                    draft_phase.set(String::new());
-                }
             }
             label { r#for: "draft-target-phase", "Target phase" }
             select { id: "draft-target-phase", name: "target-phase", disabled: busy(), value: "{draft_phase}",
+                oninput: move |event| draft_phase.set(event.value()),
                 option { value: "", "No phase" }
                 if let Some(catalog) = &catalog {
                     for board in &catalog.boards {
@@ -675,14 +730,9 @@ fn RuleForm(
                         }
                     }
                 }
-                let selected_phase_exists = draft_phase().split_once("::").is_some_and(|(board_id, phase_key)|
-                    catalog.as_ref().is_some_and(|catalog| catalog.boards.iter().any(|board| board.id == board_id && board.phases.iter().any(|phase| phase.id == phase_key))));
-                if let Some((phase_board, phase_key)) = draft_phase().split_once("::") {
-                    if !selected_phase_exists && phase_board == draft_board() {
-                        option { value: "{draft_phase}", "Unavailable phase: {phase_key}" }
-                    }
+                if let Some(phase_key) = &missing_draft_phase {
+                    option { value: "{draft_phase}", "Unavailable phase: {phase_key}" }
                 }
-                oninput: move |event| draft_phase.set(event.value())
             }
             label { r#for: "draft-target-move", "Move existing card to board" }
             select { id: "draft-target-move", name: "target-move-board", disabled: busy(),
@@ -701,30 +751,30 @@ fn RuleForm(
                 fieldset {
                     legend { "Condition (AND or OR)" }
                 select { name: "conditions-operator", disabled: busy(), value: "{draft_condition_operator}",
+                    oninput: move |event| draft_condition_operator.set(event.value()),
                     option { value: "AND", "AND" }
                     option { value: "OR", "OR" }
-                    oninput: move |event| draft_condition_operator.set(event.value())
                 }
                 input { r#type: "hidden", name: "condition-count", value: "{draft_condition_rows.read().len()}" }
                 for (index, row) in draft_condition_rows().iter().enumerate() {
                     fieldset { key: "draft-condition-{index}",
                         select { name: "condition-{index}-field", disabled: busy(), value: "{row.field}",
+                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value()),
                             for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
-                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value())
                         }
                         select { name: "condition-{index}-operator", disabled: busy(), value: "{row.operator}",
+                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].operator = event.value()),
                             for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
-                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].operator = event.value())
                         }
                         if !matches!(row.operator.as_str(), "exists" | "not_exists") {
                             select { name: "condition-{index}-value-type", disabled: busy(), value: "{row.value_type}",
+                                oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" }),
                                 option { value: "string", "Text" }
                                 option { value: "number", "Number" }
                                 option { value: "boolean", "True / false" }
                                 if matches!(row.operator.as_str(), "in" | "not_in") {
                                     option { value: "mixed", "Mixed scalar list" }
                                 }
-                                oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" })
                             }
                             label { "Value (lists: one value per line)"
                                 textarea { name: "condition-{index}-value", disabled: busy(), value: "{row.value}",
@@ -747,7 +797,7 @@ fn RuleForm(
                     label { input { r#type: "checkbox", name: "{event}" } "{event}" }
                 }
             }
-            button { r#type: "submit", disabled: busy(), "Create rule" }
+            crate::ui::Button { primary: true, submit: true, disabled: busy(), "Create rule" }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }

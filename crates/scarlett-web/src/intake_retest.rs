@@ -116,6 +116,7 @@ mod tests {
                 phase_key: Some(format!("{board_key}-phase")),
                 move_to_board_key: Some(format!("{board_key}-destination")),
                 join_closed_issue: true,
+                extra: serde_json::Map::new(),
             },
             on: vec![format!("{id}.event")],
             problems: Vec::new(),
