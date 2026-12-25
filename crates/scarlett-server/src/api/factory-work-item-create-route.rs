@@ -10,7 +10,6 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_audit_write::{self, Event};
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_feed_events::Feed;
 use super::factory_intake_bootstrap::ensure as ensure_intake_routes;
 use super::factory_intake_order_compare::{
@@ -19,6 +18,7 @@ use super::factory_intake_order_compare::{
 use super::factory_intake_order_routes::routes as intake_routes;
 use super::factory_intake_order_store::{read_order, uses_intake_order};
 use super::factory_intake_registry::registry_snapshot;
+use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
 use super::factory_work_item_create_store::{BoardEntry, Filing, Opened, file_work_card};
@@ -117,8 +117,7 @@ pub(super) async fn handle(
         }
     };
     let Some(board) = boards.iter().find(|board| {
-        board.arrival.id == board_key
-            && !(board_key == "review" && !review_target_available)
+        board.arrival.id == board_key && !(board_key == "review" && !review_target_available)
     }) else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,

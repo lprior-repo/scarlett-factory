@@ -305,7 +305,8 @@ async fn mounted_create_commits_filing_and_bump_when_nothing_fails() -> Result<(
 }
 
 #[tokio::test]
-async fn create_accepts_work_and_stored_review_with_active_review_card() -> Result<(), Box<dyn Error>> {
+async fn create_accepts_work_and_stored_review_with_active_review_card()
+-> Result<(), Box<dyn Error>> {
     let (router, pool, _db, project) = mounted("active-review-create").await?;
     sqlx::query(
         r#"INSERT INTO factory_boards
@@ -347,7 +348,10 @@ async fn create_accepts_work_and_stored_review_with_active_review_card() -> Resu
     .execute(&pool)
     .await?;
 
-    for (title, board) in [("Work while Review active", "work"), ("Review while active", "review")] {
+    for (title, board) in [
+        ("Work while Review active", "work"),
+        ("Review while active", "review"),
+    ] {
         let response = post(
             &router,
             &format!("/web/factory/projects/{project}/work-items"),
@@ -359,13 +363,17 @@ async fn create_accepts_work_and_stored_review_with_active_review_card() -> Resu
         let payload: Value = serde_json::from_slice(&bytes)?;
         assert_eq!(payload["workItem"]["title"], json!(title));
         assert_eq!(payload["workItem"]["board"], json!(board));
-        let card_id = payload["workItem"]["id"].as_str().ok_or("card ID missing")?;
+        let card_id = payload["workItem"]["id"]
+            .as_str()
+            .ok_or("card ID missing")?;
         let card_route = format!("/web/factory/projects/{project}/work-items?workItemId={card_id}");
         let response = get(&router, &card_route).await?;
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
         let fetched: Value = serde_json::from_slice(&bytes)?;
-        let cards = fetched["workItems"].as_array().ok_or("work items missing")?;
+        let cards = fetched["workItems"]
+            .as_array()
+            .ok_or("work items missing")?;
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0]["id"], json!(card_id));
         assert_eq!(cards[0]["board"], json!(board));
@@ -515,7 +523,8 @@ async fn preview_keeps_stored_review_then_work_winners() -> Result<(), Box<dyn E
     Ok(())
 }
 #[tokio::test]
-async fn retired_review_preview_uses_pull_request_card_and_rejects_explicit_create() -> Result<(), Box<dyn Error>> {
+async fn retired_review_preview_uses_pull_request_card_and_rejects_explicit_create()
+-> Result<(), Box<dyn Error>> {
     let (router, pool, _db, project) = mounted("retired-review-create").await?;
     sqlx::query(
         r#"INSERT INTO factory_work_items
@@ -582,7 +591,10 @@ async fn retired_review_preview_uses_pull_request_card_and_rejects_explicit_crea
     let cards = stored["workItems"].as_array().ok_or("work items missing")?;
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0]["board"], json!("review"));
-    assert_eq!(cards[0]["workItem"]["sources"][0]["sourceType"], json!("pull-request"));
+    assert_eq!(
+        cards[0]["workItem"]["sources"][0]["sourceType"],
+        json!("pull-request")
+    );
 
     let preview = post(
         &router,
@@ -594,7 +606,10 @@ async fn retired_review_preview_uses_pull_request_card_and_rejects_explicit_crea
     let bytes = timeout(REQUEST_LIMIT, to_bytes(preview.into_body(), 64 * 1024)).await??;
     let preview: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(preview["placement"], Value::Null);
-    assert_eq!(preview["reason"], json!("The Review board is not installed, so this placement is unavailable."));
+    assert_eq!(
+        preview["reason"],
+        json!("The Review board is not installed, so this placement is unavailable.")
+    );
     assert_eq!(preview["current"]["boardKey"], json!("review"));
     assert_eq!(preview["current"]["phase"], json!("ready"));
     assert_eq!(preview["moves"][0]["outcome"], json!("moves"));
