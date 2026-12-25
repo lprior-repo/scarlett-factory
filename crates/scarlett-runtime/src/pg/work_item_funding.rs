@@ -1022,6 +1022,51 @@ pub async fn mark_unknown_in(
         .ok_or(FundingError::TicketConflict)
 }
 
+pub(crate) async fn record_provider_requests(
+    pool: &PgPool,
+    ticket_id: &str,
+    requests: &str,
+    replace: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE factory_work_item_funding_tickets SET provider_requests = $2 \
+         WHERE ticket_id = $1::uuid AND ($3 OR provider_requests IS NULL)",
+    )
+    .bind(ticket_id)
+    .bind(requests)
+    .bind(replace)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub(crate) struct UnpricedCall {
+    pub ticket_id: String,
+    pub provider_requests: String,
+    pub reserved_microusd: i64,
+}
+
+pub(crate) async fn claim_unpriced_calls(
+    pool: &PgPool,
+    limit: u16,
+) -> Result<Vec<UnpricedCall>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH due AS ( \
+             SELECT ticket_id FROM factory_work_item_funding_tickets \
+             WHERE status = 'unknown' AND provider_requests !~ '[?](,|$)' \
+             AND (cost_checked_at IS NULL OR clock_timestamp() - cost_checked_at >= \
+                  GREATEST(interval '1 minute', (clock_timestamp() - created_at) / 8)) \
+             ORDER BY cost_checked_at NULLS FIRST, created_at LIMIT $1 FOR UPDATE SKIP LOCKED) \
+         UPDATE factory_work_item_funding_tickets call SET cost_checked_at = clock_timestamp() \
+         FROM due WHERE call.ticket_id = due.ticket_id \
+         RETURNING call.ticket_id::text, call.provider_requests, call.reserved_microusd",
+    )
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await
+}
+
 /// Marks up to `limit` tickets still `held` by a dead lease as `unknown`. The
 /// reservation stays held: only the call's own late result or an operator can
 /// settle it.

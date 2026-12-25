@@ -1,23 +1,28 @@
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use serde_json::Value;
 use sqlx::PgPool;
 use thiserror::Error;
 
 use crate::funding_policy::{FundingAuthorization, ModelPricing};
 use crate::pg::work_item_funding::{
-    AttemptIdentity, CallTicket, FundingError, mark_unknown_because, reserve_next_call,
-    settle_call, settle_call_because,
+    AttemptIdentity, CallTicket, FundingError, claim_unpriced_calls, mark_unknown_because,
+    record_provider_requests, reserve_next_call, settle_call, settle_call_because,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream, TurnFuture,
 };
 
-use super::CompletedUsage;
 use super::provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
+use super::{CallReceipt, CompletedUsage, RequestCosts};
+
+const COST_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
+const COST_LOOKUP_BATCH: u16 = 64;
+const COST_LOOKUPS_AT_ONCE: usize = 8;
 
 #[derive(Debug, Error)]
 pub enum FundedProviderError {
@@ -138,7 +143,8 @@ impl AsyncChatProvider for FundedControllerProvider {
             let (reply, usage) = match self.inner.stream_with_usage(body, cancel).await {
                 Ok(result) => result,
                 Err(error) => {
-                    hold_unknown(&self.pool, &ticket, "the provider request failed").await;
+                    hold_unknown(&self.pool, &ticket.ticket_id, "the provider request failed")
+                        .await;
                     return Err(error);
                 }
             };
@@ -152,6 +158,7 @@ impl AsyncChatProvider for FundedControllerProvider {
                         self.observe_settlement.clone(),
                     );
                     funded.pricing = self.authorization.pricing().cloned();
+                    funded.costs = self.inner.request_costs();
                     Ok(AsyncChatReply::Stream(Box::pin(funded)))
                 }
                 reply @ AsyncChatReply::Status { status, .. } => {
@@ -169,6 +176,8 @@ struct FundedStream {
     pool: PgPool,
     ticket: Option<CallTicket>,
     pricing: Option<ModelPricing>,
+    costs: Option<RequestCosts>,
+    receipt_saved: bool,
     ended: bool,
     finalizing: Option<TurnFuture<'static, bool>>,
     pending_error: Option<FactoryError>,
@@ -189,6 +198,8 @@ impl FundedStream {
             pool,
             ticket: Some(ticket),
             pricing: None,
+            costs: None,
+            receipt_saved: false,
             ended: false,
             finalizing: None,
             pending_error: None,
@@ -196,7 +207,24 @@ impl FundedStream {
         }
     }
 
-    /// Settles the call when its usage is complete, however the stream ended.
+    fn save_receipt(&mut self) {
+        if self.receipt_saved {
+            return;
+        }
+        self.receipt_saved = true;
+        if let (Some(receipt), Some(ticket)) = (self.usage.receipt(), &self.ticket)
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let (pool, id) = (self.pool.clone(), ticket.ticket_id.clone());
+            handle.spawn(async move {
+                let requests = receipt.to_string();
+                if let Err(error) = record_provider_requests(&pool, &id, &requests, false).await {
+                    tracing::warn!(ticket_id = %id, %error, "a running call's provider requests were not recorded");
+                }
+            });
+        }
+    }
+
     fn finalize(&mut self) {
         self.finalizing = self.finalization();
     }
@@ -205,6 +233,30 @@ impl FundedStream {
         let ticket = self.ticket.clone()?;
         let pool = self.pool.clone();
         let outcome = self.usage.take_terminal();
+        let observer = self.settle_observer.clone();
+        if let Some(mut receipt) = self.usage.receipt() {
+            let costs = self.costs.clone();
+            return Some(Box::pin(async move {
+                let usage = match outcome {
+                    Some(ProviderUsageOutcome::Completed(usage)) => Some(usage),
+                    _ => None,
+                };
+                if let Some(charge) = usage
+                    .as_ref()
+                    .and_then(|usage| usage.provider_reported_cost)
+                {
+                    receipt.answer_charged(charge);
+                }
+                let id = &ticket.ticket_id;
+                let reserved = ticket.reserved_microusd;
+                let settled =
+                    settle_receipt(&pool, id, reserved, &mut receipt, costs.as_ref()).await;
+                if settled && let (Some(observer), Some(usage)) = (observer, usage) {
+                    observer(id, &usage);
+                }
+                true
+            }));
+        }
         match outcome {
             Some(ProviderUsageOutcome::HttpFailure(status)) => {
                 return Some(Box::pin(async move {
@@ -219,11 +271,10 @@ impl FundedStream {
             _ => {}
         }
         let charge = resolve_charge(outcome, &ticket, self.pricing.as_ref());
-        let observer = self.settle_observer.clone();
         Some(Box::pin(async move {
             let (usage, actual, bound) = match charge {
                 Ok(charge) => charge,
-                Err(reason) => return hold_unknown(&pool, &ticket, &reason).await,
+                Err(reason) => return hold_unknown(&pool, &ticket.ticket_id, &reason).await,
             };
             let settled = match bound {
                 Some(reason) => settle_call_because(&pool, &ticket.ticket_id, actual, reason).await,
@@ -238,7 +289,7 @@ impl FundedStream {
                 }
                 Err(error) => {
                     let reason = format!("settling {actual} micro-USD failed: {error}");
-                    hold_unknown(&pool, &ticket, &reason).await
+                    hold_unknown(&pool, &ticket.ticket_id, &reason).await
                 }
             }
         }))
@@ -270,7 +321,10 @@ impl Stream for FundedStream {
             return Poll::Ready(None);
         }
         match self.inner.as_mut().poll_next(cx) {
-            Poll::Ready(Some(Ok(item))) => Poll::Ready(Some(Ok(item))),
+            Poll::Ready(Some(Ok(item))) => {
+                self.save_receipt();
+                Poll::Ready(Some(Ok(item)))
+            }
             Poll::Ready(Some(Err(error))) => {
                 self.ended = true;
                 self.pending_error = Some(error);
@@ -327,12 +381,12 @@ impl Drop for FundedStream {
 
 /// Keeps the whole reservation held and records why. If this cannot be
 /// written the ticket stays `held` until maintenance finds its lease dead.
-async fn hold_unknown(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool {
-    tracing::warn!(ticket_id = %ticket.ticket_id, reason, "provider call charge is unknown");
-    match mark_unknown_because(pool, &ticket.ticket_id, reason).await {
+async fn hold_unknown(pool: &PgPool, ticket_id: &str, reason: &str) -> bool {
+    tracing::warn!(%ticket_id, reason, "provider call charge is unknown");
+    match mark_unknown_because(pool, ticket_id, reason).await {
         Ok(_) => true,
         Err(error) => {
-            tracing::error!(ticket_id = %ticket.ticket_id, %error, "unknown charge was not recorded");
+            tracing::error!(%ticket_id, %error, "unknown charge was not recorded");
             false
         }
     }
@@ -346,7 +400,7 @@ async fn finish_http_failure(pool: &PgPool, ticket: &CallTicket, status: u16) ->
         settle_free(pool, ticket, &reason).await
     } else {
         let reason = format!("the provider answered with HTTP status {status}");
-        hold_unknown(pool, ticket, &reason).await
+        hold_unknown(pool, &ticket.ticket_id, &reason).await
     }
 }
 
@@ -354,9 +408,71 @@ async fn settle_free(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool {
     match settle_call_because(pool, &ticket.ticket_id, 0, reason).await {
         Ok(_) => true,
         Err(error) => {
-            hold_unknown(pool, ticket, &format!("settling at zero failed: {error}")).await
+            hold_unknown(
+                pool,
+                &ticket.ticket_id,
+                &format!("settling at zero failed: {error}"),
+            )
+            .await
         }
     }
+}
+
+async fn settle_receipt(
+    pool: &PgPool,
+    ticket_id: &str,
+    reserved_microusd: i64,
+    receipt: &mut CallReceipt,
+    costs: Option<&RequestCosts>,
+) -> bool {
+    let reported = receipt.total().is_some();
+    let cost = tokio::time::timeout(COST_LOOKUP_LIMIT, receipt.settle(costs))
+        .await
+        .unwrap_or_else(|_| Err("reading the provider's request records timed out".to_owned()));
+    if let Err(error) = record_provider_requests(pool, ticket_id, &receipt.to_string(), true).await
+    {
+        tracing::error!(%ticket_id, %error, "the call's provider requests were not recorded");
+    }
+    let reason = match cost {
+        Ok(actual) if actual > reserved_microusd => {
+            format!(
+                "the exact charge of {actual} micro-USD exceeds the {reserved_microusd} reserved"
+            )
+        }
+        Ok(actual) => {
+            let settled = if reported {
+                settle_call(pool, ticket_id, actual).await
+            } else {
+                let reason = "the charge was read from the provider's request records";
+                settle_call_because(pool, ticket_id, actual, reason).await
+            };
+            match settled {
+                Ok(_) => return true,
+                Err(error) => format!("settling {actual} micro-USD failed: {error}"),
+            }
+        }
+        Err(reason) => reason,
+    };
+    hold_unknown(pool, ticket_id, &reason).await;
+    false
+}
+
+pub async fn settle_unpriced_calls(
+    pool: &PgPool,
+    costs: &RequestCosts,
+) -> Result<usize, sqlx::Error> {
+    let due = claim_unpriced_calls(pool, COST_LOOKUP_BATCH).await?;
+    let settled = futures::stream::iter(due)
+        .map(|call| async move {
+            let mut receipt = CallReceipt::parse(&call.provider_requests);
+            let reserved = call.reserved_microusd;
+            settle_receipt(pool, &call.ticket_id, reserved, &mut receipt, Some(costs)).await
+        })
+        .buffer_unordered(COST_LOOKUPS_AT_ONCE)
+        .filter(|settled| std::future::ready(*settled))
+        .count()
+        .await;
+    Ok(settled)
 }
 
 fn resolve_charge(
@@ -364,9 +480,6 @@ fn resolve_charge(
     ticket: &CallTicket,
     pricing: Option<&ModelPricing>,
 ) -> Result<(CompletedUsage, i64, Option<&'static str>), String> {
-    if let Some((usage, amount)) = terminal_charge(outcome.clone(), ticket) {
-        return Ok((usage, amount, None));
-    }
     let usage = match outcome {
         Some(ProviderUsageOutcome::Completed(usage)) => usage,
         Some(ProviderUsageOutcome::Partial(_)) => {
@@ -379,77 +492,35 @@ fn resolve_charge(
             return Err("the call ended without provider usage".to_owned());
         }
     };
-    if usage.provider_reported_cost.is_some() {
-        return Err("the provider-reported charge is not usable for this ticket".to_owned());
-    }
-    let pricing = pricing.ok_or("no pricing is configured for this funding entry")?;
     if usage.provider.as_deref() != Some(ticket.provider.as_str()) {
         return Err("the usage is not attributed to the funded provider".to_owned());
     }
-    let model = usage
-        .model
-        .as_deref()
-        .ok_or("the provider reported no model")?;
-    if model != ticket.model && !pricing.covers_reported_model(model) {
-        return Err(format!(
-            "the pricing does not cover reported model {model:?}"
-        ));
-    }
-    let amount = pricing
-        .charge_microusd(&usage.billable)
-        .map_err(|error| error.to_string())?;
+    let (amount, bound) = match usage.provider_reported_cost {
+        Some(amount) => (amount, None),
+        None => {
+            let pricing = pricing.ok_or("no pricing is configured for this funding entry")?;
+            let model = usage
+                .model
+                .as_deref()
+                .ok_or("the provider reported no model")?;
+            if model != ticket.model && !pricing.covers_reported_model(model) {
+                return Err(format!(
+                    "the pricing does not cover reported model {model:?}"
+                ));
+            }
+            let amount = pricing
+                .charge_microusd(&usage.billable)
+                .map_err(|error| error.to_string())?;
+            (amount, pricing.upper_bound_reason(&usage.billable))
+        }
+    };
     if amount > ticket.reserved_microusd {
         return Err(format!(
-            "the computed charge of {amount} micro-USD exceeds the {} reserved",
+            "the charge of {amount} micro-USD exceeds the {} reserved",
             ticket.reserved_microusd
         ));
     }
-    let bound = pricing.upper_bound_reason(&usage.billable);
     Ok((usage, amount, bound))
-}
-
-fn terminal_charge(
-    outcome: Option<ProviderUsageOutcome>,
-    ticket: &CallTicket,
-) -> Option<(CompletedUsage, i64)> {
-    let Some(ProviderUsageOutcome::Completed(usage)) = outcome else {
-        return None;
-    };
-    let amount = exact_charge(&usage, ticket)?;
-    Some((usage, amount))
-}
-
-fn exact_charge(usage: &CompletedUsage, ticket: &CallTicket) -> Option<i64> {
-    if usage.provider.as_deref() != Some(ticket.provider.as_str())
-        || usage.model.as_deref() != Some(ticket.model.as_str())
-    {
-        return None;
-    }
-    let cost = usage.provider_reported_cost.as_deref()?;
-    decimal_microusd(cost).filter(|amount| *amount <= ticket.reserved_microusd)
-}
-
-fn decimal_microusd(value: &str) -> Option<i64> {
-    if value.is_empty() || value.len() > 20 || value.starts_with('-') || value.starts_with('+') {
-        return None;
-    }
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-    if whole.is_empty()
-        || !whole.bytes().all(|byte| byte.is_ascii_digit())
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-        || fraction.len() > 6
-    {
-        return None;
-    }
-    let whole = whole.parse::<i64>().ok()?;
-    let fractional = if fraction.is_empty() {
-        0
-    } else {
-        let digits = fraction.parse::<i64>().ok()?;
-        let scale = [1_000_000, 100_000, 10_000, 1_000, 100, 10, 1].get(fraction.len())?;
-        digits.checked_mul(*scale)?
-    };
-    whole.checked_mul(1_000_000)?.checked_add(fractional)
 }
 
 #[cfg(test)]
@@ -511,76 +582,5 @@ mod tests {
             Poll::Ready(None)
         ));
         assert!(stream.ticket.is_none());
-    }
-
-    #[test]
-    fn charge_ignores_catalog_estimate_and_requires_exact_attribution_and_ticket_bound() {
-        let ticket = CallTicket {
-            ticket_id: "ticket".to_owned(),
-            identity: AttemptIdentity {
-                pending_start_id: "00000000-0000-4000-8000-000000000001".to_owned(),
-                org_id: "org".to_owned(),
-                factory_project_id: "project".to_owned(),
-                work_item_id: "item".to_owned(),
-                work_item_generation: 1,
-                attempt_ordinal: 1,
-                parent: None,
-                lease_owner: "owner".to_owned(),
-                claim_generation: 1,
-            },
-            call_number: 1,
-            provider: "provider".to_owned(),
-            model: "model".to_owned(),
-            scope: "scope".to_owned(),
-            reserved_microusd: 300_000,
-            actual_microusd: None,
-            status: crate::pg::work_item_funding::CallStatus::Held,
-        };
-        let mut usage = CompletedUsage {
-            provider: Some(Arc::from("provider")),
-            model: Some("model".to_owned()),
-            started_at: std::time::SystemTime::UNIX_EPOCH,
-            ended_at: std::time::SystemTime::UNIX_EPOCH,
-            provider_reported_cost: None,
-            billable: super::super::BillableTokens::default(),
-            usage: rig_core::completion::Usage::default(),
-        };
-        assert_eq!(exact_charge(&usage, &ticket), None);
-        assert_eq!(
-            terminal_charge(Some(ProviderUsageOutcome::Missing), &ticket),
-            None
-        );
-        assert_eq!(
-            terminal_charge(Some(ProviderUsageOutcome::Pending), &ticket),
-            None
-        );
-        let partial = super::super::PartialUsage {
-            provider: Some(Arc::from("provider")),
-            model: Some("model".to_owned()),
-            started_at: std::time::SystemTime::UNIX_EPOCH,
-            interrupted_at: std::time::SystemTime::UNIX_EPOCH,
-            usage: rig_core::completion::Usage::default(),
-        };
-        assert_eq!(
-            terminal_charge(Some(ProviderUsageOutcome::Partial(partial)), &ticket),
-            None
-        );
-        usage.usage.cost = Some(rig_core::completion::Cost::from_total(0.0));
-        assert_eq!(exact_charge(&usage, &ticket), None);
-        usage.provider_reported_cost = Some("0.000001".to_owned());
-        assert_eq!(exact_charge(&usage, &ticket), Some(1));
-        usage.provider_reported_cost = Some("0.300001".to_owned());
-        assert_eq!(exact_charge(&usage, &ticket), None);
-        usage.provider_reported_cost = Some("0".to_owned());
-        usage.model = Some("other-model".to_owned());
-        assert_eq!(exact_charge(&usage, &ticket), None);
-        usage.model = Some("model".to_owned());
-        assert_eq!(exact_charge(&usage, &ticket), Some(0));
-        assert_eq!(decimal_microusd("1.234567"), Some(1_234_567));
-        assert_eq!(decimal_microusd("1."), Some(1_000_000));
-        assert_eq!(decimal_microusd("0.0000001"), None);
-        assert_eq!(decimal_microusd("-1"), None);
-        assert_eq!(decimal_microusd(" 1"), None);
-        assert_eq!(decimal_microusd("9223372036854.775808"), None);
     }
 }

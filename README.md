@@ -25,8 +25,11 @@ exercise this path.
 For funded dispatch, set `SCARLETT_FUNDING_POLICY` to an absolute path. One
 entry can fund a whole project, with `projectLimitMicrousd` as its spending cap.
 `retryPolicy.reservationMicrousd` is the budget for each attempt, including the
-first. Without `pricing`, each successful call keeps its full
-reservation until an operator settles it. The [spending policy](docs/operations.md#5-spending-policy)
+first. Each call settles at the exact charge Surplus reports. When a reply
+carries none, as after an interruption, Scarlett reads it from Surplus's request
+records and holds the full reservation until they give a final charge. `pricing`
+applies only to providers that report no charge; without it, their calls keep
+the full reservation until an operator settles them. The [spending policy](docs/operations.md#5-spending-policy)
 section gives the prices, the failure rules and the settlement commands.
 
 ## Scarlett Factory v4 specification

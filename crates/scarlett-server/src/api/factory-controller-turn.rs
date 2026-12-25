@@ -30,7 +30,9 @@ use scarlett_runtime::pg::memory_threads::MemoryThreadError;
 use scarlett_runtime::pg::work_item_funding::{self, AttemptIdentity as FundingAttemptIdentity};
 use scarlett_runtime::providers::RigChatProvider;
 use scarlett_runtime::providers::funded_controller::FundedControllerProvider;
-use scarlett_runtime::providers::{CompletedUsage, PartialUsage};
+use scarlett_runtime::providers::{
+    CompletedUsage, FundableAsyncChatProvider, PartialUsage, RequestCosts,
+};
 use scarlett_runtime::run_start::lineage;
 use scarlett_runtime::sandbox::AllowedRoots;
 use scarlett_runtime::turn::FactoryError;
@@ -933,6 +935,12 @@ impl TurnRuntime {
             cancellations: Arc::new(TurnCancellationRegistry::default()),
             funding_policy,
         }
+    }
+
+    pub(in crate::units) fn request_costs(&self) -> Option<RequestCosts> {
+        RigChatProvider::new(&self.provider_url, &self.api_key)
+            .ok()?
+            .request_costs()
     }
 
     pub(super) fn abort_thread_for_delete(&self, thread_id: &str) {

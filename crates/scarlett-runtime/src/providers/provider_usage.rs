@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture};
 
+use super::call_costs::{CallReceipt, CapturedReceipt, RequestCosts};
 use super::{CompletedUsage, PartialUsage};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,9 +25,21 @@ pub enum ProviderUsageOutcome {
 #[derive(Clone, Default)]
 pub struct UsageHandle {
     outcome: Arc<Mutex<ProviderUsageOutcome>>,
+    receipt: CapturedReceipt,
 }
 
 impl UsageHandle {
+    pub(super) fn with_receipt(receipt: CapturedReceipt) -> Self {
+        Self {
+            receipt,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn receipt(&self) -> Option<CallReceipt> {
+        self.receipt.get()
+    }
+
     pub fn snapshot(&self) -> ProviderUsageOutcome {
         self.outcome
             .lock()
@@ -98,4 +111,8 @@ pub trait FundableAsyncChatProvider: AsyncChatProvider {
         body: &'a Value,
         cancel: &'a CancelFlag,
     ) -> TurnFuture<'a, Result<(AsyncChatReply, UsageHandle), FactoryError>>;
+
+    fn request_costs(&self) -> Option<RequestCosts> {
+        None
+    }
 }
