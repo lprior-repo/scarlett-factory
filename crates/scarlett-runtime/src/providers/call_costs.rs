@@ -64,6 +64,12 @@ impl CallReceipt {
         }
     }
 
+    pub(crate) fn has_unnamed(&self) -> bool {
+        self.0
+            .iter()
+            .any(|sent| sent.name == "?" && sent.charge.is_none())
+    }
+
     pub(crate) fn total(&self) -> Option<i64> {
         self.0
             .iter()
@@ -71,16 +77,12 @@ impl CallReceipt {
     }
 
     pub(crate) async fn settle(&mut self, costs: Option<&RequestCosts>) -> Result<i64, String> {
-        if self
-            .0
-            .iter()
-            .any(|sent| sent.name == "?" && sent.charge.is_none())
-        {
+        if self.has_unnamed() {
             return Err("a request was sent upstream but its id never came back".to_owned());
         }
         for sent in self.0.iter_mut().filter(|sent| sent.charge.is_none()) {
             let costs = costs.ok_or("the provider's request records cannot be read")?;
-            sent.charge = Some(costs.charge(sent.name.trim_end_matches('!')).await?);
+            sent.charge = Some(costs.charge(&sent.name).await?);
         }
         self.total()
             .ok_or_else(|| "the call's charges add up to an unsupported amount".to_owned())
@@ -148,7 +150,8 @@ impl RequestCosts {
         }
     }
 
-    async fn charge(&self, id: &str) -> Result<i64, String> {
+    async fn charge(&self, name: &str) -> Result<i64, String> {
+        let id = name.trim_end_matches('!');
         let unreadable = |error: reqwest::Error| {
             let error = error.without_url();
             format!("the provider's record of request {id} could not be read: {error}")
@@ -163,6 +166,7 @@ impl RequestCosts {
             .map_err(unreadable)?;
         match reply.status() {
             StatusCode::OK => {}
+            StatusCode::NOT_FOUND if name.ends_with('!') => return Ok(0),
             StatusCode::NOT_FOUND => {
                 return Err(format!("the provider has no record of request {id}"));
             }

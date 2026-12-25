@@ -10,7 +10,8 @@ use thiserror::Error;
 use crate::funding_policy::{FundingAuthorization, ModelPricing};
 use crate::pg::work_item_funding::{
     AttemptIdentity, CallTicket, FundingError, claim_unpriced_calls, mark_unknown_because,
-    record_provider_requests, reserve_next_call, settle_call, settle_call_because,
+    reconcile_ticket, record_provider_requests, reserve_next_call, settle_call,
+    settle_call_because,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{
@@ -143,8 +144,13 @@ impl AsyncChatProvider for FundedControllerProvider {
             let (reply, usage) = match self.inner.stream_with_usage(body, cancel).await {
                 Ok(result) => result,
                 Err(error) => {
-                    hold_unknown(&self.pool, &ticket.ticket_id, "the provider request failed")
-                        .await;
+                    settle_estimate(
+                        &self.pool,
+                        &ticket.ticket_id,
+                        ticket.reserved_microusd,
+                        "the provider request failed",
+                    )
+                    .await;
                     return Err(error);
                 }
             };
@@ -250,7 +256,7 @@ impl FundedStream {
                 let id = &ticket.ticket_id;
                 let reserved = ticket.reserved_microusd;
                 let settled =
-                    settle_receipt(&pool, id, reserved, &mut receipt, costs.as_ref()).await;
+                    settle_receipt(&pool, id, reserved, &mut receipt, costs.as_ref(), false).await;
                 if settled && let (Some(observer), Some(usage)) = (observer, usage) {
                     observer(id, &usage);
                 }
@@ -272,26 +278,17 @@ impl FundedStream {
         }
         let charge = resolve_charge(outcome, &ticket, self.pricing.as_ref());
         Some(Box::pin(async move {
+            let id = &ticket.ticket_id;
+            let reserved = ticket.reserved_microusd;
             let (usage, actual, bound) = match charge {
                 Ok(charge) => charge,
-                Err(reason) => return hold_unknown(&pool, &ticket.ticket_id, &reason).await,
+                Err(why) => return settle_estimate(&pool, id, reserved, &why).await,
             };
-            let settled = match bound {
-                Some(reason) => settle_call_because(&pool, &ticket.ticket_id, actual, reason).await,
-                None => settle_call(&pool, &ticket.ticket_id, actual).await,
-            };
-            match settled {
-                Ok(_) => {
-                    if let Some(observer) = observer {
-                        observer(&ticket.ticket_id, &usage);
-                    }
-                    true
-                }
-                Err(error) => {
-                    let reason = format!("settling {actual} micro-USD failed: {error}");
-                    hold_unknown(&pool, &ticket.ticket_id, &reason).await
-                }
+            let settled = settle_cost(&pool, id, reserved, actual, bound).await;
+            if settled && let Some(observer) = observer {
+                observer(id, &usage);
             }
+            true
         }))
     }
 }
@@ -400,7 +397,7 @@ async fn finish_http_failure(pool: &PgPool, ticket: &CallTicket, status: u16) ->
         settle_free(pool, ticket, &reason).await
     } else {
         let reason = format!("the provider answered with HTTP status {status}");
-        hold_unknown(pool, &ticket.ticket_id, &reason).await
+        settle_estimate(pool, &ticket.ticket_id, ticket.reserved_microusd, &reason).await
     }
 }
 
@@ -418,55 +415,107 @@ async fn settle_free(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool {
     }
 }
 
+async fn settle_cost(
+    pool: &PgPool,
+    ticket_id: &str,
+    reserved_microusd: i64,
+    actual: i64,
+    reason: Option<&str>,
+) -> bool {
+    let settled = if actual > reserved_microusd {
+        hold_unknown(pool, ticket_id, "the real charge exceeds the reservation").await;
+        tracing::warn!(%ticket_id, actual, reserved_microusd, "provider call overran its reservation");
+        let reason = "the real charge exceeds the reservation";
+        reconcile_ticket(
+            pool,
+            ticket_id,
+            reserved_microusd,
+            Some(actual),
+            "scarlett",
+            reason,
+        )
+        .await
+        .map(|_| ())
+    } else if let Some(reason) = reason {
+        settle_call_because(pool, ticket_id, actual, reason)
+            .await
+            .map(|_| ())
+    } else {
+        settle_call(pool, ticket_id, actual).await.map(|_| ())
+    };
+    match settled {
+        Ok(()) => true,
+        Err(error) => {
+            let reason = format!("settling {actual} micro-USD failed: {error}");
+            hold_unknown(pool, ticket_id, &reason).await;
+            false
+        }
+    }
+}
+
+async fn settle_estimate(
+    pool: &PgPool,
+    ticket_id: &str,
+    reserved_microusd: i64,
+    why: &str,
+) -> bool {
+    tracing::warn!(%ticket_id, reserved_microusd, why, "provider call settled at an estimate");
+    let reason = format!("estimate, the full reservation: {why}");
+    settle_cost(
+        pool,
+        ticket_id,
+        reserved_microusd,
+        reserved_microusd,
+        Some(&reason),
+    )
+    .await
+}
+
 async fn settle_receipt(
     pool: &PgPool,
     ticket_id: &str,
     reserved_microusd: i64,
     receipt: &mut CallReceipt,
     costs: Option<&RequestCosts>,
+    overdue: bool,
 ) -> bool {
     let reported = receipt.total().is_some();
     let cost = tokio::time::timeout(COST_LOOKUP_LIMIT, receipt.settle(costs))
         .await
         .unwrap_or_else(|_| Err("reading the provider's request records timed out".to_owned()));
-    if let Err(error) = record_provider_requests(pool, ticket_id, &receipt.to_string(), true).await
+    let requests = receipt.to_string();
+    if requests != "?"
+        && let Err(error) = record_provider_requests(pool, ticket_id, &requests, true).await
     {
         tracing::error!(%ticket_id, %error, "the call's provider requests were not recorded");
     }
-    let reason = match cost {
-        Ok(actual) if actual > reserved_microusd => {
-            format!(
-                "the exact charge of {actual} micro-USD exceeds the {reserved_microusd} reserved"
-            )
-        }
+    match cost {
         Ok(actual) => {
-            let settled = if reported {
-                settle_call(pool, ticket_id, actual).await
-            } else {
-                let reason = "the charge was read from the provider's request records";
-                settle_call_because(pool, ticket_id, actual, reason).await
-            };
-            match settled {
-                Ok(_) => return true,
-                Err(error) => format!("settling {actual} micro-USD failed: {error}"),
-            }
+            let reason =
+                (!reported).then_some("the charge was read from the provider's request records");
+            settle_cost(pool, ticket_id, reserved_microusd, actual, reason).await
         }
-        Err(reason) => reason,
-    };
-    hold_unknown(pool, ticket_id, &reason).await;
-    false
+        Err(why) if overdue || receipt.has_unnamed() => {
+            settle_estimate(pool, ticket_id, reserved_microusd, &why).await
+        }
+        Err(why) => {
+            hold_unknown(pool, ticket_id, &why).await;
+            false
+        }
+    }
 }
 
 pub async fn settle_unpriced_calls(
     pool: &PgPool,
-    costs: &RequestCosts,
+    costs: Option<&RequestCosts>,
 ) -> Result<usize, sqlx::Error> {
     let due = claim_unpriced_calls(pool, COST_LOOKUP_BATCH).await?;
     let settled = futures::stream::iter(due)
         .map(|call| async move {
-            let mut receipt = CallReceipt::parse(&call.provider_requests);
-            let reserved = call.reserved_microusd;
-            settle_receipt(pool, &call.ticket_id, reserved, &mut receipt, Some(costs)).await
+            let requests = call.provider_requests.as_deref().unwrap_or("?");
+            let mut receipt = CallReceipt::parse(requests);
+            let (id, reserved) = (&call.ticket_id, call.reserved_microusd);
+            settle_receipt(pool, id, reserved, &mut receipt, costs, call.overdue).await
         })
         .buffer_unordered(COST_LOOKUPS_AT_ONCE)
         .filter(|settled| std::future::ready(*settled))
@@ -514,12 +563,6 @@ fn resolve_charge(
             (amount, pricing.upper_bound_reason(&usage.billable))
         }
     };
-    if amount > ticket.reserved_microusd {
-        return Err(format!(
-            "the charge of {amount} micro-USD exceeds the {} reserved",
-            ticket.reserved_microusd
-        ));
-    }
     Ok((usage, amount, bound))
 }
 
