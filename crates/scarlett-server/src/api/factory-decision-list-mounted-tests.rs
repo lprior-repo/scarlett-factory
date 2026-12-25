@@ -12,7 +12,7 @@ use crate::units::factory_scarlett_api_agent_controller::test_support::storage_a
 
 const PROJECT: &str = "bb193bc0-e112-4f28-88a0-bd904be90aa8";
 const NATIVE_CARD: &str = "35000000-0000-4000-8000-000000000001";
-const LEGACY_CARD: &str = "35000000-0000-4000-8000-000000000003";
+const OLDER_CARD: &str = "35000000-0000-4000-8000-000000000003";
 
 #[tokio::test]
 async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std::error::Error>> {
@@ -39,7 +39,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
             available_at, created_at, updated_at
         FROM factory_deferred_decisions WHERE evaluation_id = 'eval-1'",
     )
-    .bind(LEGACY_CARD)
+    .bind(OLDER_CARD)
     .execute(&storage.pool)
     .await?;
     sqlx::query(
@@ -57,7 +57,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
             available_at, '2026-01-03'::timestamptz, updated_at
         FROM factory_deferred_decisions WHERE evaluation_id = 'eval-1'",
     )
-    .bind(LEGACY_CARD)
+    .bind(OLDER_CARD)
     .execute(&storage.pool)
     .await?;
     let app = crate::units::test_app(storage.clone());
@@ -76,13 +76,13 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     let status = response.status();
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["decisions"][0]["workItemId"], json!(LEGACY_CARD));
+    assert_eq!(body["decisions"][0]["workItemId"], json!(OLDER_CARD));
     assert_eq!(body["decisions"][0]["canRetry"], json!(false));
     assert_eq!(body["decisions"][1]["workItemId"], json!(NATIVE_CARD));
     assert_eq!(body["decisions"][1]["canRetry"], json!(true));
     let copied: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM factory_board_items WHERE id = $1::uuid)")
-            .bind(LEGACY_CARD)
+            .bind(OLDER_CARD)
             .fetch_one(&storage.pool)
             .await?;
     assert!(!copied);
@@ -95,7 +95,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
             available_at, '2026-01-02'::timestamptz, updated_at
         FROM factory_deferred_decisions WHERE evaluation_id = 'eval-1'",
     )
-    .bind(LEGACY_CARD)
+    .bind(OLDER_CARD)
     .execute(&storage.pool)
     .await?;
     let before_exact: Value = serde_json::from_slice(

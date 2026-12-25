@@ -1183,10 +1183,10 @@ fn session_ref(value: &Value) -> Option<SessionRef<'_>> {
 }
 
 fn context_session<'a>(sessions: &'a Map<String, Value>, context: &str) -> Option<SessionRef<'a>> {
-    let legacy_planner = context == "work";
+    let older_planner = context == "work";
     let value = sessions
         .get(context)
-        .or_else(|| legacy_planner.then(|| sessions.get("plan")).flatten())?;
+        .or_else(|| older_planner.then(|| sessions.get("plan")).flatten())?;
     session_ref(value)
 }
 
@@ -1327,7 +1327,7 @@ mod card_session_tests {
     }
 
     #[test]
-    fn legacy_plan_session_serves_the_work_context() {
+    fn older_plan_session_serves_the_work_context() {
         let card = json!({
             "id": "c1",
             "stageHistory": [],

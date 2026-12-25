@@ -222,7 +222,7 @@ async fn native_prune_only_marks_the_matching_predecessor_occurrence() -> Result
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
-async fn native_completion_does_not_fall_back_to_a_legacy_only_run() -> Result<(), Box<dyn Error>> {
+async fn native_completion_does_not_fall_back_to_a_older_only_run() -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         initialize_public_workflow_schema(&pool).await?;
         let snapshot = json!({"status":"running","context":{"step":{"status":"running","metadata":{"startedBy":"event"}}}});

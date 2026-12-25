@@ -440,7 +440,7 @@ mod tests {
 
         let raw_headers = r#"[{"name":"Authorization","value":"secret","extra":true}]"#;
         let headers = migrate_value(&keyed, raw_headers, false)
-            .expect("reencrypt legacy headers")
+            .expect("reencrypt older headers")
             .1
             .expect("encrypted normalized headers");
         assert_eq!(

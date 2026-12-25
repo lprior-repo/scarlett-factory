@@ -208,17 +208,17 @@ async fn filters_combine_timestamp_range_tags_and_review_status_default() -> Tes
 }
 
 #[tokio::test]
-async fn feedback_source_identity_coalesces_legacy_source_key() -> TestResult<()> {
+async fn feedback_source_identity_coalesces_older_source_key() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);
     let time = "2026-02-10T10:00:00Z";
     f.event("feedback", "direct", time, feedback(json!(3.0)))
         .await?;
-    let mut legacy = feedback(json!(8.0));
-    legacy.as_object_mut().unwrap().remove("feedbackSource");
-    legacy["source"] = json!("offline");
-    f.event("feedback", "legacy", time, legacy).await?;
+    let mut older_data = feedback(json!(8.0));
+    older_data.as_object_mut().unwrap().remove("feedbackSource");
+    older_data["source"] = json!("offline");
+    f.event("feedback", "legacy", time, older_data).await?;
     let mut other = feedback(json!(100.0));
     other["feedbackSource"] = json!("online");
     f.event("feedback", "other", time, other).await?;

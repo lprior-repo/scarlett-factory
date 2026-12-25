@@ -110,7 +110,7 @@ async fn count_rows(
         .await
 }
 
-async fn forbid_legacy_snapshot_writes(pool: &PgPool) -> Result<(), sqlx::Error> {
+async fn forbid_older_snapshot_writes(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         r#"
         CREATE FUNCTION public.reject_factory_board_v1_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -147,7 +147,7 @@ async fn assert_no_v1_row(pool: &PgPool, run_id: &str) -> TestResult {
 async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only() -> TestResult {
     with_private_database(|pool| async move {
         initialize_public_workflow_schema(&pool).await?;
-        forbid_legacy_snapshot_writes(&pool).await?;
+        forbid_older_snapshot_writes(&pool).await?;
         let item = "native-board-lifecycle";
         let run_id = board_run_id(item);
         let input = board_state("execute", CardRunState::Running);
@@ -421,7 +421,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
         let item = "imported-suspended-board";
         let run_id = board_run_id(item);
         let input = board_state("execute", CardRunState::Running);
-        let legacy = json!({
+        let older_data = json!({
             "runId": run_id,
             "status": "suspended",
             "value": {},
@@ -454,7 +454,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
-        .bind(sqlx::types::Json(legacy.clone()))
+        .bind(sqlx::types::Json(older_data.clone()))
         .execute(&pool)
         .await?;
         assert_eq!(
@@ -474,15 +474,15 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
             count_rows(&pool, "scarlett_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             1
         );
-        let legacy_before: Value = sqlx::query_scalar(
+        let older_before: Value = sqlx::query_scalar(
             "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(legacy_before, legacy);
-        forbid_legacy_snapshot_writes(&pool).await?;
+        assert_eq!(older_before, older_data);
+        forbid_older_snapshot_writes(&pool).await?;
 
         let next = board_state("pr-review", CardRunState::AwaitingApproval);
         let applied = std::cell::Cell::new(false);
@@ -510,7 +510,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
         .bind(&run_id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(preserved, legacy_before);
+        assert_eq!(preserved, older_before);
         assert_eq!(
             count_rows(&pool, "scarlett_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             1

@@ -54,7 +54,7 @@ pub fn after_unique_violation(
     }
 }
 
-pub fn legacy_github_work_item_branch(branch: &str) -> Option<&str> {
+pub fn older_github_work_item_branch(branch: &str) -> Option<&str> {
     let rest = branch.strip_prefix("factory/")?;
     let after = rest
         .strip_prefix("issue-")
@@ -80,9 +80,9 @@ pub fn legacy_github_work_item_branch(branch: &str) -> Option<&str> {
 
 pub fn branches_to_lookup(branch: &str) -> Vec<&str> {
     let mut out = Vec::with_capacity(2);
-    if let Some(legacy) = legacy_github_work_item_branch(branch) {
+    if let Some(older_data) = older_github_work_item_branch(branch) {
         out.push(branch);
-        out.push(legacy);
+        out.push(older_data);
     }
     out
 }

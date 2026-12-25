@@ -197,12 +197,12 @@ async fn registered_server_distinguishes_empty_capabilities_from_an_unknown_serv
         (
             "sse",
             json!({}),
-            "Legacy SSE transport is unavailable for MCP v2 servers",
+            "Older SSE transport is unavailable for MCP v2 servers",
         ),
         (
             "messages",
             json!({}),
-            "Legacy SSE transport is unavailable for MCP v2 servers",
+            "Older SSE transport is unavailable for MCP v2 servers",
         ),
     ] {
         let (status, reply) = send(

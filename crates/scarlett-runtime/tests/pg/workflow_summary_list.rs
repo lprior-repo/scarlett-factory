@@ -173,7 +173,7 @@ async fn date_filters_match_public_wall_clock_in_non_utc_session() -> TestResult
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
-async fn pages_filtered_runs_and_preserves_totals_without_legacy_table() -> TestResult {
+async fn pages_filtered_runs_and_preserves_totals_without_older_table() -> TestResult {
     support::with_scratch_database("SELECT 1", |pool| async move {
         public_fixture(&pool).await?;
         sqlx::raw_sql(r#"

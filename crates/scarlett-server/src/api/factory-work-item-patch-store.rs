@@ -81,7 +81,7 @@ pub(super) async fn patch(
         let project: String = row.try_get("factory_project_id")?;
         let current: Option<String> = row.try_get("board")?;
         let source_type: Option<String> = row.try_get("source_type")?;
-        if legacy_placement(current.as_deref(), source_type.as_deref()) {
+        if older_placement(current.as_deref(), source_type.as_deref()) {
             return Ok(Outcome::BoardAlreadyAssigned);
         }
         let boards = registry(pool, org, &project).await?;
@@ -191,11 +191,11 @@ pub(super) async fn patch(
         .or_else(|| (!sources.is_empty()).then_some(0));
     let primary_type = primary.and_then(|index| sources[index]["source_type"].as_str());
     let review_in_use = if board_kind.as_deref() == Some("review") {
-        legacy_review_in_use(&mut tx, org, &project).await?
+        older_review_in_use(&mut tx, org, &project).await?
     } else {
         false
     };
-    let normalized = normalize_split_legacy_review(&mut board, review_in_use, primary_type);
+    let normalized = normalize_split_older_review(&mut board, review_in_use, primary_type);
     if assignment.is_none() && patch.contains_key("stages") {
         return Ok(Outcome::GovernedTransition);
     }
@@ -360,11 +360,11 @@ pub(super) async fn patch(
     })
 }
 
-fn legacy_placement(board: Option<&str>, source_type: Option<&str>) -> bool {
+fn older_placement(board: Option<&str>, source_type: Option<&str>) -> bool {
     board == Some("review") || (board.is_none() && source_type == Some("pull-request"))
 }
 
-pub(super) async fn legacy_review_in_use(
+pub(super) async fn older_review_in_use(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
@@ -381,13 +381,13 @@ pub(super) async fn legacy_review_in_use(
     .await
 }
 
-pub(super) fn normalize_split_legacy_review(
+pub(super) fn normalize_split_older_review(
     board: &mut Value,
     review_in_use: bool,
     primary_type: Option<&str>,
 ) -> bool {
     let board_kind = board["board"].as_str();
-    if !legacy_placement(board_kind, primary_type) || review_in_use && board_kind == Some("review")
+    if !older_placement(board_kind, primary_type) || review_in_use && board_kind == Some("review")
     {
         return false;
     }

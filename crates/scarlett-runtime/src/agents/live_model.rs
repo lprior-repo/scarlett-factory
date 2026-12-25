@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 pub const MODEL_PERSISTENCE_VERSION_KEY: &str = "modelPersistenceVersion";
 const MODE_ID_KEY: &str = "currentModeId";
-const LEGACY_PREFIX: &str = "modeModelId_";
+const OLDER_PREFIX: &str = "modeModelId_";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MetadataWrite {
@@ -35,10 +35,10 @@ pub fn migrate_persisted_selection(
         Some(mode) if valid_mode_ids.is_none_or(|ids| ids.contains(&mode)) => mode,
         _ => mode_id.to_owned(),
     };
-    let legacy_model = string_of(metadata, &format!("{LEGACY_PREFIX}{mode}"));
-    let legacy_keys: Vec<String> = metadata
+    let older_model = string_of(metadata, &format!("{OLDER_PREFIX}{mode}"));
+    let older_keys: Vec<String> = metadata
         .keys()
-        .filter(|key| key.starts_with(LEGACY_PREFIX))
+        .filter(|key| key.starts_with(OLDER_PREFIX))
         .cloned()
         .collect();
     let version = metadata.get(MODEL_PERSISTENCE_VERSION_KEY);
@@ -49,17 +49,17 @@ pub fn migrate_persisted_selection(
     let model = if is_single {
         current.clone()
     } else {
-        legacy_model.or_else(|| current.clone())
+        older_model.or_else(|| current.clone())
     };
     let model = truthy(model);
 
-    if is_newer || (is_single && legacy_keys.is_empty()) {
+    if is_newer || (is_single && older_keys.is_empty()) {
         return Migration {
             model,
             writes: Vec::new(),
         };
     }
-    if model.is_none() && legacy_keys.is_empty() {
+    if model.is_none() && older_keys.is_empty() {
         return Migration {
             model: None,
             writes: Vec::new(),
@@ -72,7 +72,7 @@ pub fn migrate_persisted_selection(
             Value::String(model.clone()),
         ));
     }
-    writes.extend(legacy_keys.into_iter().map(MetadataWrite::Clear));
+    writes.extend(older_keys.into_iter().map(MetadataWrite::Clear));
     writes.push(MetadataWrite::Set(
         MODEL_PERSISTENCE_VERSION_KEY,
         Value::from(2),
@@ -111,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn version_two_uses_current_model_without_legacy_keys() {
+    fn version_two_uses_current_model_without_older_keys() {
         let m = migrate_persisted_selection(
             &meta(json!({"modelPersistenceVersion":2,"currentModelId":"a/b"})),
             "build",
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_mode_key_wins_and_is_migrated() {
+    fn older_mode_key_wins_and_is_migrated() {
         let m = migrate_persisted_selection(
             &meta(
                 json!({"currentModelId":"old/x","modeModelId_build":"new/y","modeModelId_plan":"z/q"}),
@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_selection_without_legacy_keys_writes_nothing() {
+    fn empty_selection_without_older_keys_writes_nothing() {
         let m = migrate_persisted_selection(&meta(json!({"currentModelId":""})), "build", None);
         assert_eq!(m.model, None);
         assert!(m.writes.is_empty());

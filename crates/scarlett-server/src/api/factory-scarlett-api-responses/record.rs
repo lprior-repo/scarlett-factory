@@ -378,17 +378,17 @@ mod tests {
         assert!(matches!(metadata.status, Status::Incomplete));
         assert_eq!(metadata.output_items[0]["status"], "incomplete");
         assert_eq!(metadata.incomplete_details, Some(details.clone()));
-        let mut legacy_metadata = stored["metadata"]["scarlett"]["response"].clone();
+        let mut older_metadata = stored["metadata"]["scarlett"]["response"].clone();
         assert_eq!(
-            legacy_metadata
+            older_metadata
                 .as_object_mut()
                 .expect("stored metadata is an object")
                 .remove("incompleteDetails"),
             Some(details)
         );
-        let legacy: super::Metadata = serde_json::from_value(legacy_metadata)
+        let older_data: super::Metadata = serde_json::from_value(older_metadata)
             .expect("older stored response metadata remains readable");
-        assert_eq!(legacy.incomplete_details, None);
+        assert_eq!(older_data.incomplete_details, None);
     }
 }
 

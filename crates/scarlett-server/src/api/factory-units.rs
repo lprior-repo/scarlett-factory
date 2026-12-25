@@ -624,7 +624,7 @@ mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
 pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
-pub(crate) use factory_work_item_split_pass::complete_legacy_split;
+pub(crate) use factory_work_item_split_pass::complete_older_split;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-transition.rs"]
@@ -784,7 +784,7 @@ pub struct ProjectReads {
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "only tests observe the legacy copy window")
+        expect(dead_code, reason = "only tests observe the older copy window")
     )]
     pub(crate) split_window: SplitWindow,
 }

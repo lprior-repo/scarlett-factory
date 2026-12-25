@@ -3,21 +3,21 @@ use sqlx::PgConnection;
 
 use super::super::factory_work_item_create_source::IDENTITY_CONSTRAINT;
 use super::{
-    SplitCard, insert_board_item, insert_source, insert_work_item, split_legacy_work_item,
+    SplitCard, insert_board_item, insert_source, insert_work_item, split_older_work_item,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("cannot complete legacy split: card {id} ({org}/{project}) has a malformed source")]
+    #[error("cannot complete older split: card {id} ({org}/{project}) has a malformed source")]
     MalformedSource {
         id: String,
         org: String,
         project: String,
     },
     #[error(
-        "cannot complete legacy split: card {id} ({org}/{project}) has a conflicting normalized card, work-item link, or tombstone"
+        "cannot complete older split: card {id} ({org}/{project}) has a conflicting normalized card, work-item link, or tombstone"
     )]
     InvalidDisposition {
         id: String,
@@ -25,7 +25,7 @@ pub(crate) enum Error {
         project: String,
     },
     #[error(
-        "cannot complete legacy split: source for card {id} ({org}/{project}) is already owned; resolve the source identity before restarting"
+        "cannot complete older split: source for card {id} ({org}/{project}) is already owned; resolve the source identity before restarting"
     )]
     SourceConflict {
         id: String,
@@ -33,7 +33,7 @@ pub(crate) enum Error {
         project: String,
     },
     #[error(
-        "cannot complete legacy split: legacy card {id} ({org}/{project}) could not be decoded"
+        "cannot complete older split: older card {id} ({org}/{project}) could not be decoded"
     )]
     MalformedCard {
         id: String,
@@ -41,9 +41,9 @@ pub(crate) enum Error {
         project: String,
     },
     #[error(
-        "work items changed during the legacy split; stop legacy writers and restart to resume"
+        "work items changed during the older split; stop older writers and restart to resume"
     )]
-    LegacyChanged,
+    OlderChanged,
 }
 
 const DISPOSITION_SQL: &str = "SELECT b.id IS NOT NULL, t.id IS NOT NULL,
@@ -55,7 +55,7 @@ const DISPOSITION_SQL: &str = "SELECT b.id IS NOT NULL, t.id IS NOT NULL,
     LEFT JOIN factory_board_items b USING (id)
     LEFT JOIN factory_board_item_tombstones t USING (id)";
 
-pub(crate) async fn reconcile_legacy_card(
+pub(crate) async fn reconcile_older_card(
     conn: &mut PgConnection,
     id: &str,
     org: &str,
@@ -72,7 +72,7 @@ pub(crate) async fn reconcile_legacy_card(
             .await?;
     if row
         .get("external_source")
-        .is_some_and(|source| !valid_legacy_source(source))
+        .is_some_and(|source| !valid_older_source(source))
     {
         return Err(Error::MalformedSource {
             id: id.into(),
@@ -86,7 +86,7 @@ pub(crate) async fn reconcile_legacy_card(
     let card = row
         .get("stages")
         .filter(|stages| stages.is_array())
-        .and_then(|_| split_legacy_work_item(&row, &work_id))
+        .and_then(|_| split_older_work_item(&row, &work_id))
         .ok_or_else(|| Error::MalformedCard {
             id: id.into(),
             org: org.into(),
@@ -130,7 +130,7 @@ async fn accounted_for(
     }
 }
 
-fn valid_legacy_source(source: &Value) -> bool {
+fn valid_older_source(source: &Value) -> bool {
     source.is_null()
         || (["type", "integrationId", "externalId"]
             .into_iter()

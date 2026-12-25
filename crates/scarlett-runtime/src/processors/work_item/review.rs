@@ -2,7 +2,7 @@ use crate::boards::semantics::{has_recorded_verdict, reviewed_change_request};
 use scarlett_core::board_engine::factory_contract::{work_item_branch, work_item_branch_source};
 use serde_json::Value;
 
-use super::branch::{is_safe_branch_name, legacy_github_work_item_branch, pull_request_branch};
+use super::branch::{is_safe_branch_name, older_github_work_item_branch, pull_request_branch};
 use super::fields::commit_sha;
 use crate::processors::js::{self, Thrown};
 
@@ -53,16 +53,16 @@ fn checkout_hint(card: &Value, change: &Value) -> Result<String, Thrown> {
             "The merge-request head is checked out on branch `{session}` with the repository history. Use source_control_get_change_request to read current GitLab metadata and the provider-neutral source-control tools for review actions. Before inspecting the diff, call source_control_refresh_change_request_checkout and verify `git rev-parse HEAD` equals the reported MR head. If refresh fails, report the gap and do not approve; never fetch with an untrusted branch name or a credential from the environment.{head_line}"
         ));
     }
-    let legacy = if js::truthy(change.get("standalone")) {
-        legacy_github_work_item_branch(&session)
+    let older_data = if js::truthy(change.get("standalone")) {
+        older_github_work_item_branch(&session)
     } else {
         None
     };
-    let legacy_test = legacy
+    let older_test = older_data
         .map(|l| format!(" || test \"$session_branch\" = \"{l}\""))
         .unwrap_or_default();
     let refresh = format!(
-        "session_branch=$(git symbolic-ref --short HEAD) && {{ test \"$session_branch\" = \"{session}\"{legacy_test}; }} && {DEEPEN} && git fetch --filter=blob:none origin refs/pull/{number}/head && git checkout -B \"$session_branch\" FETCH_HEAD"
+        "session_branch=$(git symbolic-ref --short HEAD) && {{ test \"$session_branch\" = \"{session}\"{older_test}; }} && {DEEPEN} && git fetch --filter=blob:none origin refs/pull/{number}/head && git checkout -B \"$session_branch\" FETCH_HEAD"
     );
     Ok(format!(
         "The PR head is checked out on the session branch with the repository history: do not run `gh pr checkout`. Past file contents load on demand, so keep `git log -S` and `-G` to a path. If `gh pr view {number} --json headRefOid --jq .headRefOid` differs from `git rev-parse HEAD`, refresh with `{refresh}`. Read the change with `gh pr diff {number}`.{head_line}"

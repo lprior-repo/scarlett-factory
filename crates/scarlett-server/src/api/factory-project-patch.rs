@@ -69,7 +69,7 @@ impl ProjectPatch {
             _ => return None,
         };
 
-        let mut legacy = false;
+        let mut older_data = false;
         for field in [
             "autoRunEnabled",
             "autoApprovePlans",
@@ -78,10 +78,10 @@ impl ProjectPatch {
         ] {
             if let Some(value) = fields.remove(field) {
                 value.as_bool()?;
-                legacy = true;
+                older_data = true;
             }
         }
-        if !legacy
+        if !older_data
             && name.is_none()
             && description.is_none()
             && model_scope.is_none()

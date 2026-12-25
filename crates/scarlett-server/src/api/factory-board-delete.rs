@@ -300,7 +300,7 @@ mod tests {
     use replay_db_rs::{ReplayDb, ToolPaths};
 
     const D_OCCUPIED: &str = "a1000000-0000-4000-8000-000000000001";
-    const D_LEGACY: &str = "a1000000-0000-4000-8000-000000000002";
+    const D_OLDER: &str = "a1000000-0000-4000-8000-000000000002";
     const D_ORPHAN: &str = "a1000000-0000-4000-8000-000000000003";
     const D_STALE: &str = "a1000000-0000-4000-8000-000000000004";
 
@@ -427,15 +427,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_only_cards_do_not_block_delete() {
+    async fn older_only_cards_do_not_block_delete() {
         let db = fixture().await;
         let pool = storage_at(&db.url()).pool;
         let response = super::handle(
             &pool,
-            D_LEGACY,
+            D_OLDER,
             "custom-legacy",
             Original::Disabled,
-            request(D_LEGACY, "custom-legacy", "1"),
+            request(D_OLDER, "custom-legacy", "1"),
         )
         .await;
         let (status, body) = parts(response).await;
@@ -444,14 +444,14 @@ mod tests {
         let boards = count(
             &pool,
             "SELECT COUNT(*) FROM factory_boards WHERE org_id = 'local' AND factory_project_id = $1 AND board_key = 'custom-legacy'",
-            D_LEGACY,
+            D_OLDER,
         )
         .await;
         assert_eq!(boards, 0);
         let audited = count(
             &pool,
             "SELECT COUNT(*) FROM audit_events WHERE org_id = 'local' AND factory_project_id = $1 AND action = 'factory.board.deleted'",
-            D_LEGACY,
+            D_OLDER,
         )
         .await;
         assert_eq!(audited, 1);

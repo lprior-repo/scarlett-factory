@@ -427,14 +427,14 @@ mod tests {
     }
 
     #[test]
-    fn issue_projection_skips_legacy_source_without_host_and_invalid_ids() {
-        let legacy_source = crate::contracts::gitlab_reference::encode_source_id(&json!({
+    fn issue_projection_skips_older_source_without_host_and_invalid_ids() {
+        let older_source = crate::contracts::gitlab_reference::encode_source_id(&json!({
             "connectionId": "connection",
             "projectId": "17",
             "projectPath": "group/repo"
         }))
         .ok();
-        let issue = json!({"sourceId": legacy_source, "id": "1"});
+        let issue = json!({"sourceId": older_source, "id": "1"});
         assert_eq!(listed_issue_event(&issue), None);
         let canonical =
             crate::contracts::gitlab_reference::encode_canonical_source_id("gitlab.example", "17");

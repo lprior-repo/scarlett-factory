@@ -83,7 +83,7 @@ async fn trace_tuples(pool: &PgPool) -> TestResult<Vec<(String, String, bool, i6
     Ok(rows)
 }
 
-async fn legacy_trace_tuples(pool: &PgPool) -> TestResult<Vec<(String, String, String, i64)>> {
+async fn older_trace_tuples(pool: &PgPool) -> TestResult<Vec<(String, String, String, i64)>> {
     Ok(sqlx::query_as(
         "SELECT xact_id::text, trace_id, span_id, cursor_id
          FROM public.scarlett_span_changes ORDER BY xact_id, cursor_id",
@@ -246,7 +246,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
         vec![1]
     );
-    let before = legacy_trace_tuples(&pool).await?;
+    let before = older_trace_tuples(&pool).await?;
 
     let install_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -297,7 +297,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
         vec![1]
     );
-    assert_eq!(legacy_trace_tuples(&pool).await?, before);
+    assert_eq!(older_trace_tuples(&pool).await?, before);
     pool.close().await;
     Ok(())
 }
@@ -478,7 +478,7 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
 }
 
 #[tokio::test]
-async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<()> {
+async fn trace_alias_shadow_column_cannot_forge_older_version() -> TestResult<()> {
     let (_db, pool) = trace_fixture().await?;
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
 
@@ -513,7 +513,7 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
             .await?;
     let error = trace_changes::install(&pool)
         .await
-        .expect_err("actual [2] ledger must refuse, not downgrade to Legacy [1]");
+        .expect_err("actual [2] ledger must refuse, not downgrade to Older [1]");
     assert_eq!(
         protocol_message(error).await?,
         "trace ledger version set [2] is not supported"

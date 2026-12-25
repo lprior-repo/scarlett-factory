@@ -149,7 +149,7 @@ impl Catalog {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Pristine,
-    Legacy,
+    OlderData,
     Ready,
 }
 
@@ -257,7 +257,7 @@ fn installed_state(feed: Feed, spec: &Spec, catalog: &Catalog) -> Result<State, 
     let matches = |sql| compiled_body(sql).is_some_and(|expected| body == Some(expected));
     match (feed, versions.as_slice()) {
         (Feed::Trace, [1]) if catalog.valid_trigger && !catalog.removed && matches(TRACE_V1) => {
-            Ok(State::Legacy)
+            Ok(State::OlderData)
         }
         (Feed::Trace, [1, 2])
             if catalog.valid_trigger && catalog.valid_removed && matches(spec.migration) =>
@@ -560,7 +560,7 @@ async fn install_tx(
         ))
     })?;
     lock_relation(tx, spec, base_oid, "ACCESS EXCLUSIVE", "base relation lock").await?;
-    let outbox_mode = if initial_state == State::Legacy {
+    let outbox_mode = if initial_state == State::OlderData {
         "ACCESS EXCLUSIVE"
     } else {
         "ACCESS SHARE"
@@ -578,7 +578,7 @@ async fn install_tx(
     if catalog.presence() != plan {
         return Err(identity_error(spec));
     }
-    let outbox_pg_mode = if initial_state == State::Legacy {
+    let outbox_pg_mode = if initial_state == State::OlderData {
         "AccessExclusiveLock"
     } else {
         "AccessShareLock"
@@ -602,10 +602,10 @@ async fn install_tx(
     .execute(&mut **tx)
     .await?;
     match state {
-        State::Legacy => {
+        State::OlderData => {
             let upgrade = spec.upgrade.as_ref().ok_or_else(|| {
                 protocol(format!(
-                    "{} legacy feed has no upgrade script; refuse startup",
+                    "{} older feed has no upgrade script; refuse startup",
                     spec.kind
                 ))
             })?;

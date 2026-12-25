@@ -501,7 +501,7 @@ async fn multipart_percentile_uses_last_field_and_decodes_json_filters() -> Test
 }
 
 #[tokio::test]
-async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midnight()
+async fn timestamp_coercion_accepts_older_date_and_rejects_submillisecond_midnight()
 -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
@@ -517,9 +517,9 @@ async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midni
         json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]})
     );
     // A parseable string element joins through the same array coercion.
-    let legacy = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":["2026-02-10T00:00:00Z"]}}});
+    let older_data = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":["2026-02-10T00:00:00Z"]}}});
     assert_eq!(
-        percentiles(&router, legacy).await?,
+        percentiles(&router, older_data).await?,
         json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]})
     );
     let invalid = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"2026-02-10T24:00:00.0001Z"}}});
@@ -692,10 +692,10 @@ async fn percentile_count_cap_is_a_resource_failure_after_valid_schema() -> Test
 }
 
 #[tokio::test]
-async fn legacy_source_rows_match_through_the_coalesced_projection() -> TestResult<()> {
+async fn older_source_rows_match_through_the_coalesced_projection() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // Legacy writers stored only the deprecated `source` field.
+    // Older writers stored only the deprecated `source` field.
     f.event(
         "score",
         "legacy-exec",
@@ -740,7 +740,7 @@ async fn legacy_source_rows_match_through_the_coalesced_projection() -> TestResu
         result,
         json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]})
     );
-    // An explicit executionSource wins over legacy source, matching pinned ?? order.
+    // An explicit executionSource wins over older source, matching pinned ?? order.
     f.event(
         "score",
         "explicit",

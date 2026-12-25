@@ -374,18 +374,18 @@ async fn finish(worker: Worker) -> Result<Value, Failure> {
 fn live(
     workflow: &'static str,
     id: String,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
     completion: impl std::future::Future<Output = Result<Value, Failure>> + Send + 'static,
 ) -> Response {
     use futures_util::{StreamExt, stream as futures};
-    let start = stream::events(workflow, &id, &json!({"status":"running"}), legacy);
+    let start = stream::events(workflow, &id, &json!({"status":"running"}), older_data);
     let first = futures::iter([Ok::<_, std::io::Error>(stream::frame(&start))]);
     let rest = futures::once(async move {
         let run = completion
             .await
             .map_err(|error| std::io::Error::other(error.1))?;
-        let events = stream::events(workflow, &id, &run, legacy);
+        let events = stream::events(workflow, &id, &run, older_data);
         Ok(stream::frame(&events[1..]))
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
@@ -664,7 +664,7 @@ async fn observe(
     pool: PgPool,
     id: String,
     owner: String,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
 ) -> Result<Response, Failure> {
     let run = read(&pool, &id, &owner).await?.ok_or(MISSING)?;
@@ -672,9 +672,9 @@ async fn observe(
         return Err(MISSING);
     }
     if run["status"] != "running" {
-        return Ok(stream::respond_run(WORKFLOW, &id, &run, legacy, headers));
+        return Ok(stream::respond_run(WORKFLOW, &id, &run, older_data, headers));
     }
-    Ok(live(WORKFLOW, id.clone(), legacy, headers, async move {
+    Ok(live(WORKFLOW, id.clone(), older_data, headers, async move {
         tokio::time::timeout(Duration::from_secs(160),async {
             let mut backoff=Duration::from_millis(50);
             loop {

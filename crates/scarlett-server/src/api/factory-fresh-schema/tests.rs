@@ -193,7 +193,7 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
             scarlett_runtime::pg::scarlett_memory::ensure_thread(&lab.pool, "legacy", "owner")
                 .await?
         );
-        let legacy = scarlett_runtime::pg::scarlett_memory::NewMessage {
+        let older_data = scarlett_runtime::pg::scarlett_memory::NewMessage {
             id: "legacy-assistant",
             thread_id: "legacy",
             resource_id: "owner",
@@ -201,7 +201,7 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
             content: r#"{"metadata":{"scarlett":{"response":{"agentId":"legacy"}}}}"#,
             created_at: None,
         };
-        scarlett_runtime::pg::scarlett_memory::append_turn(&lab.pool, &[legacy], None).await?;
+        scarlett_runtime::pg::scarlett_memory::append_turn(&lab.pool, &[older_data], None).await?;
         assert_eq!(
             ensure_public_schema(&mut connection).await?,
             StartupSchemaOutcome::AlreadyPresent { altered: 0 },
@@ -218,12 +218,12 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
         let mut tx = lab.pool.begin().await?;
         let original: String =
             sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id = $1")
-                .bind(legacy.id)
+                .bind(older_data.id)
                 .fetch_one(&mut *tx)
                 .await?;
-        assert_eq!(original, legacy.content);
+        assert_eq!(original, older_data.content);
         assert!(
-            scarlett_runtime::pg::responses_lineage::get_in(&mut tx, legacy.id)
+            scarlett_runtime::pg::responses_lineage::get_in(&mut tx, older_data.id)
                 .await?
                 .is_none()
         );
@@ -371,7 +371,7 @@ async fn adds_missing_claim_generations_without_resetting_existing_rows_or_gener
             ensure_public_schema(&mut connection).await?,
             StartupSchemaOutcome::AlreadyPresent { altered: 0 },
         );
-        let legacy_generations: (i64, i64, i32) = sqlx::query_as(
+        let older_generations: (i64, i64, i32) = sqlx::query_as(
             "SELECT d.claim_generation, s.claim_generation, d.delivery_generation
              FROM public.factory_deferred_decisions d
              CROSS JOIN public.factory_pending_starts s
@@ -381,7 +381,7 @@ async fn adds_missing_claim_generations_without_resetting_existing_rows_or_gener
         .bind(start_id)
         .fetch_one(&mut *connection)
         .await?;
-        assert_eq!(legacy_generations, (0, 0, 4));
+        assert_eq!(older_generations, (0, 0, 4));
 
         sqlx::query(
             "UPDATE public.factory_deferred_decisions
@@ -501,12 +501,12 @@ async fn adds_a_non_unique_kickoff_key_index_without_changing_tenant_uniqueness(
              ORDER BY indexname";
         let tenant_unique = "CREATE UNIQUE INDEX factory_pending_starts_tenant_kickoff_unique \
              ON public.factory_pending_starts USING btree (org_id, factory_project_id, kickoff_key)";
-        let legacy: Vec<String> = sqlx::query_scalar(definitions)
+        let older_data: Vec<String> = sqlx::query_scalar(definitions)
             .fetch_all(&mut *connection)
             .await?;
-        assert!(legacy.iter().any(|definition| definition == tenant_unique));
+        assert!(older_data.iter().any(|definition| definition == tenant_unique));
         assert!(
-            !legacy
+            !older_data
                 .iter()
                 .any(|definition| definition.ends_with("USING btree (kickoff_key)")),
             "the pinned fragments must not already carry the kickoff-key index"
@@ -520,12 +520,12 @@ async fn adds_a_non_unique_kickoff_key_index_without_changing_tenant_uniqueness(
             .fetch_all(&mut *connection)
             .await?;
         assert!(
-            legacy.iter().all(|definition| upgraded.contains(definition)),
+            older_data.iter().all(|definition| upgraded.contains(definition)),
             "no existing index may be rewritten"
         );
         let added: Vec<&String> = upgraded
             .iter()
-            .filter(|definition| !legacy.contains(definition))
+            .filter(|definition| !older_data.contains(definition))
             .collect();
         assert_eq!(added.len(), 1, "exactly one index is added: {added:?}");
         assert!(
@@ -642,13 +642,13 @@ async fn reconciles_existing_partial_scarlett_table() -> Result<(), Box<dyn Erro
         "counter column should exist"
     );
 
-    let legacy_nullable: String = sqlx::query_scalar(
+    let older_nullable: String = sqlx::query_scalar(
         "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scarlett_reconcile_test' AND column_name = 'legacy_col'",
     )
     .fetch_one(&pool)
     .await?;
     assert_eq!(
-        legacy_nullable, "YES",
+        older_nullable, "YES",
         "legacy_col should be nullable after reconciliation"
     );
 
@@ -732,9 +732,9 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
     Ok(())
 }
 
-/// Legacy pre-owner scarlett_scorers shape: the canonical DDL without the
+/// Older pre-owner scarlett_scorers shape: the canonical DDL without the
 /// "userId" owner column, as found on databases created before this change.
-const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_scorers (
+const OLDER_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_scorers (
     id text NOT NULL,
     "scorerId" text NOT NULL,
     "traceId" text,
@@ -777,7 +777,7 @@ const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_s
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner_column()
+async fn upgraded_scarlett_scorers_preserves_older_rows_and_adds_nullable_owner_column()
 -> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
@@ -789,7 +789,7 @@ async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner
     let (mut admin, options, scratch) = scratch_database(&database_url, "scorers_upgrade").await?;
     let mut connection = PgConnection::connect_with(&options).await?;
 
-    sqlx::query(LEGACY_SCORERS_DDL)
+    sqlx::query(OLDER_SCORERS_DDL)
         .execute(&mut connection)
         .await?;
     sqlx::query(
@@ -811,7 +811,7 @@ async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner
     let altered = super::reconcile_scarlett_tables(&pool).await?;
     assert_eq!(
         altered, 1,
-        "reconcile must add the userId owner column to exactly the legacy scarlett_scorers table"
+        "reconcile must add the userId owner column to exactly the older scarlett_scorers table"
     );
 
     let row: (String, String, f64, Option<String>) = sqlx::query_as(
@@ -824,7 +824,7 @@ async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner
     assert_eq!(row.2, 0.75);
     assert_eq!(
         row.3, None,
-        "legacy row keeps NULL ownership; reconcile must not backfill"
+        "older row keeps NULL ownership; reconcile must not backfill"
     );
 
     let column: (String, String, Option<String>) = sqlx::query_as(

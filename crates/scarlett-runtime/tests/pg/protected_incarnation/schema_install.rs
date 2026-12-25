@@ -83,7 +83,7 @@ async fn dirty_reserved_parent_and_orphan_child_prevent_atomic_install() -> Test
         assert_eq!(
             removed.rows_affected(),
             1,
-            "migration must not clean up legacy data"
+            "migration must not clean up older data"
         );
         ensure_protected_incarnation_schema(&pool).await?;
         Ok(())

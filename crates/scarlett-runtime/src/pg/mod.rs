@@ -52,7 +52,7 @@ pub mod workflow_guarded_append;
 pub mod workflow_header_status;
 pub mod workflow_header_writes;
 pub mod workflow_history_import;
-mod workflow_legacy_snapshot;
+mod workflow_older_snapshot;
 
 mod workflow_json;
 pub use workflow_json::WorkflowJsonError;

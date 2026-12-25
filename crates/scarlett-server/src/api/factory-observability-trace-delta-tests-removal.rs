@@ -53,9 +53,9 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
                "inputPreview"=NULL, "outputPreview"=NULL, "errorPreview"=NULL
            WHERE "traceId"='TP' AND "spanId"='p1'"#,
     )
-    .bind(json!("legacy input"))
-    .bind(json!("legacy output"))
-    .bind(json!({"message":"legacy error"}))
+    .bind(json!("older input"))
+    .bind(json!("older output"))
+    .bind(json!({"message":"older error"}))
     .execute(&fx.pool)
     .await?;
 
@@ -98,13 +98,13 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
     assert_eq!(light_span["status"], json!("error"));
     assert_eq!(light_span["inputPreview"], json!("retained input"));
     assert_eq!(light_span["outputPreview"], json!("retained output"));
-    let legacy_light_span = light_spans
+    let older_light_span = light_spans
         .iter()
         .find(|span| span["traceId"] == json!("TP"))
-        .ok_or("TP legacy light delta span missing")?;
-    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
-    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
-    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+        .ok_or("TP older light delta span missing")?;
+    assert_eq!(older_light_span["inputPreview"], json!("older input"));
+    assert_eq!(older_light_span["outputPreview"], json!("older output"));
+    assert_eq!(older_light_span["errorPreview"], json!("older error"));
     for key in [
         "input",
         "output",
@@ -114,7 +114,7 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
         "requestContext",
     ] {
         assert!(
-            legacy_light_span.get(key).is_none(),
+            older_light_span.get(key).is_none(),
             "light projection must drop {key}"
         );
     }
@@ -157,13 +157,13 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
     assert_eq!(light_page_span["outputPreview"], json!("retained output"));
     assert_eq!(light_page_span["errorPreview"], json!("retained error"));
 
-    let legacy_light_span = light_page["spans"]
+    let older_light_span = light_page["spans"]
         .as_array()
         .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP")))
-        .ok_or("TP legacy light page span missing")?;
-    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
-    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
-    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+        .ok_or("TP older light page span missing")?;
+    assert_eq!(older_light_span["inputPreview"], json!("older input"));
+    assert_eq!(older_light_span["outputPreview"], json!("older output"));
+    assert_eq!(older_light_span["errorPreview"], json!("older error"));
     for key in [
         "input",
         "output",

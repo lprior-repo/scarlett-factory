@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_date_cases_match_messages_retry_behavior() {
+    fn older_date_cases_match_messages_retry_behavior() {
         for (date, expected) in [
             ("Sunday, 06-Nov-49 08:49:37 GMT", Some(2_519_801_377_000.0)),
             ("Sunday, 06-Nov-50 08:49:37 GMT", Some(-604_422_623_000.0)),
@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn rfc850_year_pivot_matches_legacy_boundaries() {
+    fn rfc850_year_pivot_matches_older_boundaries() {
         for (year, expected) in [
             ("49", 2_519_801_377_000.0),
             ("50", -604_422_623_000.0),

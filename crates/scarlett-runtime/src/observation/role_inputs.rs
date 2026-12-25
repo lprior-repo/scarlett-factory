@@ -19,7 +19,7 @@ impl OmRole {
         }
     }
 
-    fn legacy_model_id_key(self) -> &'static str {
+    fn older_model_id_key(self) -> &'static str {
         match self {
             Self::Observer => "observerModelId",
             Self::Reflector => "reflectorModelId",
@@ -37,7 +37,7 @@ impl OmRole {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControllerRoleState {
     pub selection: Option<String>,
-    pub legacy_model_id: Option<String>,
+    pub older_model_id: Option<String>,
 }
 
 pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> ControllerRoleState {
@@ -51,20 +51,20 @@ pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> Control
         _ => None,
     };
     if let Some(selection) = selection {
-        let legacy_model_id = (selection != "auto").then(|| selection.clone());
+        let older_model_id = (selection != "auto").then(|| selection.clone());
         return ControllerRoleState {
             selection: Some(selection),
-            legacy_model_id,
+            older_model_id,
         };
     }
     match meta
-        .get(role.legacy_model_id_key())
+        .get(role.older_model_id_key())
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
     {
         Some(model_id) => ControllerRoleState {
             selection: Some(model_id.to_owned()),
-            legacy_model_id: Some(model_id.to_owned()),
+            older_model_id: Some(model_id.to_owned()),
         },
         None => ControllerRoleState::default(),
     }
@@ -238,7 +238,7 @@ pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel<'_> {
     let concrete = input
         .settings_override
         .as_deref()
-        .or(input.controller.legacy_model_id.as_deref())
+        .or(input.controller.older_model_id.as_deref())
         .filter(|id| !id.is_empty());
     concrete.map_or(RoleModel::Auto, |id| RoleModel::Model(id.to_owned()))
 }
@@ -271,33 +271,33 @@ mod tests {
     }
 
     #[test]
-    fn controller_selection_wins_over_legacy_id() {
+    fn controller_selection_wins_over_older_id() {
         let state = controller_role_state(
             &meta(json!({"observerModelSelection": "openai/a", "observerModelId": "x"})),
             OmRole::Observer,
         );
         assert_eq!(state.selection.as_deref(), Some("openai/a"));
-        assert_eq!(state.legacy_model_id.as_deref(), Some("openai/a"));
+        assert_eq!(state.older_model_id.as_deref(), Some("openai/a"));
     }
 
     #[test]
-    fn controller_auto_selection_has_no_legacy_id() {
+    fn controller_auto_selection_has_no_older_id() {
         let state = controller_role_state(
             &meta(json!({"reflectorModelSelection": "auto"})),
             OmRole::Reflector,
         );
         assert_eq!(state.selection.as_deref(), Some("auto"));
-        assert_eq!(state.legacy_model_id, None);
+        assert_eq!(state.older_model_id, None);
     }
 
     #[test]
-    fn controller_legacy_id_seeds_both_fields() {
+    fn controller_older_id_seeds_both_fields() {
         let state = controller_role_state(&meta(json!({"observerModelId": "m"})), OmRole::Observer);
         assert_eq!(
             state,
             ControllerRoleState {
                 selection: Some("m".to_owned()),
-                legacy_model_id: Some("m".to_owned()),
+                older_model_id: Some("m".to_owned()),
             }
         );
     }
@@ -323,19 +323,19 @@ mod tests {
             state,
             ControllerRoleState {
                 selection: Some("openai/o".to_owned()),
-                legacy_model_id: Some("openai/o".to_owned()),
+                older_model_id: Some("openai/o".to_owned()),
             }
         );
     }
 
     #[test]
-    fn controller_object_selection_without_model_id_falls_back_to_legacy() {
+    fn controller_object_selection_without_model_id_falls_back_to_older() {
         let state = controller_role_state(
             &meta(json!({"observerModelSelection": {"modelId": ""}, "observerModelId": "m"})),
             OmRole::Observer,
         );
         assert_eq!(state.selection.as_deref(), Some("m"));
-        assert_eq!(state.legacy_model_id.as_deref(), Some("m"));
+        assert_eq!(state.older_model_id.as_deref(), Some("m"));
     }
 
     #[test]
@@ -480,11 +480,11 @@ mod tests {
     }
 
     #[test]
-    fn selection_beats_settings_override_and_legacy() {
+    fn selection_beats_settings_override_and_older() {
         let mut input = base(OmRole::Observer);
         input.controller = ControllerRoleState {
             selection: Some("sel".to_owned()),
-            legacy_model_id: Some("legacy".to_owned()),
+            older_model_id: Some("legacy".to_owned()),
         };
         input.settings_override = Some("ovr".to_owned());
         assert_eq!(
@@ -494,9 +494,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_override_beats_legacy() {
+    fn settings_override_beats_older() {
         let mut input = base(OmRole::Observer);
-        input.controller.legacy_model_id = Some("legacy".to_owned());
+        input.controller.older_model_id = Some("legacy".to_owned());
         input.settings_override = Some("ovr".to_owned());
         assert_eq!(
             resolve_om_role_model(&input),
@@ -505,9 +505,9 @@ mod tests {
     }
 
     #[test]
-    fn legacy_id_then_auto_when_nothing_set() {
+    fn older_id_then_auto_when_nothing_set() {
         let mut input = base(OmRole::Reflector);
-        input.controller.legacy_model_id = Some("legacy".to_owned());
+        input.controller.older_model_id = Some("legacy".to_owned());
         assert_eq!(
             resolve_om_role_model(&input),
             RoleModel::Model("legacy".to_owned())

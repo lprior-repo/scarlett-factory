@@ -149,7 +149,7 @@ async fn binds_actual_parent_and_locks_only_the_fenced_durable_generation() -> T
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
-async fn ambiguous_legacy_lineage_cannot_be_bound_or_locked() -> TestResult {
+async fn ambiguous_older_lineage_cannot_be_bound_or_locked() -> TestResult {
     factory_schema::with_factory_pool_ddl("lineage-legacy", "", |pool, _| async move {
         schema_setup(&pool).await?;
         let pending_id = uuid(11);

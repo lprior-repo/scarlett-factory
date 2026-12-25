@@ -5,7 +5,7 @@ use crate::mcp::{
 
 pub const FACTORY_MCP_DESCRIPTION: &str =
     "Manage work items, sessions and decisions in a Scarlett Factory.";
-pub const FACTORY_MCP_LEGACY_MODE: &str = "stateless";
+pub const FACTORY_MCP_OLDER_MODE: &str = "stateless";
 pub const FACTORY_ACTIVITY_EVENT: &str = "factory.activity";
 pub const FACTORY_MCP_INSTRUCTIONS: &str = concat!(
     "A Scarlett Factory tracks software work as work items on a board; agent sessions plan and build them. ",
@@ -87,7 +87,7 @@ pub struct McpServerPlan {
     pub version: &'static str,
     pub description: &'static str,
     pub instructions: &'static str,
-    pub legacy: &'static str,
+    pub older_data: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,7 +192,7 @@ pub async fn plan_mcp_request<P: RequestPlanPorts>(
         version: crate::mcp::FACTORY_MCP_SERVER_VERSION,
         description: FACTORY_MCP_DESCRIPTION,
         instructions: FACTORY_MCP_INSTRUCTIONS,
-        legacy: FACTORY_MCP_LEGACY_MODE,
+        older_data: FACTORY_MCP_OLDER_MODE,
     };
     let activity = ActivityPlan {
         event_name: FACTORY_ACTIVITY_EVENT,

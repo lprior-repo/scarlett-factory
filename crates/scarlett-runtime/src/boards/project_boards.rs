@@ -34,10 +34,10 @@ pub fn is_untouched_review_seed(row: &StoredBoard) -> bool {
 }
 
 pub fn occupied_phases_of(
-    legacy_backfill_pending: bool,
+    older_backfill_pending: bool,
     work_items: &[WorkItemLocation],
 ) -> Option<Vec<(String, Vec<String>)>> {
-    if legacy_backfill_pending {
+    if older_backfill_pending {
         return None;
     }
 

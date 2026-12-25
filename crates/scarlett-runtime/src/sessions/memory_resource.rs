@@ -81,7 +81,7 @@ pub fn list_factory_session_threads(
     own: Option<&Thread>,
     run_bound: bool,
     stamped: &[Thread],
-    legacy: &[Thread],
+    older_data: &[Thread],
 ) -> Vec<Thread> {
     let resource_id = memory_resource_of(session, own, run_bound);
     let mut owned: Vec<&Thread> = Vec::new();
@@ -99,7 +99,7 @@ pub fn list_factory_session_threads(
     }
     let mut out: Vec<Thread> = Vec::new();
     let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for thread in owned.into_iter().chain(legacy.iter()) {
+    for thread in owned.into_iter().chain(older_data.iter()) {
         match index.get(thread.id.as_str()) {
             Some(&i) => out[i] = thread.clone(),
             None => {

@@ -39,7 +39,7 @@ pub struct MergeRequestReference {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeError {
     NotObject,
-    MissingLegacyIdentity,
+    MissingOlderIdentity,
     InvalidHost,
     MissingProjectId,
     MissingIssueIid,
@@ -67,7 +67,7 @@ pub fn encode_source_id(reference: &Value) -> Result<String, EncodeError> {
             if !nonempty_string(fields.get("connectionId"))
                 || !nonempty_string(fields.get("projectPath"))
             {
-                return Err(EncodeError::MissingLegacyIdentity);
+                return Err(EncodeError::MissingOlderIdentity);
             }
             reference.clone()
         }
@@ -102,7 +102,7 @@ pub fn encode_issue_reference(reference: &Value) -> Result<String, EncodeError> 
             if !nonempty_string(fields.get("connectionId"))
                 || !nonempty_string(fields.get("projectPath"))
             {
-                return Err(EncodeError::MissingLegacyIdentity);
+                return Err(EncodeError::MissingOlderIdentity);
             }
             reference.clone()
         }
@@ -256,9 +256,9 @@ fn validate_source(value: &Value) -> bool {
             .get("host")
             .and_then(Value::as_str)
             .is_some_and(|host| !normalize_gitlab_host(host).is_empty());
-    let legacy =
+    let older_data =
         nonempty_string(fields.get("connectionId")) && nonempty_string(fields.get("projectPath"));
-    canonical || legacy
+    canonical || older_data
 }
 
 fn source_from_payload(raw_payload: Value) -> Option<SourceReference> {
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_canonical_source_and_issue_fields_in_legacy_source_order() {
+    fn encodes_canonical_source_and_issue_fields_in_older_source_order() {
         let source = json!({"host":" GITLAB.EXAMPLE.","projectId":"17","connectionId":"ignored","projectPath":"ignored"});
         let issue = json!({"host":" GITLAB.EXAMPLE.","projectId":"17","issueIid":23,"connectionId":"ignored"});
         assert_eq!(
@@ -335,27 +335,27 @@ mod tests {
     }
 
     #[test]
-    fn preserves_valid_legacy_payload_properties_and_fields() {
-        let legacy = json!({"connectionId":"conn","projectId":"17","projectPath":"group/project","custom":true});
-        let legacy_issue = json!({"connectionId":"conn","projectId":"17","projectPath":"group/project","issueIid":23,"custom":true});
-        let encoded = encode_source(&legacy);
+    fn preserves_valid_older_payload_properties_and_fields() {
+        let older_data = json!({"connectionId":"conn","projectId":"17","projectPath":"group/project","custom":true});
+        let older_issue = json!({"connectionId":"conn","projectId":"17","projectPath":"group/project","issueIid":23,"custom":true});
+        let encoded = encode_source(&older_data);
         let decoded = decode_source_id(&encoded);
         assert_eq!(
             decoded.as_ref().map(|reference| &reference.raw_payload),
-            Some(&legacy)
+            Some(&older_data)
         );
         assert_eq!(
             decoded.and_then(|reference| reference.connection_id),
             Some("conn".to_owned())
         );
         assert_eq!(
-            encode_issue_reference(&legacy_issue),
+            encode_issue_reference(&older_issue),
             Ok("gitlab-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uIiwicHJvamVjdElkIjoiMTciLCJwcm9qZWN0UGF0aCI6Imdyb3VwL3Byb2plY3QiLCJpc3N1ZUlpZCI6MjMsImN1c3RvbSI6dHJ1ZX0".to_owned())
         );
         assert_eq!(
-            decode_issue_reference(&encode_issue(&legacy_issue))
+            decode_issue_reference(&encode_issue(&older_issue))
                 .map(|reference| reference.raw_payload),
-            Some(legacy_issue)
+            Some(older_issue)
         );
     }
 

@@ -1,5 +1,5 @@
 use scarlett_runtime::sessions::memory_resource::memory_resource_of;
-use scarlett_runtime::sessions::session_create::legacy_github_work_item_branch;
+use scarlett_runtime::sessions::session_create::older_github_work_item_branch;
 use scarlett_runtime::sessions::session_title::normalize_session_title;
 use scarlett_runtime::sessions::{SessionIdentity, Thread, Visibility};
 
@@ -29,7 +29,7 @@ fn title_matches_js_capture() {
 }
 
 #[test]
-fn legacy_branch_matches_js_capture() {
+fn older_branch_matches_js_capture() {
     let cases: &[(&str, Option<&str>)] = &[
         ("factory/issue-12-abc", Some("factory/issue-12")),
         ("factory/pr-5-abcdefghijkl", Some("factory/pr-5")),
@@ -45,7 +45,7 @@ fn legacy_branch_matches_js_capture() {
     ];
     for (branch, expected) in cases {
         assert_eq!(
-            legacy_github_work_item_branch(branch),
+            older_github_work_item_branch(branch),
             *expected,
             "branch {branch:?}"
         );

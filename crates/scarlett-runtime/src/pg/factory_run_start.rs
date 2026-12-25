@@ -83,7 +83,7 @@ pub trait CardStore: Sync {
         card_id: &str,
     ) -> impl Future<Output = Result<Self::Card, Self::Error>> + Send;
 
-    fn ensure_legacy_parent(
+    fn ensure_older_parent(
         &self,
         conn: &mut PgConnection,
         ctx: &RunStartContext<'_>,
@@ -268,7 +268,7 @@ async fn prepare_in_tx<S: CardStore>(
         None => {
             if let Some(parent) = non_empty(input.work_item.parent_work_item_id.as_deref()) {
                 store
-                    .ensure_legacy_parent(&mut *conn, &ctx, parent)
+                    .ensure_older_parent(&mut *conn, &ctx, parent)
                     .await
                     .map_err(PrepareRunStartError::Store)?;
                 store

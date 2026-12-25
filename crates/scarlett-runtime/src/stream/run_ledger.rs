@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 pub const OPEN_RUNS_SETTING: &str = "factoryOpenRuns";
 pub const STALE_MS: i64 = 30_000;
-pub const LEGACY_READ_LIMIT: usize = 10;
+pub const OLDER_READ_LIMIT: usize = 10;
 
 const REQUIRED_TEXT: [&str; 10] = [
     "kickoffId",
@@ -90,7 +90,7 @@ pub trait ThreadPort {
 }
 
 pub trait OpenRunLedger {
-    fn import_legacy(&mut self, thread_id: &str, runs: &[Run], now: i64) -> Result<(), String>;
+    fn import_older(&mut self, thread_id: &str, runs: &[Run], now: i64) -> Result<(), String>;
     fn known(&mut self, kickoff_ids: &[String]) -> Result<Vec<String>, String>;
     fn list_by_thread(&mut self, thread_id: &str) -> Result<Vec<Run>, String>;
     fn open(&mut self, run: &Run) -> Result<bool, String>;
@@ -101,13 +101,13 @@ pub trait OpenRunLedger {
     fn take_over(&mut self, lost: &[Run], resume: &Run, at: i64) -> Result<bool, String>;
 }
 
-pub fn parse_legacy(stored: &Value) -> Option<Vec<Run>> {
+pub fn parse_older(stored: &Value) -> Option<Vec<Run>> {
     let entries = stored.as_array()?;
-    let tail = &entries[entries.len().saturating_sub(LEGACY_READ_LIMIT)..];
-    tail.iter().map(legacy_entry).collect()
+    let tail = &entries[entries.len().saturating_sub(OLDER_READ_LIMIT)..];
+    tail.iter().map(older_entry).collect()
 }
 
-fn legacy_entry(value: &Value) -> Option<Run> {
+fn older_entry(value: &Value) -> Option<Run> {
     let object = value.as_object()?;
     let mut kept = Map::new();
     for key in REQUIRED_TEXT {

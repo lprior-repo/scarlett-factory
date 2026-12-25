@@ -6,7 +6,7 @@ const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: au
 
 const UPDATE_EVENTS: [&str; 2] = ["work_item.updated", "pull_request.updated"];
 
-const LEGACY_ARRIVAL_EVENT: &str = "work_item.created";
+const OLDER_ARRIVAL_EVENT: &str = "work_item.created";
 
 pub const UNTRUSTED_PULL_REQUESTS_KEY: &str = "untrustedPullRequests";
 
@@ -176,10 +176,10 @@ pub fn event_moves_card(kind: &str, finished: bool) -> bool {
 pub fn arrival_kinds(on: &[String], pull_request_opened_moves_only: bool) -> Vec<ArrivalKind> {
     let has = |event: &str| on.iter().any(|name| name == event);
     let mut kinds = Vec::new();
-    if has("work_item.opened") || has(LEGACY_ARRIVAL_EVENT) {
+    if has("work_item.opened") || has(OLDER_ARRIVAL_EVENT) {
         kinds.push(ArrivalKind::Issue);
     }
-    if (has("pull_request.opened") && !pull_request_opened_moves_only) || has(LEGACY_ARRIVAL_EVENT)
+    if (has("pull_request.opened") && !pull_request_opened_moves_only) || has(OLDER_ARRIVAL_EVENT)
     {
         kinds.push(ArrivalKind::PullRequest);
     }

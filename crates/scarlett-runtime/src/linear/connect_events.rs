@@ -186,7 +186,7 @@ pub trait ConnectEventPorts: Send {
         &mut self,
     ) -> impl Future<Output = Result<Vec<FactoryProject>, Self::Error>> + Send;
 
-    fn copy_legacy_cards(
+    fn copy_older_cards(
         &mut self,
         org_id: &str,
         factory_project_id: &str,
@@ -466,7 +466,7 @@ async fn apply_to_project<P: ConnectEventPorts>(
     issue_workspace_key: Option<&str>,
 ) -> Result<(), P::Error> {
     ports
-        .copy_legacy_cards(&project.org_id, &project.id, source_key)
+        .copy_older_cards(&project.org_id, &project.id, source_key)
         .await?;
     let items = ports.list_shared(&project.org_id, &project.id).await?;
     if !items.iter().any(|item| {

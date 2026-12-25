@@ -204,7 +204,7 @@ fn list_servers(request: &Request, hosted: Option<&Hosted>) -> Response {
         }
     }
     let [page, per_page, offset, limit] = numbers;
-    let legacy = page.is_none() && per_page.is_none();
+    let older_data = page.is_none() && per_page.is_none();
     let size = per_page.or(limit);
     let first = size.is_none_or(|n| {
         n > 0.0 && page.map_or_else(|| offset.unwrap_or_default() < n, |p| p == 0.0)
@@ -215,7 +215,7 @@ fn list_servers(request: &Request, hosted: Option<&Hosted>) -> Response {
         .into_iter()
         .collect::<Vec<_>>();
     let next = if hosted.is_some() && size == Some(0.0) {
-        Some(if legacy {
+        Some(if older_data {
             "/api/mcp/v0/servers?limit=0&offset=0".to_owned()
         } else {
             format!(

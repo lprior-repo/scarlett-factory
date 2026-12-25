@@ -166,7 +166,7 @@ impl AuditSink for Handle {
 }
 
 impl OpenRunLedger for Handle {
-    fn import_legacy(&mut self, thread_id: &str, runs: &[Run], now: i64) -> Result<(), String> {
+    fn import_older(&mut self, thread_id: &str, runs: &[Run], now: i64) -> Result<(), String> {
         let args = json!({"threadId": thread_id, "runs": runs_json(runs), "now": now});
         self.call("ledger.importLegacy", args, |world| {
             let candidates = runs.iter().filter(|run| {

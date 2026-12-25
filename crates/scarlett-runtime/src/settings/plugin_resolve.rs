@@ -297,7 +297,7 @@ fn resolve_in_package(
         .as_ref()
         .and_then(|manifest| manifest.get("main"))
         .and_then(Value::as_str);
-    legacy_main(package_dir, main).map_or_else(
+    older_main(package_dir, main).map_or_else(
         || {
             let missing =
                 main.map_or_else(|| package_dir.join("index.js"), |m| package_dir.join(m));
@@ -331,7 +331,7 @@ fn resolve_subpath(
     ))
 }
 
-fn legacy_main(package_dir: &Path, main: Option<&str>) -> Option<PathBuf> {
+fn older_main(package_dir: &Path, main: Option<&str>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(main) = main {
         let stem = package_dir.join(main);

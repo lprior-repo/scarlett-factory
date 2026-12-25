@@ -9,14 +9,14 @@ use crate::settings::model::{Settings, SettingsError};
 use crate::settings::save::{save_settings, write_file_atomically};
 use crate::settings::sections::now_iso8601;
 
-const LEGACY_VARIED_MODELS: [(&str, &str); 3] = [
+const OLDER_VARIED_MODELS: [(&str, &str); 3] = [
     ("plan", "openai/gpt-5.4"),
     ("build", "anthropic/claude-sonnet-4-5"),
     ("fast", "anthropic/claude-haiku-4-5"),
 ];
 
-fn legacy_varied_models() -> Obj {
-    LEGACY_VARIED_MODELS
+fn older_varied_models() -> Obj {
+    OLDER_VARIED_MODELS
         .iter()
         .map(|(k, v)| ((*k).to_string(), Value::String((*v).to_string())))
         .collect()
@@ -46,11 +46,11 @@ fn fill_if_falsy(target: Option<&mut Value>, key: &str, value: &str) -> Result<(
     }
 }
 
-pub(crate) fn migrate_legacy_varied_pack(doc: &mut Obj) -> Result<bool, SettingsError> {
-    const LEGACY: &str = "varied";
+pub(crate) fn migrate_older_varied_pack(doc: &mut Obj) -> Result<bool, SettingsError> {
+    const OLDER_DATA: &str = "varied";
     const CUSTOM: &str = "custom:varied";
-    let active_is = is_string_eq(js::field(doc.get("models"), "activeModelPackId"), LEGACY);
-    let onboarding_is = is_string_eq(js::field(doc.get("onboarding"), "modePackId"), LEGACY);
+    let active_is = is_string_eq(js::field(doc.get("models"), "activeModelPackId"), OLDER_DATA);
+    let onboarding_is = is_string_eq(js::field(doc.get("onboarding"), "modePackId"), OLDER_DATA);
     if !active_is && !onboarding_is {
         return Ok(false);
     }
@@ -81,19 +81,19 @@ pub(crate) fn migrate_legacy_varied_pack(doc: &mut Obj) -> Result<bool, Settings
                         "cannot read properties of undefined (reading 'plan')",
                     ));
                 }
-                Some(Value::Object(m)) => LEGACY_VARIED_MODELS
+                Some(Value::Object(m)) => OLDER_VARIED_MODELS
                     .iter()
                     .all(|(k, v)| m.get(*k) == Some(&Value::String((*v).to_string()))),
                 Some(_) => false,
             };
             if !models_match {
-                existing.insert("models".to_string(), Value::Object(legacy_varied_models()));
+                existing.insert("models".to_string(), Value::Object(older_varied_models()));
             }
         }
         None => {
             let mut pack = Obj::new();
-            pack.insert("name".to_string(), Value::String(LEGACY.to_string()));
-            pack.insert("models".to_string(), Value::Object(legacy_varied_models()));
+            pack.insert("name".to_string(), Value::String(OLDER_DATA.to_string()));
+            pack.insert("models".to_string(), Value::Object(older_varied_models()));
             pack.insert("createdAt".to_string(), Value::String(now_iso8601()));
             packs.push(Value::Object(pack));
         }
@@ -121,7 +121,7 @@ pub(crate) fn migrate_legacy_varied_pack(doc: &mut Obj) -> Result<bool, Settings
         if mode_defaults_empty {
             models.insert(
                 "modeDefaults".to_string(),
-                Value::Object(legacy_varied_models()),
+                Value::Object(older_varied_models()),
             );
         }
     }

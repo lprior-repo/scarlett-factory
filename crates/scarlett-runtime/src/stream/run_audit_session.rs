@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::stream::run_audit::{RunUsage, end_is_recorded, run_usage, usage_counts};
 use crate::stream::run_ledger::{
-    AuditSink, Clock, OPEN_RUNS_SETTING, OpenRunLedger, Run, STALE_MS, ThreadPort, parse_legacy,
+    AuditSink, Clock, OPEN_RUNS_SETTING, OpenRunLedger, Run, STALE_MS, ThreadPort, parse_older,
 };
 
 const LIFECYCLE_FAILED: &str = "[Factory run audit] Unable to record run lifecycle.";
@@ -253,17 +253,17 @@ impl RunAudit {
     }
 
     fn ledger_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
-        self.legacy_open_runs_on(thread)?;
+        self.older_open_runs_on(thread)?;
         self.ledger.list_by_thread(thread)
     }
 
-    fn legacy_open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
+    fn older_open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         let stored = self
             .thread
             .setting(thread, OPEN_RUNS_SETTING)?
             .unwrap_or(Value::Null);
         let now = self.clock.now();
-        let Some(parsed) = parse_legacy(&stored) else {
+        let Some(parsed) = parse_older(&stored) else {
             return Ok(Vec::new());
         };
         let entries: Vec<Run> = parsed
@@ -281,7 +281,7 @@ impl RunAudit {
             run.heartbeat_at()
                 .is_some_and(|at| (now as f64) - at < STALE_MS as f64)
         });
-        self.ledger.import_legacy(thread, &stale, now)?;
+        self.ledger.import_older(thread, &stale, now)?;
         let ids: Vec<String> = live.iter().map(|run| run.kickoff_id().to_owned()).collect();
         let known = self.ledger.known(&ids)?;
         Ok(live
@@ -298,7 +298,7 @@ impl RunAudit {
     }
 
     fn open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
-        let live = self.legacy_open_runs_on(thread)?;
+        let live = self.older_open_runs_on(thread)?;
         let mut runs = self.ledger.list_by_thread(thread)?;
         let listed: Vec<String> = runs.iter().map(|run| run.kickoff_id().to_owned()).collect();
         runs.extend(

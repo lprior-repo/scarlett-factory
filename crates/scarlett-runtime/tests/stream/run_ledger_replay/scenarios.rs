@@ -216,8 +216,8 @@ fn takeover_conflict_changes_nothing<H: Harness>(handle: &H) -> Result<Outcome, 
     Ok(outcome(handle, &audit, json!({"tookOver": took})))
 }
 
-fn legacy_setting_import_and_known<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
-    let legacy = json!([
+fn older_setting_import_and_known<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let older_data = json!([
         run_value(
             "k-legacy-stale",
             &[("ownerId", json!("gone")), ("heartbeatAt", json!(OLD))]
@@ -251,7 +251,7 @@ fn legacy_setting_import_and_known<H: Harness>(handle: &H) -> Result<Outcome, Bo
             ]
         ),
     ]);
-    handle.set_setting("thread-1", "factoryOpenRuns", legacy);
+    handle.set_setting("thread-1", "factoryOpenRuns", older_data);
     let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
@@ -261,8 +261,8 @@ fn legacy_setting_import_and_known<H: Harness>(handle: &H) -> Result<Outcome, Bo
     ))
 }
 
-fn legacy_fractional_heartbeat_is_kept<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
-    let legacy = json!([
+fn older_fractional_heartbeat_is_kept<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let older_data = json!([
         run_value(
             "k-frac-live",
             &[
@@ -292,7 +292,7 @@ fn legacy_fractional_heartbeat_is_kept<H: Harness>(handle: &H) -> Result<Outcome
             ]
         ),
     ]);
-    handle.set_setting("thread-1", "factoryOpenRuns", legacy);
+    handle.set_setting("thread-1", "factoryOpenRuns", older_data);
     let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
@@ -302,7 +302,7 @@ fn legacy_fractional_heartbeat_is_kept<H: Harness>(handle: &H) -> Result<Outcome
     ))
 }
 
-fn invalid_legacy_setting_is_ignored<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+fn invalid_older_setting_is_ignored<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.set_setting("thread-1", "factoryOpenRuns", json!([{"kickoffId": "x"}]));
     let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
@@ -353,9 +353,9 @@ pub fn run_scenario<H: Harness>(name: &str, handle: &H) -> Result<Outcome, Box<d
             takeover_audit_throws_keeps_lost_run_held(handle)
         }
         "takeover_conflict_changes_nothing" => takeover_conflict_changes_nothing(handle),
-        "legacy_setting_import_and_known" => legacy_setting_import_and_known(handle),
-        "legacy_fractional_heartbeat_is_kept" => legacy_fractional_heartbeat_is_kept(handle),
-        "invalid_legacy_setting_is_ignored" => invalid_legacy_setting_is_ignored(handle),
+        "legacy_setting_import_and_known" => older_setting_import_and_known(handle),
+        "legacy_fractional_heartbeat_is_kept" => older_fractional_heartbeat_is_kept(handle),
+        "invalid_legacy_setting_is_ignored" => invalid_older_setting_is_ignored(handle),
         "heartbeat_store_error_is_swallowed" => heartbeat_store_error_is_swallowed(handle),
         other => Err(format!("no replay for scenario {other}").into()),
     }

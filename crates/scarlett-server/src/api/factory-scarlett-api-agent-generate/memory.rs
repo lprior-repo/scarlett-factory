@@ -1968,7 +1968,7 @@ mod ordered_tool_tests {
     }
 
     #[test]
-    fn legacy_single_tool_tail_remains_a_separate_assistant_message() {
+    fn older_single_tool_tail_remains_a_separate_assistant_message() {
         let run = run(TaskStep {
             id: "message".into(),
             lead: "before".into(),
@@ -1995,7 +1995,7 @@ mod ordered_tool_tests {
     }
 
     #[tokio::test]
-    async fn history_estimates_persist_alongside_legacy_plain_text()
+    async fn history_estimates_persist_alongside_older_plain_text()
     -> Result<(), Box<dyn std::error::Error>> {
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let pool = sqlx::PgPool::connect(&db.url()).await?;
@@ -2028,11 +2028,11 @@ mod ordered_tool_tests {
                 .as_u64()
                 .is_some_and(|tokens| tokens > 0)
         );
-        let legacy = stored
+        let older_data = stored
             .iter()
             .find(|row| row["id"] == "same-raw")
             .ok_or("missing same-thread message")?;
-        assert_eq!(legacy["content"], "legacy plain text");
+        assert_eq!(older_data["content"], "older plain text");
         let foreign = super::last_messages(&pool, "foreign", "resource").await?;
         assert_eq!(foreign[0]["content"], "other thread plain text");
         pool.close().await;

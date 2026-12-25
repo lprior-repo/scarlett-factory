@@ -114,7 +114,7 @@ fn check_card_board(
     if item.board.is_none() && find_board(boards, "work").is_none() {
         return Err(refuse(
             "invalid_transition",
-            "This legacy work item has no assigned board. Assign an installed board and phase through the work-item PATCH endpoint before transitioning it.",
+            "This older work item has no assigned board. Assign an installed board and phase through the work-item PATCH endpoint before transitioning it.",
         ));
     }
     let item_board = item.board_id();

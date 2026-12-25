@@ -808,7 +808,7 @@ impl Effects {
         }
         match self.resume_kickoff(attempt).await {
             Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt, &id).await),
-            Ok(Recovery::LegacyComplete) => Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::OlderComplete) => Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
             Err(error) => settlement_failure(attempt.record, error),
@@ -937,7 +937,7 @@ impl Effects {
         };
         match self.resume_kickoff(&attempt).await {
             Ok(Recovery::Complete(id)) => return Ok(self.finish_kickoff(&attempt, &id).await),
-            Ok(Recovery::LegacyComplete) => return Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::OlderComplete) => return Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => return Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => {}
             Err(error) => return settlement_failure(&record, error),

@@ -101,7 +101,7 @@ fn unique_violation_reports_held_branch_then_propagates() {
 }
 
 #[test]
-fn lookup_order_and_branch_choice_for_legacy_work_items() {
+fn lookup_order_and_branch_choice_for_older_work_items() {
     assert_eq!(
         branches_to_lookup("factory/issue-12-abc"),
         vec!["factory/issue-12-abc", "factory/issue-12"]

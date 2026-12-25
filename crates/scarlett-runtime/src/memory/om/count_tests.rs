@@ -250,7 +250,7 @@ fn format1_content_field_is_counted() -> Result<(), OmError> {
     let m = message(
         "12",
         "user",
-        json!({ "format": 1, "content": "legacy content field" }),
+        json!({ "format": 1, "content": "older content field" }),
     );
     assert_eq!(count_message(&m)?, 9);
     Ok(())

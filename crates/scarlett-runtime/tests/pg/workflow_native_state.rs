@@ -43,14 +43,14 @@ async fn native_header_update_honors_compare_and_set_without_rewriting_run_state
         let before = load_workflow_run_header(&pool, workflow, run)
             .await?
             .ok_or("native header missing")?;
-        let legacy = json!({"status":"running","context":{"legacyOnly":true}});
+        let older_data = json!({"status":"running","context":{"legacyOnly":true}});
         for key in [run, "legacy-only"] {
             sqlx::query(
                 "INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, NOW(), NOW())",
             )
             .bind(workflow)
             .bind(key)
-            .bind(&legacy)
+            .bind(&older_data)
             .execute(&pool)
             .await?;
         }
@@ -62,14 +62,14 @@ async fn native_header_update_honors_compare_and_set_without_rewriting_run_state
         let stale = Map::from_iter([("status".to_owned(), json!("failed"))]);
         for key in [run, "legacy-only"] {
             assert!(update_workflow_run_header(&pool, workflow, key, &stale, Some(&["running"]), None).await?.is_none());
-            let legacy_after: Value = sqlx::query_scalar(
+            let older_after: Value = sqlx::query_scalar(
                 "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
             )
             .bind(workflow)
             .bind(key)
             .fetch_one(&pool)
             .await?;
-            assert_eq!(legacy_after, legacy);
+            assert_eq!(older_after, older_data);
         }
         assert_eq!(load_v2_workflow_run_status(&pool, workflow, run, Unscoped).await?.as_deref(), Some("success"));
         let after = load_workflow_run_header(&pool, workflow, run)

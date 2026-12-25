@@ -7,9 +7,9 @@ use sqlx::{PgConnection, types::Json};
 mod reconcile;
 pub(crate) use reconcile::Error;
 use reconcile::insert_card;
-pub(super) use reconcile::reconcile_legacy_card;
+pub(super) use reconcile::reconcile_older_card;
 
-pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+pub(super) const OLDER_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
 const HASH_FIELDS: &[&str] = &[
     "id",
@@ -92,11 +92,11 @@ struct SplitCard {
     source: Option<SourceRow>,
 }
 
-fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
+fn split_older_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let id = text(row, "id")?.to_owned();
     let org_id = text(row, "org_id")?.to_owned();
     let project = text(row, "factory_project_id")?.to_owned();
-    let hash = legacy_hash(row)?;
+    let hash = older_hash(row)?;
     let metadata = row.get("metadata").cloned().unwrap_or(Value::Null);
     let source = source_row(row.get("external_source"), &metadata)?;
     let (provider_metadata, board_metadata) =
@@ -430,7 +430,7 @@ pub(super) async fn insert_split_card(
     row: &Value,
     work_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some(mut card) = split_legacy_work_item(row, work_id) else {
+    let Some(mut card) = split_older_work_item(row, work_id) else {
         return Ok(false);
     };
     card.hash = None;
@@ -532,7 +532,7 @@ async fn insert_board_item(
     Ok(())
 }
 
-fn legacy_hash(row: &Value) -> Option<String> {
+fn older_hash(row: &Value) -> Option<String> {
     let mut copied = Map::new();
     for field in HASH_FIELDS {
         let value = if matches!(

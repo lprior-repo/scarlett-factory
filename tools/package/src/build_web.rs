@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn resolves_the_four_crate_workspace_web_path() -> Result<(), Box<dyn std::error::Error>> {
         let root = unique_tmp_dir("web-root");
-        let legacy = unique_tmp_dir("legacy-web-root");
+        let older_data = unique_tmp_dir("legacy-web-root");
         for crate_name in [
             "scarlett-core",
             "scarlett-runtime",
@@ -486,22 +486,22 @@ mod tests {
         }
         let cli_source = root.join("tools/package/src");
         fs::create_dir_all(&cli_source)?;
-        fs::create_dir_all(legacy.join("rust/web"))?;
-        fs::write(legacy.join("rust/web/Cargo.toml"), "[package]\n")?;
+        fs::create_dir_all(older_data.join("rust/web"))?;
+        fs::write(older_data.join("rust/web/Cargo.toml"), "[package]\n")?;
 
         assert_eq!(resolve_repo_root(Some(&root))?, root);
         assert_eq!(find_ancestor_with_web(&cli_source), Some(root.clone()));
-        assert!(find_ancestor_with_web(&legacy).is_none());
-        let error = resolve_repo_root(Some(&legacy)).err();
+        assert!(find_ancestor_with_web(&older_data).is_none());
+        let error = resolve_repo_root(Some(&older_data)).err();
         assert_eq!(
             error,
             Some(format!(
                 "repo root {} does not contain crates/scarlett-web/Cargo.toml",
-                legacy.display()
+                older_data.display()
             ))
         );
         fs::remove_dir_all(root)?;
-        fs::remove_dir_all(legacy)?;
+        fs::remove_dir_all(older_data)?;
         Ok(())
     }
 
