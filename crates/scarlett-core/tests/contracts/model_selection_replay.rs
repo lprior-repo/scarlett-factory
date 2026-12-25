@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 fn native_model_choices_match_the_shipped_factory() -> Result<(), Box<dyn std::error::Error>> {
     let undefined = json!({"$undefined": true});
     let mut counts = (0, 0, 0);
-    for (index, line) in include_str!("parity/model_selection.jsonl")
+    for (index, line) in include_str!("fixtures/model_selection.jsonl")
         .lines()
         .enumerate()
     {

@@ -30,14 +30,14 @@ fn required_native_library(key: &str) -> Result<PathBuf, Box<dyn std::error::Err
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/fastembed_small.yaml"
+        "/tests/embed/fixtures/fastembed_small.yaml"
     ))
 }
 
 fn descriptor() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/local-artifact.yaml"
+        "/tests/embed/fixtures/local-artifact.yaml"
     ))
 }
 
@@ -178,7 +178,7 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
         );
     }
     println!(
-        "parity oracle precision: max_abs={overall_max_abs:.3e} (worst {worst_text:?}), min_cosine={min_cosine:.9}"
+        "reference precision: max_abs={overall_max_abs:.3e} (worst {worst_text:?}), min_cosine={min_cosine:.9}"
     );
     Ok(())
 }

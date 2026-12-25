@@ -130,7 +130,7 @@ fn reservation(outcome: ReserveOutcome) -> FleetReservation {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn independent_pg_pools_serialize_joint_resource_admission_and_release_expired_and_cancelled_charges()
 -> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetcapacity").await?;

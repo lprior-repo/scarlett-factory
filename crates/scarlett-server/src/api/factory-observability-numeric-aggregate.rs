@@ -38,7 +38,7 @@ const AGGREGATIONS: [&str; 7] = [
 const COMPARE_PERIODS: [&str; 3] = ["previous_period", "previous_day", "previous_week"];
 pub(super) const REVIEW_STATUSES: [&str; 2] = ["needs-review", "reviewed"];
 /// Entity types accepted by the pinned nativeEnum, in schema order (landed
-/// scores aggregate parity).
+/// scores aggregate behavior).
 const ENTITY_TYPES: [&str; 15] = [
     "agent",
     "scorer",

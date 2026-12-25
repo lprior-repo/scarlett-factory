@@ -571,7 +571,7 @@ mod tests {
             content: content.to_owned(),
             base_hash: base_hash.to_owned(),
             kind,
-            updated_by: "parity-user".to_owned(),
+            updated_by: "fixture-user".to_owned(),
             updated_at: DateTime::parse_from_rfc3339("2026-01-05T01:02:03.004567Z")?
                 .with_timezone(&Utc),
         })
@@ -620,7 +620,7 @@ mod tests {
         assert_eq!(names, ["factory-triage", "zeta-skill"]);
         assert_eq!(skills[1]["origin"], "project");
         assert_eq!(skills[1]["builtIn"], false);
-        assert_eq!(skills[1]["created"]["updatedBy"], "parity-user");
+        assert_eq!(skills[1]["created"]["updatedBy"], "fixture-user");
         Ok(())
     }
 

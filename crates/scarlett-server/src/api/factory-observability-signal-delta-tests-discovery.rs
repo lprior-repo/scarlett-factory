@@ -1,4 +1,4 @@
-//! Mounted metric-discovery parity tests for the observability discovery API.
+//! Mounted metric-discovery equivalence tests for the observability discovery API.
 //!
 //! Every test drives the real axum router against a real PostgreSQL schema
 //! installed by `units::observability_store::install`, exactly like the signal

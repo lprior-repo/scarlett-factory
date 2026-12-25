@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[test]
 fn replays_pinned_provider_model_cases() -> Result<(), Box<dyn std::error::Error>> {
-    for (line_number, line) in include_str!("parity/provider_model_id.jsonl")
+    for (line_number, line) in include_str!("fixtures/provider_model_id.jsonl")
         .lines()
         .enumerate()
     {

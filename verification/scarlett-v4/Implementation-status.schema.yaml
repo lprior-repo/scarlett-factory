@@ -79,7 +79,7 @@ properties:
   repository: {type: object}
   http_inventory:
     type: object
-    required: [previous_contract_declarations, implementation_declarations, removed, relocation_file]
+    required: [previous_contract_declarations, implementation_declarations, removed]
   milestones:
     type: object
     additionalProperties: false

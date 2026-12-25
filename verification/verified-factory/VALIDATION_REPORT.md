@@ -13,7 +13,7 @@
 10. **GatekeeperAuditor** (Read-only) — Enforces Zone 1 immutability via `git status --porcelain`, symlink/path-traversal guards, and whitespace-normalized anti-cheat scanning.
 
 ## Subagents 11–20 (Independent Review & Validation Board)
-11. **SpecFidelityReviewer** — Validates Quint-to-Rust action/guard alignment and `quint-connect` driver parity.
+11. **SpecFidelityReviewer** — Validates Quint-to-Rust action/guard alignment and `quint-connect` driver equivalence.
 12. **ProofIntegrityAuditor** — Scans specs, proofs, and tests for `assume(false)`, `admit()`, `sorry`, `#[ignore]`, `todo!()`, and vacuous stubs.
 13. **DeterminismPurityValidator** — Enforces `#![no_std]`, `#![forbid(unsafe_code)]`, and zero non-deterministic primitives in `crates/engine`.
 14. **BareMetalPerfReviewer** — Audits lock-free shards (no `Mutex`/`RwLock`/`Arc`) and zero heap allocation on hot paths.

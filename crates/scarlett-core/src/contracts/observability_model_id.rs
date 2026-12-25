@@ -17,7 +17,7 @@ mod tests {
     #[test]
     fn matches_pinned_model_identity_precedence() -> Result<(), Box<dyn std::error::Error>> {
         for line in
-            include_str!("../../tests/contracts/parity/observability_model_id.jsonl").lines()
+            include_str!("../../tests/contracts/fixtures/observability_model_id.jsonl").lines()
         {
             let case: Value = serde_json::from_str(line)?;
             let candidates = case["inputs"]

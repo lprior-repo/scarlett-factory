@@ -2,7 +2,7 @@ use super::*;
 
 const PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000001";
 const OTHER_PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000002";
-const PROJECT_SKILL: &str = "parity-mounted-route-skill";
+const PROJECT_SKILL: &str = "fixture-mounted-route-skill";
 
 async fn insert_project(pool: &sqlx::PgPool, project_id: &str, name: &str) -> TestResult {
     sqlx::query(

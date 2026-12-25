@@ -30,6 +30,7 @@ use std::error::Error;
 use std::future::Future;
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,10 +50,10 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
-    if !launch_root::native_only() {
+    if !launch_root::lab_mode() {
         return Ok(None);
     }
-    let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
+    let Some(path) = std::env::var_os("SCARLETT_GITHUB_CA_FILE") else {
         return Ok(None);
     };
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
@@ -121,7 +122,7 @@ fn source_control_integrations(
     github: bool,
     gitlab: bool,
 ) -> Result<&'static [&'static str], Box<dyn Error>> {
-    match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
+    match std::env::var("SCARLETT_SOURCE_CONTROL_FIXTURE").as_deref() {
         Ok("github,gitlab" | "gitlab") => Ok(&["github", "gitlab"]),
         Ok("github") => Ok(&["github"]),
         Err(std::env::VarError::NotPresent) if gitlab && !github => Ok(&["gitlab"]),
@@ -507,7 +508,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {}
     }
-    launch_environment::load(launch_root::root())?;
+    launch_environment::load(PathBuf::from("."))?;
     let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
         launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
     )?;
@@ -718,7 +719,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
-    launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -756,7 +756,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.send_replace(true);
     };
     tokio::pin!(signal);
-    let dist_dir = launch_root::root().join("dist");
+    let dist_dir = PathBuf::from(".").join("dist");
     if let Some(home) = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .filter(|_| {
@@ -802,7 +802,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
-            || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some(),
+            || std::env::var_os("SCARLETT_SOURCE_CONTROL_FIXTURE").is_some(),
         version_control_configured,
         #[cfg(target_os = "linux")]
         session_workspace_map: std::env::var_os("SCARLETT_SESSION_WORKSPACE_MAP")
@@ -814,7 +814,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         native_features: true,
         mcp_configuration: mcp_configuration.clone(),
         github_configured: source_control_config.github.is_some()
-            || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some()
+            || std::env::var_os("SCARLETT_SOURCE_CONTROL_FIXTURE").is_some()
                 && integrations.contains(&"github"),
         dispatch_enabled: true,
         sandbox_env_key,
@@ -822,10 +822,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         sessions: Arc::new(scarlett_runtime::session_runtime::SessionRegistry::new(
             sandboxes,
         )),
-        cold_model_catalog: std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref()
-            == Ok("yes")
+        cold_model_catalog: std::env::var("SCARLETT_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
             && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none(),
-        bm25_search: std::env::var("SCARLETT_PARITY_WORKSPACE_BM25").as_deref() == Ok("yes"),
+        bm25_search: std::env::var("SCARLETT_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
         gitlab,
         github_webhook_secret: match &source_control_config.github {
@@ -1036,7 +1035,7 @@ where
                 .await
                 .unwrap_or_else(|_| Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "parity listener did not drain",
+                    "HTTP listener did not drain",
                 )))
         },
         result = &mut serving => result,

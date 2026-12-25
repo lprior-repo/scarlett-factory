@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_test";
 mod fixtures {
     pub mod transcript;
 }
@@ -50,15 +50,15 @@ struct ToolDecisionFixture {
 }
 
 fn guard() -> Res<(u16, Option<String>)> {
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")
+    if std::env::var("SCARLETT_TEST_DISPOSABLE_DB")
         .ok()
         .as_deref()
         != Some("yes")
     {
-        return Err("requires SCARLETT_PARITY_DISPOSABLE_DB=yes (isolated parity lab)".into());
+        return Err("requires SCARLETT_TEST_DISPOSABLE_DB=yes (isolated test lab)".into());
     }
     if std::env::var("DATABASE_URL").ok().as_deref() != Some(DATABASE) {
-        return Err("requires the disposable parity DATABASE_URL".into());
+        return Err("requires the disposable test DATABASE_URL".into());
     }
     let mut args = std::env::args().skip(1);
     let port: u16 = args
@@ -945,13 +945,13 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.navigate(base)?;
     verify_wasm(http, s, base)?;
 
-    s.fill(&field("Factory name"), "Browser parity factory")?;
+    s.fill(&field("Factory name"), "Browser e2e factory")?;
     s.click(&button("Continue"))?;
     s.wait_text("Step 2 of 2")?;
     s.click(&button("Back"))?;
     s.click(&button("Continue"))?;
-    s.wait_text("Factory name: Browser parity factory")?;
-    let recovery = std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes");
+    s.wait_text("Factory name: Browser e2e factory")?;
+    let recovery = std::env::var("SCARLETT_TEST_FEED_RECOVERY").as_deref() == Ok("yes");
     if recovery {
         s.block_request("*/web/factory/projects/*/boards/work*")?;
     }
@@ -969,7 +969,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         s.find(INTAKE)?;
         println!("PASS: recovered board definition and work items without reloading");
     }
-    s.wait_text("Browser parity factory")?;
+    s.wait_text("Browser e2e factory")?;
     s.wait_text("Live")?;
     let cards = format!("{base}/web/factory/projects/{project}/work-items");
 
@@ -1223,7 +1223,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
 
     s.click(&link(sidebar, "Routing"))?;
     s.wait_text("Intake routing")?;
-    create_intake_rule(s, "Browser parity intake", "work_item.opened")?;
+    create_intake_rule(s, "Browser e2e intake", "work_item.opened")?;
     create_intake_rule(s, "Different event", "work_item.closed")?;
     create_intake_rule(s, "Second opened rule", "work_item.opened")?;
     let rules = "//*[@data-testid='intake-routes']/li";
@@ -1235,7 +1235,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
             .ok_or_else(|| format!("missing rule {name}"))
     };
     let (from, to) = (
-        index("Browser parity intake")?,
+        index("Browser e2e intake")?,
         index("Second opened rule")?,
     );
     let (from, to) = (from.min(to), from.max(to));
@@ -1284,7 +1284,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     ))?;
     refresh()?;
     wait_order()?;
-    let old_rule = format!("{rules}[strong='Browser parity intake']");
+    let old_rule = format!("{rules}[strong='Browser e2e intake']");
     s.click(&format!("{old_rule}/button[normalize-space(.)='Edit']"))?;
     s.fill(
         &format!("{editor}//input[@name='name']"),
@@ -1758,10 +1758,10 @@ fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()
 fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     let new_board = link("//nav[@aria-label='Boards']", "New board");
     let fill_first_phase = |name| {
-        s.fill(&field("Key"), "parity-order")?;
+        s.fill(&field("Key"), "fixture-order")?;
         s.fill(&field("Board name"), name)?;
         s.fill(&field("Phase key"), "inbox")?;
-        s.fill(&field("Phase name"), "Parity Inbox")
+        s.fill(&field("Phase name"), "E2E Inbox")
     };
     s.click(&new_board)?;
     fill_first_phase("Browser order board")?;
@@ -1770,18 +1770,18 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     s.fill(&format!("{row}//input[contains(@name,'-key')]"), "finished")?;
     s.fill(
         &format!("{row}//input[contains(@name,'-name')]"),
-        "Parity Done",
+        "E2E Done",
     )?;
     s.click(&format!("{row}//option[@value='terminal']"))?;
     s.check_narrow_layout()?;
     s.viewport(1200, 900)?;
     s.click(&button("Create board"))?;
-    let route = format!("{base}/factories/{project}/boards/parity-order");
+    let route = format!("{base}/factories/{project}/boards/fixture-order");
     until("new custom board route", || {
         Ok((s.current_url()?.trim_end_matches('?') == route).then_some(()))
     })?;
-    let inbox = "//details[@data-phase='inbox']/summary[contains(., 'Parity Inbox')]";
-    let done = "//details[@data-phase='finished']/summary[contains(., 'Parity Done')]";
+    let inbox = "//details[@data-phase='inbox']/summary[contains(., 'E2E Inbox')]";
+    let done = "//details[@data-phase='finished']/summary[contains(., 'E2E Done')]";
     s.find(inbox)?;
     s.find(done)?;
 
@@ -1797,8 +1797,8 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
 
 fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     let work = format!("{base}/factories/{project}/boards/work/settings");
-    let settings = format!("{base}/factories/{project}/boards/parity-order/settings");
-    let board = format!("{base}/web/factory/projects/{project}/boards/parity-order");
+    let settings = format!("{base}/factories/{project}/boards/fixture-order/settings");
+    let board = format!("{base}/web/factory/projects/{project}/boards/fixture-order");
     let delete = "//*[@data-testid='board-delete']";
     let confirmation = "//*[@data-testid='board-delete-confirm']";
     let submit = "//*[@data-testid='board-delete-submit']";
@@ -1858,7 +1858,7 @@ fn verify_overview(s: &Session<'_>, project: &str) -> Res<()> {
     load_fixture(&format!(
         r#"UPDATE factory_board_items SET stages='["planning"]'::jsonb,
             stage_history=stage_history || jsonb_build_array(jsonb_build_object('stage','planning','enteredAt',clock_timestamp(),'by','local')),
-            sessions='{{"planning":"parity-overview-session"}}'::jsonb, created_at='2025-11-01T00:00:00Z',
+            sessions='{{"planning":"fixture-overview-session"}}'::jsonb, created_at='2025-11-01T00:00:00Z',
             revision=revision+1, updated_at=clock_timestamp(), changed_at=clock_timestamp()
          WHERE org_id='local' AND factory_project_id='{project}' AND stages='["intake"]'::jsonb"#
     ))?;
@@ -1937,12 +1937,12 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     {
         return Err("cancel changed the factory details on the server".into());
     }
-    s.fill(&name, "  Renamed parity factory  ")?;
+    s.fill(&name, "  Renamed e2e factory  ")?;
     s.fill(&description, " Description persisted from browser ")?;
     s.click(&save)?;
     s.wait_text("Factory details saved.")?;
     let record = persisted()?;
-    if record["name"] != "Renamed parity factory"
+    if record["name"] != "Renamed e2e factory"
         || record["description"] != "Description persisted from browser"
     {
         return Err(format!("factory details did not persist after Save: {record}").into());
@@ -1961,7 +1961,7 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     s.click(&save)?;
     s.wait_text("Factory details saved.")?;
     let record = persisted()?;
-    if record["name"] != "Renamed parity factory" || !record["description"].is_null() {
+    if record["name"] != "Renamed e2e factory" || !record["description"].is_null() {
         return Err(format!("clearing the description did not preserve the name: {record}").into());
     }
     Ok(())
@@ -2173,10 +2173,10 @@ fn verify_session_start_recovery(http: &Client, s: &Session<'_>, base: &str) -> 
 
 fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
     let root = format!("{base}/factories/a1000000-0000-4000-8000-000000000012/user/threads");
-    let url = format!("{root}/parity-title-late-failure");
+    let url = format!("{root}/fixture-title-late-failure");
     let input = "//label[normalize-space(.)='Session title']/input";
     let heading = |title: &str| s.find(&format!("//main//h1[normalize-space(.)='{title}']"));
-    s.block_request("*/web/user-sessions/parity-title-late-failure")?;
+    s.block_request("*/web/user-sessions/fixture-title-late-failure")?;
     s.navigate(&url)?;
     s.find("//p[@role='alert' and contains(.,'Could not load the session title')]")?;
     s.clear_blocked_requests()?;
@@ -2200,12 +2200,12 @@ fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
         Ok((s.count("//p[@role='alert']")? > 0).then_some(()))
     })?;
     heading("Fixture title")?;
-    load_fixture("DROP TRIGGER parity_title_fail_session_update ON source_control_sessions; DROP FUNCTION parity_title_fail_session_update();")?;
+    load_fixture("DROP TRIGGER fixture_title_fail_session_update ON source_control_sessions; DROP FUNCTION fixture_title_fail_session_update();")?;
     s.click(&button("Save title"))?;
     heading("Manual rename")?;
     s.navigate(&url)?;
     heading("Manual rename")?;
-    s.navigate(&format!("{root}/parity-title-other-user"))?;
+    s.navigate(&format!("{root}/fixture-title-other-user"))?;
     heading("Fixture title")?;
     if s.count(&button("Rename session"))? != 0 {
         return Err("another user's session exposed title controls".into());
@@ -2235,12 +2235,12 @@ fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
         })
     };
     let route = format!("{base}/factories/{project}/user/threads");
-    s.navigate(&format!("{route}/scarlett-parity-transcript"))?;
+    s.navigate(&format!("{route}/scarlett-fixture-transcript"))?;
     wait_page(3)?;
     s.click(&button("Load older messages"))?;
     s.wait_text("No older messages.")?;
     wait_page(1)?;
-    s.navigate(&format!("{route}/scarlett-parity-empty-thread"))?;
+    s.navigate(&format!("{route}/scarlett-fixture-empty-thread"))?;
     s.wait_text("No messages in this thread yet.")?;
     if s.count("//section[@class='transcript']/article")? != 0 {
         return Err("a different thread displayed the previous transcript".into());

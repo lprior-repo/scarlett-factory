@@ -34,7 +34,7 @@ enum Outcome {
 
 #[test]
 fn playback_and_base_resolution_match_the_pinned_core() -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-journal-materialize-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-journal-materialize-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         let before = case.entries.clone();
         let actual = materialize_state(

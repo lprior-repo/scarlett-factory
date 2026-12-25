@@ -3,7 +3,7 @@ use base64::Engine as _;
 use reqwest::Method;
 
 const SETTINGS: &str = "/web/config/custom-providers";
-const NAME: &str = "Parity Shared Endpoint";
+const NAME: &str = "E2E Shared Endpoint";
 const API_KEY: &str = "synthetic-secret-key";
 const HEADER_SECRET: &str = "synthetic-header-secret";
 const SUCCESS_URL: &str = "http://127.0.0.1:43932/success";

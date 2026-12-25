@@ -94,7 +94,7 @@ mod tests {
             ("available-unknown", &uncertainty),
         ];
         let recorded =
-            include_str!("../../tests/contracts/parity/integration_startup_summary.jsonl");
+            include_str!("../../tests/contracts/fixtures/integration_startup_summary.jsonl");
         assert_eq!(recorded.lines().count(), cases.len());
         for (line, (name, statuses)) in recorded.lines().zip(cases) {
             let expected: Value = serde_json::from_str(line)?;

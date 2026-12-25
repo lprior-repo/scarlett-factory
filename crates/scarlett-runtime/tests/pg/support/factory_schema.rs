@@ -67,7 +67,7 @@ fn validate_disposable_test_url(
 ) -> Result<String, Box<dyn Error>> {
     if opt_in != Some("yes") {
         return Err(io::Error::other(
-            "SCARLETT_PARITY_DISPOSABLE_DB=yes is required to run PostgreSQL dispatch tests",
+            "SCARLETT_TEST_DISPOSABLE_DB=yes is required to run PostgreSQL dispatch tests",
         )
         .into());
     }
@@ -89,7 +89,7 @@ fn validate_disposable_test_url(
 }
 
 pub fn disposable_test_url() -> Result<String, Box<dyn Error>> {
-    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     validate_disposable_test_url(opt_in.as_deref(), url.as_deref())
 }
@@ -269,7 +269,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+    #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
     async fn setup_failure_drops_isolated_schema() {
         let schema = super::factory_schema_name("setup-failure").expect("unique setup schema name");
         let result = super::fresh_factory_pool_with_schema(schema.clone(), "THIS IS NOT SQL").await;
@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+    #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
     async fn with_factory_pool_drops_schema_when_body_fails() {
         let result = super::with_factory_pool("body-failure", |pool, schema| async move {
             drop(pool);

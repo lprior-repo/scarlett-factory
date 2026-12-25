@@ -66,7 +66,7 @@ async fn lease_state(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn later_stage_failure_rolls_back_every_earlier_stage_lease() -> TestResult {
     let (pool, schema) = fresh_factory_pool("cycle-atomic").await?;
     let now_ms = wall_clock_ms()?;

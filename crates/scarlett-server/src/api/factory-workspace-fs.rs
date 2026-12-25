@@ -857,7 +857,7 @@ mod tests {
         Ok(())
     }
 
-    const REPORT_TEXT: &str = "parity report line one\nparity report line two\n";
+    const REPORT_TEXT: &str = "fixture report line one\nfixture report line two\n";
     const UNAPPROVED_ROOT: &str = ".secrets";
     const UNAPPROVED_ROOT_ERROR: &str = "Root is not approved for rendered workspace access";
 

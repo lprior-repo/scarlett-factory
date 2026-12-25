@@ -315,7 +315,7 @@ async fn board_and_card_page_show_the_pull_request_review() -> Res<()> {
     let dist = std::env::var("SCARLETT_BOARD_BROWSER_DIST")?;
     let database_url = std::env::var("SCARLETT_PG_TEST_URL")?;
     assert_eq!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?,
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB")?,
         "yes",
         "this test writes to its database"
     );

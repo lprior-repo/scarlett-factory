@@ -3,7 +3,7 @@ use axum::http::header;
 
 fn db_url() -> String {
     let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
-    format!("postgres://factory@127.0.0.1:{port}/scarlett_rust_parity")
+    format!("postgres://factory@127.0.0.1:{port}/scarlett_test")
 }
 
 fn json_headers() -> HeaderMap {

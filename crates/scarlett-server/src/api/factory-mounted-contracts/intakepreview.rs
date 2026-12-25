@@ -63,7 +63,7 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
         "title":"Mounted intake test issue",
         "url":null,
         "stage":"intake",
-        "metadata":{"labels":["parity"],"author":"local-fixture"}
+        "metadata":{"labels":["fixture"],"author":"local-fixture"}
     });
     let reroute_arrival = json!({
         "type":"upsertLinkedWorkItem",

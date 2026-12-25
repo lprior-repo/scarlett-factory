@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 
-DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-run-queue-%';
+DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'fixture-run-queue-%';
 DELETE FROM factory_board_items WHERE id IN (
     '72000000-0000-4000-8000-000000000123',
     '72000000-0000-4000-8000-000000000321',
@@ -15,7 +15,7 @@ INSERT INTO factory_deferred_decisions (
 )
 SELECT ('76000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
     org, 'a1000000-0000-4000-8000-000000000001', 'queue-evaluation', card,
-    'parity-run-queue-' || n, chain::jsonb,
+    'fixture-run-queue-' || n, chain::jsonb,
     CASE WHEN human THEN '{"type":"github","human":true,"trusted":true,"factoryAuthored":false}'::jsonb END,
     payload::jsonb, status, 0, available::timestamptz, expiry::timestamptz,
     '2024-02-01T00:00:00Z'::timestamptz + n * interval '1 minute',
@@ -38,7 +38,7 @@ INSERT INTO factory_deferred_decisions (
     decision, status, attempts, available_at, created_at, updated_at
 )
 SELECT ('76000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
-    'local', 'a1000000-0000-4000-8000-000000000002', 'queue-evaluation', 'parity-run-queue-' || n,
+    'local', 'a1000000-0000-4000-8000-000000000002', 'queue-evaluation', 'fixture-run-queue-' || n,
     '[]', CASE WHEN n > 153 THEN '{"type":"github","human":true,"trusted":true,"factoryAuthored":false}'::jsonb END,
     CASE WHEN n > 153 THEN '{"type":"sendMessage"}'::jsonb ELSE '{"type":"invokeSkill"}'::jsonb END,
     'pending', 0, '2024-02-02T00:00:00Z',
@@ -51,7 +51,7 @@ INSERT INTO factory_board_items (
     '72000000-0000-4000-8000-000000000123', 'local',
     'a1000000-0000-4000-8000-000000000004',
     '71000000-0000-4000-8000-000000000123', 'work', '["planning"]',
-    '[]', '{}', 'parity-corrupt-link',
+    '[]', '{}', 'fixture-corrupt-link',
     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
 );
 INSERT INTO factory_board_items (
@@ -61,12 +61,12 @@ INSERT INTO factory_board_items (
     ('72000000-0000-4000-8000-000000000321', 'local',
      'a1000000-0000-4000-8000-000000000004',
      '71000000-0000-4000-8000-000000000321', 'work', '["planning"]',
-     '[]', '{}', 'parity-corrupt-link',
+     '[]', '{}', 'fixture-corrupt-link',
      '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
     ('72000000-0000-4000-8000-000000000111', 'local',
      'a1000000-0000-4000-8000-000000000004',
      '71000000-0000-4000-8000-000000000111', 'work', '["planning"]',
-     '[]', '{}', 'parity-corrupt-link',
+     '[]', '{}', 'fixture-corrupt-link',
      '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z');
 INSERT INTO factory_deferred_decisions (
     id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
@@ -74,13 +74,13 @@ INSERT INTO factory_deferred_decisions (
 ) VALUES
     ('76000000-0000-4000-8000-000000001001', 'local',
      'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
-     '72000000-0000-4000-8000-000000000321', 'parity-run-queue-corrupt-link-321',
+     '72000000-0000-4000-8000-000000000321', 'fixture-run-queue-corrupt-link-321',
      '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
      'pending', 0, '2024-02-01T00:00:00Z',
      '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
     ('76000000-0000-4000-8000-000000001002', 'local',
      'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
-     '72000000-0000-4000-8000-000000000111', 'parity-run-queue-corrupt-link-111',
+     '72000000-0000-4000-8000-000000000111', 'fixture-run-queue-corrupt-link-111',
      '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
      'pending', 0, '2024-02-01T00:00:00Z',
      '2024-02-02T00:00:00Z', '2024-02-02T00:00:00Z');
@@ -90,13 +90,13 @@ INSERT INTO factory_deferred_decisions (
 ) VALUES (
     '76000000-0000-4000-8000-000000000999', 'local',
     'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
-    '72000000-0000-4000-8000-000000000123', 'parity-run-queue-corrupt-link',
+    '72000000-0000-4000-8000-000000000123', 'fixture-run-queue-corrupt-link',
     '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
     'pending', 0, '2024-02-01T00:00:00Z',
     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
 );
 
-DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-run-queue-legacy-%';
+DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'fixture-run-queue-legacy-%';
 DELETE FROM factory_board_items WHERE id IN ('72000000-0000-4000-8000-000000000801');
 DELETE FROM factory_work_item_sources WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
 DELETE FROM factory_work_items WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
@@ -131,7 +131,7 @@ INSERT INTO factory_board_items (
 ) VALUES (
   '72000000-0000-4000-8000-000000000801', 'local',
   'a1000000-0000-4000-8000-000000000008', '71000000-0000-4000-8000-000000000801',
-  'work', '["planning"]', '[]', '{}', 'parity-legacy-queue',
+  'work', '["planning"]', '[]', '{}', 'fixture-legacy-queue',
   '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
 );
 
@@ -150,14 +150,14 @@ INSERT INTO factory_deferred_decisions (
   causal_chain, decision, status, attempts, available_at, created_at, updated_at
 ) VALUES
   ('76000000-0000-4000-8000-000000008001', 'local',
-   'a1000000-0000-4000-8000-000000000008', 'parity-legacy-evaluation',
-   '72000000-0000-4000-8000-000000000801', 'parity-run-queue-legacy-normalized',
+   'a1000000-0000-4000-8000-000000000008', 'fixture-legacy-evaluation',
+   '72000000-0000-4000-8000-000000000801', 'fixture-run-queue-legacy-normalized',
    '[]', '{"type":"invokeSkill","skillName":"qa-mixed-normalized"}',
    'pending', 0, '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z');
 
 -- Suppress the legacy dispatcher's changes to only these synthetic decisions.
 -- The real HTTP server still boots and reads the real scoped work-item store.
-CREATE OR REPLACE FUNCTION parity_hold_run_queue() RETURNS trigger LANGUAGE plpgsql
+CREATE OR REPLACE FUNCTION fixture_hold_run_queue() RETURNS trigger LANGUAGE plpgsql
 AS $$
 BEGIN
     -- The vendor re-reads the row after an UPDATE, even if a trigger returned NULL.
@@ -165,8 +165,8 @@ BEGIN
     RAISE EXCEPTION 'run queue fixture is read-only' USING ERRCODE = '42501';
 END
 $$;
-CREATE OR REPLACE TRIGGER parity_hold_run_queue
+CREATE OR REPLACE TRIGGER fixture_hold_run_queue
 BEFORE UPDATE ON factory_deferred_decisions
-FOR EACH ROW WHEN (OLD.idempotency_key LIKE 'parity-run-queue-%')
-EXECUTE FUNCTION parity_hold_run_queue();
+FOR EACH ROW WHEN (OLD.idempotency_key LIKE 'fixture-run-queue-%')
+EXECUTE FUNCTION fixture_hold_run_queue();
 COMMIT;

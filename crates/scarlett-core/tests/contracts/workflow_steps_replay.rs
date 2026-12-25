@@ -17,7 +17,7 @@ struct OracleCase {
 #[test]
 fn latest_results_match_pinned_core_and_borrow_unpatched_results()
 -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-step-results-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-step-results-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         let before = case.entries.clone();
         let filter = case

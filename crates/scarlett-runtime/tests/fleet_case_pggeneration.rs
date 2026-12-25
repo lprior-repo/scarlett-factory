@@ -63,7 +63,7 @@ async fn expire_reservation(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn expired_reservation_generation_fences_delayed_owner_effects() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetgeneration").await?;
     let result: TestResult = async {

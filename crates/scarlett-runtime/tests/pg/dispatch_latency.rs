@@ -216,7 +216,7 @@ async fn replay(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL; run with --nocapture"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL; run with --nocapture"]
 async fn committed_wakes_and_batch_sizes() -> Trial {
     let url = schema::disposable_test_url()?;
     let channel = format!("trial_{}", Uuid::new_v4().simple());
@@ -237,7 +237,7 @@ async fn committed_wakes_and_batch_sizes() -> Trial {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn dropped_wake_fallback_keeps_claim_renewed_until_worker_finishes() -> Trial {
     let url = schema::disposable_test_url()?;
     let channel = format!("renew_{}", Uuid::new_v4().simple());

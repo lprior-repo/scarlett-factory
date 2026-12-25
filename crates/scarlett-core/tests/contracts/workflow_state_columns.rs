@@ -18,7 +18,7 @@ struct LengthCase {
 #[test]
 fn state_size_matches_pinned_json_stringify_utf16_lengths() -> Result<(), Box<dyn std::error::Error>>
 {
-    for line in include_str!("parity/workflow-state-column-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-state-column-cases.jsonl").lines() {
         let case: LengthCase = serde_json::from_str(line)?;
         let write = state_columns_write(
             WorkflowStateWrite {

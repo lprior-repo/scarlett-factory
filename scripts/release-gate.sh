@@ -29,7 +29,7 @@ case "${1:-all}" in
   crates)
     require bwrap postgres chromium embedding
     sandbox_toolchain
-    export SCARLETT_PARITY_DISPOSABLE_DB=yes
+    export SCARLETT_TEST_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh --workflow-lab \
       cargo test --locked --no-fail-fast --workspace
     ;;
@@ -40,12 +40,12 @@ case "${1:-all}" in
   database)
     require bwrap postgres
     sandbox_toolchain
-    export SCARLETT_PARITY_DISPOSABLE_DB=yes
+    export SCARLETT_TEST_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh bash scripts/ci-database-tests.sh
     ;;
   postgres-safety)
     require postgres
-    export SCARLETT_PARITY_DISPOSABLE_DB=yes
+    export SCARLETT_TEST_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh bash scripts/ci-postgres-safety.sh
     ;;
   board-browser)
@@ -53,7 +53,7 @@ case "${1:-all}" in
     sandbox_toolchain
     command -v chromedriver >/dev/null 2>&1 ||
       { echo 'chromedriver is missing: install Chromium so that "chromedriver" is on PATH.' >&2; exit 1; }
-    export SCARLETT_PARITY_DISPOSABLE_DB=yes
+    export SCARLETT_TEST_DISPOSABLE_DB=yes
     dist=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-board-browser-XXXXXX")
     trap 'rm -rf -- "$dist"' EXIT
     cargo run --locked --manifest-path tools/package/Cargo.toml \

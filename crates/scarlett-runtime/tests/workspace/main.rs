@@ -1,5 +1,5 @@
-mod parity_access;
-mod parity_environment;
-mod parity_session_repos;
-mod parity_state;
-mod parity_workdir;
+mod access_replay;
+mod environment_replay;
+mod session_repos_replay;
+mod state_replay;
+mod workdir_replay;

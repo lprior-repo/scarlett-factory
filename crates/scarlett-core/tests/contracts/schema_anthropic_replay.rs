@@ -4,7 +4,7 @@ use serde_json::Value;
 #[test]
 fn replays_pinned_anthropic_union_postprocess_outcomes() -> Result<(), Box<dyn std::error::Error>> {
     let mut count = 0;
-    for (line_number, line) in include_str!("parity/schema_anthropic.jsonl")
+    for (line_number, line) in include_str!("fixtures/schema_anthropic.jsonl")
         .lines()
         .enumerate()
     {

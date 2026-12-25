@@ -1,10 +1,10 @@
-mod chunk_parity;
-mod embedding_text_parity;
-mod fastembed_parity;
+mod chunk_replay;
+mod embedding_text_replay;
+mod fastembed_replay;
 mod observation_index_live;
-mod observation_index_parity;
+mod observation_index_replay;
 mod ort_missing_library;
 mod ort_not_a_library;
-mod pgvector_parity;
-mod remote_parity;
+mod pgvector_replay;
+mod remote_replay;
 mod semantic_index;

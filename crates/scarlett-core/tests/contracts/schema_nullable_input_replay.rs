@@ -19,7 +19,7 @@ fn undefined_paths(value: &NullableInputValue, path: &str, output: &mut Vec<Stri
 
 #[test]
 fn schema_nullable_input_replays_pinned_transform() -> Result<(), Box<dyn std::error::Error>> {
-    let count = include_str!("parity/schema_nullable_input.jsonl")
+    let count = include_str!("fixtures/schema_nullable_input.jsonl")
         .lines()
         .enumerate()
         .try_fold(

@@ -6,7 +6,7 @@ use super::{HeaderMap, RigHttp, STABLE_UUID, WireRequest, tool_run_result};
 
 fn builder() -> super::BuilderStore {
     let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-        "postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity",
+        "postgres://factory:factory@127.0.0.1:1/scarlett_test",
     );
     super::BuilderStore {
         pool: storage.pool,

@@ -713,7 +713,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         seed_goal(
             &pool,
             "thread-exact",
-            json!({"objective": "Ship parity", "maxRuns": 7}),
+            json!({"objective": "Ship release", "maxRuns": 7}),
         )
         .await?;
         seed_thread(&pool, "thread-default-budget", "local").await?;
@@ -733,7 +733,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body,
-            json!({"goal": {"objective": "Ship parity", "maxRuns": 7}})
+            json!({"goal": {"objective": "Ship release", "maxRuns": 7}})
         );
 
         let (_, body) = get_json(

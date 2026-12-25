@@ -21,9 +21,9 @@ async fn request(client: &Client, method: Method, path: &str, body: Option<Value
 #[tokio::test]
 async fn work_item_lifecycle() {
     assert_eq!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
         Ok("yes"),
-        "requires the isolated parity lab"
+        "requires the isolated test lab"
     );
 
     let client = Client::new();
@@ -32,12 +32,12 @@ async fn work_item_lifecycle() {
         &client,
         Method::POST,
         "/web/factory/projects",
-        Some(json!({"name": "Rust parity lifecycle"})),
+        Some(json!({"name": "Rust lifecycle"})),
     )
     .await;
     assert_eq!(status, 201, "project creation: {}", body);
     let project = body["project"].clone();
-    assert_eq!(project["name"], "Rust parity lifecycle");
+    assert_eq!(project["name"], "Rust lifecycle");
 
     let (status, body) = request(&client, Method::GET, "/web/factory/projects", None).await;
     assert_eq!(status, 200);
@@ -63,14 +63,14 @@ async fn work_item_lifecycle() {
         Method::POST,
         &format!("{}{}", root, "/work-items"),
         Some(json!({
-            "title": "Governed Rust parity move",
+            "title": "Governed Rust move",
             "board": "work"
         })),
     )
     .await;
     assert_eq!(status, 200, "work item creation: {}", body);
     let work_item = body["workItem"].clone();
-    assert_eq!(work_item["title"], "Governed Rust parity move");
+    assert_eq!(work_item["title"], "Governed Rust move");
     assert_eq!(work_item["stages"], json!(["intake"]));
     assert!(work_item["revision"] > json!(0));
 

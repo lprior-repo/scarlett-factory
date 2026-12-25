@@ -135,7 +135,10 @@ fn product_codec(
     Ok((decoded, wire_bytes))
 }
 
-fn verify_codec_parity(inputs: &[ReferenceInput], iterations: usize) -> Result<(), Box<dyn Error>> {
+fn verify_codec_agreement(
+    inputs: &[ReferenceInput],
+    iterations: usize,
+) -> Result<(), Box<dyn Error>> {
     let (baseline, _) = baseline_codec(inputs, iterations)?;
     let (owned, _) = owned_js_codec(inputs, iterations)?;
     let (product, _) = product_codec(inputs, iterations)?;
@@ -151,9 +154,9 @@ fn verify_codec_parity(inputs: &[ReferenceInput], iterations: usize) -> Result<(
         let base_json = serde_json::to_vec(&base)?;
         let actual_json = serde_json::to_vec(&actual)?;
         let expected_owned = js_text::json_value(&expected_json)
-            .map_err(|_| "owned JSON decoder rejected generated parity input")?;
+            .map_err(|_| "owned JSON decoder rejected generated input")?;
         if base_json != expected_json || owned != expected_owned || actual_json != expected_json {
-            return Err("codec decode parity failed".into());
+            return Err("codec decode agreement failed".into());
         }
     }
     Ok(())
@@ -274,7 +277,7 @@ fn serialized_index_bytes<'a>(
     Ok(u64::try_from(bytes.len())?)
 }
 
-fn verify_index_parity(
+fn verify_index_agreement(
     entries: &[(String, String)],
     ordered: &IndexMap<String, String>,
     sorted: &BTreeMap<String, String>,
@@ -284,7 +287,7 @@ fn verify_index_parity(
     }
     for (key, expected) in entries {
         if ordered.get(key) != Some(expected) || sorted.get(key) != Some(expected) {
-            return Err("index lookup parity failed".into());
+            return Err("index lookup agreement failed".into());
         }
     }
     Ok(())
@@ -321,7 +324,7 @@ fn parse_iterations() -> Result<usize, Box<dyn Error>> {
 fn run() -> Result<Value, Box<dyn Error>> {
     let iterations = parse_iterations()?;
     let inputs = reference_inputs();
-    verify_codec_parity(&inputs, 1)?;
+    verify_codec_agreement(&inputs, 1)?;
 
     let mut baseline_ns = Vec::with_capacity(SAMPLES);
     let mut owned_ns = Vec::with_capacity(SAMPLES);
@@ -372,20 +375,20 @@ fn run() -> Result<Value, Box<dyn Error>> {
             indexmap_build_ns.push(elapsed);
             (ordered, sorted)
         };
-        verify_index_parity(&entries, &ordered, &sorted)?;
+        verify_index_agreement(&entries, &ordered, &sorted)?;
         let (indexmap_checksum, indexmap_elapsed) =
             timed(|| lookup_indexmap(&ordered, &entries, iterations))?;
         let (btreemap_checksum, btreemap_elapsed) =
             timed(|| lookup_btreemap(&sorted, &entries, iterations))?;
         if indexmap_checksum != btreemap_checksum {
-            return Err("index aggregate lookup parity failed".into());
+            return Err("index aggregate lookup agreement failed".into());
         }
         indexmap_lookup_ns.push(indexmap_elapsed);
         btreemap_lookup_ns.push(btreemap_elapsed);
     }
     let ordered = build_indexmap(&entries, 1)?;
     let sorted = build_btreemap(&entries, 1)?;
-    verify_index_parity(&entries, &ordered, &sorted)?;
+    verify_index_agreement(&entries, &ordered, &sorted)?;
     let indexmap_serialized_bytes = serialized_index_bytes(ordered.iter())?;
     let btreemap_serialized_bytes = serialized_index_bytes(sorted.iter())?;
     let profile = if cfg!(debug_assertions) {
@@ -402,7 +405,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
         "codec": {
             "input_count": inputs.len(),
             "samples": SAMPLES,
-            "decode_parity": true,
+            "decode_matches": true,
             "baseline": {
                 "implementation": "serde_json compact payload with base64url-no-pad",
                 "wire_bytes_per_corpus": baseline_bytes / u64::try_from(iterations)?,
@@ -425,7 +428,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
             "btreemap_serialized_bytes": btreemap_serialized_bytes,
             "samples": SAMPLES,
             "iterations_per_sample": iterations,
-            "lookup_parity": true,
+            "lookup_matches": true,
             "indexmap": {
                 "build_ns": indexmap_build_ns,
                 "lookup_ns": indexmap_lookup_ns,

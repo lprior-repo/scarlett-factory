@@ -86,7 +86,7 @@ fn invoke(name: &str, args: &[Value]) -> Option<Value> {
 #[test]
 fn native_contracts_replay_rust_anything_original_results() -> Result<(), Box<dyn std::error::Error>>
 {
-    let counts = include_str!("parity/cases.jsonl")
+    let counts = include_str!("fixtures/cases.jsonl")
         .lines()
         .enumerate()
         .try_fold(

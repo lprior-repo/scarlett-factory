@@ -349,7 +349,7 @@ impl Lab {
                 )
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
                 .env("SCARLETT_SKIP_DOTENV", "true")
-                .env("SCARLETT_PARITY_SOURCE_CONTROL", "github")
+                .env("SCARLETT_SOURCE_CONTROL_FIXTURE", "github")
                 .env("SCARLETT_OFFLINE", "true")
                 .env("SCARLETT_TURN_PROVIDER_URL", format!("{provider}/v1"))
                 .env("SCARLETT_TURN_PROVIDER_KEY", "synthetic")

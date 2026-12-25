@@ -23,7 +23,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 fn load(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity")
+        .join("tests/live_sessions/fixtures")
         .join(name);
     Ok(crate::fixture_yaml::read(path)?)
 }

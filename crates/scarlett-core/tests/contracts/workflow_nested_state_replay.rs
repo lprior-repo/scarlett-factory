@@ -24,7 +24,7 @@ struct StripCase {
 #[test]
 fn nested_state_rebase_matches_pinned_core_replay_cases() -> Result<(), Box<dyn std::error::Error>>
 {
-    for line in include_str!("parity/workflow-nested-state-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-nested-state-cases.jsonl").lines() {
         let case: Value = serde_json::from_str(line)?;
         if case.get("input").is_some() {
             let strip: StripCase = serde_json::from_value(case)?;

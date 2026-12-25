@@ -17,7 +17,7 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-const OPT_IN: &str = "SCARLETT_PARITY_DISPOSABLE_DB";
+const OPT_IN: &str = "SCARLETT_TEST_DISPOSABLE_DB";
 const DATABASE_URL: &str = "SCARLETT_PG_TEST_URL";
 const ABANDONED_LEASE_MS: i64 = 1_000;
 const RUNNING_LEASE_MS: i64 = 3_600_000;

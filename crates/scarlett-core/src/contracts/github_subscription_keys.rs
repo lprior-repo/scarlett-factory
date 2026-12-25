@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn matches_patched_factory_subscription_options() -> Result<(), Box<dyn std::error::Error>> {
-        let source = include_str!("../../tests/contracts/parity/github_subscription_keys.jsonl");
+        let source = include_str!("../../tests/contracts/fixtures/github_subscription_keys.jsonl");
         for line in source.lines().skip(2) {
             let case: Value = serde_json::from_str(line)?;
             let input = &case["input"];

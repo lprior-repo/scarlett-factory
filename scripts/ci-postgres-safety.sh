@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${SCARLETT_PARITY_DISPOSABLE_DB:?CI must explicitly opt into disposable PostgreSQL tests}"
-[[ "$SCARLETT_PARITY_DISPOSABLE_DB" == yes ]] || {
-  echo 'SCARLETT_PARITY_DISPOSABLE_DB must be yes' >&2
+: "${SCARLETT_TEST_DISPOSABLE_DB:?CI must explicitly opt into disposable PostgreSQL tests}"
+[[ "$SCARLETT_TEST_DISPOSABLE_DB" == yes ]] || {
+  echo 'SCARLETT_TEST_DISPOSABLE_DB must be yes' >&2
   exit 2
 }
 : "${SCARLETT_PG_TEST_URL:?CI must configure its disposable PostgreSQL service URL}"

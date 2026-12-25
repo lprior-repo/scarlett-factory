@@ -10,7 +10,7 @@ pub type TestResult = Result<(), Box<dyn Error>>;
 
 pub fn fixture(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/workspace/parity")
+        .join("tests/workspace/fixtures")
         .join(name);
     fixture_yaml::read(path)
 }

@@ -199,7 +199,7 @@ async fn repository(
 
 fn reqwest_client() -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder().timeout(READ_TIMEOUT);
-    if let Ok(path) = std::env::var("SCARLETT_PARITY_GITHUB_CA_FILE") {
+    if let Ok(path) = std::env::var("SCARLETT_GITHUB_CA_FILE") {
         let pem = std::fs::read(&path).map_err(|error| error.to_string())?;
         let root = reqwest::Certificate::from_pem(&pem).map_err(|error| error.to_string())?;
         builder = builder.add_root_certificate(root);

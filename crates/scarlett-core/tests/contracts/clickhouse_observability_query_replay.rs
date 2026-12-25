@@ -6,7 +6,7 @@ use scarlett_core::contracts::clickhouse_observability::{
 };
 use serde_json::{Value, json};
 
-const CASES: &str = include_str!("parity/clickhouse_observability_query.jsonl");
+const CASES: &str = include_str!("fixtures/clickhouse_observability_query.jsonl");
 const JS_MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug)]

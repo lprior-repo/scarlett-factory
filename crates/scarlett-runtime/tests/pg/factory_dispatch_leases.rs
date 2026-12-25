@@ -207,7 +207,7 @@ async fn lease_renewal_deadline_cancels_effect_if_database_call_stalls() {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn two_owners_never_claim_the_same_decision() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("two-owners").await?;
     for n in 1..=3 {
@@ -267,7 +267,7 @@ async fn two_owners_never_claim_the_same_decision() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn independent_connections_recover_and_fence_stale_host_leases() -> TestResult {
     let (first_pool, schema) = factory_schema::fresh_factory_pool("independent-fence").await?;
     let second_pool = independent_pool(&schema).await?;
@@ -484,7 +484,7 @@ async fn independent_connections_recover_and_fence_stale_host_leases() -> TestRe
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("expired-lease").await?;
     let now = wall_clock_ms();
@@ -563,7 +563,7 @@ async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn two_workers_computing_the_same_result_only_accept_the_current_generation() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("same-result-fenced-worker").await?;
     let now = wall_clock_ms();
@@ -669,7 +669,7 @@ async fn two_workers_computing_the_same_result_only_accept_the_current_generatio
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn same_worker_reacquisition_fences_previous_deferred_and_pending_tokens() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("same-worker-reclaim").await?;
     let now = wall_clock_ms();
@@ -791,7 +791,7 @@ async fn same_worker_reacquisition_fences_previous_deferred_and_pending_tokens()
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn retryable_failure_waits_for_available_at_and_advances_generation() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("retry-wait").await?;
     let now = T0;
@@ -919,7 +919,7 @@ async fn retryable_failure_waits_for_available_at_and_advances_generation() -> T
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("postpone").await?;
     let now = T0;
@@ -1005,7 +1005,7 @@ fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvena
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fencing").await?;
     let now = wall_clock_ms();
@@ -1075,7 +1075,7 @@ async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> Test
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn proposed_decision_waits_for_approval_and_is_never_claimed() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("propose").await?;
     let now = T0;
@@ -1125,7 +1125,7 @@ async fn proposed_decision_waits_for_approval_and_is_never_claimed() -> TestResu
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn pending_start_claims_retry_and_complete() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("pending-start").await?;
     sqlx::query(
@@ -1210,7 +1210,7 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn pending_start_defer_releases_lease_without_consuming_attempt() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("pending-start-defer").await?;
     sqlx::query(
@@ -1262,7 +1262,7 @@ async fn pending_start_defer_releases_lease_without_consuming_attempt() -> TestR
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn expired_pending_start_reclaim_fences_late_owner_and_settles_once() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("pending-start-reclaim").await?;
     let owner_a_claimed_at = wall_clock_ms();
@@ -1535,7 +1535,7 @@ async fn expired_pending_start_reclaim_fences_late_owner_and_settles_once() -> T
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn expired_owner_cannot_renew_past_deadline_without_takeover() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("no-takeover-expiry").await?;
     let now = wall_clock_ms();
@@ -1687,7 +1687,7 @@ async fn expired_owner_cannot_renew_past_deadline_without_takeover() -> TestResu
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn lagging_clock_owner_cannot_renew_after_database_deadline() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("clock-skew-expiry").await?;
     // The owner's clock is five seconds behind; the database says both leases expired
@@ -1782,7 +1782,7 @@ async fn lagging_clock_owner_cannot_renew_after_database_deadline() -> TestResul
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn lagging_host_clock_never_stores_an_expired_lease_deadline() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("clock-skew-assign").await?;
     // The host clock is two minutes behind the database. Deadlines computed from
@@ -1961,7 +1961,7 @@ fn slotted(decisions: &[ClaimedDecision]) -> Vec<(Slot, String)> {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-order").await?;
     seed_pending_start(&pool, 1, T0).await?;
@@ -2052,7 +2052,7 @@ async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn supported_claims_are_scoped_and_exclude_other_workers() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("supported-scope").await?;
     for (n, decision) in [
@@ -2103,7 +2103,7 @@ async fn supported_claims_are_scoped_and_exclude_other_workers() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("gitlab-authoring-claim").await?;
     let trusted_gitlab = json!({"type":"gitlab","trusted":true,"factoryAuthored":false});
@@ -2223,7 +2223,7 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-reserve").await?;
     for n in 1..=3 {
@@ -2263,7 +2263,7 @@ async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-capacity").await?;
     for n in 1..=12 {
@@ -2310,7 +2310,7 @@ async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult 
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-delay").await?;
     assert_eq!(cycle_delay_ms(&pool, T0, true, None).await?, POLL_MS);
@@ -2350,7 +2350,7 @@ fn wall_clock_ms() -> i64 {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("with-lease-renews").await?;
     let now = wall_clock_ms();
@@ -2410,7 +2410,7 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn pending_store_fail_rejects_a_lost_lease_instead_of_reporting_success() -> TestResult {
     use scarlett_runtime::dispatcher::pending_store::PgPendingStartStore;
     use scarlett_runtime::run_start::StartError;

@@ -54,7 +54,7 @@ const EVENTS_SEED: &str = r#"INSERT INTO public.scarlett_observability_events (k
     ('metric', 's-a', '{"id":"s-a"}', '2026-01-01T00:00:00Z'),
     ('metric', 's-b', '{"id":"s-b"}', '2026-01-02T00:00:00Z')"#;
 
-/// Verbatim e358a7bd4 rust/parity/factory-observability-trace-changes.sql.
+/// Verbatim copy of the trace-changes SQL at e358a7bd4.
 const V1_TRACE_SQL: &str =
     include_str!("../../../../migrations/factory-observability-trace-changes-v1.sql");
 

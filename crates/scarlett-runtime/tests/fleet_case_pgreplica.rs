@@ -21,7 +21,7 @@ async fn independent_pool() -> Result<PgPool, Box<dyn Error>> {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn independent_pg_pools_preserve_explicit_fleet_policy_across_bootstrap_and_reconcile_races()
 -> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetreplica").await?;

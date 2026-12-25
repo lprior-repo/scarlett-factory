@@ -74,11 +74,6 @@ http_inventory:
       template: /web/jira/status
       removed_in: 1f953cc9
       note: Retired deliberately with the Jira integration. The v4 contract retires it too.
-  relocation_file: HTTP-coverage-42db5275.csv
-  relocation_results:
-    declared_at: {shifted: 559, removed: 1}
-    mount_source: {shifted: 554, template_match: 5, removed: 1}
-    handler_source: {shifted: 171, approx: 5, file_only: 1, removed: 1, not_applicable: 382}
   route_syntax_change: Router templates moved from :param to {snake_case} placeholders. Registry templates are unchanged.
 
 milestones:
@@ -468,7 +463,7 @@ implementation_obligations:
     severity: medium
     relates_to: [M1, rollout]
     finding: >-
-      Over 2026-12-18 and 2026-12-19, 150 commits landed. The parity registry files were edited
+      Over 2026-12-18 and 2026-12-19, 150 commits landed. The route registry files were edited
       repeatedly (factory-mounted-contracts.rs 29 times, factory-router.rs 22, factory-units.rs 17)
       and nine reaper commits rescued work from abandoned agent worktrees.
     evidence:
@@ -561,7 +556,7 @@ next_work:
   - {order: 6, item: IMP-004, why: "The model already shows the terminal behavior. Rust must match it."}
   - {order: 7, item: IMP-003, why: "Unblocks the fenced asynchronous writer and differential turn replay."}
   - {order: 8, item: IMP-005, why: "Required before any cost claim."}
-  - {order: 9, item: IMP-009, why: "Reduces swarm contention before more parity work."}
+  - {order: 9, item: IMP-009, why: "Reduces swarm contention before more porting work."}
   - {order: 10, item: IMP-015, why: "A01 requires one durable decision per request key."}
   - {order: 11, item: IMP-012, why: "Mechanical: collect the ensure functions into startup migrations."}
   - {order: 12, item: IMP-014, why: "A guard that keeps the access model sound."}

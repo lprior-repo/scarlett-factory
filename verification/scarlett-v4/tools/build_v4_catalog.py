@@ -104,7 +104,7 @@ own["ownership"] = [
      "source": "scarlett-server/src/main.rs, rust/deploy-native-rs, rust/factory-ops-cli, deploy/systemd",
      "decision": "Keep one service composition root and explicit configuration for each process role. The application listener binds loopback only."},
     {"responsibility": "HTTP, web and compatibility",
-     "source": "scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, rust/browser-parity",
+     "source": "scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, tools/browser-e2e",
      "decision": "Preserve paths, typed errors, streaming order and feature flags. Narrow handlers to parsing and authorization. Every operation meets API-001."},
     {"responsibility": "Cards and intent",
      "source": "scarlett-runtime/src/boards, scarlett-core/src/board_engine, scarlett-core/src/board_workflow, scarlett-core/src/decisions, scarlett-runtime/src/run_start",
@@ -169,7 +169,7 @@ s["rollout"]["where_to_cut_duplication"]["consolidation"] = [
     {"seam": "Session Git, automated publication and provider integration",
      "owner": "One intent and receipt model with separate explicit policies for manual and automated writes",
      "preserve": "Existing session authority, base and tree checks, remote reconciliation and audit."},
-    {"seam": "Parity scripts, smoke helpers and operator orchestration",
+    {"seam": "Scripts, smoke helpers and operator orchestration",
      "owner": "One maintained Rust acceptance driver with thin launchers",
      "preserve": "Reproducible fixtures, independent negative controls, cleanup and archived trace comparison."},
 ]

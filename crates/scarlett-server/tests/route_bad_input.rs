@@ -118,11 +118,11 @@ fn cases(method: &str, path: &str, bodies: &[Vec<u8>]) -> Vec<(String, Option<Ve
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn every_route_refuses_bad_input_without_failing() -> anyhow::Result<()> {
     anyhow::ensure!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() == Ok("yes"),
-        "SCARLETT_PARITY_DISPOSABLE_DB must be yes"
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref() == Ok("yes"),
+        "SCARLETT_TEST_DISPOSABLE_DB must be yes"
     );
     let admin = std::env::var("SCARLETT_PG_TEST_URL")?;
     let database = format!("route_bad_input_{}", std::process::id());

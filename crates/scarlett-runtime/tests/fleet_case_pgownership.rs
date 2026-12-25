@@ -42,7 +42,7 @@ fn request<'a>(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn distinct_projects_share_workspace_fence_without_blocking_unrelated_work_and_release_allows_reuse()
 -> TestResult {
     let shared_workspace = TempDir::new()?;

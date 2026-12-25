@@ -11,7 +11,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/embedding_text.yaml"
+        "/tests/embed/fixtures/embedding_text.yaml"
     ))
 }
 

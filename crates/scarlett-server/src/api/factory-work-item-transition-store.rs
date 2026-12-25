@@ -1678,7 +1678,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn resting_move_leaves_an_open_run_bound() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_open_run").await? else {
             return Ok(());
@@ -1702,7 +1702,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn queued_starts_block_working_moves_but_are_retired_by_terminal_moves()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_queued_start").await? else {
@@ -1898,7 +1898,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn card_with_a_finished_run_moves_by_hand_and_keeps_its_binding()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_finished_run").await? else {
@@ -1923,7 +1923,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn finished_run_does_not_block_queueing_a_working_move() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_bound_runner").await? else {
             return Ok(());
@@ -1943,7 +1943,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn agent_move_is_still_refused_while_another_seat_is_bound() -> Result<(), Box<dyn Error>>
     {
         let Some(lab) = Lab::open("transition_other_seat").await? else {
@@ -1976,7 +1976,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn legacy_goal_and_subscription_block_only_a_move_that_starts_a_run()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_phase_goal").await? else {
@@ -2041,7 +2041,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn only_a_pull_request_opened_by_the_factory_lets_its_card_start_a_run()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_own_pull_request").await? else {
@@ -2089,7 +2089,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn a_person_can_restart_the_review_of_an_outside_change_but_not_build_it()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_restart_review").await? else {
@@ -2146,7 +2146,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn card_in_several_stages_is_rejected_without_mutation() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_multi_stage").await? else {
             return Ok(());
@@ -2229,7 +2229,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn absent_card_has_typed_replay_without_public_marker() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_absent_card").await? else {
             return Ok(());
@@ -2295,7 +2295,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn outside_allowance_on_the_snapshot_stage_is_outside_the_contract()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_snapshot_outside_allowance").await? else {
@@ -2307,7 +2307,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn bound_agent_move_outside_allowance_does_not_record_receipt()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_outside_allowance").await? else {
@@ -2340,7 +2340,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn stale_board_revision_under_the_lock_is_outside_the_contract()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_board_revision").await? else {
@@ -2352,7 +2352,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn move_past_the_maximum_revision_is_outside_the_contract() -> Result<(), Box<dyn Error>>
     {
         let Some(lab) = Lab::open("transition_revision_overflow").await? else {
@@ -2367,7 +2367,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn board_version_failure_rolls_back_move_and_receipt_for_retry()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_board_version_retry").await? else {
@@ -2521,7 +2521,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn a_start_between_the_snapshot_and_the_lock_is_not_a_missing_card()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_start_race").await? else {
@@ -2555,7 +2555,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn a_manual_move_off_review_resets_the_review_rounds() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_review_rounds").await? else {
             return Ok(());

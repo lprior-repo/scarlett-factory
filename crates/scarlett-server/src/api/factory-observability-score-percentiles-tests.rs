@@ -873,7 +873,7 @@ async fn year_domain_bounds_surface_the_shared_public_message() -> TestResult<()
     f.event("score", "row", "2026-02-10T10:00:00Z", score(2.0))
         .await?;
     // Years outside the pinned ISO domain surface the shared original_timestamp
-    // public message through the 500 wrapper (SolScoreTimestampOracle parity).
+    // public message through the 500 wrapper (matches SolScoreTimestampOracle).
     let cases = [
         (
             json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"+010000-01-01T00:00:00.000Z"}}}),

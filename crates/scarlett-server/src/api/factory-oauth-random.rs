@@ -5,7 +5,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest as _, Sha256};
 
 const LAB_SEED_ENV: &str = "SCARLETT_OAUTH_LAB_SEED";
-const LAB_DATABASE_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+const LAB_DATABASE_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_test";
 const LAB_NODE_STARTUP_RANDOM_BYTES: usize = 176;
 
 struct LabStream {
@@ -42,7 +42,7 @@ impl LabStream {
 }
 
 fn lab_seed(get: impl Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
-    if get("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Some("yes")
+    if get("SCARLETT_TEST_DISPOSABLE_DB").as_deref() != Some("yes")
         || get("DATABASE_URL").as_deref() != Some(LAB_DATABASE_URL)
     {
         return None;
@@ -144,7 +144,7 @@ mod tests {
         let env = |db: Option<&str>, flag: Option<&str>| {
             let (db, flag) = (db.map(str::to_owned), flag.map(str::to_owned));
             move |key: &str| match key {
-                "SCARLETT_PARITY_DISPOSABLE_DB" => flag.clone(),
+                "SCARLETT_TEST_DISPOSABLE_DB" => flag.clone(),
                 "DATABASE_URL" => db.clone(),
                 LAB_SEED_ENV => Some("seed".to_owned()),
                 _ => None,
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(lab_seed(env(None, Some("yes"))), None);
         assert_eq!(
             lab_seed(env(
-                Some("postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity"),
+                Some("postgres://factory:factory@127.0.0.1:54347/scarlett_test"),
                 Some("yes")
             )),
             None

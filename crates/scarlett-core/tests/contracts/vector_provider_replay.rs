@@ -118,7 +118,7 @@ fn equivalent(actual: &Value, expected: &Value) -> bool {
 #[test]
 fn elastic_matches_original_json() -> Result<(), Box<dyn Error>> {
     replay(
-        include_str!("parity/vector_filter/elastic.jsonl"),
+        include_str!("fixtures/vector_filter/elastic.jsonl"),
         elastic::translate,
         Wire::JsonInputAndOutput,
     )
@@ -127,7 +127,7 @@ fn elastic_matches_original_json() -> Result<(), Box<dyn Error>> {
 #[test]
 fn libsql_preserves_original_values_including_signed_zero() -> Result<(), Box<dyn Error>> {
     replay(
-        include_str!("parity/vector_filter/libsql.jsonl"),
+        include_str!("fixtures/vector_filter/libsql.jsonl"),
         libsql::translate,
         Wire::JsonInput,
     )
@@ -136,7 +136,7 @@ fn libsql_preserves_original_values_including_signed_zero() -> Result<(), Box<dy
 #[test]
 fn pgvector_preserves_original_values_including_signed_zero() -> Result<(), Box<dyn Error>> {
     replay(
-        include_str!("parity/vector_filter/pgvector.jsonl"),
+        include_str!("fixtures/vector_filter/pgvector.jsonl"),
         pgvector::translate,
         Wire::JsonInput,
     )
@@ -147,7 +147,7 @@ macro_rules! provider_replays {
         #[test]
         fn $provider() -> Result<(), Box<dyn Error>> {
             replay(
-                include_str!(concat!("parity/vector_filter/", stringify!($provider), ".jsonl")),
+                include_str!(concat!("fixtures/vector_filter/", stringify!($provider), ".jsonl")),
                 $provider::translate,
                 Wire::Direct,
             )
@@ -185,7 +185,7 @@ fn qdrant_negation_keeps_the_field_path() -> Result<(), String> {
 #[test]
 fn duckdb_preserves_original_sql_literals_and_order() -> Result<(), Box<dyn Error>> {
     replay(
-        include_str!("parity/vector_filter/duckdb_edges.jsonl"),
+        include_str!("fixtures/vector_filter/duckdb_edges.jsonl"),
         duckdb::translate,
         Wire::Direct,
     )
@@ -238,7 +238,7 @@ fn azure_search_rejects_object_literals_instead_of_stringifying_them() {
 #[test]
 fn lance_matches_original_scalar_filters_and_refuses_inline_objects() -> Result<(), Box<dyn Error>>
 {
-    let tape = include_str!("parity/vector_filter/lance.jsonl");
+    let tape = include_str!("fixtures/vector_filter/lance.jsonl");
     let mut observed_refusal = false;
     for line in tape.lines() {
         let record: Value = serde_json::from_str(line)?;

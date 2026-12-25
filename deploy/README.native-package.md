@@ -72,7 +72,7 @@ not imply an npm or Node server dependency.
    The app's existing asset reader requires Linux `openat2`.
 3. Check that the emitted `index.html` and loader refer only to bundled assets
    and that the referenced Wasm and CSS are present. The existing browser
-   parity flow verifies Wasm loading and MIME type during a later isolated
+   flow verifies Wasm loading and MIME type during a later isolated
    run; it does not verify package hashes or replace this step.
 
 The native-only smoke harness selects an explicit binary and UI directory

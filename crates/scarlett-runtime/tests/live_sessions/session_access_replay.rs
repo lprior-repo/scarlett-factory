@@ -222,7 +222,7 @@ fn replay(scenario: &Value) -> TestResult {
 #[test]
 fn session_access_matches_capture() -> TestResult {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_access.yaml");
+        .join("tests/live_sessions/fixtures/session_access.yaml");
     let doc: Value = crate::fixture_yaml::read(path)?;
 
     let scenarios = doc["scenarios"]

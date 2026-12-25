@@ -17,8 +17,7 @@ See [verified publication](docs/verified-one.md) for the isolated operator flow.
 
 Use the [live acceptance check](docs/verified-one.md) to test the coding loop
 with a local model, disposable PostgreSQL and a loopback Git remote. No
-hosted GitHub or GitLab account, Node service or historical parity inventory
-is required. The fixture starts with a failing test, checks each tool request,
+hosted GitHub or GitLab account or Node service is required. The fixture starts with a failing test, checks each tool request,
 and tests the published result from a fresh clone. `/ready` alone does not
 exercise this path.
 

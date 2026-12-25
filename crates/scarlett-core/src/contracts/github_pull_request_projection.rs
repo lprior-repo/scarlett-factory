@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn pull_request_projections_match_node_oracle() -> Result<(), Box<dyn std::error::Error>> {
         let records =
-            include_str!("../../tests/contracts/parity/github_pull_request_projection.jsonl");
+            include_str!("../../tests/contracts/fixtures/github_pull_request_projection.jsonl");
         for record in records
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())

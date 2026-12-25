@@ -159,7 +159,7 @@ async fn admitted_sol(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn promotion_accepts_sol_low_at_the_exact_auto_ratio_boundary() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolboundary").await?;
     let result: TestResult = async {
@@ -196,7 +196,7 @@ async fn promotion_accepts_sol_low_at_the_exact_auto_ratio_boundary() -> TestRes
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn promotion_ignores_an_expired_sol_low_reservation() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolexpired").await?;
     let result: TestResult = async {
@@ -230,7 +230,7 @@ async fn promotion_ignores_an_expired_sol_low_reservation() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn promotion_rechecks_sol_low_ratio_after_auto_attrition_without_reservation_bypass()
 -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgsolattrit").await?;

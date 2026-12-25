@@ -249,7 +249,7 @@ mod tests {
     }
     fn assert_disposable_database() {
         super::super::test_support::assert_disposable_database_url(
-            "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",
+            "postgres://factory@127.0.0.1:54339/scarlett_test",
         );
     }
 

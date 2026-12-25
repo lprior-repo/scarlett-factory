@@ -482,7 +482,7 @@ sections:
           each process role. The application listener binds loopback only.
       - responsibility: HTTP, web and compatibility
         source: scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp,
-          rust/browser-parity
+          tools/browser-e2e
         decision: Preserve paths, typed errors, streaming order and feature flags.
           Narrow handlers to parsing and authorization. Every operation meets API-001.
       - responsibility: Cards and intent
@@ -1650,7 +1650,7 @@ sections:
           and automated writes
         preserve: Existing session authority, base and tree checks, remote reconciliation
           and audit.
-      - seam: Parity scripts, smoke helpers and operator orchestration
+      - seam: Scripts, smoke helpers and operator orchestration
         owner: One maintained Rust acceptance driver with thin launchers
         preserve: Reproducible fixtures, independent negative controls, cleanup and
           archived trace comparison.
@@ -2618,14 +2618,11 @@ sections:
       - crates/scarlett-server/Cargo.toml
       - crates/scarlett-web/Cargo.toml
       - crates/scarlett-web/proofs/flow-count/Cargo.toml
-      - rust/browser-parity/Cargo.toml
       - rust/deploy-native-rs/Cargo.toml
       - rust/factory-ops-cli/Cargo.toml
       - rust/loopback-model-rs/Cargo.toml
       - rust/outcome/Cargo.toml
       - rust/outcome/types/Cargo.toml
-      - rust/parity-harness-rs/Cargo.toml
-      - rust/parity/fake-provider/Cargo.toml
       - rust/replay-db-rs/Cargo.toml
       - rust/replay-runner-rs/Cargo.toml
       - rust/review-approval-rs/Cargo.toml
@@ -2638,9 +2635,6 @@ sections:
       - rust/tools/lab-runner/Cargo.toml
       - rust/tools/native-smoke/Cargo.toml
       - rust/tools/oracle-runner/Cargo.toml
-      - rust/tools/parity-ops/Cargo.toml
-      - rust/tools/parity-runner/Cargo.toml
-      - rust/tools/parity-support/Cargo.toml
       - rust/tools/replay-suite/Cargo.toml
       - rust/tools/sql-fixture-loader/Cargo.toml
       - rust/verified-factory/Cargo.toml

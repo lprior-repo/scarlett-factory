@@ -1023,7 +1023,7 @@ The existing software factory is the production reference, and its Rust implemen
 | Native app | `rust/app` (binary `dev`) | Loopback candidate for the standalone runtime cutover. Unported routes answer `501 native_route_unavailable`. |
 | Boards and phases | `factory_board_phases`, `rust/factory-boards` | Phases are per-board data. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). |
 | Stage history | `factory_board_items.stage_history` | Every card stores `{stage, enteredAt, exitedAt, by}` for each stay |
-| Run start and end | `factory_open_runs`, written in `rust/parity/factory-dispatch-runtime.rs` | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
+| Run start and end | `factory_open_runs`, written in the retired harness | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
 | Work-in-progress limits | `rust/factory-dispatcher`, `rust/scarlett-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
 | Model choice | `rust/scarlett-contracts`, `rust/scarlett-settings-core` | Per project and per mode pack, with a fallback chain |
 | Sandbox | `rust/factory-sandbox` | Bubblewrap around Cargo checks and tests |

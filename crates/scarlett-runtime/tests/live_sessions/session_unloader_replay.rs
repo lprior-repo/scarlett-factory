@@ -18,7 +18,7 @@ const SWEEP_INTERVAL_MS: f64 = 60.0;
 
 fn load() -> Result<Value, Box<dyn Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_unloader.yaml");
+        .join("tests/live_sessions/fixtures/session_unloader.yaml");
     Ok(crate::fixture_yaml::read(path)?)
 }
 

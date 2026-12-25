@@ -717,7 +717,7 @@ mod tests {
         use sqlx::postgres::PgConnectOptions;
         let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
         assert_eq!(
-            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(),
+            std::env::var("SCARLETT_TEST_DISPOSABLE_DB")?.as_str(),
             "yes"
         );
         assert_eq!(options.get_host(), "127.0.0.1");

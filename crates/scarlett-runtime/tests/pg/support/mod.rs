@@ -34,13 +34,13 @@ CREATE TABLE public.scarlett_thread_state (
 "#;
 
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
-    let port = match std::env::var("SCARLETT_PARITY_PG_PORT") {
+    let port = match std::env::var("SCARLETT_TEST_PG_PORT") {
         Ok(port) => port.parse::<u16>()?,
         Err(std::env::VarError::NotPresent) => 54339,
         Err(error) => return Err(error.into()),
     };
     let port = std::num::NonZeroU16::new(port)
-        .ok_or_else(|| io::Error::other("SCARLETT_PARITY_PG_PORT must be a non-zero u16"))?;
+        .ok_or_else(|| io::Error::other("SCARLETT_TEST_PG_PORT must be a non-zero u16"))?;
     if database.is_empty()
         || !database
             .bytes()

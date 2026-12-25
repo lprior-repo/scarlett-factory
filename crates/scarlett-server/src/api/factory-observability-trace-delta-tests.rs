@@ -1,4 +1,4 @@
-//! Mounted delta-polling parity tests for the native observability trace routes.
+//! Mounted delta-polling equivalence tests for the native observability trace routes.
 //!
 //! Every test drives the real axum router against a real PostgreSQL schema
 //! installed by `units::observability_store::trace_changes::install`. The local

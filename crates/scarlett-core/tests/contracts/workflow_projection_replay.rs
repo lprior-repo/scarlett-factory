@@ -32,7 +32,7 @@ struct OracleCase {
 
 #[test]
 fn projections_match_the_pinned_journal_oracle_cases() -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-projection-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-projection-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         match case.operation.as_str() {
             "summary" => {

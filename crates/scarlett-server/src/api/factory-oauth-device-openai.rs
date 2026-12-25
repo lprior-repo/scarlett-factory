@@ -22,8 +22,8 @@ const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 const UA: &str = "scarlettcode";
 
 pub(super) fn endpoint(path: &str) -> String {
-    let issuer = if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
-        && let Ok(raw) = std::env::var("SCARLETT_PARITY_OPENAI_AUTH_URL")
+    let issuer = if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
+        && let Ok(raw) = std::env::var("SCARLETT_TEST_OPENAI_AUTH_URL")
         && url::Url::parse(&raw)
             .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
     {

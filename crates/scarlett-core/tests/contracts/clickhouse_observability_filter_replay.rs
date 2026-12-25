@@ -6,8 +6,8 @@ use scarlett_core::contracts::clickhouse_observability::{
 };
 use serde_json::{Map, Value, json};
 
-const CASES: &str = include_str!("parity/clickhouse_observability_filters.jsonl");
-const EDGES: &str = include_str!("parity/clickhouse_observability_filter_edges.jsonl");
+const CASES: &str = include_str!("fixtures/clickhouse_observability_filters.jsonl");
+const EDGES: &str = include_str!("fixtures/clickhouse_observability_filter_edges.jsonl");
 
 #[derive(Clone, Copy, Debug)]
 enum Operation {

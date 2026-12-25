@@ -127,7 +127,7 @@ mod tests {
     fn normalization_replays_all_captured_pinned_original_outcomes() -> Result<(), Box<dyn Error>> {
         let mut case_count = 0;
         for (line_number, line) in
-            include_str!("../../tests/contracts/parity/durable_resume_args.jsonl")
+            include_str!("../../tests/contracts/fixtures/durable_resume_args.jsonl")
                 .lines()
                 .enumerate()
         {

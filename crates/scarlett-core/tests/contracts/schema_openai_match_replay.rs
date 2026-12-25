@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[test]
 fn replays_pinned_openai_schema_helper_cases() -> Result<(), Box<dyn std::error::Error>> {
-    for (line_number, line) in include_str!("parity/schema_openai_match.jsonl")
+    for (line_number, line) in include_str!("fixtures/schema_openai_match.jsonl")
         .lines()
         .enumerate()
     {

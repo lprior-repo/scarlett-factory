@@ -140,8 +140,7 @@ fn is_legacy_input(path: &Path) -> bool {
         .filter_map(|part| part.as_os_str().to_str())
         .collect();
     parts.iter().enumerate().any(|(index, part)| {
-        *part == "parity"
-            || matches!(*part, "runtime-assets" | "runtime_assets")
+        matches!(*part, "runtime-assets" | "runtime_assets")
             || (*part == "runtime" && parts.get(index + 1) == Some(&"assets"))
     })
 }
@@ -151,13 +150,10 @@ fn is_forbidden_include(path: &Path) -> bool {
         .components()
         .filter_map(|part| part.as_os_str().to_str())
         .collect();
-    let runtime_asset = parts.iter().enumerate().any(|(index, part)| {
+    parts.iter().enumerate().any(|(index, part)| {
         matches!(*part, "runtime-assets" | "runtime_assets")
             || (*part == "runtime" && parts.get(index + 1) == Some(&"assets"))
-    });
-    let parity_source =
-        path.extension().is_some_and(|extension| extension == "rs") && parts.contains(&"parity");
-    runtime_asset || parity_source
+    })
 }
 
 fn is_test_source(path: &Path, stem: &str, dedicated: &Regex) -> bool {
@@ -171,8 +167,7 @@ fn is_test_source(path: &Path, stem: &str, dedicated: &Regex) -> bool {
 }
 
 fn is_legacy_package(name: &str) -> bool {
-    name.split(['-', '_']).any(|part| part == "parity")
-        || name.contains("runtime") && name.contains("assets")
+    name.contains("runtime") && name.contains("assets")
 }
 
 fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {

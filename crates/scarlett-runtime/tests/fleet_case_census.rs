@@ -84,7 +84,7 @@ async fn database_now_ms(pool: &PgPool) -> Result<i64, sqlx::Error> {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn independent_replicas_observe_multiple_workers_without_retiring_missing_heartbeat_peers()
 -> TestResult {
     let (pool_a, schema) = factory_schema::fresh_factory_pool("fleetcensusreplica").await?;
@@ -271,7 +271,7 @@ async fn independent_replicas_observe_multiple_workers_without_retiring_missing_
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generations() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusfence").await?;
     let result: TestResult = async {
@@ -416,7 +416,7 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn expired_running_reservations_are_not_retired_by_census_absence() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusexpiry").await?;
     let result: TestResult = async {
@@ -564,7 +564,7 @@ async fn expired_running_reservations_are_not_retired_by_census_absence() -> Tes
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn worker_lease_renewal_checks_expiry_after_acquiring_reservation_lock() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusrace").await?;
     let result: TestResult = async {
@@ -700,7 +700,7 @@ async fn worker_lease_renewal_checks_expiry_after_acquiring_reservation_lock() -
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn worker_lease_renewal_refuses_mismatched_identity_and_excessive_deadline() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusrenew").await?;
     let result: TestResult = async {

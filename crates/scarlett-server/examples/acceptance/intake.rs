@@ -155,15 +155,15 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
     // Hold this run's pending start until both workers are subscribed so the owner
     // cannot emit its first turn event before the owning stream is ready.
     lab.sql(&format!(
-        "CREATE FUNCTION parity_hold_witness_start() RETURNS trigger LANGUAGE plpgsql AS $$ \
+        "CREATE FUNCTION fixture_hold_witness_start() RETURNS trigger LANGUAGE plpgsql AS $$ \
          BEGIN \
          IF OLD.kickoff_key = '{kickoff}' AND NEW.status = 'leased' THEN \
            RETURN NULL; \
          END IF; \
          RETURN NEW; \
          END $$; \
-         CREATE TRIGGER parity_hold_witness_start BEFORE UPDATE OF status ON factory_pending_starts \
-         FOR EACH ROW EXECUTE FUNCTION parity_hold_witness_start();"
+         CREATE TRIGGER fixture_hold_witness_start BEFORE UPDATE OF status ON factory_pending_starts \
+         FOR EACH ROW EXECUTE FUNCTION fixture_hold_witness_start();"
     ))
     .context("hold trigger install")?;
     lab.http(
@@ -224,7 +224,7 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
 
 /// Drop the hold trigger, wait for the dispatcher claim and return the lease row.
 pub(super) fn release(lab: &Lab, intake: &Intake) -> Result<Value> {
-    lab.sql("DROP TRIGGER parity_hold_witness_start ON factory_pending_starts; DROP FUNCTION parity_hold_witness_start();")
+    lab.sql("DROP TRIGGER fixture_hold_witness_start ON factory_pending_starts; DROP FUNCTION fixture_hold_witness_start();")
         .context("hold trigger drop")?;
     let sql = format!(
         "SELECT COALESCE((SELECT json_build_object('task_id', id, 'generation', claim_generation, \

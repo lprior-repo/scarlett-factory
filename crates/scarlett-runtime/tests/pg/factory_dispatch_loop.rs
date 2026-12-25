@@ -16,7 +16,7 @@ const T0: i64 = 1_800_000_000_000;
 const LEASE: i64 = 30_000;
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn boot_wake_on_empty_queue_runs_one_cycle_then_idles() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-boot").await?;
     let mut state = DispatchLoop::default();
@@ -32,7 +32,7 @@ async fn boot_wake_on_empty_queue_runs_one_cycle_then_idles() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn wake_during_a_cycle_runs_one_more_and_later_wakes_start_fresh() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-wake-once").await?;
     let mut state = DispatchLoop::default();
@@ -55,7 +55,7 @@ async fn wake_during_a_cycle_runs_one_more_and_later_wakes_start_fresh() -> Test
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn repeated_wakes_during_cycles_coalesce_into_one_run_each() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-wake-many").await?;
     let mut state = DispatchLoop::default();

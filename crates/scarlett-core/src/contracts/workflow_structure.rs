@@ -266,9 +266,9 @@ mod tests {
     #[test]
     fn returns_pinned_structural_diagnostics_in_graph_order()
     -> Result<(), Box<dyn std::error::Error>> {
-        let inputs = include_str!("../../tests/contracts/parity/workflow_structure_inputs.jsonl");
+        let inputs = include_str!("../../tests/contracts/fixtures/workflow_structure_inputs.jsonl");
         let expected =
-            include_str!("../../tests/contracts/parity/workflow_structure_original.jsonl");
+            include_str!("../../tests/contracts/fixtures/workflow_structure_original.jsonl");
         assert_eq!(inputs.lines().count(), expected.lines().count());
         for (index, (input, original)) in inputs.lines().zip(expected.lines()).enumerate() {
             let input: Value = serde_json::from_str(input)?;

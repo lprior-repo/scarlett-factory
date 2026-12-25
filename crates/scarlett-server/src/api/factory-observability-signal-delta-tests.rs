@@ -1,4 +1,4 @@
-//! Mounted delta-polling parity tests for the native signal-change feed.
+//! Mounted delta-polling equivalence tests for the native signal-change feed.
 //!
 //! Every test drives the real axum router against a real PostgreSQL schema
 //! installed by `units::observability_store::install` (events table plus the

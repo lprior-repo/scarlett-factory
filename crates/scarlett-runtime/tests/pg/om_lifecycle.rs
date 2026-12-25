@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
 fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
-    let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
+    let port = std::env::var("SCARLETT_TEST_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
     Ok(format!(
         "postgres://factory:factory@127.0.0.1:{port}/{database}"
     ))

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS work_items (
 );
 
 INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
-VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'factory', 'Reroute Parity', now(), now())
+VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'factory', 'Reroute Fixture', now(), now())
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_board_definition_versions

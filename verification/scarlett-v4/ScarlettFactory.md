@@ -190,7 +190,7 @@ Each obligation is a difference between the code and this contract. Fixing one n
 6. **IMP-004** Terminal outcomes on requeue. The model already shows the terminal behavior. Rust must match it.
 7. **IMP-003** One asynchronous turn engine. Unblocks the fenced asynchronous writer and differential turn replay.
 8. **IMP-005** Work-item ledger and per-call funding tickets. Required before any cost claim.
-9. **IMP-009** Remove the shared route-registration hotspot. Reduces swarm contention before more parity work.
+9. **IMP-009** Remove the shared route-registration hotspot. Reduces swarm contention before more porting work.
 10. **IMP-015** Keep request keys after the effect completes. A01 requires one durable decision per request key.
 11. **IMP-012** Move schema setup out of request handlers. Mechanical: collect the ensure functions into startup migrations.
 12. **IMP-014** Keep the listener loopback-only. A guard that keeps the access model sound.
@@ -226,11 +226,10 @@ The following are derived historical records from the source snapshot, not check
 | Which decisions should Rust implement? | [Full engineering catalog](Scarlett-Factory-Spec.yaml) and the chapters below |
 | Which requirements depend on one another? | [Compact obligations](Requirements.yaml) and [validation schema](Requirements.schema.yaml) |
 | Which transitions are checked? | [TLA+ module](ScarlettFactory.tla), the seven top-level configurations and the [control index](#fault-controls) |
-| What can I call? | [OpenAPI 3.1](Scarlett-HTTP.openapi.yaml), [route lookup](HTTP-coverage-42db5275.csv) and the [operation contracts](#every-http-operation) |
+| What can I call? | [OpenAPI 3.1](Scarlett-HTTP.openapi.yaml) and the [operation contracts](#every-http-operation) |
 | What would establish implementation conformance? | [Trace contract and synthetic fixture](refinement.yaml) |
 | Which HTTP behavior must each operation have? | [Appendix C](#every-http-operation), [Endpoint-contract.yaml](Endpoint-contract.yaml) and [ScarlettHTTP.tla](ScarlettHTTP.tla) |
 | How much of the contract does the Rust meet? | [Implementation status](Implementation-status.yaml), its [schema](Implementation-status.schema.yaml) and [validator](validate_v4.py) |
-| Where did a v3 path move? | [Path map](Path-map.yaml) and [relocated route lookup](HTTP-coverage-42db5275.csv) |
 | Which files were checked? | [Verification report](Verification.md) and [checksums](SHA256SUMS) |
 
 ### Publication and retry rules
@@ -403,7 +402,7 @@ This chapter maps acceptance cases A01–A20 to the current TLA+ lifecycle, requ
 | Connect the models to the Rust behavior | Acceptance properties are candidate conformance obligations. | Differential Rust replay, proof assumptions and real adapter fault tests remain required. |
 | What has actually been measured | No lifecycle action establishes benchmark results. | Reproducible measurements and release evidence must be reported separately. |
 | Measure useful throughput | `Watch` abstracts observation. `LunaTrialPass` compares synthetic trial inputs. | Outcome windows, cost, accepted changes/hour and stop thresholds need instrumented live trials. |
-| Replace one decision path at a time | Requirement IDs and acceptance rows provide candidate migration gates. | Preserve parity fixtures and demonstrate equivalent old/new decisions before removing paths. |
+| Replace one decision path at a time | Requirement IDs and acceptance rows provide candidate migration gates. | Preserve replay fixtures and demonstrate equivalent old/new decisions before removing paths. |
 | Let Scarlett improve Scarlett | `LunaRolloutSpec` checks independent evaluation, a synthetic performance gate and draining before rollback. | Independent evaluator, shadow run, measured outcome and rollback rehearsal. |
 | Run the known-good evaluation | `EProtocol` checks symbolic run evidence. The model executes no shell commands. | Reproduce the documented run and archive exact command, inputs, provider and outputs. |
 | Define failure before optimizing | A01–A20 are the direct acceptance mapping in the first table. | Each case needs a source revision, concrete fault injection, final state and retained evidence. |
@@ -454,7 +453,7 @@ Paths are relative to the repository root. Former package names under rust/ map 
 | Responsibility | Module at 42db5275 | Decision |
 |---|---|---|
 | Boot and local operations | scarlett-server/src/main.rs, rust/deploy-native-rs, rust/factory-ops-cli, deploy/systemd | Keep one service composition root and explicit configuration for each process role. The application listener binds loopback only. |
-| HTTP, web and compatibility | scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, rust/browser-parity | Preserve paths, typed errors, streaming order and feature flags. Narrow handlers to parsing and authorization. Every operation meets API-001. |
+| HTTP, web and compatibility | scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, tools/browser-e2e | Preserve paths, typed errors, streaming order and feature flags. Narrow handlers to parsing and authorization. Every operation meets API-001. |
 | Cards and intent | scarlett-runtime/src/boards, scarlett-core/src/board_engine, scarlett-core/src/board_workflow, scarlett-core/src/decisions, scarlett-runtime/src/run_start | Own contracts, revisions, proposals and approvals once. Changes require a durable decision. |
 | Dispatch | scarlett-runtime/src/dispatcher, scarlett-core/src/contracts, scarlett-runtime/src/pg, scarlett-server/src/api/factory-dispatch-runtime.rs | Preserve claims and PostgreSQL fencing. Validate the pure cycle against the adapter by differential replay. |
 | Agent execution | scarlett-runtime/src/turn, scarlett-runtime/src/turn_pg, scarlett-runtime/src/providers, scarlett-server/src/api/factory-controller-turn.rs | Make one state transition path authoritative for streaming and resumption. Keep provider-specific translation at the edge. |
@@ -975,7 +974,7 @@ Paths are under `crates/scarlett-runtime/src` unless shown otherwise.
 | scarlett-server/src/api/factory-controller-turn.rs and turn_pg/sink.rs | Async turn orchestration and a fenced transcript writer | Acknowledgment after durable commit, no unbounded buffering, no blocked event-loop thread. | Partial. The fenced writer exists but blocks on a runtime handle in crates/scarlett-runtime/src/turn_pg/sink.rs. |
 | dispatcher/ and the Verified Factory engine | Production adapter plus a pure decision core validated by differential replay | Existing ownership rules, interactive ordering, settlement and lost-wake recovery. | Partial. The pure dispatch cycle is shared, but no differential replay against the adapter or the Verified Factory engine exists. |
 | Session Git, automated publication and provider integration | One intent and receipt model with separate explicit policies for manual and automated writes | Existing session authority, base and tree checks, remote reconciliation and audit. | Partial. Automated publication and manual Git keep separate records. |
-| Parity scripts, smoke helpers and operator orchestration | One maintained Rust acceptance driver with thin launchers | Reproducible fixtures, independent negative controls, cleanup and archived trace comparison. | Done. The external kit launcher stays outside the repository. |
+| Scripts, smoke helpers and operator orchestration | One maintained Rust acceptance driver with thin launchers | Reproducible fixtures, independent negative controls, cleanup and archived trace comparison. | Done. The external kit launcher stays outside the repository. |
 
 ### How the build swarm should work on Scarlett
 
@@ -1248,9 +1247,9 @@ The classification was produced by reading handlers, not by running them. The mo
 
 **Appendix A · Endpoint registry**
 
-[OpenAPI](Scarlett-HTTP.openapi.yaml) covers 559 active registry declarations (562 operations across 460 path keys; retired `GET /web/jira/status` is excluded from OpenAPI and retained in `ScarlettHTTP.tla`, for 563 cleaned modeled operations). The 382 imported legacy operations retain their original schema detail; the remaining 177 active rows have handler-derived contracts. Three MCP wildcard declarations each expand to two methods. The [route map](HTTP-coverage-42db5275.csv) preserves the registry spelling, mount kind, source, status codes and operation IDs. The [operation contracts](#every-http-operation) gives the non-imported operation details.
+[OpenAPI](Scarlett-HTTP.openapi.yaml) covers 559 active registry declarations (562 operations across 460 path keys; retired `GET /web/jira/status` is excluded from OpenAPI and retained in `ScarlettHTTP.tla`, for 563 cleaned modeled operations). The 382 imported legacy operations retain their original schema detail; the remaining 177 active rows have handler-derived contracts. Three MCP wildcard declarations each expand to two methods. The [operation contracts](#every-http-operation) gives the non-imported operation details.
 
-The 42db5275 implementation registry has 548 generated base declarations and 7 conditional GitLab declarations, plus four wrapper checks (559 declarations total). The cleaned v4 model expands these into 563 contract operations (562 live and one retired); `GET /web/jira/status` was retired with the Jira integration in 1f953cc9. The router writes path parameters as `{snake_case}`; registry templates are unchanged. [HTTP-coverage-42db5275.csv](HTTP-coverage-42db5275.csv) relocates each row's declaration, mount and handler with an explicit match status.
+The 42db5275 implementation registry has 548 generated base declarations and 7 conditional GitLab declarations, plus four wrapper checks (559 declarations total). The cleaned v4 model expands these into 563 contract operations (562 live and one retired); `GET /web/jira/status` was retired with the Jira integration in 1f953cc9. The router writes path parameters as `{snake_case}`; registry templates are unchanged.
 
 An operation can be retired, unavailable or conditional. Most of the 382 imported operations describe only a 200 response. The import does not specify every error, stream or fallback. Treat authentication, installed features and deadlines as deployment-specific unless the handler states otherwise. Client generation for production still requires contract tests on a mounted service.
 
@@ -1918,14 +1917,11 @@ The specification stands alone offline. Source links point to 42db5275 and requi
     crates/scarlett-server/Cargo.toml
     crates/scarlett-web/Cargo.toml
     crates/scarlett-web/proofs/flow-count/Cargo.toml
-    rust/browser-parity/Cargo.toml
     rust/deploy-native-rs/Cargo.toml
     rust/factory-ops-cli/Cargo.toml
     rust/loopback-model-rs/Cargo.toml
     rust/outcome/Cargo.toml
     rust/outcome/types/Cargo.toml
-    rust/parity-harness-rs/Cargo.toml
-    rust/parity/fake-provider/Cargo.toml
     rust/replay-db-rs/Cargo.toml
     rust/replay-runner-rs/Cargo.toml
     rust/review-approval-rs/Cargo.toml
@@ -1938,9 +1934,6 @@ The specification stands alone offline. Source links point to 42db5275 and requi
     rust/tools/lab-runner/Cargo.toml
     rust/tools/native-smoke/Cargo.toml
     rust/tools/oracle-runner/Cargo.toml
-    rust/tools/parity-ops/Cargo.toml
-    rust/tools/parity-runner/Cargo.toml
-    rust/tools/parity-support/Cargo.toml
     rust/tools/replay-suite/Cargo.toml
     rust/tools/sql-fixture-loader/Cargo.toml
     rust/verified-factory/Cargo.toml
@@ -8338,7 +8331,7 @@ DocBaseline ==
           source |-> "scarlett-server/src/main.rs, rust/deploy-native-rs, rust/factory-ops-cli, deploy/systemd",
           decision |-> "Keep one service composition root and explicit configuration for each process role. The application listener binds loopback only."],
         [responsibility |-> "HTTP, web and compatibility",
-          source |-> "scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, rust/browser-parity",
+          source |-> "scarlett-server/src/api/factory-router.rs, scarlett-web/src, scarlett-runtime/src/mcp, tools/browser-e2e",
           decision |-> "Preserve paths, typed errors, streaming order and feature flags. Narrow handlers to parsing and authorization. Every operation meets API-001."],
         [responsibility |-> "Cards and intent",
           source |-> "scarlett-runtime/src/boards, scarlett-core/src/board_engine, scarlett-core/src/board_workflow, scarlett-core/src/decisions, scarlett-runtime/src/run_start",
@@ -8961,7 +8954,7 @@ DocRollout ==
         [seam |-> "Session Git, automated publication and provider integration",
           owner |-> "One intent and receipt model with separate explicit policies for manual and automated writes",
           preserve |-> "Existing session authority, base and tree checks, remote reconciliation and audit."],
-        [seam |-> "Parity scripts, smoke helpers and operator orchestration",
+        [seam |-> "Scripts, smoke helpers and operator orchestration",
           owner |-> "One maintained Rust acceptance driver with thin launchers",
           preserve |-> "Reproducible fixtures, independent negative controls, cleanup and archived trace comparison."]>>],
     deployment_and_migration |-> [notes |-> <<"Add nullable identity links and scoped unique constraints first. Backfill old success flags as legacy observations with unknown evidence. Build an audit-only projection and compare decisions before switching writes. Keep one authoritative effect writer throughout. Exercise database restore and rollback on isolated infrastructure. Remove compatibility adapters only when callers are inventoried, fixtures match, replacement metrics hold and rollback no longer depends on them.",
@@ -9786,14 +9779,11 @@ DocProvenance ==
         "crates/scarlett-server/Cargo.toml",
         "crates/scarlett-web/Cargo.toml",
         "crates/scarlett-web/proofs/flow-count/Cargo.toml",
-        "rust/browser-parity/Cargo.toml",
         "rust/deploy-native-rs/Cargo.toml",
         "rust/factory-ops-cli/Cargo.toml",
         "rust/loopback-model-rs/Cargo.toml",
         "rust/outcome/Cargo.toml",
         "rust/outcome/types/Cargo.toml",
-        "rust/parity-harness-rs/Cargo.toml",
-        "rust/parity/fake-provider/Cargo.toml",
         "rust/replay-db-rs/Cargo.toml",
         "rust/replay-runner-rs/Cargo.toml",
         "rust/review-approval-rs/Cargo.toml",
@@ -9806,9 +9796,6 @@ DocProvenance ==
         "rust/tools/lab-runner/Cargo.toml",
         "rust/tools/native-smoke/Cargo.toml",
         "rust/tools/oracle-runner/Cargo.toml",
-        "rust/tools/parity-ops/Cargo.toml",
-        "rust/tools/parity-runner/Cargo.toml",
-        "rust/tools/parity-support/Cargo.toml",
         "rust/tools/replay-suite/Cargo.toml",
         "rust/tools/sql-fixture-loader/Cargo.toml",
         "rust/verified-factory/Cargo.toml",

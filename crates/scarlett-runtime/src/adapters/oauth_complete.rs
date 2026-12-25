@@ -55,8 +55,8 @@ fn from_query(query: &str) -> AuthorizationInput {
 }
 
 pub fn token_endpoint() -> String {
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
-        && let Ok(raw) = std::env::var("SCARLETT_PARITY_ANTHROPIC_TOKEN_URL")
+    if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
+        && let Ok(raw) = std::env::var("SCARLETT_TEST_ANTHROPIC_TOKEN_URL")
         && url::Url::parse(&raw)
             .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
     {

@@ -4,7 +4,7 @@ use super::super::{StartupSchemaOutcome, ensure_public_schema};
 use super::Lab;
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn upgrades_workspace_operation_timeout_without_losing_legacy_values()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::open("workspace_timeout_upgrade").await? else {

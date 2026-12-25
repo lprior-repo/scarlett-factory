@@ -25,7 +25,7 @@ fn invoke(name: &str, input: &Value) -> Result<(Value, Option<bool>), &'static s
 
 #[test]
 fn google_schema_helpers_replay_pinned_original_outputs() -> Result<(), Box<dyn Error>> {
-    let fixture_count = include_str!("parity/schema_google.jsonl")
+    let fixture_count = include_str!("fixtures/schema_google.jsonl")
         .lines()
         .enumerate()
         .try_fold(0usize, |count, (index, line)| -> Result<_, Box<dyn Error>> {

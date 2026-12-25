@@ -1258,7 +1258,7 @@ pub(crate) mod test_support {
 
     pub(super) async fn ensure_schema() {
         let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity".to_owned()
+            "postgres://factory:factory@127.0.0.1:54339/scarlett_test".to_owned()
         });
         let mut connection = sqlx::PgConnection::connect(&database_url)
             .await
@@ -1270,7 +1270,7 @@ pub(crate) mod test_support {
 
     pub(super) fn assert_disposable_database_url(expected: &str) {
         assert_eq!(
-            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+            std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
             Ok("yes")
         );
         let actual = std::env::var("DATABASE_URL").expect("DATABASE_URL");
@@ -1288,7 +1288,7 @@ pub(crate) mod test_support {
     }
 
     pub(super) fn storage() -> ProjectReads {
-        storage_at("postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity")
+        storage_at("postgres://factory:factory@127.0.0.1:54339/scarlett_test")
     }
 
     pub(crate) fn storage_at(url: &str) -> ProjectReads {

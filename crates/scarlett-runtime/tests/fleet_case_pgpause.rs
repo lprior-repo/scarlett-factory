@@ -88,7 +88,7 @@ async fn wait_for_blocked_backend(pool: &PgPool, blocker_pid: i32) -> Result<i32
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn queue_position_uses_live_waiters_and_full_ordering_tie_breaker() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetqueueposition").await?;
     let result: TestResult = async {
@@ -133,7 +133,7 @@ async fn queue_position_uses_live_waiters_and_full_ordering_tie_breaker() -> Tes
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_and_stop_new_intake()
 -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgpause").await?;

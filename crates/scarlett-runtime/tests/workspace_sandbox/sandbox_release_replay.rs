@@ -17,7 +17,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/workspace/parity")
+        .join("tests/workspace/fixtures")
         .join(name.replace(".json", ".yaml"));
     fixture_yaml::read(path)
 }

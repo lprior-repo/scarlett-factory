@@ -56,7 +56,7 @@ fn event(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn disposable_postgres_metrics_are_idempotent_windowed_and_distinguish_shipments()
 -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("metrics").await?;

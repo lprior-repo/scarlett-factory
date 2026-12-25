@@ -271,7 +271,7 @@ async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked()
 -> Result<(), Box<dyn std::error::Error>> {
     let lab = crate::fresh_schema::tests::Lab::open("admitted_kickoff")
         .await?
-        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+        .ok_or("requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes")?;
     let mut fixture = Fixture::seed(lab.pool.clone(), None)
         .await
         .map_err(|error| error.to_string())?;

@@ -1787,7 +1787,7 @@ async fn mounted_work_stage_manual_moves() -> Result<(), Box<dyn Error>> {
 
     let lab = crate::fresh_schema::tests::Lab::open("mounted_work_stage_moves")
         .await?
-        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+        .ok_or("requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes")?;
     let f = WorkMoveFixture::mount(lab.pool.clone()).await?;
     for (from, to) in [
         ("planning", "execute"),

@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn concurrent_manual_cards_get_distinct_numbers() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("manual_numbers").await? else {
             return Ok(());
@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_null_and_non_object_scalars_are_stored_as_empty() -> Result<(), Box<dyn Error>>
     {
         let Some(lab) = Lab::open("create_sessions_scalars").await? else {
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_object_entries_are_stamped_with_the_filer() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("create_sessions_object").await? else {
             return Ok(());
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_string_spreads_its_characters_as_entries() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("create_sessions_string").await? else {
             return Ok(());
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_with_non_bmp_text_fail_and_write_no_card() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("create_sessions_surrogate").await? else {
             return Ok(());

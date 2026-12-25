@@ -42,12 +42,8 @@ struct Database {
 
 impl Database {
     async fn create() -> TestResult<Self> {
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")
-            .ok()
-            .as_deref()
-            != Some("yes")
-        {
-            return Err(io::Error::other("SCARLETT_PARITY_DISPOSABLE_DB=yes is required").into());
+        if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok().as_deref() != Some("yes") {
+            return Err(io::Error::other("SCARLETT_TEST_DISPOSABLE_DB=yes is required").into());
         }
         let url = std::env::var("SCARLETT_PG_TEST_URL")?;
         let admin_options = PgConnectOptions::from_str(&url)?.database("postgres");
@@ -492,7 +488,7 @@ fn assert_http_status(response: CurlResponse, expected: &str) {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes, disposable loopback SCARLETT_PG_TEST_URL, openssl, and curl"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes, disposable loopback SCARLETT_PG_TEST_URL, openssl, and curl"]
 async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation() -> TestResult {
     let database = Database::create().await?;
     let outcome: TestResult = async {

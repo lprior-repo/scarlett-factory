@@ -32,12 +32,12 @@ pub(super) fn verify_model_packs(
     s.click(&button("New pack"))?;
     check_thinking(s, 1, "medium")?;
     s.fill(&field("Pack name"), "  Fixture first  ")?;
-    s.fill(&field("Model ID 1"), "parity/first")?;
+    s.fill(&field("Model ID 1"), "fixtures/first")?;
     s.click(&button("Add model"))?;
-    s.fill(&field("Model ID 2"), "parity/first")?;
+    s.fill(&field("Model ID 2"), "fixtures/first")?;
     s.wait_text("A pack cannot list the same model twice")?;
     s.find(&format!("{}[@disabled]", button("Save pack")))?;
-    s.fill(&field("Model ID 2"), "parity/second")?;
+    s.fill(&field("Model ID 2"), "fixtures/second")?;
     s.click(&format!(
         "{}//option[@value='high']",
         field("Thinking level 2")
@@ -51,8 +51,8 @@ pub(super) fn verify_model_packs(
     s.find(&format!("{}[not(@disabled)]", button("Save pack")))?;
     for (label, expected) in [
         ("Pack name", "  Fixture first  "),
-        ("Model ID 1", "parity/second"),
-        ("Model ID 2", "parity/first"),
+        ("Model ID 1", "fixtures/second"),
+        ("Model ID 2", "fixtures/first"),
     ] {
         let id = s.find(&field(label))?;
         let actual = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
@@ -78,8 +78,8 @@ pub(super) fn verify_model_packs(
         .ok_or("new model pack not persisted")?;
     if first["models"]
         != json!([
-            {"modelId":"parity/second","thinkingLevel":"high"},
-            {"modelId":"parity/first","thinkingLevel":"medium"},
+            {"modelId":"fixtures/second","thinkingLevel":"high"},
+            {"modelId":"fixtures/first","thinkingLevel":"medium"},
         ])
     {
         return Err(format!("pack model order or thinking level not saved: {first}").into());
@@ -103,7 +103,7 @@ fn verify_model_pack_removal(
     s.fill(&field("Pack name"), "fixture FIRST")?;
     s.wait_text("Another pack already has this name")?;
     s.fill(&field("Pack name"), "Fixture second")?;
-    s.fill(&field("Model ID 1"), "parity/third")?;
+    s.fill(&field("Model ID 1"), "fixtures/third")?;
     s.click(&button("Save pack"))?;
     s.click("//button[@aria-label='Edit Fixture second']")?;
     s.fill(&field("Pack name"), "Renamed pack")?;

@@ -6,8 +6,8 @@ use scarlett_core::contracts::pg_observability::{
 };
 use serde_json::{Map, Value, json};
 
-const COMMON: &str = include_str!("parity/pg_observability_common.jsonl");
-const HELPERS: &str = include_str!("parity/pg_observability_helpers.jsonl");
+const COMMON: &str = include_str!("fixtures/pg_observability_common.jsonl");
+const HELPERS: &str = include_str!("fixtures/pg_observability_helpers.jsonl");
 
 fn optional(value: &Value) -> Option<&Value> {
     if value.as_object().is_some_and(|map| {

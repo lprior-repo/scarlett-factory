@@ -33,7 +33,7 @@ struct Row {
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/observation-index.yaml"
+        "/tests/embed/fixtures/observation-index.yaml"
     ))
 }
 

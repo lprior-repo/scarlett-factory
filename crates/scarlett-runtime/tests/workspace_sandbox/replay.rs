@@ -17,7 +17,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/workspace/parity")
+        .join("tests/workspace/fixtures")
         .join(name);
     fixture_yaml::read(path)
 }
@@ -230,7 +230,7 @@ fn local_command_matches_original_vectors() -> TestResult {
             .collect();
         let args: Vec<&str> = owned_args.iter().map(String::as_str).collect();
         let spec = LocalSandboxSpec {
-            id: "tests/workspace_sandbox/parity".to_owned(),
+            id: "tests/workspace_sandbox/fixtures".to_owned(),
             working_directory: "/".to_owned(),
             timeout_ms: 30_000,
             env: BTreeMap::from([("SANDBOX".to_owned(), "yes".to_owned())]),

@@ -17,7 +17,7 @@ struct OracleCase {
 
 #[test]
 fn unused_entries_match_the_pinned_core_contract() -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-retention-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-retention-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         assert_eq!(
             unused_state_entries(&case.entries, case.start_state_seq, &case.refs),

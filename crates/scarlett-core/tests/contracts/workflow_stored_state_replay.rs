@@ -29,7 +29,7 @@ struct OracleCase {
 
 #[test]
 fn stored_state_reads_match_pinned_inmemory_oracle() -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-stored-state-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-stored-state-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         let snapshot = WorkflowRunSnapshot {
             header: case.header.as_ref(),

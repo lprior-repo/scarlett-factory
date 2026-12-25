@@ -53,7 +53,7 @@ fn output_text(output: &Output) -> String {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn control_cli_requires_explicit_operator_intent_and_persists_pause_resume_in_its_schema()
 -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetoperator").await?;
@@ -327,7 +327,7 @@ async fn control_cli_requires_explicit_operator_intent_and_persists_pause_resume
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
     const START: &str = "00000000-0000-4000-8000-000000000001";
     const TICKET: &str = "00000000-0000-4000-8000-000000000002";
@@ -442,7 +442,7 @@ fn turn<'a>(id: &'a str, work: &'a str) -> ReserveRequest<'a> {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn operator_releases_only_an_expired_turn_and_its_capacity_returns() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetheldturn").await?;
     let url = factory_schema::disposable_test_url()?;

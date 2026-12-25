@@ -7,7 +7,7 @@ use serde_json::Value;
 fn gitlab_token_type_decisions_match_original_sources() -> Result<(), Box<dyn std::error::Error>> {
     let mut sdk_cases = 0;
     let mut stage_cases = 0;
-    for (index, line) in include_str!("parity/gitlab_token_type.jsonl")
+    for (index, line) in include_str!("fixtures/gitlab_token_type.jsonl")
         .lines()
         .enumerate()
     {

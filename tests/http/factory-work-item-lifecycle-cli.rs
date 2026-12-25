@@ -11,9 +11,9 @@ async fn main() {
     };
 
     assert_eq!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
         Ok("yes"),
-        "requires the isolated parity lab"
+        "requires the isolated test lab"
     );
 
     let client = Client::new();
@@ -22,14 +22,14 @@ async fn main() {
     let url = format!("http://127.0.0.1:{}/web/factory/projects", port);
     let resp = client
         .post(&url)
-        .json(&json!({"name": "Rust parity lifecycle"}))
+        .json(&json!({"name": "Rust lifecycle"}))
         .send()
         .await
         .expect("request succeeded");
     assert_eq!(resp.status(), 201, "project creation failed");
     let body: Value = resp.json().await.expect("JSON body");
     let project = body["project"].clone();
-    assert_eq!(project["name"], "Rust parity lifecycle");
+    assert_eq!(project["name"], "Rust lifecycle");
     let project_id = project["id"].as_str().expect("project ID");
     println!("Project created: {}", project_id);
 
@@ -41,7 +41,7 @@ async fn main() {
     let resp = client
         .post(&url)
         .json(&json!({
-            "title": "Governed Rust parity move",
+            "title": "Governed Rust move",
             "board": "work"
         }))
         .send()
@@ -50,7 +50,7 @@ async fn main() {
     assert_eq!(resp.status(), 200, "work item creation failed");
     let body: Value = resp.json().await.expect("JSON body");
     let work_item = body["workItem"].clone();
-    assert_eq!(work_item["title"], "Governed Rust parity move");
+    assert_eq!(work_item["title"], "Governed Rust move");
     assert_eq!(work_item["stages"], json!(["intake"]));
     let item_id = work_item["id"].as_str().expect("work item ID");
     let initial_revision = work_item["revision"].clone();

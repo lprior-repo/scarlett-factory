@@ -322,7 +322,7 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
                     headers
                         .get("x-api-key")
                         .and_then(|value| value.to_str().ok()),
-                    Some("parity-synthetic")
+                    Some("fixture-synthetic")
                 );
                 captured.lock().unwrap().push(body.clone());
                 if body.get("stream").and_then(Value::as_bool) == Some(true) {
@@ -360,7 +360,7 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
             .env(RESERVED_CHILD, "yes")
             .env("SCARLETT_STREAM_DB", db_url)
             .env("ANTHROPIC_BASE_URL", format!("http://{addr}/v1"))
-            .env("ANTHROPIC_API_KEY", "parity-synthetic")
+            .env("ANTHROPIC_API_KEY", "fixture-synthetic")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -421,13 +421,13 @@ async fn reserved_child() -> TestResult {
             "messages": [{"role": "user", "content": "Reserve probe."}],
             "model": model,
             "activeTools": [],
-            "memory": {"resource": "parity-res", "thread": thread},
+            "memory": {"resource": "fixture-res", "thread": thread},
         })
     };
     for (path, body) in [
         (
             "/api/agents/workflow-builder/generate",
-            memory_body("scarlett-queue:parity-thread-1"),
+            memory_body("scarlett-queue:fixture-thread-1"),
         ),
         (
             "/api/agents/workflow-builder/generate",
@@ -464,8 +464,8 @@ async fn reserved_child() -> TestResult {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for escaped in [
-        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,
-        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett-queue\u003aesc-colon"}}"#,
+        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"fixture-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,
+        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"fixture-res","thread":"scarlett-queue\u003aesc-colon"}}"#,
     ] {
         let (status, text) = reserved_post(
             &client,
@@ -481,7 +481,7 @@ async fn reserved_child() -> TestResult {
         &client,
         &base,
         "/api/agents/workflow-builder/generate",
-        &memory_body("parity-plain-unary").to_string(),
+        &memory_body("fixture-plain-unary").to_string(),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -499,7 +499,7 @@ async fn reserved_child() -> TestResult {
         &client,
         &base,
         "/api/agents/workflow-builder/stream",
-        &memory_body("parity-plain-stream").to_string(),
+        &memory_body("fixture-plain-stream").to_string(),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{text}");

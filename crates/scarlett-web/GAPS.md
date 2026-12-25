@@ -1,4 +1,4 @@
-# Dioxus Client Parity Gaps
+# Dioxus client gaps
 
 Audit of the Dioxus browser client (`crates/scarlett-web`) against the original Factory SPA bundle
 (`node_modules/scarlett/dist/factory/assets`, route table in `index-BBQOjWxj.js`).
@@ -23,7 +23,7 @@ Audit of the Dioxus browser client (`crates/scarlett-web`) against the original 
 | `/factories/:id/activity` | Activity (home, per original) |
 | `/factories/:id/metrics` | Metrics (home, per original) |
 | `/factories/:id/audit` | Audit (home, per original) |
-| `/factories/:id/cards/:workItemId` | Card detail with title, ID, and a metadata editor; browser/API parity not verified by this audit. |
+| `/factories/:id/cards/:workItemId` | Card detail with title, ID, and a metadata editor; browser/API equivalence not verified by this audit. |
 | `/factories/:id/overview` | Overview |
 | `/factories/:id/attention` | Attention |
 | `/factories/:id/knowledge` | Knowledge |

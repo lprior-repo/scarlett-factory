@@ -325,9 +325,9 @@ fn main() -> Res<()> {
     let output = &args[2];
 
     assert_eq!(
-        env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
         Ok("yes"),
-        "requires the isolated parity lab"
+        "requires the isolated test lab"
     );
 
     let driver = start_chromedriver()?;
@@ -401,7 +401,7 @@ fn main() -> Res<()> {
     }
 
     let projects_url = format!("{base}/web/factory/projects");
-    for name in ["Settings parity Alpha", "Settings parity Beta"] {
+    for name in ["Settings e2e Alpha", "Settings e2e Beta"] {
         client
             .post(&projects_url)
             .json(&json!({ "name": name }))

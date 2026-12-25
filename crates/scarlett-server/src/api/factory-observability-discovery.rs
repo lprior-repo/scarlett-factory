@@ -299,7 +299,7 @@ async fn query_metric(
 }
 
 /// Streams rows under an explicit item/byte budget independent of any SQL limit:
-/// absent limit keeps every row (pinned parity), overflow fails loudly instead of
+/// absent limit keeps every row (pinned behavior), overflow fails loudly instead of
 /// truncating. Budget checks run per row as the stream is consumed.
 async fn fetch_metric(
     transaction: &mut sqlx::PgConnection,

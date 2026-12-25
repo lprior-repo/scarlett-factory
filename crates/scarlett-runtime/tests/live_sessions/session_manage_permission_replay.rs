@@ -29,7 +29,7 @@ impl OrgAdminCheck for FakeAdmin {
 
 fn fixture_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_manage_permission.yaml")
+        .join("tests/live_sessions/fixtures/session_manage_permission.yaml")
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {

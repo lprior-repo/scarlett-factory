@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn journal_diff_matches_the_pinned_core_recording() -> Result<(), Box<dyn std::error::Error>> {
-    let count = include_str!("parity/workflow-state-diff-cases.jsonl")
+    let count = include_str!("fixtures/workflow-state-diff-cases.jsonl")
         .lines()
         .enumerate()
         .try_fold(
@@ -56,7 +56,7 @@ fn applying_original_journal_diffs_reconstructs_the_next_json_state()
 -> Result<(), Box<dyn std::error::Error>> {
     use scarlett_core::contracts::workflow_state::{OwnedPatchOp, apply_state_patch};
 
-    let count = include_str!("parity/workflow-state-diff-cases.jsonl")
+    let count = include_str!("fixtures/workflow-state-diff-cases.jsonl")
         .lines()
         .try_fold(0, |count, line| -> Result<_, Box<dyn std::error::Error>> {
             let case: Value = serde_json::from_str(line)?;
@@ -82,7 +82,7 @@ fn applying_recorded_operations_matches_the_original_json_output()
 -> Result<(), Box<dyn std::error::Error>> {
     use scarlett_core::contracts::workflow_state::{OwnedPatchOp, apply_state_patch};
 
-    let oracle_count = include_str!("parity/workflow-state-apply-cases.jsonl")
+    let oracle_count = include_str!("fixtures/workflow-state-apply-cases.jsonl")
         .lines()
         .try_fold(0, |count, line| -> Result<_, Box<dyn std::error::Error>> {
             let case: Value = serde_json::from_str(line)?;

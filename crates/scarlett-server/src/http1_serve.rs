@@ -39,7 +39,7 @@ where
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     if let Err(error) = stream.set_nodelay(true) {
-                        eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
+                        eprintln!("Could not enable TCP_NODELAY on HTTP connection: {error}");
                     }
                     let mut watcher = drain.subscribe();
                     let service = service.clone();
@@ -68,7 +68,7 @@ where
                     });
                 }
                 Err(error) => {
-                    eprintln!("Could not accept parity connection: {error}");
+                    eprintln!("Could not accept HTTP connection: {error}");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             },

@@ -6,7 +6,7 @@ use serde_json::Value;
 #[test]
 fn original_journal_and_core_merge_cases_match_exact_fixtures()
 -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-write-inputs-original-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-write-inputs-original-cases.jsonl").lines() {
         let case: Value = serde_json::from_str(line)?;
         let object = case.as_object().ok_or("fixture case must be an object")?;
         let scenario = object

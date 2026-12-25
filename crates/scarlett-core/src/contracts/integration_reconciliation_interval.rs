@@ -20,7 +20,7 @@ mod tests {
     #[test]
     fn reproduces_pinned_linear_and_incidentio_intervals() -> Result<(), serde_json::Error> {
         for line in
-            include_str!("../../tests/contracts/parity/integration_reconciliation_interval.jsonl")
+            include_str!("../../tests/contracts/fixtures/integration_reconciliation_interval.jsonl")
                 .lines()
         {
             let case: Value = serde_json::from_str(line)?;

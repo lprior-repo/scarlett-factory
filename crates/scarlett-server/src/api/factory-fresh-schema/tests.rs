@@ -32,9 +32,9 @@ impl Lab {
             );
             return Ok(None);
         };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+        if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref() != Ok("yes") {
             eprintln!(
-                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+                "ignored: set SCARLETT_TEST_DISPOSABLE_DB=yes to opt in to the disposable database test"
             );
             return Ok(None);
         }
@@ -113,7 +113,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(), Box<dyn Error>> {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!(
@@ -121,9 +121,9 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         );
         return Ok(());
     };
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+    if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref() != Ok("yes") {
         eprintln!(
-            "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            "ignored: set SCARLETT_TEST_DISPOSABLE_DB=yes to opt in to the disposable database test"
         );
         return Ok(());
     }
@@ -178,7 +178,7 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::empty("response_lineage_upgrade").await? else {
@@ -236,7 +236,7 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Error>> {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!(
@@ -244,9 +244,9 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         );
         return Ok(());
     };
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+    if std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref() != Ok("yes") {
         eprintln!(
-            "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            "ignored: set SCARLETT_TEST_DISPOSABLE_DB=yes to opt in to the disposable database test"
         );
         return Ok(());
     }
@@ -328,7 +328,7 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn adds_missing_claim_generations_without_resetting_existing_rows_or_generations()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::open("claim_generation_upgrade").await? else {
@@ -419,7 +419,7 @@ async fn adds_missing_claim_generations_without_resetting_existing_rows_or_gener
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn restores_one_missing_claim_generation_without_resetting_the_other_queue()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::open("single_claim_generation_upgrade").await? else {
@@ -485,7 +485,7 @@ async fn restores_one_missing_claim_generation_without_resetting_the_other_queue
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn adds_a_non_unique_kickoff_key_index_without_changing_tenant_uniqueness()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::empty("kickoff_key_index_upgrade").await? else {
@@ -582,10 +582,10 @@ async fn adds_a_non_unique_kickoff_key_index_without_changing_tenant_uniqueness(
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_RECONCILE_DB=yes for reconciliation integration test"]
+#[ignore = "requires SCARLETT_TEST_RECONCILE_DB=yes for reconciliation integration test"]
 async fn reconciles_existing_partial_scarlett_table() -> Result<(), Box<dyn Error>> {
-    if std::env::var("SCARLETT_PARITY_RECONCILE_DB").as_deref() != Ok("yes") {
-        eprintln!("ignored: set SCARLETT_PARITY_RECONCILE_DB=yes to opt in");
+    if std::env::var("SCARLETT_TEST_RECONCILE_DB").as_deref() != Ok("yes") {
+        eprintln!("ignored: set SCARLETT_TEST_RECONCILE_DB=yes to opt in");
         return Ok(());
     }
 
@@ -677,13 +677,13 @@ async fn reconciles_existing_partial_scarlett_table() -> Result<(), Box<dyn Erro
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
     ) else {
-        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        eprintln!("ignored: DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes are required");
         return Ok(());
     };
     let (mut admin, options, scratch) = scratch_database(&database_url, "noop").await?;
@@ -776,14 +776,14 @@ const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_s
 )"#;
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner_column()
 -> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
     ) else {
-        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        eprintln!("ignored: DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes are required");
         return Ok(());
     };
     let (mut admin, options, scratch) = scratch_database(&database_url, "scorers_upgrade").await?;
@@ -849,14 +849,14 @@ async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn generated_composite_tables_accept_rows_sharing_one_key_component()
 -> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
     ) else {
-        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        eprintln!("ignored: DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes are required");
         return Ok(());
     };
     let (mut admin, options, scratch) = scratch_database(&database_url, "compositepk").await?;

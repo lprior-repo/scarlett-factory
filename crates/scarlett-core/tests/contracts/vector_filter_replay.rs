@@ -5,7 +5,7 @@ use std::{error::Error, io};
 #[test]
 fn pinned_core_filter_validation_matches_original() -> Result<(), Box<dyn Error>> {
     let mut count = 0;
-    for line in include_str!("parity/vector_filter/core.jsonl").lines() {
+    for line in include_str!("fixtures/vector_filter/core.jsonl").lines() {
         let record: Value = serde_json::from_str(line)?;
         assert_eq!(record["fn"].as_str(), Some("validateVectorFilter"));
         let arguments = record["args"]

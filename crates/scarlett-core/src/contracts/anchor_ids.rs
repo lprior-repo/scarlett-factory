@@ -270,7 +270,7 @@ mod tests {
     }
     #[test]
     fn pinned_oracle_records_match_all_operations() -> Result<(), Box<dyn std::error::Error>> {
-        let records = include_str!("../../tests/contracts/parity/anchor_ids.jsonl")
+        let records = include_str!("../../tests/contracts/fixtures/anchor_ids.jsonl")
             .lines()
             .map(serde_json::from_str::<serde_json::Value>)
             .collect::<Result<Vec<_>, _>>()?;

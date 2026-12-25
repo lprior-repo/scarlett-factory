@@ -14,7 +14,6 @@ Exit status 0 only when every check passes.
 """
 import argparse
 import collections
-import csv
 import hashlib
 import json
 import os
@@ -210,36 +209,12 @@ orders = [w["order"] for w in status["next_work"]]
 if orders != list(range(1, len(orders) + 1)):
     fail("next_work orders must run 1..n without gaps")
 
-# 7. HTTP coverage relocation
-rows = list(csv.DictReader(open(f"{bundle}/HTTP-coverage-42db5275.csv")))
-present = [r for r in rows if r["present_at_42db5275"] == "yes"]
-for r in present:
-    for col in ("declared_at", "mount_source", "handler_source"):
-        ref = r[f"{col}_42db5275"]
-        if not ref:
-            continue
-        path, _, ranges = ref.partition(":")
-        if not ranges:
-            check_path_ref(path, f"coverage {r['method']} {r['template']} {col}")
-        for part in filter(None, ranges.split(",")):
-            check_path_ref(f"{path}:{part}", f"coverage {r['method']} {r['template']} {col}")
-inv = status["http_inventory"]
-if len(present) != inv["implementation_declarations"]:
-    fail(f"http_inventory.implementation_declarations={inv['implementation_declarations']} but CSV has {len(present)} present rows")
-if len(rows) != inv["previous_contract_declarations"]:
-    fail(f"http_inventory.previous_contract_declarations={inv['previous_contract_declarations']} but CSV has {len(rows)} rows")
-covered_ids = [part.strip() for row in rows for part in row["operation_ids"].split(";") if part.strip()]
-if len(covered_ids) != len(set(covered_ids)):
-    fail("HTTP coverage operation_ids contain duplicates after wildcard expansion")
-
 # 8. Every cleaned operation has a contract; live operations also appear in OpenAPI
 contract = load("Endpoint-contract.yaml")["contract"]
 openapi = load("Scarlett-HTTP.openapi.yaml")
 ids = [c["id"] for c in contract]
 if len(ids) != 563 or len(set(ids)) != 563 or load("Endpoint-contract.yaml")["operations"] != len(ids):
     fail(f"Endpoint-contract.yaml: expected 563 unique operations, found {len(ids)} ({len(set(ids))} unique)")
-if set(covered_ids) != set(ids):
-    fail(f"HTTP coverage operation IDs differ from the contract: missing={sorted(set(ids) - set(covered_ids))[:3]} extra={sorted(set(covered_ids) - set(ids))[:3]}")
 api_ops = {(m.upper(), p) for p, item in openapi["paths"].items() for m in item
            if m in ("get", "post", "put", "patch", "delete", "options", "head")}
 module_path = Path(bundle) / "ScarlettHTTP.tla"

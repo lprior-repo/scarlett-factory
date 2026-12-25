@@ -70,8 +70,7 @@ CREATE TABLE factory_pending_starts (
 fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String, Box<dyn Error>> {
     if opt_in != Some("yes") {
         return Err(
-            "SCARLETT_PARITY_DISPOSABLE_DB=yes is required to run dispatcher PostgreSQL tests"
-                .into(),
+            "SCARLETT_TEST_DISPOSABLE_DB=yes is required to run dispatcher PostgreSQL tests".into(),
         );
     }
     let url =
@@ -172,7 +171,7 @@ async fn remove_schema(url: &str, schema: &str) -> Result<(), sqlx::Error> {
 }
 
 async fn fresh_pool(label: &str) -> Result<(PgPool, String, SchemaCleanup), Box<dyn Error>> {
-    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
     let schema = isolated_schema_name(label);
@@ -223,7 +222,7 @@ async fn fresh_pool(label: &str) -> Result<(PgPool, String, SchemaCleanup), Box<
 
 async fn drop_schema(pool: PgPool, schema: &str, mut cleanup: SchemaCleanup) -> TestResult {
     pool.close().await;
-    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
     remove_schema(&url, schema).await?;
@@ -408,7 +407,7 @@ async fn wake_while_idle_starts_a_cycle_and_coalesces() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn dispatcher_schema_is_removed_when_test_body_fails() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("body-failure-cleanup").await?;
     let body_result: TestResult = Err("injected test-body failure".into());
@@ -416,7 +415,7 @@ async fn dispatcher_schema_is_removed_when_test_body_fails() -> TestResult {
     drop(cleanup);
     assert!(body_result.is_err());
 
-    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
     let admin = PgPool::connect(&url).await?;
@@ -431,7 +430,7 @@ async fn dispatcher_schema_is_removed_when_test_body_fails() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn future_decision_does_not_block_ready_decision_across_workers() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("due-time-order").await?;
     let mut future = automated_seed(1);
@@ -474,7 +473,7 @@ async fn future_decision_does_not_block_ready_decision_across_workers() -> TestR
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn supported_cycle_claims_only_configured_org() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("supported-org-scope").await?;
     for (n, org, project) in [(1, "local", "proj-local"), (2, "org-1", "proj-foreign")] {
@@ -549,7 +548,7 @@ async fn supported_cycle_claims_only_configured_org() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("two-worker-race").await?;
     seed_decision(&pool, automated_seed(1)).await?;
@@ -605,7 +604,7 @@ async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestRe
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn wake_while_idle_is_not_lost() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("wake-idle").await?;
     seed_decision(&pool, automated_seed(1)).await?;
@@ -644,7 +643,7 @@ async fn wake_while_idle_is_not_lost() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn kill_restart_recovers_expired_lease() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("kill-restart").await?;
     seed_decision(&pool, automated_seed(1)).await?;
@@ -710,7 +709,7 @@ async fn dispatch_claim_child_before_worker_ack() -> TestResult {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
     );
-    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
     let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
     let pool = PgPoolOptions::new()
@@ -784,7 +783,7 @@ async fn kill_after_committed_claim(pool: &PgPool, schema: &str) -> Result<Strin
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn committed_dispatch_claim_recovers_after_process_death_before_worker_ack() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("process_death").await?;
     seed_decision(&pool, automated_seed(1)).await?;
@@ -857,7 +856,7 @@ async fn committed_dispatch_claim_recovers_after_process_death_before_worker_ack
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("pending-restart").await?;
     let id = uuid(1);
@@ -976,7 +975,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
 }
 
 #[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn full_slots_block_claims_until_a_slot_is_released() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("release-slot").await?;
     for n in 1..=10 {

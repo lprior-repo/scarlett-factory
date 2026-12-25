@@ -6,7 +6,7 @@ I compared the run against one initialized by the shipped Node server. All three
 
 The smoke covers onboarding, the two-factory settings picker, factory-scoped Models, the Work sidebar and the empty board index. It waits for the model controls and Available models before navigating away. Earlier runs left the page while requests were still in flight.
 
-The earlier 173-request inventory at `12bdf33` covered a different scenario. Both endpoints it recorded as unavailable, `GET /auth/me` and `GET /web/config/providers`, returned 200 when checked directly against the installed release with and without native-only parity flags. The project-scoped `GET /web/config/models` also returned 200. This does not establish parity for every route in that inventory.
+The earlier 173-request inventory at `12bdf33` covered a different scenario. Both endpoints it recorded as unavailable, `GET /auth/me` and `GET /web/config/providers`, returned 200 when checked directly against the installed release with and without native-only equivalence flags. The project-scoped `GET /web/config/models` also returned 200. This does not establish equivalence for every route in that inventory.
 
 The GitLab repository fixture passed with a loopback provider. Chromium retried failed discovery and registration, switched between two projects, linked the selected one and verified the link after reload. This covers the native settings UI with synthetic credentials. Hosted GitLab was not exercised.
 

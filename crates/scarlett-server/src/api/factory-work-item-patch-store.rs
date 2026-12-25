@@ -569,7 +569,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn board_version_bump_failure_rolls_back_patch_and_retry_succeeds()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("patch_board_version_rollback").await? else {
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_stamps_supplied_roles_and_keeps_others() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("patch_sessions_merge").await? else {
             return Ok(());
@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_merges_into_null_stored_sessions() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("patch_sessions_null").await? else {
             return Ok(());
@@ -706,7 +706,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_with_non_object_is_invalid_and_writes_nothing()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("patch_sessions_invalid").await? else {

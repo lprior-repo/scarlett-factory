@@ -19,7 +19,7 @@ struct Fake<'a> {
 
 fn load() -> Result<Value, Box<dyn Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/project_routes.yaml");
+        .join("tests/live_sessions/fixtures/project_routes.yaml");
     Ok(crate::fixture_yaml::read(path)?)
 }
 

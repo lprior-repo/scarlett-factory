@@ -42,12 +42,9 @@ async fn issuer() -> TestResult {
                 std::env::var_os("PATH").ok_or("missing PostgreSQL tool path")?,
             )
             .env("SCARLETT_OAUTH_CONTRACT", &name)
-            .env("SCARLETT_PARITY_DISPOSABLE_DB", "yes")
-            .env(
-                "SCARLETT_PARITY_ANTHROPIC_TOKEN_URL",
-                format!("{base}/paste"),
-            )
-            .env("SCARLETT_PARITY_OPENAI_AUTH_URL", base)
+            .env("SCARLETT_TEST_DISPOSABLE_DB", "yes")
+            .env("SCARLETT_TEST_ANTHROPIC_TOKEN_URL", format!("{base}/paste"))
+            .env("SCARLETT_TEST_OPENAI_AUTH_URL", base)
             .env("SCARLETT_SKIP_DOTENV", "true")
             .env("SCARLETT_OFFLINE", "true")
             .kill_on_drop(true)

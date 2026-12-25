@@ -1,11 +1,11 @@
 -- After project-storage-fixtures.sql and after the original has created its storage tables,
--- in the disposable Factory recording database. Rows are keyed by the parity-attention prefix.
+-- in the disposable Factory recording database. Rows are keyed by the fixture-attention prefix.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DELETE FROM factory_attention_receipts
   WHERE source_id LIKE 'd7000000-0000-4000-8000-%';
 DELETE FROM factory_deferred_decisions
-  WHERE idempotency_key LIKE 'parity-attention-%';
+  WHERE idempotency_key LIKE 'fixture-attention-%';
 
 INSERT INTO factory_deferred_decisions (
     id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain,
@@ -14,22 +14,22 @@ INSERT INTO factory_deferred_decisions (
 )
 VALUES
     ('d7000000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-8000-000000000001',
-     'parity-eval-attention', NULL, 'parity-attention-1', '[]',
+     'fixture-eval-attention', NULL, 'fixture-attention-1', '[]',
      '{"type":"invokeSkill","role":"work","skillName":"factory-plan"}', 'failed', 2, 1,
      'run_failed', NULL, '2099-01-01T00:00:00Z',
      '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', NULL),
     ('d7000000-0000-4000-8000-000000000002', 'local', 'a1000000-0000-4000-8000-000000000001',
-     'parity-eval-attention', NULL, 'parity-attention-2', '[]',
+     'fixture-eval-attention', NULL, 'fixture-attention-2', '[]',
      '{"type":"transition","board":"work","stage":"execute"}', 'proposed', 0, 0,
      NULL, NULL, '2099-01-01T00:00:00Z',
      '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', NULL),
     ('d7000000-0000-4000-8000-000000000003', 'local', 'a1000000-0000-4000-8000-000000000001',
-     'parity-eval-attention', NULL, 'parity-attention-3', '[]',
+     'fixture-eval-attention', NULL, 'fixture-attention-3', '[]',
      '{"type":"invokeSkill","role":"work","skillName":"factory-build"}', 'failed', 3, 2,
      'run_failed', NULL, '2099-01-01T00:00:00Z',
      '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', NULL),
     ('d7000000-0000-4000-8000-000000000004', 'local', 'a1000000-0000-4000-8000-000000000001',
-     'parity-eval-attention', NULL, 'parity-attention-4', '[]',
+     'fixture-eval-attention', NULL, 'fixture-attention-4', '[]',
      '{"type":"invokeSkill","role":"work","skillName":"factory-plan"}', 'succeeded', 1, 0,
      NULL, NULL, '2026-01-01T00:00:00Z',
      '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', '2026-01-05T01:00:00Z');

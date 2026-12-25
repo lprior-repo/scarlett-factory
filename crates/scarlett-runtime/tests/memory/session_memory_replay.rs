@@ -16,7 +16,7 @@ use scarlett_runtime::memory::{
 };
 use serde_json::{Map, Value, json};
 
-const CAPTURE: &str = include_str!("parity/session_memory_capture.jsonl");
+const CAPTURE: &str = include_str!("fixtures/session_memory_capture.jsonl");
 
 type TestResult = Result<(), Box<dyn Error>>;
 

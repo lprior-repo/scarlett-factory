@@ -19,7 +19,7 @@ struct Live {
 
 fn load() -> Result<Value, Box<dyn Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_attach.yaml");
+        .join("tests/live_sessions/fixtures/session_attach.yaml");
     Ok(crate::fixture_yaml::read(path)?)
 }
 

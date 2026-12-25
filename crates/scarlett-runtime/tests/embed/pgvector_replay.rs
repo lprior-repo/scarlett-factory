@@ -13,7 +13,7 @@ const VECTOR_TYPE: &str = "public.vector";
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/pgvector.yaml"
+        "/tests/embed/fixtures/pgvector.yaml"
     ))
 }
 

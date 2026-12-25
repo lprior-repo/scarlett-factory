@@ -52,8 +52,8 @@ impl Mappings {
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         Self::load_with_policy(
             path,
-            crate::launch_root::native_only(),
-            crate::launch_environment::var("SCARLETT_PARITY_WORKSPACE_WRITES").as_deref(),
+            crate::launch_root::lab_mode(),
+            crate::launch_environment::var("SCARLETT_WORKSPACE_WRITES").as_deref(),
         )
     }
 

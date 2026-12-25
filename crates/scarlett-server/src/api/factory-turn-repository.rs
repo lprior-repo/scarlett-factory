@@ -1426,7 +1426,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let lab = crate::fresh_schema::tests::Lab::open("repository_write_scope")
             .await?
-            .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+            .ok_or("requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes")?;
         let binding = "7e210000-0000-4000-8000-000000000001";
         sqlx::query(
             "INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")

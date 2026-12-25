@@ -7,7 +7,7 @@ use scarlett_runtime::memory::knowledge_params::{
 use scarlett_runtime::memory::knowledge_view::{ChangeEvent, visible_change, with_display_label};
 use serde_json::{Map, Value, json};
 
-const CAPTURE: &str = include_str!("parity/knowledge_route_capture.jsonl");
+const CAPTURE: &str = include_str!("fixtures/knowledge_route_capture.jsonl");
 
 type TestResult = Result<(), Box<dyn Error>>;
 

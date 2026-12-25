@@ -167,7 +167,7 @@ const SETTLE_POLLS: usize = 3;
 
 fn load() -> Result<Value, Box<dyn Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_sandbox_recreate.yaml");
+        .join("tests/live_sessions/fixtures/session_sandbox_recreate.yaml");
     Ok(crate::fixture_yaml::read(path)?)
 }
 

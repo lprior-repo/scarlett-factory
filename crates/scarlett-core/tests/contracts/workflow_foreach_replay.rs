@@ -18,7 +18,7 @@ struct OracleCase {
 #[test]
 fn foreach_progress_patch_matches_pinned_core_and_materializes_expected_reads()
 -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("parity/workflow-foreach-cases.jsonl").lines() {
+    for line in include_str!("fixtures/workflow-foreach-cases.jsonl").lines() {
         let case: OracleCase = serde_json::from_str(line)?;
         let prior_before = case.prior_json.clone();
         let actual = foreach_progress_patch(

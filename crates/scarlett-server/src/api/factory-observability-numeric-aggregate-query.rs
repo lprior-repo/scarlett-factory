@@ -69,7 +69,7 @@ fn push_common(
         push_eq(binds, conditions, key, value);
     }
     if !common.tags.is_empty() {
-        // Landed score parity: jsonb containment against the jsonb tag array.
+        // Landed score behavior: jsonb containment against the jsonb tag array.
         binds.push(Bind::Json(json!(common.tags)));
         conditions.push(format!("payload->'tags' @> ${}::jsonb", binds.len()));
     }
