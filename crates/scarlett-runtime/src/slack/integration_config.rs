@@ -11,7 +11,7 @@ pub enum Mode {
     Socket,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SlackIntegrationConfig {
     pub mode: Mode,
     pub client_id: Option<String>,
@@ -21,6 +21,27 @@ pub struct SlackIntegrationConfig {
     pub bot_token: Option<String>,
     pub oidc_redirect_base_url: Option<String>,
     pub tools: Option<Value>,
+}
+
+impl std::fmt::Debug for SlackIntegrationConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlackIntegrationConfig")
+            .field("mode", &self.mode)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "signing_secret",
+                &self.signing_secret.as_ref().map(|_| "[redacted]"),
+            )
+            .field("app_token", &self.app_token.as_ref().map(|_| "[redacted]"))
+            .field("bot_token", &self.bot_token.as_ref().map(|_| "[redacted]"))
+            .field("oidc_redirect_base_url", &self.oidc_redirect_base_url)
+            .field("tools", &self.tools)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

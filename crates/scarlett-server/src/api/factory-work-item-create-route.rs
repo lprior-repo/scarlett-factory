@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_audit_write::{self, Event};
-use super::factory_decision_list::work_board_ready;
+use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_feed_events::Feed;
 use super::factory_intake_bootstrap::ensure as ensure_intake_routes;
 use super::factory_intake_order_compare::{
@@ -73,7 +73,8 @@ pub(super) async fn handle(
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),
     };
-    let can_file = registry.prepared && !registry.keeps_review_placements();
+    let can_file = registry.prepared;
+    let review_target_available = registry.review_target_available();
     let boards = registry.compile();
     let explicit_board = input.get("board").and_then(Value::as_str);
     let (board_key, route_id, route_phase) = if let Some(board_key) = explicit_board {
@@ -89,6 +90,13 @@ pub(super) async fn handle(
                 route_id,
                 phase,
             }) => {
+                if board == "review" && !review_target_available {
+                    return native_json(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        json!({"error":"invalid_board", "message":"Board 'review' is not installed."}),
+                        headers,
+                    );
+                }
                 if input.get("stages").is_some() {
                     (board, None, None)
                 } else {
@@ -108,7 +116,10 @@ pub(super) async fn handle(
             Err(failure) => return internal(failure, headers),
         }
     };
-    let Some(board) = boards.iter().find(|board| board.arrival.id == board_key) else {
+    let Some(board) = boards.iter().find(|board| {
+        board.arrival.id == board_key
+            && !(board_key == "review" && !review_target_available)
+    }) else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error":"invalid_board", "message":format!("Board '{board_key}' is not installed.")}),
@@ -143,8 +154,16 @@ pub(super) async fn handle(
         return unavailable(headers);
     }
     let ready = async {
-        let mut connection = storage.pool.acquire().await?;
-        work_board_ready(&mut connection, LOCAL, &project).await
+        let mut connection = storage
+            .pool
+            .acquire()
+            .await
+            .map_err(|failure| failure.to_string())?;
+        match require_seeded_work_among_boards(&mut *connection, LOCAL, &project).await {
+            Ok(()) => Ok(true),
+            Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
+            Err(failure) => Err(failure.to_string()),
+        }
     }
     .await;
     match ready {

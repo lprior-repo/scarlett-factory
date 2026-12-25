@@ -90,7 +90,7 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && request.uri().path() == "/swagger-ui"
     {
-        return swagger_ui_html(request.headers());
+        return api_reference_html(request.headers());
     }
     if !registered_request(&request, &routed) {
         if request.method() == Method::OPTIONS {
@@ -125,22 +125,18 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
     response
 }
 
-fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
-    let page = include_str!("../../assets/factory-swagger-ui-template.html");
-    let policy = format!(
-        "default-src 'none'; script-src https://cdn.jsdelivr.net/npm/swagger-ui-dist/{}; \
-         style-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/swagger-ui-dist/; \
-         img-src 'self' data:; connect-src 'self'; \
-         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        crate::host_gate::inline_script_sources(page)
-    );
+fn api_reference_html(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
         [
             (axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8"),
-            (axum::http::header::CONTENT_SECURITY_POLICY, policy.as_str()),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; \
+                 base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
         ],
-        page,
+        super::factory_api_reference::page(),
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
@@ -153,10 +149,9 @@ pub(super) fn welcome_html(request_headers: &HeaderMap) -> Response {
         StatusCode::OK,
         [
             (axum::http::header::CONTENT_TYPE, "text/html"),
-            // The page is a constant whose buttons use inline handlers.
             (
                 axum::http::header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+                "default-src 'none'; style-src 'unsafe-inline'; \
                  img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             ),
         ],

@@ -583,7 +583,7 @@ async fn versions(
                     );
                 }
             };
-        let offset = i64::try_from(page * per_page).unwrap_or(i64::MAX);
+        let offset = i64::try_from(page.saturating_mul(per_page)).unwrap_or(i64::MAX);
         let limit = i64::try_from(per_page).unwrap_or(i64::MAX);
         let has_more = offset.saturating_add(limit) < total;
         return native_json(

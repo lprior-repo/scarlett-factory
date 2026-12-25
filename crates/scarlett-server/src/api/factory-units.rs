@@ -37,6 +37,8 @@ mod factory_scarlett_api_responses;
 #[path = "factory-scarlett-api-responses-mounted-tests.rs"]
 mod factory_scarlett_api_responses_mounted_tests;
 
+#[path = "factory-api-reference.rs"]
+mod factory_api_reference;
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]

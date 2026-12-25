@@ -40,10 +40,13 @@ impl Message {
             Some("message_start") if self.message.is_null() && event["message"].is_object() => {
                 self.message = event["message"].take();
                 if let Some(content) = self.message["content"].as_array() {
+                    // Deltas write into a block by key, which panics on
+                    // anything but an object, so keep only objects.
                     self.blocks.extend(
                         content
                             .iter()
                             .enumerate()
+                            .filter(|(_, block)| block.is_object())
                             .map(|(index, block)| (index, block.clone())),
                     );
                 }

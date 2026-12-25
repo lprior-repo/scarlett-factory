@@ -380,7 +380,11 @@ async fn source_control_settings_or_original(
         );
     };
     if let Some(message) = factory_projects::pg_uuid_syntax_error(&repository_id) {
-        return internal_error_message(message, request.headers());
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_request", "message": message }),
+            request.headers(),
+        );
     }
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {

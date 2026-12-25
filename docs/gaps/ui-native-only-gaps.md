@@ -10,7 +10,7 @@ The earlier 173-request inventory at `12bdf33` covered a different scenario. Bot
 
 The GitLab repository fixture passed with a loopback provider. Chromium retried failed discovery and registration, switched between two projects, linked the selected one and verified the link after reload. This covers the native settings UI with synthetic credentials. Hosted GitLab was not exercised.
 
-The smoke runner and browser scenarios described here belonged to the retired comparison harness and are no longer in the repository; see Git history.
+The browser scenarios live in `tools/browser-e2e`; `ui-native-only-driver` and `ui-native-only-report` are the native smoke. The shell runner that launched them is no longer in the repository.
 
 
 ## Interactive checks on 2026-12-13
