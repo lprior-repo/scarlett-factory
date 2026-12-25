@@ -10,10 +10,21 @@ use super::super::context_tests::{
 use super::super::{AsyncTurnDeps, TurnConfig, send_async_streaming};
 use super::{CLEARED_TOOL_RESULT, SUMMARY_REQUEST};
 
+/// The request size from which the router answers 400.
+const ROUTER_LIMIT_BYTES: usize = 377_856;
+
 /// A round calling the tool, reporting `prompt_tokens` for the request it answered.
 fn tool_round(call: usize, prompt_tokens: u64) -> Vec<Value> {
+    parallel_round(call..=call, prompt_tokens)
+}
+
+fn parallel_round(calls: std::ops::RangeInclusive<usize>, prompt_tokens: u64) -> Vec<Value> {
+    let calls: Vec<Value> = calls
+        .enumerate()
+        .map(|(index, call)| json!({"index":index,"id":format!("c{call}"),"function":{"name":"read","arguments":format!("{{\"page\":{call}}}")}}))
+        .collect();
     vec![
-        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("c{call}"),"function":{"name":"read","arguments":format!("{{\"page\":{call}}}")}}]},"finish_reason":null}]}),
+        json!({"choices":[{"delta":{"tool_calls":calls},"finish_reason":null}]}),
         json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
         json!({"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":10,"total_tokens":prompt_tokens + 10}}),
     ]
@@ -180,9 +191,48 @@ async fn a_failed_summary_falls_back_to_clearing_and_is_not_paid_for_again() {
     assert_exchanges_whole(&sent[6]);
 }
 
+fn assert_router_accepts(sent: &[Vec<Value>]) {
+    for messages in sent {
+        let bytes = serde_json::to_vec(messages).expect("messages").len();
+        assert!(bytes < ROUTER_LIMIT_BYTES, "sent {bytes} bytes");
+        assert_exchanges_whole(messages);
+    }
+}
+
+#[tokio::test]
+async fn parallel_results_too_large_for_one_request_keep_only_the_newest() {
+    let sent = requests(vec![parallel_round(1..=9, 1_000), text_round("done")]).await;
+
+    assert_eq!(sent.len(), 2);
+    assert_router_accepts(&sent);
+    let results = tool_contents(&sent[1]);
+    assert_eq!(results.len(), 9);
+    assert_eq!(results[0], CLEARED_TOOL_RESULT);
+    assert!(results[8].len() > 40_000, "the newest result stays whole");
+}
+
+#[tokio::test]
+async fn a_summary_request_fits_the_router_after_a_jump_in_size() {
+    let mut rounds: Vec<Vec<Value>> = (1..=5)
+        .map(|call| tool_round(call, call as u64 * 8_000))
+        .collect();
+    rounds.push(parallel_round(6..=10, 48_000));
+    rounds.push(text_round("checkpoint: page 10 is next"));
+    rounds.push(text_round("done"));
+    let sent = requests(rounds).await;
+
+    assert_eq!(sent.len(), 8);
+    assert_eq!(
+        sent[6].last().expect("instruction")["content"],
+        SUMMARY_REQUEST
+    );
+    let summary = sent[7][1]["content"].as_str().expect("summary");
+    assert!(summary.contains("checkpoint: page 10 is next"));
+    assert_router_accepts(&sent);
+}
+
 #[tokio::test]
 async fn a_request_the_router_would_refuse_by_size_is_compacted_first() {
-    const ROUTER_LIMIT_BYTES: usize = 377_856;
     let mut rounds: Vec<Vec<Value>> = (1..=10)
         .map(|call| tool_round(call, call as u64 * 8_000))
         .collect();
@@ -190,9 +240,5 @@ async fn a_request_the_router_would_refuse_by_size_is_compacted_first() {
     let sent = requests(rounds).await;
 
     assert_eq!(sent.len(), 11, "clearing must not cost a request");
-    for messages in &sent {
-        let bytes = serde_json::to_vec(messages).expect("messages").len();
-        assert!(bytes < ROUTER_LIMIT_BYTES, "sent {bytes} bytes");
-        assert_exchanges_whole(messages);
-    }
+    assert_router_accepts(&sent);
 }

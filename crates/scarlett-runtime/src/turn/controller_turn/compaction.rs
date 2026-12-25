@@ -14,8 +14,8 @@ use rig_memory::{CompactionSettings, find_cut_point};
 use serde_json::{Value, json};
 
 use super::{
-    AsyncTurn, ControllerRoundError, EMPTY_REPLY_NOTICE, RequestBudget, StepFailure,
-    estimated_request_tokens, reject_refused_completion,
+    AsyncTurn, ControllerRoundError, EMPTY_REPLY_NOTICE, REQUEST_BYTES_PER_ESTIMATED_TOKEN,
+    RequestBudget, StepFailure, estimated_request_tokens, reject_refused_completion,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{AsyncChatReply, parse_chunk, usage_report};
@@ -24,6 +24,8 @@ use crate::turn::thread_history::{evaluate_context_budget, serialized_size, wire
 /// Context size that starts a compaction on a model with a larger window. The size is the larger of
 /// the provider's count and the byte estimate, because the router refuses requests by their bytes.
 const TRIGGER_TOKENS: u64 = 100_000;
+/// No request is sent above this byte estimate. The router refuses at about 126,000.
+const REQUEST_LIMIT_TOKENS: usize = 120_000;
 /// Window assumed for a model the catalog does not know.
 const UNKNOWN_WINDOW_TOKENS: u64 = 128_000;
 const SUMMARY_BYTES_LIMIT: usize = 64 * 1024;
@@ -60,6 +62,15 @@ impl AsyncTurn<'_, '_, '_> {
         remaining: &mut RequestBudget,
     ) -> Result<(), ControllerRoundError> {
         let settings = self.compaction.settings;
+        let tools_bytes =
+            serialized_size(&self.config.tools).map_err(ControllerRoundError::Direct)?;
+        let limit = REQUEST_LIMIT_TOKENS * REQUEST_BYTES_PER_ESTIMATED_TOKEN;
+        let (chat_bytes, cleared) = clear_until_fits(chat, limit.saturating_sub(tools_bytes))
+            .map_err(ControllerRoundError::Direct)?;
+        if cleared > 0 {
+            self.usage_anchor = None;
+            tracing::info!(cleared, model = %self.config.model, "oldest tool output cleared to fit the request limit");
+        }
         let window = self
             .compaction
             .window(&self.config.provider, &self.config.model);
@@ -70,12 +81,9 @@ impl AsyncTurn<'_, '_, '_> {
             settings,
             self.usage_anchor,
         );
-        let bytes = serialized_size(chat)
-            .and_then(|chat| Ok(chat.saturating_add(serialized_size(&self.config.tools)?)))
-            .map_err(ControllerRoundError::Direct)?;
         let estimated_tokens = report
             .estimated_tokens
-            .max(estimated_request_tokens(bytes) as u64);
+            .max(estimated_request_tokens(chat_bytes.saturating_add(tools_bytes)) as u64);
         if !settings.should_compact(estimated_tokens, window) {
             return Ok(());
         }
@@ -222,6 +230,26 @@ fn wire_tokens(message: &Value) -> u64 {
         .map(str::len)
         .sum();
     (content + arguments) as u64 / 4
+}
+
+/// Clears tool results, oldest first and unread ones last, until `chat` serializes to at most
+/// `limit` bytes. Returns the final size and how many results it cleared.
+fn clear_until_fits(chat: &mut [Value], limit: usize) -> Result<(usize, usize), FactoryError> {
+    let mut bytes = serialized_size(&chat)?;
+    let placeholder = serialized_size(&CLEARED_TOOL_RESULT)?;
+    let mut cleared = 0;
+    for message in chat.iter_mut().filter(|message| message["role"] == "tool") {
+        if bytes <= limit {
+            break;
+        }
+        let content = serialized_size(&message["content"])?;
+        if content > placeholder {
+            message["content"] = Value::from(CLEARED_TOOL_RESULT);
+            bytes -= content - placeholder;
+            cleared += 1;
+        }
+    }
+    Ok((bytes, cleared))
 }
 
 /// The tool results older than the newest `keep` tokens, and the tokens clearing them frees. The
