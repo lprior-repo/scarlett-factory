@@ -1260,9 +1260,7 @@ fn redact_urls(text: &str) -> String {
         redacted.push_str(&rest[..start]);
         let tail = &rest[start + scheme.len()..];
         let end = tail
-            .find(|ch: char| {
-                ch.is_whitespace() || matches!(ch, ')' | ']' | '"' | '`')
-            })
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, ')' | ']' | '"' | '`'))
             .unwrap_or(tail.len());
         redacted.push_str("[url]");
         rest = &tail[end..];

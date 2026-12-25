@@ -40,10 +40,7 @@ fn render(document: &str) -> String {
                 };
                 let tag = operation["tags"][0].as_str().unwrap_or("Other");
                 let summary = operation["summary"].as_str().unwrap_or("");
-                groups
-                    .entry(tag)
-                    .or_default()
-                    .push((method, path, summary));
+                groups.entry(tag).or_default().push((method, path, summary));
             }
         }
     }
@@ -96,7 +93,10 @@ mod tests {
             html.contains(r#"<td class="m">get</td><td class="p">/a</td><td>List &lt;a&gt;</td>"#),
             "{html}"
         );
-        assert!(html.contains(r#"<td class="m">delete</td><td class="p">/b</td>"#), "{html}");
+        assert!(
+            html.contains(r#"<td class="m">delete</td><td class="p">/b</td>"#),
+            "{html}"
+        );
         assert!(!html.contains("<script"), "{html}");
     }
 }
