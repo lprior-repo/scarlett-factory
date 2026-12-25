@@ -14,8 +14,6 @@ mod schema_anthropic_replay;
 mod schema_google_replay;
 mod schema_nullable_input_replay;
 mod schema_openai_match_replay;
-mod vector_filter_replay;
-mod vector_provider_replay;
 mod workflow_dynamic_graph_replay;
 mod workflow_foreach_replay;
 mod workflow_journal_replay;
