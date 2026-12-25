@@ -1,9 +1,8 @@
 use std::fmt::Display;
 
 use crate::js_date::parse_js_date;
-use scarlett_core::contracts::factory_contract_events::{
-    event_moves_card, list_change, update_event_facts,
-};
+use scarlett_core::board_engine::board_events::{list_change, update_event_facts};
+use scarlett_core::contracts::factory_contract_events::event_moves_card;
 use serde_json::{Map, Value, json};
 
 use crate::gitlab::event_rules::{card_update_decision, is_status_event_decision, route_event};
@@ -273,10 +272,11 @@ pub async fn commit_observed_change<S: RuleStorage>(
         let event = seen.as_ref().and_then(|seen| {
             update_event_facts(
                 "work_item.updated",
-                list_change(&seen.labels, &change.labels),
-                list_change(&seen.assignees, &assignees),
+                Some(list_change(&seen.labels, &change.labels)),
+                Some(list_change(&seen.assignees, &assignees)),
             )
         });
+        let event = event.and_then(|event| serde_json::to_value(event).ok());
         let done = match event {
             None => sync_observed(storage, &change, &item, &assignees).await?,
             Some(event) => {

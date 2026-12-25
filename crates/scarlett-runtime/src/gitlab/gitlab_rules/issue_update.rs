@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use crate::integration_core::Failure;
 use crate::js_date::parse_js_date;
-use scarlett_core::contracts::gitlab_rules_events::{activity_signal_for, update_event_for};
+use scarlett_core::contracts::gitlab_rules_events::{Delivery, activity_signal_for, update_event_for};
 use serde_json::{Map, Value, json};
 
 use crate::gitlab::event_rules::{
@@ -118,27 +118,30 @@ fn evaluation_request(
     let payload = update.payload;
     let changes = payload.get("changes").filter(|changes| changes.is_object());
     if !decided && !owned && accepted {
-        let signal = json!({
-            "edited": changes.is_some_and(|changes| {
+        let delivery = Delivery {
+            edited: changes.is_some_and(|changes| {
                 changes.get("title").is_some_and(Value::is_object)
                     || changes.get("description").is_some_and(Value::is_object)
             }),
-            "noteEdited": note_edited(payload),
-        });
-        if let Some(activity) = activity_signal_for(&context, &signal) {
+            note_edited: note_edited(payload),
+        };
+        if let Some(activity) = activity_signal_for(&context, delivery) {
             decisions.push(activity);
         }
     }
     let update_event = if !owned && accepted {
-        update_event_for(&context, changes)
+        update_event_for(EVENT, changes)
     } else {
         None
     };
-    if let Some(event) = &update_event {
+    if let Some(event) = update_event
+        .as_ref()
+        .and_then(|event| serde_json::to_value(event).ok())
+    {
         let from_card_session = is_factory_actor(update.actor);
         decisions.push(card_update_decision(
             update.ingress_identity,
-            event.clone(),
+            event,
             from_card_session,
         ));
     }
@@ -148,9 +151,7 @@ fn evaluation_request(
         .and_then(Value::as_str)
         == Some("gitlab-pr");
     let lists = match &update_event {
-        Some(event)
-            if event.get("type").and_then(Value::as_str) == Some("work_item.updated")
-                || pull_request_item =>
+        Some(event) if event.kind == "work_item.updated" || pull_request_item =>
         {
             current_lists(card, payload)
         }

@@ -40,16 +40,6 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }
 
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 fn string_value(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
@@ -109,7 +99,7 @@ pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsErro
         return Err(CardFactsError::ItemMissing);
     }
     let metadata = present(field(item, "metadata")).unwrap_or(&NULL);
-    let source = field(item, "externalSource").filter(|source| truthy(source));
+    let source = field(item, "externalSource").filter(|source| source.is_object());
     let stored = present(field(item, "workItem"));
     let sources = sources_of(stored)?;
     let pull_request_list = pull_request_sources(&sources);

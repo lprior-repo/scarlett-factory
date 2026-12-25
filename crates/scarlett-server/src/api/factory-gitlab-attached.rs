@@ -137,7 +137,7 @@ pub(super) async fn apply(
     let merged = name == "mergeRequestMerged";
     let closing = merged || name == "mergeRequestClosed";
     if !closing
-        && update_event_for(&json!({"event":name,"item":{}}), payload.get("changes")).is_some()
+        && update_event_for(name, payload.get("changes")).is_some()
     {
         return Ok(true);
     }
