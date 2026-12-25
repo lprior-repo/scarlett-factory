@@ -17,7 +17,7 @@ fn is_gitlab(change: &Value) -> bool {
 }
 
 fn review_session_branch(card: &Value, change: &Value) -> Result<String, Thrown> {
-    let standalone = js::truthy(change.get("standalone"));
+    let standalone = change.get("standalone").and_then(Value::as_bool) == Some(true);
     match change_number(change) {
         Some(number) if !standalone => Ok(pull_request_branch(
             &js::to_string(card.get("id"))?,
@@ -53,7 +53,7 @@ fn checkout_hint(card: &Value, change: &Value) -> Result<String, Thrown> {
             "The merge-request head is checked out on branch `{session}` with the repository history. Use source_control_get_change_request to read current GitLab metadata and the provider-neutral source-control tools for review actions. Before inspecting the diff, call source_control_refresh_change_request_checkout and verify `git rev-parse HEAD` equals the reported MR head. If refresh fails, report the gap and do not approve; never fetch with an untrusted branch name or a credential from the environment.{head_line}"
         ));
     }
-    let legacy = if js::truthy(change.get("standalone")) {
+    let legacy = if change.get("standalone").and_then(Value::as_bool) == Some(true) {
         legacy_github_work_item_branch(&session)
     } else {
         None

@@ -24,10 +24,6 @@ pub fn route_name(route: &IntakeRoute) -> Option<String> {
     (!route.name.is_empty()).then(|| route.name.clone())
 }
 
-fn truthy_key(key: Option<&str>) -> Option<&str> {
-    key.filter(|key| !key.is_empty())
-}
-
 pub fn source_kind(facts: &Map<String, Value>) -> Option<&str> {
     facts.get(SOURCE_KIND).and_then(Value::as_str)
 }
@@ -100,7 +96,7 @@ pub fn intake_target_problem(registry: &Registry, route: &IntakeRoute) -> Option
     let Some(owner) = registry.get(&target.board_key) else {
         return Some(unknown_board(&target.board_key));
     };
-    let move_to = truthy_key(target.move_to_board_key.as_deref());
+    let move_to = crate::non_empty(target.move_to_board_key.as_deref());
     if move_to.is_some() && (target.join_closed_issue || places_new_cards(route)) {
         return Some(TargetProblem {
             code: "move_on_arrival",
@@ -125,7 +121,7 @@ pub fn intake_target_problem(registry: &Registry, route: &IntakeRoute) -> Option
             message: "A route that joins a pull request to the card of the issue it closes handles only pull requests arriving: its `on` must be `pull_request.opened` alone.".to_owned(),
         });
     }
-    let phase = truthy_key(target.phase_key.as_deref())?;
+    let phase = crate::non_empty(target.phase_key.as_deref())?;
     let kind = board.phase_kind(phase);
     if target.join_closed_issue {
         if kind == Some(PhaseKind::Terminal) {

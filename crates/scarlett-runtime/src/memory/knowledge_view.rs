@@ -1,6 +1,5 @@
 use serde_json::{Map, Value, json};
 
-use crate::memory::js::truthy;
 use crate::memory::knowledge_params::is_project_uuid;
 use crate::memory::knowledge_scope::{SessionScopes, SessionState, resolve_session_scopes};
 
@@ -113,7 +112,7 @@ pub fn visible_change(event: &ChangeEvent<'_>, readable: impl Fn(&str) -> bool) 
 }
 
 pub fn with_display_label(mut page: Value, label_for: impl Fn(&str) -> Option<String>) -> Value {
-    let is_scope = truthy(page.get("isScope"));
+    let is_scope = page.get("isScope").and_then(Value::as_bool) == Some(true);
     let address = page
         .get("address")
         .and_then(Value::as_str)

@@ -1,4 +1,4 @@
-use crate::processors::js::{TypeError, length_prefixed, opt_prop, to_js_string, truthy};
+use crate::processors::js::{TypeError, length_prefixed, opt_prop, to_js_string};
 use serde_json::{Value, json};
 
 pub const GOAL_REQUEST_CONTEXT_KEY: &str = "scarlett:goal";
@@ -102,7 +102,7 @@ fn cached_objective<'a>(cache: Option<&'a Value>, thread_id: Option<&str>) -> Op
     if !same_thread {
         return None;
     }
-    opt_prop(Some(entry), "objective").filter(|objective| truthy(Some(*objective)))
+    opt_prop(Some(entry), "objective").filter(|objective| crate::non_empty_str(objective).is_some())
 }
 
 fn resolve_current<'a>(input: &GoalSignalInput<'a>, prior: Option<&'a Value>) -> Option<&'a Value> {
@@ -136,12 +136,15 @@ pub fn compute_goal_signal(input: &GoalSignalInput<'_>) -> Result<Option<GoalSig
         opt_prop(opt_prop(input.last_snapshot, "metadata"), "value"),
         "objective",
     );
-    let has_base = truthy(input.last_snapshot) && input.context_has_snapshot;
+    let has_base = input
+        .last_snapshot
+        .is_some_and(|snapshot| !snapshot.is_null())
+        && input.context_has_snapshot;
     let Some(current) = resolve_current(input, prior).filter(|record| is_active(record)) else {
-        return Ok((has_base && truthy(prior)).then_some(GoalSignal::Clear));
+        return Ok((has_base && prior.is_some_and(Value::is_object)).then_some(GoalSignal::Clear));
     };
     let key = cache_key(current)?;
-    let prior_key = match prior.filter(|record| truthy(Some(*record))) {
+    let prior_key = match prior.filter(|record| record.is_object()) {
         Some(record) => Some(cache_key(record)?),
         None => None,
     };

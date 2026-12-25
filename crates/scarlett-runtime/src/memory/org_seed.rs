@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::memory::js::{trim, truthy};
+use crate::memory::js::trim;
 
 pub trait SessionState {
     type Error;
@@ -39,7 +39,7 @@ pub fn seed_session_org<S: SessionState>(
                 Value::String(resolved.to_owned()),
             );
         }
-        if truthy(state.get("factoryOrgUnresolved")) {
+        if state.get("factoryOrgUnresolved").and_then(Value::as_bool) == Some(true) {
             updates.insert("factoryOrgUnresolved".to_owned(), Value::Bool(false));
         }
     }

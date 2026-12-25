@@ -67,11 +67,11 @@ pub fn source_line(source: &Value, card: &Value) -> Result<String, Thrown> {
         .map(|n| format!(" {}{n}", if gitlab { "!" } else { "#" }))
         .unwrap_or_default();
     let mut parts = vec![format!("{provider} {kind}{number_text}")];
-    if js::truthy(source.get("key")) {
-        parts.push(format!("key {}", js::to_string(source.get("key"))?));
+    if let Some(key) = source.get("key").and_then(crate::non_empty_str) {
+        parts.push(format!("key {key}"));
     }
-    if js::truthy(source.get("url")) {
-        parts.push(js::to_string(source.get("url"))?);
+    if let Some(url) = source.get("url").and_then(crate::non_empty_str) {
+        parts.push(url.to_owned());
     }
     if let Some(state) = text(source.get("state")).or_else(|| text(meta(source, "state"))) {
         parts.push(format!("state {state}"));

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::turn::FactoryError;
 use crate::turn::model_packs::js_is_space;
-use crate::turn::ports::{HydrationReport, SessionState, SourceControl, is_truthy};
+use crate::turn::ports::{HydrationReport, SessionState, SourceControl};
 
 pub const DEFAULT_OBSERVATION_THRESHOLD: u64 = 30_000;
 pub const DEFAULT_REFLECTION_THRESHOLD: u64 = 40_000;
@@ -26,7 +26,7 @@ pub fn seed_session_org(
         if values.get("factoryOrgId") != Some(&Value::String(resolved.to_owned())) {
             updates.push(("factoryOrgId", Some(Value::String(resolved.to_owned()))));
         }
-        if is_truthy(values.get("factoryOrgUnresolved")) {
+        if values.get("factoryOrgUnresolved").and_then(Value::as_bool) == Some(true) {
             updates.push(("factoryOrgUnresolved", Some(Value::Bool(false))));
         }
     }
@@ -43,7 +43,12 @@ pub fn hydrate_session_memory_settings(
 ) -> HydrationReport {
     let mut report = HydrationReport::default();
     let values = session.values();
-    if is_truthy(values.get("factoryProjectId")) && has_resolved_org(values.get("factoryOrgId")) {
+    if values
+        .get("factoryProjectId")
+        .and_then(crate::non_empty_str)
+        .is_some()
+        && has_resolved_org(values.get("factoryOrgId"))
+    {
         return report;
     }
     match source_control.get_by_session_id(session_id) {
@@ -55,7 +60,12 @@ pub fn hydrate_session_memory_settings(
         }
         Err(error) => {
             report.warnings.push(error);
-            if !is_truthy(session.values().get("factoryOrgId")) {
+            if session
+                .values()
+                .get("factoryOrgId")
+                .and_then(crate::non_empty_str)
+                .is_none()
+            {
                 report.warnings.extend(seed_session_org(session, None));
             }
         }

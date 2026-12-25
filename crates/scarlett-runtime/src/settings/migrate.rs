@@ -30,11 +30,14 @@ fn dot_match(m: &str) -> bool {
     !m.is_empty() && !m.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
 }
 
-fn fill_if_falsy(target: Option<&mut Value>, key: &str, value: &str) -> Result<(), SettingsError> {
+fn fill_if_unset(target: Option<&mut Value>, key: &str, value: &str) -> Result<(), SettingsError> {
     match target {
         None | Some(Value::Null) => Err(SettingsError::TypeError("cannot read properties of null")),
         Some(Value::Object(map)) => {
-            if !js::truthy(map.get(key)) {
+            if map
+                .get(key)
+                .is_none_or(|set| set.is_null() || set.as_str() == Some(""))
+            {
                 map.insert(key.to_string(), Value::String(value.to_string()));
             }
             Ok(())
@@ -192,20 +195,20 @@ pub(crate) fn migrate_from_auth(
         let Some(Value::String(val)) = auth.get(key) else {
             continue;
         };
-        fill_if_falsy(models.get_mut("modeDefaults"), mode, val)?;
+        fill_if_unset(models.get_mut("modeDefaults"), mode, val)?;
     }
     for key in &model_keys {
         if key == "_subagentModelId"
             && let Some(Value::String(val)) = auth.get(key)
         {
-            fill_if_falsy(models.get_mut("subagentModels"), "default", val)?;
+            fill_if_unset(models.get_mut("subagentModels"), "default", val)?;
         }
         if let Some(name) = key
             .strip_prefix("_subagentModelId_")
             .filter(|m| dot_match(m))
             && let Some(Value::String(val)) = auth.get(key)
         {
-            fill_if_falsy(models.get_mut("subagentModels"), name, val)?;
+            fill_if_unset(models.get_mut("subagentModels"), name, val)?;
         }
     }
 

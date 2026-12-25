@@ -16,10 +16,6 @@ pub struct Migration {
     pub writes: Vec<MetadataWrite>,
 }
 
-fn truthy(value: Option<String>) -> Option<String> {
-    value.filter(|text| !text.is_empty())
-}
-
 fn string_of(metadata: &Map<String, Value>, key: &str) -> Option<String> {
     metadata.get(key).and_then(Value::as_str).map(str::to_owned)
 }
@@ -51,7 +47,7 @@ pub fn migrate_persisted_selection(
     } else {
         legacy_model.or_else(|| current.clone())
     };
-    let model = truthy(model);
+    let model = model.filter(|model| !model.is_empty());
 
     if is_newer || (is_single && legacy_keys.is_empty()) {
         return Migration {
@@ -103,7 +99,9 @@ pub fn seeded_model(
     } else {
         host_default
     };
-    truthy(Some(base.to_owned())).or_else(|| truthy(mode_default.map(str::to_owned)))
+    crate::non_empty(Some(base))
+        .or_else(|| crate::non_empty(mode_default))
+        .map(str::to_owned)
 }
 
 pub trait LiveModelPort {
@@ -112,7 +110,7 @@ pub trait LiveModelPort {
 
 pub fn live_session_model(port: &impl LiveModelPort, session_id: Option<&str>) -> Option<String> {
     let id = session_id.filter(|id| !id.is_empty())?;
-    truthy(port.live_model_id(id))
+    port.live_model_id(id).filter(|model| !model.is_empty())
 }
 
 #[cfg(test)]

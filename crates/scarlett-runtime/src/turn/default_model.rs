@@ -4,7 +4,7 @@ use crate::turn::FactoryError;
 use crate::turn::credential_policy::{effective_model_scope, thread_run_binding};
 use crate::turn::ports::{
     CredentialScope, Deps, HydrationReport, Project, RunBinding, ScopeContext, SessionState,
-    SourceSession, is_truthy,
+    SourceSession,
 };
 
 const SUBAGENT_TYPES: [&str; 3] = ["explore", "plan", "execute"];
@@ -56,7 +56,12 @@ pub fn hydrate_session_default_model(
 ) -> HydrationReport {
     let mut report = HydrationReport::default();
     let values = session.values();
-    if is_truthy(values.get("factoryProjectId")) || !session.has_first_user_message() {
+    if values
+        .get("factoryProjectId")
+        .and_then(crate::non_empty_str)
+        .is_some()
+        || !session.has_first_user_message()
+    {
         return report;
     }
     let had_identity = matches!(

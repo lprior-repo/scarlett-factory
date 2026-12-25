@@ -10,10 +10,6 @@ pub fn utf16_len(text: &str) -> usize {
 
 pub use scarlett_core::domain::js_text::is_whitespace as is_js_space;
 
-pub fn truthy(value: Option<&Value>) -> bool {
-    value.is_some_and(scarlett_core::domain::js_text::js_truthy)
-}
-
 pub fn to_number(text: &str) -> f64 {
     let text = trim(text);
     if text.is_empty() {

@@ -52,10 +52,6 @@ pub fn length_prefixed(value: Option<&Value>) -> Result<String, TypeError> {
     Ok(format!("{}:{}", js_length(value)?, to_js_string(value)))
 }
 
-pub fn truthy(value: Option<&Value>) -> bool {
-    value.is_some_and(scarlett_core::domain::js_text::js_truthy)
-}
-
 pub fn strict_eq(left: Option<&Value>, right: Option<&Value>) -> bool {
     match (left, right) {
         (None, None) => true,

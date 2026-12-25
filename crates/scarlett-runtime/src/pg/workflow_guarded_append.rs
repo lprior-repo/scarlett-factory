@@ -14,7 +14,6 @@ use crate::pg::{
     workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_snapshot_compat::{WorkflowSnapshotCompatError, load_v2_snapshot_in_transaction},
-    workflow_state_reads::js_truthy,
     workflow_step_reads::{WorkflowStepReadError, load_steps_in_transaction},
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
@@ -236,8 +235,8 @@ pub(crate) fn decide_guard(
         return Ok(());
     };
     let started_by = stored.and_then(|result| result.pointer("/metadata/startedBy"));
-    let has_result = stored.is_some_and(js_truthy);
-    if has_result && !started_by.is_some_and(js_truthy) {
+    let has_result = stored.is_some_and(|result| !result.is_null());
+    if has_result && started_by.and_then(crate::non_empty_str).is_none() {
         return Ok(());
     }
     let status = stored
@@ -253,7 +252,8 @@ pub(crate) fn decide_guard(
             return Ok(());
         } else if stored
             .and_then(|result| result.pointer("/metadata/__continuationStarted"))
-            .is_some_and(js_truthy)
+            .and_then(Value::as_bool)
+            == Some(true)
         {
             WorkflowStepConflictReason::Stale
         } else {
