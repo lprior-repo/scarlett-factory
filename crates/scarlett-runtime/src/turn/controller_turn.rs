@@ -12,6 +12,7 @@ use rig_memory::Anchor as RigUsageAnchor;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::pg::work_item_funding::FundingError;
 use crate::turn::FactoryError;
 pub use crate::turn::controller_chat::TurnFuture;
 use crate::turn::controller_chat::{
@@ -298,6 +299,7 @@ pub async fn send_async_streaming<'a>(
         rows: Vec::new(),
         output_bytes: 0,
         empty_replies: 0,
+        busy: None,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -323,6 +325,7 @@ pub async fn send_role_async_streaming<'a>(
         rows: Vec::new(),
         output_bytes: 0,
         empty_replies: 0,
+        busy: None,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -361,6 +364,7 @@ pub async fn send_signal_async_streaming<'a>(
         rows: Vec::new(),
         output_bytes: 0,
         empty_replies: 0,
+        busy: None,
         live: None,
         open: None,
         call_ids: BTreeSet::new(),
@@ -400,6 +404,7 @@ pub async fn resume_async_streaming<'a>(
         rows: state.rows,
         output_bytes: state.output_bytes,
         empty_replies: 0,
+        busy: None,
         live: Some(state.batch.mid.clone()),
         open: state.open,
         call_ids: state.call_ids,
@@ -453,6 +458,7 @@ struct AsyncTurn<'config, 'a, 'sink> {
     rows: Vec<Value>,
     output_bytes: usize,
     empty_replies: usize,
+    busy: Option<FactoryError>,
     live: Option<String>,
     open: Option<Open>,
     call_ids: BTreeSet<String>,
@@ -695,9 +701,11 @@ impl AsyncTurn<'_, '_, '_> {
             }
             Err(error) => {
                 if is_busy(&error) && self.may_ask_again(remaining, MAX_BUSY_REPLIES) {
-                    self.wait_out(&error, "busy").await;
+                    self.wait_out(error, "busy").await;
                     return Ok(RoundControl::Continue);
                 }
+                let unpaid = error.0 == FundingError::AttemptAllowanceExceeded.to_string();
+                let error = self.busy.take().filter(|_| unpaid).unwrap_or(error);
                 Err(ControllerRoundError::Persist(StepFailure::provider(error)))
             }
             Ok(AsyncChatReply::Status {
@@ -735,7 +743,7 @@ impl AsyncTurn<'_, '_, '_> {
                                 }
                                 && self.ask_again(remaining, limit)
                             {
-                                self.wait_out(&error, kind).await;
+                                self.wait_out(error, kind).await;
                                 return Ok(RoundControl::Continue);
                             }
                             return Err(ControllerRoundError::Persist(StepFailure::provider(
@@ -967,6 +975,7 @@ impl AsyncTurn<'_, '_, '_> {
                     return Ok(RoundControl::Break(ControllerEnd::Finish("complete")));
                 }
                 self.empty_replies = 0;
+                self.busy = None;
                 let mid = message.unwrap_or_else(|| self.deps.ids.next_id());
                 let now = self.deps.clock.now();
                 let calls: Vec<_> = calls.into_values().collect();
@@ -1040,6 +1049,7 @@ impl AsyncTurn<'_, '_, '_> {
             return false;
         }
         self.empty_replies += 1;
+        self.busy = None;
         true
     }
 
@@ -1053,9 +1063,10 @@ impl AsyncTurn<'_, '_, '_> {
         true
     }
 
-    async fn wait_out(&mut self, error: &FactoryError, kind: &str) {
+    async fn wait_out(&mut self, error: FactoryError, kind: &str) {
         let wait = std::time::Duration::from_secs(1 << self.empty_replies);
-        tracing::warn!(kind, status = error.answered_status(), fault = %reply_fault(error), wait_s = wait.as_secs(), model = %self.config.model, "no model output; asking again");
+        tracing::warn!(kind, status = error.answered_status(), fault = %reply_fault(&error), wait_s = wait.as_secs(), model = %self.config.model, "no model output; asking again");
+        self.busy = Some(error).filter(is_busy);
         pause(&self.deps.cancel, wait).await;
     }
 

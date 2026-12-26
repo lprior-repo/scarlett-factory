@@ -50,6 +50,9 @@ impl AsyncChatProvider for FakeProvider {
             if let Some(status) = chunks.first().and_then(|chunk| chunk["_refused"].as_u64()) {
                 return Err(FactoryError::answered("busy", u16::try_from(status).ok()));
             }
+            if let Some(error) = chunks.first().and_then(|chunk| chunk["_unsent"].as_str()) {
+                return Err(FactoryError::new(error));
+            }
             let cancel = Arc::clone(&self.cancel);
             let stream = futures::stream::iter(chunks.into_iter().map(move |chunk| {
                 if chunk.get("_cancel").is_some() {
@@ -855,6 +858,8 @@ async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_
     let broken = |error: &str| vec![json!({ "_error": error })];
     let busy = |status: u16| vec![json!({"_error": "busy", "_status": status})];
     let refused = |status: u16| vec![json!({"_refused": status})];
+    let unsent = |error: &str| vec![json!({"_unsent": error})];
+    let unpaid = crate::pg::work_item_funding::FundingError::AttemptAllowanceExceeded.to_string();
     let json_error = "JsonError: missing field `choices`";
     let answer = || vec![text_chunk("done")];
     let started = || vec![text_chunk("half"), json!({ "_error": json_error })];
@@ -898,6 +903,14 @@ async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_
             vec![busy(503), refused(503), busy(503), refused(503), answer()],
             4,
             Some("busy"),
+        ),
+        (vec![busy(503), unsent(&unpaid)], 2, Some("busy")),
+        (vec![busy(503), unsent("other")], 2, Some("other")),
+        (vec![unsent(&unpaid)], 1, Some(unpaid.as_str())),
+        (
+            vec![busy(503), broken(json_error), unsent(&unpaid)],
+            3,
+            Some(unpaid.as_str()),
         ),
         (vec![refused(401), answer()], 1, Some("busy")),
         (vec![busy(400), answer()], 1, Some("busy")),

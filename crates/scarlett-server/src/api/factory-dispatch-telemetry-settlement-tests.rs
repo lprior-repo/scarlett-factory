@@ -60,8 +60,8 @@ async fn stopping_a_factory_run_from_its_card_frees_the_card() -> TestResult {
     }
 }
 
-/// The provider answers the first call with 503. The retry is a new attempt
-/// with its own grant, and the first call's unknown charge stays reserved.
+/// The provider answers 503 until the first attempt's grant is held by calls
+/// with an unknown charge. The next attempt runs on its own grant.
 #[tokio::test]
 async fn a_funded_retry_after_a_provider_503_runs_on_its_own_grant() -> TestResult {
     match std::env::var(CHILD).as_deref() {
@@ -135,7 +135,7 @@ async fn assert_retry(pool: &PgPool) -> TestResult {
         shape,
         [(1, 1, "released", 2_000_000), (2, 2, "released", 2_000_000)]
     );
-    assert_only_unknown_calls_are_reserved(pool, 2).await
+    assert_only_unknown_calls_are_reserved(pool, 3).await
 }
 
 async fn assert_capped(pool: &PgPool) -> TestResult {
@@ -157,7 +157,7 @@ async fn assert_capped(pool: &PgPool) -> TestResult {
         "{error:?}"
     );
     assert_eq!(funded_attempts(pool).await?.len(), 1);
-    assert_only_unknown_calls_are_reserved(pool, 1).await
+    assert_only_unknown_calls_are_reserved(pool, 2).await
 }
 
 /// Retires the running attempt as a publication that met `parent` does. The
@@ -347,7 +347,11 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
 async fn child_with_provider(mode: &str) -> TestResult {
     let hits = Arc::new(Mutex::new(Vec::new()));
     let capture = hits.clone();
-    let unavailable_first = matches!(mode, "retried" | "capped");
+    let refused_calls = if matches!(mode, "retried" | "capped") {
+        2
+    } else {
+        0
+    };
     let provider_started = Arc::new(Notify::new());
     let provider_release = Arc::new(Notify::new());
     let started = provider_started.clone();
@@ -362,12 +366,12 @@ async fn child_with_provider(mode: &str) -> TestResult {
                 let started = started.clone();
                 let release = release.clone();
                 async move {
-                    let first = {
+                    let call = {
                         let mut hits = capture.lock().unwrap();
                         hits.push(body);
-                        hits.len() == 1
+                        hits.len()
                     };
-                    if unavailable_first && first {
+                    if call <= refused_calls {
                         return (StatusCode::SERVICE_UNAVAILABLE, "overloaded").into_response();
                     }
                     started.notify_one();
@@ -520,10 +524,10 @@ async fn child_with_provider(mode: &str) -> TestResult {
     let hits = hits.lock().unwrap();
     assert_eq!(
         hits.len(),
-        if matches!(mode, "retried" | "moved") {
-            2
-        } else {
-            1
+        match mode {
+            "retried" => 3,
+            "capped" | "moved" => 2,
+            _ => 1,
         },
         "{mode}: provider must not be reinvoked on settlement retry"
     );
