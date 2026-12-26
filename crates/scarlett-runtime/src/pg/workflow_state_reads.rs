@@ -70,7 +70,7 @@ pub async fn load_workflow_run_state(
     let state = state_at(&mut tx, version, keys, None).await?;
     tx.commit().await?;
     Ok(match (state, keys) {
-        (Some(state), Some(keys)) if js_truthy(&state) => {
+        (Some(state), Some(keys)) if state.is_object() => {
             Some(pick_state_keys(&state, Some(keys)).into_owned())
         }
         (state, _) => state,
@@ -161,13 +161,6 @@ async fn state_at(
         state = Some(materialize_state(&entries, at.as_ref(), state.as_ref())?);
     }
     Ok(state)
-}
-
-pub(crate) fn js_truthy(state: &Value) -> bool {
-    !(state.is_null()
-        || state.as_bool() == Some(false)
-        || state.as_str() == Some("")
-        || state.as_f64() == Some(0.0))
 }
 
 const STATE_AT_SQL: &str = r#"

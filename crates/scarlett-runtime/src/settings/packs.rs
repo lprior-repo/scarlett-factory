@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::settings::js::{Obj, entries, field, js_to_string, spread_into, string_value, truthy};
+use crate::settings::js::{Obj, entries, field, js_to_string, spread_into, string_value};
 use crate::settings::model::SettingsError;
 
 pub struct BuiltinPack {
@@ -191,7 +191,10 @@ pub fn get_available_mode_packs(
         .iter()
         .filter_map(|pack| {
             let provider_access = access.get(pack.provider_id);
-            truthy(provider_access).then(|| builtin_mode_pack(pack, provider_access))
+            provider_access
+                .and_then(crate::non_empty_str)
+                .is_some()
+                .then(|| builtin_mode_pack(pack, provider_access))
         })
         .collect();
     for cp in saved_custom_packs {

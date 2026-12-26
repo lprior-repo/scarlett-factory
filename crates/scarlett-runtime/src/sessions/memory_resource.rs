@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 
-use crate::sessions::{SessionIdentity, Thread, Visibility, truthy};
+use crate::sessions::{SessionIdentity, Thread, Visibility};
 
 pub fn user_session_resource_for(session: &SessionIdentity, visibility: Visibility) -> String {
-    match (visibility, truthy(session.factory_project_id.as_deref())) {
+    match (
+        visibility,
+        crate::non_empty(session.factory_project_id.as_deref()),
+    ) {
         (Visibility::Org, Some(factory)) => factory.to_owned(),
         _ => session.user_id.clone(),
     }
@@ -14,14 +17,14 @@ pub fn memory_resource_of(
     own: Option<&Thread>,
     run_bound: bool,
 ) -> String {
-    let own_resource = own.and_then(|t| truthy(t.resource_id.as_deref()));
-    let factory = truthy(session.factory_project_id.as_deref());
-    let shared_candidate = truthy(session.branch.as_deref())
+    let own_resource = own.and_then(|t| crate::non_empty(t.resource_id.as_deref()));
+    let factory = crate::non_empty(session.factory_project_id.as_deref());
+    let shared_candidate = crate::non_empty(session.branch.as_deref())
         .is_some_and(|b| b.starts_with("slack/"))
-        || truthy(session.origin_session_id.as_deref()).is_some();
+        || crate::non_empty(session.origin_session_id.as_deref()).is_some();
     if shared_candidate {
         let shared = match session.visibility {
-            Visibility::Private => truthy(Some(session.user_id.as_str())),
+            Visibility::Private => crate::non_empty(Some(session.user_id.as_str())),
             Visibility::Org => factory,
         };
         if let Some(shared) = shared {
@@ -46,12 +49,12 @@ pub fn memory_resource_of(
 }
 
 pub fn is_worker_session(session: &SessionIdentity, run_bound: bool) -> bool {
-    truthy(session.origin_session_id.as_deref()).is_some() || run_bound
+    crate::non_empty(session.origin_session_id.as_deref()).is_some() || run_bound
 }
 
 pub fn session_stamp_counts(session: &SessionIdentity, resource_id: &str) -> bool {
     !(session.visibility == Visibility::Private
-        && truthy(session.factory_project_id.as_deref()).is_some()
+        && crate::non_empty(session.factory_project_id.as_deref()).is_some()
         && Some(resource_id) == session.factory_project_id.as_deref())
 }
 
@@ -61,7 +64,7 @@ pub fn session_threads_to_move(
     own: Option<&Thread>,
     stamped: &[Thread],
 ) -> Vec<String> {
-    let factory = truthy(session.factory_project_id.as_deref());
+    let factory = crate::non_empty(session.factory_project_id.as_deref());
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for thread in own.into_iter().chain(stamped.iter()) {

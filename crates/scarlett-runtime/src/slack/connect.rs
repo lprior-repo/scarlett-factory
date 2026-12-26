@@ -380,10 +380,11 @@ impl<'a> SlackConnect<'a> {
             .post_form(SLACK_TOKEN_URL, &form, SLACK_TOKEN_TIMEOUT_MS)
             .ok()?;
         let id_token = match response.json {
-            Some(body) if response.ok && is_truthy(body.get("ok")) => body
-                .get("id_token")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            Some(body) if response.ok && body.get("ok").and_then(Value::as_bool) == Some(true) => {
+                body.get("id_token")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            }
             _ => None,
         }?;
         let jwks = self
@@ -416,9 +417,9 @@ impl<'a> SlackConnect<'a> {
             return Ok(unauthorized());
         };
         let (Some(platform), Some(external_team_id), Some(external_user_id)) = (
-            truthy_field(body, "platform"),
-            truthy_field(body, "externalTeamId"),
-            truthy_field(body, "externalUserId"),
+            text_field(body, "platform"),
+            text_field(body, "externalTeamId"),
+            text_field(body, "externalUserId"),
         ) else {
             return Ok(bad_request(
                 "platform, externalTeamId and externalUserId are required",
@@ -444,9 +445,9 @@ impl<'a> SlackConnect<'a> {
             return Ok(unauthorized());
         };
         let (Some(platform), Some(external_team_id), Some(external_user_id)) = (
-            truthy_field(body, "platform"),
-            truthy_field(body, "externalTeamId"),
-            truthy_field(body, "externalUserId"),
+            text_field(body, "platform"),
+            text_field(body, "externalTeamId"),
+            text_field(body, "externalUserId"),
         ) else {
             return Ok(bad_request(
                 "platform, externalTeamId, externalUserId and factoryProjectId (nullable) are required",
@@ -566,25 +567,15 @@ fn bad_request(message: &str) -> Reply {
     }
 }
 
-fn truthy_field(body: Option<&Value>, key: &str) -> Option<Value> {
+fn text_field(body: Option<&Value>, key: &str) -> Option<Value> {
     body?
         .get(key)
-        .filter(|value| is_truthy(Some(*value)))
+        .filter(|value| crate::non_empty_str(value).is_some())
         .cloned()
 }
 
 fn claim_str<'c>(claims: &'c Map<String, Value>, key: &str) -> Option<&'c str> {
     claims.get(key).and_then(Value::as_str)
-}
-
-fn is_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
-    }
 }
 
 fn verify_slack_id_token(

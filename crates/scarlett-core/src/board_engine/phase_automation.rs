@@ -101,7 +101,7 @@ pub fn auto_approved_exit_tool<'b, R: RuleEvaluator>(
         return None;
     }
     let exit = phase.get("exitTool")?;
-    if !exit.get("autoApprove").is_some_and(js_truthy) {
+    if exit.get("autoApprove").and_then(Value::as_bool) != Some(true) {
         return None;
     }
     if !group_matches(exit.get("autoApproveWhen"), facts, rules) {
@@ -115,5 +115,3 @@ fn parse_instant(text: &str) -> Option<i64> {
         .ok()
         .map(|instant| instant.timestamp_millis())
 }
-
-use crate::domain::js_text::js_truthy;

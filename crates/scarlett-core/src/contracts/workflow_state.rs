@@ -2,7 +2,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{iter::Enumerate, slice};
 
-use crate::contracts::vector_filter::{ObjectFields, array_index as canonical_array_index};
+use crate::contracts::js_json::{array_index as canonical_array_index, ordered_entries};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
@@ -244,8 +244,8 @@ enum Children<'a> {
     Object {
         previous: &'a Map<String, Value>,
         next: &'a Map<String, Value>,
-        removals: ObjectFields<'a>,
-        updates: ObjectFields<'a>,
+        removals: std::vec::IntoIter<(&'a String, &'a Value)>,
+        updates: std::vec::IntoIter<(&'a String, &'a Value)>,
     },
 }
 
@@ -294,8 +294,8 @@ fn expand<'a>(
             return Some(Children::Object {
                 previous,
                 next,
-                removals: ObjectFields::new(previous),
-                updates: ObjectFields::new(next),
+                removals: ordered_entries(previous).into_iter(),
+                updates: ordered_entries(next).into_iter(),
             });
         }
         (Some(Value::Number(previous)), Value::Number(next))

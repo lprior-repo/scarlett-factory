@@ -48,7 +48,7 @@ fn suspended_foreach_payloads(payload: &Value) -> Option<Vec<&Value>> {
 
 fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
     let (call, tool_name) = match payload.get("requireToolApproval") {
-        Some(call) if is_truthy(call) => (
+        Some(call) if call.is_object() => (
             call,
             call.get("toolName")
                 .and_then(Value::as_str)
@@ -79,7 +79,7 @@ pub fn agent_id(snapshot: &Value) -> Option<&str> {
         }
         step.get("suspendPayload")
             .and_then(|payload| payload.get("__agentId"))
-            .filter(|id| is_truthy(id))
+            .filter(|id| crate::non_empty_str(id).is_some())
     });
     match suspended_marker {
         Some(id) => id.as_str(),
@@ -98,7 +98,7 @@ pub fn memory_info(snapshot: &Value) -> Option<&Value> {
         }
         step.get("suspendPayload")
             .and_then(|payload| payload.get("__streamState"))
-            .filter(|state| is_truthy(state))
+            .filter(|state| state.is_object())
     });
     match stream_state {
         Some(state) => state
@@ -142,8 +142,6 @@ pub fn belongs_to_thread(
         .is_none_or(|wanted| run_resource == Some(wanted));
     thread_matches && resource_matches
 }
-
-use scarlett_core::domain::js_text::js_truthy as is_truthy;
 
 #[cfg(test)]
 mod tests {

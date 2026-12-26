@@ -6,8 +6,6 @@ mod models_dev_replay;
 mod original_replay;
 mod provider_model_id_replay;
 mod provider_registry_fixtures;
-mod vector_filter_replay;
-mod vector_provider_replay;
 mod workflow_dynamic_graph_replay;
 mod workflow_journal_replay;
 mod workflow_mapping_template_replay;

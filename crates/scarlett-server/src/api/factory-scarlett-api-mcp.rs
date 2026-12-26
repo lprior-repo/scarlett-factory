@@ -1,7 +1,7 @@
 use axum::{
     body::to_bytes,
     extract::Request,
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{Method, StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
@@ -9,147 +9,6 @@ use serde_json::{Value, json};
 use super::builtin_mcp::registry::Hosted;
 use super::factory_scarlett_api_builder::plain_not_found;
 use super::{factory_health, factory_js_text, local_auth_host, native_json, native_raw_json};
-
-fn a2a_agent_id(path: &str) -> Option<&str> {
-    path.strip_prefix("/api/.well-known/")?
-        .strip_suffix("/agent-card.json")
-        .filter(|id| !id.is_empty() && !id.contains('/'))
-}
-
-fn instruction_text(instructions: &Value) -> String {
-    match instructions {
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::String(text) if !text.is_empty() => Some(text.as_str()),
-                Value::Object(object) => object.get("content").and_then(Value::as_str),
-                _ => None,
-            })
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Object(object) => object
-            .get("content")
-            .and_then(Value::as_str)
-            .map_or_else(String::new, str::to_owned),
-        _ => String::new(),
-    }
-}
-
-fn card_skills(agent: &Value) -> Vec<Value> {
-    agent
-        .get("tools")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(serde_json::Map::iter)
-        .map(|(tool_id, tool)| {
-            let description = tool
-                .get("description")
-                .and_then(Value::as_str)
-                .filter(|description| !description.is_empty())
-                .map_or_else(|| format!("Tool: {tool_id}"), str::to_owned);
-            json!({"id":tool_id,"name":tool_id,"description":description,"tags":["tool"]})
-        })
-        .collect()
-}
-
-fn card_body(agent_id: &str, agent: &Value, execution_url: &str, version_one: bool) -> Value {
-    let name = agent
-        .get("id")
-        .and_then(Value::as_str)
-        .map_or(agent_id, |value| value);
-    let description = agent
-        .get("instructions")
-        .map_or_else(String::new, instruction_text);
-    let skills = card_skills(agent);
-    if version_one {
-        json!({
-            "name":name,
-            "description":description,
-            "version":"1.0",
-            "supportedInterfaces":[
-                {"url":execution_url,"protocolBinding":"JSONRPC","protocolVersion":"0.3"},
-                {"url":execution_url,"protocolBinding":"JSONRPC","protocolVersion":"1.0"}
-            ],
-            "capabilities":{
-                "streaming":true,
-                "pushNotifications":true,
-                "extendedAgentCard":false
-            },
-            "defaultInputModes":["text/plain"],
-            "defaultOutputModes":["text/plain"],
-            "skills":skills
-        })
-    } else {
-        json!({
-            "name":name,
-            "description":description,
-            "url":execution_url,
-            "version":"1.0",
-            "protocolVersion":"0.3.0",
-            "additionalInterfaces":[],
-            "supportsAuthenticatedExtendedCard":false,
-            "security":[],
-            "securitySchemes":{},
-            "capabilities":{
-                "streaming":true,
-                "pushNotifications":true,
-                "stateTransitionHistory":false,
-                "extensions":[]
-            },
-            "defaultInputModes":["text/plain"],
-            "defaultOutputModes":["text/plain"],
-            "skills":skills
-        })
-    }
-}
-
-pub(super) fn a2a_response(
-    status: StatusCode,
-    body: Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let mut response = native_json(status, body, headers);
-    response.headers_mut().insert(
-        header::VARY,
-        HeaderValue::from_static("A2A-Version, Origin"),
-    );
-    response
-}
-
-async fn serve_agent_card(
-    id: &str,
-    storage: &super::ProjectReads,
-    origin: String,
-    headers: &axum::http::HeaderMap,
-    version_one: bool,
-) -> Response {
-    let decoded = super::factory_scarlett_api_workflows::run_detail::decode_segment(id);
-    let agent = match super::factory_scarlett_api_a2a::published(storage, &decoded).await {
-        Ok(agent) => agent,
-        Err(_) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Internal Server Error"}),
-                headers,
-            );
-        }
-    };
-    let Some(agent) = agent else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {id} not found")}),
-            headers,
-        );
-    };
-    let url = format!("{origin}/api/a2a/{id}");
-    a2a_response(
-        StatusCode::OK,
-        card_body(&decoded, &agent, &url, version_one),
-        headers,
-    )
-}
 
 fn number_message(number: f64, min: f64, max: Option<f64>) -> Option<String> {
     if number.is_nan() {
@@ -612,47 +471,6 @@ pub(super) async fn handle(request: Request) -> Response {
         );
     }
     let path = request.uri().path();
-    if let Some(id) = a2a_agent_id(path) {
-        let version = request
-            .headers()
-            .get("A2A-Version")
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .map_or("0.3", |value| value);
-        return match version {
-            "0.3" | "1.0" => {
-                let Some(storage) = request.extensions().get::<super::ProjectReads>() else {
-                    return native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Internal Server Error"}),
-                        request.headers(),
-                    );
-                };
-                serve_agent_card(
-                    id,
-                    storage,
-                    super::factory_public_origin::trusted_origin(request.headers())
-                        .unwrap_or_default(),
-                    request.headers(),
-                    version == "1.0",
-                )
-                .await
-            }
-            _ => a2a_response(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "jsonrpc":"2.0",
-                    "id":null,
-                    "error":{
-                        "code":-32009,
-                        "message":format!("Version not supported: {version}"),
-                        "data":{"version":version}
-                    }
-                }),
-                request.headers(),
-            ),
-        };
-    }
     if path == "/api/mcp/builtin" {
         return native_json(
             StatusCode::OK,

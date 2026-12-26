@@ -38,7 +38,6 @@ pub use provider_registry as provider_registry_port;
 pub mod registry_refresh;
 mod utf16_json_error_position;
 pub mod v8_json_diagnostic;
-pub mod vector_filter;
 pub mod workflow_checkpoint;
 pub mod workflow_dynamic_graph;
 pub mod workflow_journal;

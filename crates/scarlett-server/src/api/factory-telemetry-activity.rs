@@ -14,7 +14,7 @@ use crate::units::add_cors;
 
 const BODY_LIMIT: usize = 512;
 const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
-    "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+    "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
 );
 const ALLOW_METHODS: HeaderValue = HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS");
 const MAX_AGE: HeaderValue = HeaderValue::from_static("3600");

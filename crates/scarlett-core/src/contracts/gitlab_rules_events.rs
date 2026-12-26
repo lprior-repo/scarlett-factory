@@ -1,172 +1,185 @@
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use crate::contracts::factory_contract_events::{list_change, update_event_facts};
+use crate::board_engine::board_events::{UpdateEvent, list_change, update_event_facts};
 
-pub fn activity_signal_for(context: &Value, delivery: &Value) -> Option<Value> {
-    let event_name = context.get("event").and_then(Value::as_str)?;
-    let event = match (event_name, truthy(delivery.get("noteEdited"))) {
-        ("issueCommented", false) => "work_item.commented",
-        ("issueUpdated", _) if truthy(delivery.get("edited")) => "work_item.edited",
+/// What a GitLab delivery says was edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Delivery {
+    pub edited: bool,
+    pub note_edited: bool,
+}
+
+#[derive(Deserialize)]
+struct ActivityContext<'a> {
+    event: &'a str,
+    /// Required: a delivery with no card is not activity on one.
+    #[serde(rename = "item")]
+    _item: Map<String, Value>,
+    #[serde(borrow)]
+    actor: Actor<'a>,
+    #[serde(borrow)]
+    ingress: Ingress<'a>,
+    #[serde(borrow)]
+    repository: Repository<'a>,
+    #[serde(borrow)]
+    issue: Issue<'a>,
+    #[serde(borrow, default)]
+    note: Option<Note<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Actor<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(default)]
+    factory_authored: bool,
+    #[serde(default)]
+    username: Option<&'a str>,
+    #[serde(default)]
+    trusted: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Ingress<'a> {
+    id: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository<'a> {
+    full_name: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Issue<'a> {
+    number: u64,
+    url: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Note<'a> {
+    #[serde(default)]
+    url: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivitySignal<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    idempotency_key: String,
+    event: &'static str,
+    reference: String,
+    url: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    author: Option<&'a str>,
+    author_trusted: Option<bool>,
+    idle_behavior: &'static str,
+}
+
+/// The decision that keeps a card's session informed of a comment or an edit.
+pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value> {
+    let context = ActivityContext::deserialize(context).ok()?;
+    let event = match context.event {
+        "issueCommented" if !delivery.note_edited => "work_item.commented",
+        "issueUpdated" if delivery.edited => "work_item.edited",
         _ => return None,
     };
-    if !truthy(context.get("item")) || !truthy(context.get("issue")) {
+    let actor = context.actor;
+    if actor.kind != "gitlab" || actor.factory_authored {
         return None;
     }
-    let actor = context.get("actor")?;
-    if actor.get("type").and_then(Value::as_str) != Some("gitlab")
-        || truthy(actor.get("factoryAuthored"))
-    {
-        return None;
-    }
-    let ingress_id = js_interpolation(context.get("ingress").and_then(|v| v.get("id")));
-    let repository = context
-        .get("repository")
-        .and_then(|value| value.get("fullName"))
-        .and_then(Value::as_str)?;
-    let issue = context.get("issue")?;
-    let issue_number = js_interpolation(issue.get("number"));
-    let issue_url = issue.get("url")?;
-    let url = if event == "work_item.commented" {
-        context
-            .get("note")
-            .and_then(|note| note.get("url"))
-            .filter(|value| !value.is_null())
-            .unwrap_or(issue_url)
-    } else {
-        issue_url
-    };
-    let mut result = Map::new();
-    result.insert("type".into(), json!("signalActivity"));
-    result.insert(
-        "idempotencyKey".into(),
-        json!(format!("{ingress_id}:activity")),
-    );
-    result.insert("event".into(), json!(event));
-    result.insert(
-        "reference".into(),
-        json!(format!("{repository}#{issue_number}")),
-    );
-    result.insert("url".into(), url.clone());
-    if let Some(username) = actor.get("username").filter(|value| truthy(Some(value))) {
-        result.insert("author".into(), username.clone());
-    }
-    result.insert(
-        "authorTrusted".into(),
-        actor.get("trusted").map_or(Value::Null, Clone::clone),
-    );
-    result.insert("idleBehavior".into(), json!("persist"));
-    Some(Value::Object(result))
+    let note_url = context
+        .note
+        .and_then(|note| note.url)
+        .filter(|_| event == "work_item.commented");
+    serde_json::to_value(ActivitySignal {
+        kind: "signalActivity",
+        idempotency_key: format!("{}:activity", context.ingress.id),
+        event,
+        reference: format!("{}#{}", context.repository.full_name, context.issue.number),
+        url: note_url.unwrap_or(context.issue.url),
+        author: actor.username.filter(|username| !username.is_empty()),
+        author_trusted: actor.trusted,
+        idle_behavior: "persist",
+    })
+    .ok()
 }
 
-pub fn board_event_for(context: &Value) -> Option<Value> {
-    let event = context.get("event")?.as_str()?;
-    match event {
-        "issueOpened" => Some(json!({"type": "work_item.opened"})),
-        "issueReopened" => Some(json!({"type": "work_item.reopened"})),
-        "issueClosed" => Some(json!({"type": "work_item.closed", "reason": "completed"})),
-        _ => None,
+/// One side-by-side list from a GitLab `changes` block.
+#[derive(Deserialize)]
+struct ListDelta<T> {
+    previous: Option<Vec<T>>,
+    current: Option<Vec<T>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Label {
+    Name(String),
+    Titled {
+        title: Option<String>,
+        name: Option<String>,
+    },
+}
+
+impl Label {
+    fn into_name(self) -> Option<String> {
+        match self {
+            Self::Name(name) => Some(name),
+            Self::Titled { title, name } => title.filter(|title| !title.is_empty()).or(name),
+        }
+        .filter(|name| !name.is_empty())
     }
 }
 
-pub fn update_event_for(context: &Value, changes: Option<&Value>) -> Option<Value> {
-    if !truthy(context.get("item")) {
-        return None;
+#[derive(Deserialize)]
+struct Assignee {
+    username: Option<String>,
+}
+
+impl Assignee {
+    fn into_name(self) -> Option<String> {
+        self.username.filter(|username| !username.is_empty())
     }
-    let event = context.get("event")?.as_str()?;
-    let event_type = match event {
+}
+
+fn delta<'a, T: Deserialize<'a>>(changes: Option<&'a Value>, key: &str) -> Option<ListDelta<T>> {
+    ListDelta::deserialize(changes?.get(key)?).ok()
+}
+
+fn names<T>(entries: Option<Vec<T>>, name: fn(T) -> Option<String>) -> Vec<String> {
+    entries.into_iter().flatten().filter_map(name).collect()
+}
+
+/// The board event for an issue or merge request whose labels or assignees changed.
+pub fn update_event_for(event: &str, changes: Option<&Value>) -> Option<UpdateEvent> {
+    let kind = match event {
         "issueUpdated" => "work_item.updated",
         "mergeRequestUpdated" => "pull_request.updated",
         _ => return None,
     };
-    let labels = changes
-        .and_then(|value| value.get("labels"))
-        .filter(|value| value.is_object())
-        .map(|change| {
-            list_change(
-                &label_names(change.get("previous")),
-                &label_names(change.get("current")),
-            )
-        })
-        .unwrap_or(Value::Null);
-    let assignees = changes
-        .and_then(|value| value.get("assignees"))
-        .filter(|value| value.is_object())
-        .map(|change| {
-            list_change(
-                &usernames(change.get("previous")),
-                &usernames(change.get("current")),
-            )
-        })
-        .unwrap_or(Value::Null);
-    update_event_facts(event_type, labels, assignees)
-}
-
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
-        Some(Value::String(value)) => !value.is_empty(),
-        Some(Value::Array(_)) | Some(Value::Object(_)) | Some(Value::Bool(true)) => true,
-    }
-}
-
-fn js_interpolation(value: Option<&Value>) -> String {
-    match value {
-        None => "undefined".to_owned(),
-        Some(Value::Null) => "null".to_owned(),
-        Some(Value::String(value)) => value.clone(),
-        Some(Value::Bool(value)) => value.to_string(),
-        Some(Value::Number(value)) => value.to_string(),
-        Some(Value::Array(values)) => values
-            .iter()
-            .map(js_interpolation_value)
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::Object(_)) => "[object Object]".to_owned(),
-    }
-}
-
-fn js_interpolation_value(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        _ => js_interpolation(Some(value)),
-    }
-}
-
-fn usernames(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("username").and_then(nonempty_string))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn label_names(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            entry.as_str().filter(|name| !name.is_empty()).or_else(|| {
-                entry
-                    .get("title")
-                    .and_then(nonempty_string)
-                    .or_else(|| entry.get("name").and_then(nonempty_string))
-            })
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
-fn nonempty_string(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| !text.is_empty())
+    let labels = delta::<Label>(changes, "labels").map(|delta| {
+        list_change(
+            &names(delta.previous, Label::into_name),
+            &names(delta.current, Label::into_name),
+        )
+    });
+    let assignees = delta::<Assignee>(changes, "assignees").map(|delta| {
+        list_change(
+            &names(delta.previous, Assignee::into_name),
+            &names(delta.current, Assignee::into_name),
+        )
+    });
+    update_event_facts(kind, labels, assignees)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{activity_signal_for, board_event_for, update_event_for};
+    use super::{Delivery, activity_signal_for, update_event_for};
+    use crate::board_engine::board_events::{Change, UpdateEvent};
     use serde_json::json;
 
     fn activity_context(event: &str) -> serde_json::Value {
@@ -181,33 +194,29 @@ mod tests {
         })
     }
 
-    #[test]
-    fn board_events_keep_the_exact_status_fields_and_ignore_unknown_events() {
-        assert_eq!(
-            board_event_for(&json!({"event": "issueOpened"})),
-            Some(json!({"type": "work_item.opened"}))
-        );
-        assert_eq!(
-            board_event_for(&json!({"event": "issueReopened"})),
-            Some(json!({"type": "work_item.reopened"}))
-        );
-        assert_eq!(
-            board_event_for(&json!({"event": "issueClosed"})),
-            Some(json!({"type": "work_item.closed", "reason": "completed"}))
-        );
-        assert_eq!(
-            board_event_for(&json!({"event": "mergeRequestClosed"})),
-            None
-        );
-        assert_eq!(board_event_for(&json!({})), None);
+    const COMMENT: Delivery = Delivery {
+        edited: false,
+        note_edited: false,
+    };
+    const EDIT: Delivery = Delivery {
+        edited: true,
+        note_edited: false,
+    };
+    const NOTE_EDIT: Delivery = Delivery {
+        edited: false,
+        note_edited: true,
+    };
+
+    fn change(added: &[&str]) -> Change {
+        Change {
+            added: added.iter().map(|name| (*name).to_owned()).collect(),
+            removed: Vec::new(),
+        }
     }
 
     #[test]
     fn activity_signal_selects_comment_url_and_keeps_persistent_signal_fields() {
-        let signal = activity_signal_for(
-            &activity_context("issueCommented"),
-            &json!({"edited": false, "noteEdited": false}),
-        );
+        let signal = activity_signal_for(&activity_context("issueCommented"), COMMENT);
         assert_eq!(
             signal,
             Some(json!({
@@ -226,19 +235,16 @@ mod tests {
     #[test]
     fn activity_signal_obeys_edit_and_eligibility_ordering() {
         assert_eq!(
-            activity_signal_for(
-                &activity_context("issueCommented"),
-                &json!({"noteEdited": true})
-            ),
+            activity_signal_for(&activity_context("issueCommented"), NOTE_EDIT),
             None
         );
         assert_eq!(
-            activity_signal_for(&activity_context("issueUpdated"), &json!({"edited": true}))
+            activity_signal_for(&activity_context("issueUpdated"), EDIT)
                 .and_then(|v| v.get("event").cloned()),
             Some(json!("work_item.edited"))
         );
         assert_eq!(
-            activity_signal_for(&activity_context("issueUpdated"), &json!({"edited": false})),
+            activity_signal_for(&activity_context("issueUpdated"), COMMENT),
             None
         );
         let mut missing_item = activity_context("issueCommented");
@@ -246,16 +252,10 @@ mod tests {
             let removed = context.remove("item");
             assert!(removed.is_some());
         }
-        assert_eq!(
-            activity_signal_for(&missing_item, &json!({"noteEdited": false})),
-            None
-        );
+        assert_eq!(activity_signal_for(&missing_item, COMMENT), None);
         let mut factory_actor = activity_context("issueCommented");
         factory_actor["actor"]["factoryAuthored"] = json!(true);
-        assert_eq!(
-            activity_signal_for(&factory_actor, &json!({"noteEdited": false})),
-            None
-        );
+        assert_eq!(activity_signal_for(&factory_actor, COMMENT), None);
     }
 
     #[test]
@@ -271,48 +271,26 @@ mod tests {
             }
         });
         assert_eq!(
-            update_event_for(
-                &json!({"event": "issueUpdated", "item": {}}),
-                Some(&changes)
-            ),
-            Some(json!({
-                "type": "work_item.updated",
-                "labels": {"added": ["New"], "removed": []},
-                "assignees": {"added": ["Bob"], "removed": []}
-            }))
+            update_event_for("issueUpdated", Some(&changes)),
+            Some(UpdateEvent {
+                kind: "work_item.updated".to_owned(),
+                labels: Some(change(&["New"])),
+                assignees: Some(change(&["Bob"])),
+                ..UpdateEvent::default()
+            })
         );
         let unchanged = json!({"labels": {"previous": ["status: needs approval"], "current": ["STATUS: NEEDS APPROVAL"]}});
-        assert_eq!(
-            update_event_for(
-                &json!({"event": "issueUpdated", "item": {}}),
-                Some(&unchanged)
-            ),
-            None
-        );
+        assert_eq!(update_event_for("issueUpdated", Some(&unchanged)), None);
     }
 
     #[test]
-    fn update_event_type_depends_on_hook_and_absent_item_or_change_suppresses_it() {
+    fn update_event_type_depends_on_hook_and_absent_change_suppresses_it() {
         let changes = json!({"assignees": {"previous": [], "current": [{"username": "new"}]}});
         assert_eq!(
-            update_event_for(
-                &json!({"event": "mergeRequestUpdated", "item": {}}),
-                Some(&changes)
-            )
-            .and_then(|v| v.get("type").cloned()),
-            Some(json!("pull_request.updated"))
+            update_event_for("mergeRequestUpdated", Some(&changes)).map(|event| event.kind),
+            Some("pull_request.updated".to_owned())
         );
-        assert_eq!(
-            update_event_for(&json!({"event": "issueUpdated"}), Some(&changes)),
-            None
-        );
-        assert_eq!(
-            update_event_for(&json!({"event": "issueOpened", "item": {}}), Some(&changes)),
-            None
-        );
-        assert_eq!(
-            update_event_for(&json!({"event": "issueUpdated", "item": {}}), None),
-            None
-        );
+        assert_eq!(update_event_for("issueOpened", Some(&changes)), None);
+        assert_eq!(update_event_for("issueUpdated", None), None);
     }
 }

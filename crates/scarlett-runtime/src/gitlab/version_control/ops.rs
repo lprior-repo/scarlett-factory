@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::inputs::{ListPullRequestsInput, RepositoryRef};
-use super::mapping::{is_draft, to_pull_request, truthy};
+use super::mapping::{is_draft, to_pull_request};
 use super::validate::{
     assert_same_instance, normalize_slug, page_cursor, parse_connection, web_base_url,
 };
@@ -63,7 +63,7 @@ impl<'a> VersionControl<'a> {
                         Some("closed" | "merged")
                     )
             })
-            .filter(|merge_request| !drop_drafts || !truthy(&is_draft(merge_request)))
+            .filter(|merge_request| !drop_drafts || is_draft(merge_request).as_bool() != Some(true))
             .map(to_pull_request)
             .collect();
         Ok(json!({ "pullRequests": pull_requests, "nextCursor": next_cursor }))

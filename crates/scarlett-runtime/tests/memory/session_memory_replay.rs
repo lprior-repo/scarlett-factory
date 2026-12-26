@@ -3,7 +3,6 @@ use std::{cell::Cell, error::Error, io};
 use scarlett_runtime::memory::embedder::EmbedderInput;
 use scarlett_runtime::memory::embedder::RouterBuilder;
 use scarlett_runtime::memory::embedder::resolve_factory_embedder;
-use scarlett_runtime::memory::js::truthy;
 use scarlett_runtime::memory::memory_settings::DEFAULT_OBSERVATION_THRESHOLD;
 use scarlett_runtime::memory::memory_settings::DEFAULT_REFLECTION_THRESHOLD;
 use scarlett_runtime::memory::memory_settings::HydrationSession;
@@ -258,7 +257,9 @@ fn resolve_factory_embedder_matches_original() -> TestResult {
             Some(Value::String(router)) => Some(EmbedderInput::Router(router.clone())),
             Some(instance) => Some(EmbedderInput::Instance(instance.clone())),
         };
-        let vector_present = truthy(config.get("vector"));
+        let vector_present = config
+            .get("vector")
+            .is_some_and(|vector| vector.is_object() || vector.as_bool() == Some(true));
         let got = resolve_factory_embedder(embedder, vector_present, &CapturedRouter);
         let ok = &row["ok"];
         if ok.get("$undefined").is_some() {

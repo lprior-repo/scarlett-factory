@@ -24,7 +24,3 @@ pub struct Thread {
     pub resource_id: Option<String>,
     pub updated_at_ms: i64,
 }
-
-pub(crate) fn truthy(value: Option<&str>) -> Option<&str> {
-    value.filter(|v| !v.is_empty())
-}

@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::settings::js::{string_value, truthy};
+use crate::settings::js::string_value;
 use crate::settings::om_packs::OmPackChoice;
 
 pub type Obj = Map<String, Value>;
@@ -48,18 +48,18 @@ pub fn resolve_om_role_model(models: &Obj, role: OmRole, packs: &[OmPackChoice])
     if string_value(selection) == Some("auto") {
         return None;
     }
-    if truthy(selection) {
+    if selection.and_then(crate::non_empty_str).is_some() {
         return selection.cloned();
     }
     let role_override = models.get(override_key);
-    if truthy(role_override) {
+    if role_override.and_then(crate::non_empty_str).is_some() {
         return role_override.cloned();
     }
     let om_override = models
         .get("omModelOverride")
-        .filter(|value| truthy(Some(*value)));
+        .filter(|value| crate::non_empty_str(value).is_some());
     let active = models.get("activeOmPackId");
-    if !truthy(active) || string_value(active) == Some("custom") {
+    if matches!(string_value(active), None | Some("" | "custom")) {
         return om_override.cloned();
     }
     match packs
