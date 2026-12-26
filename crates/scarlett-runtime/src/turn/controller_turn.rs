@@ -442,6 +442,7 @@ pub async fn resume_async_streaming<'a>(
 
 const MAX_EMPTY_REPLIES: usize = 4;
 const MAX_BROKEN_REPLIES: usize = 4;
+const MAX_BUSY_REPLIES: usize = 3;
 const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 const EMPTY_REPLY_NOTICE: &str = "Your last reply had no text and no tool call. Continue the task: call the next tool, or answer in text if the task is finished.";
 
@@ -680,7 +681,7 @@ impl AsyncTurn<'_, '_, '_> {
         };
         *remaining = budget;
         let reply = self.deps.provider.stream(request, &self.deps.cancel).await;
-        if let Ok(AsyncChatReply::Stream(_)) = &reply {
+        if !matches!(&reply, Ok(AsyncChatReply::Status { .. })) {
             let Value::Array(messages) = request["messages"].take() else {
                 return Err(ControllerRoundError::Direct(FactoryError::new(
                     "missing controller messages",
@@ -692,7 +693,13 @@ impl AsyncTurn<'_, '_, '_> {
             Err(error) if self.provider_cancelled(&error) => {
                 Ok(RoundControl::Break(ControllerEnd::Finish("aborted")))
             }
-            Err(error) => Err(ControllerRoundError::Persist(StepFailure::provider(error))),
+            Err(error) => {
+                if is_busy(&error) && self.may_ask_again(remaining, MAX_BUSY_REPLIES) {
+                    self.wait_out(&error, "busy").await;
+                    return Ok(RoundControl::Continue);
+                }
+                Err(ControllerRoundError::Persist(StepFailure::provider(error)))
+            }
             Ok(AsyncChatReply::Status {
                 status,
                 url,
@@ -721,12 +728,14 @@ impl AsyncTurn<'_, '_, '_> {
                         Err(error) => {
                             if response.is_empty()
                                 && calls.is_empty()
-                                && let Some(kind) = interrupted_reply(&error)
-                                && self.ask_again(remaining, MAX_BROKEN_REPLIES)
+                                && let Some((kind, limit)) = if is_busy(&error) {
+                                    Some(("busy", MAX_BUSY_REPLIES))
+                                } else {
+                                    interrupted_reply(&error).map(|kind| (kind, MAX_BROKEN_REPLIES))
+                                }
+                                && self.ask_again(remaining, limit)
                             {
-                                let wait = std::time::Duration::from_secs(1 << self.empty_replies);
-                                tracing::warn!(kind, fault = %reply_fault(&error), wait_s = wait.as_secs(), model = %self.config.model, "model reply broke off before any output; asking again");
-                                pause(&self.deps.cancel, wait).await;
+                                self.wait_out(&error, kind).await;
                                 return Ok(RoundControl::Continue);
                             }
                             return Err(ControllerRoundError::Persist(StepFailure::provider(
@@ -1026,15 +1035,28 @@ impl AsyncTurn<'_, '_, '_> {
         }
     }
 
-    fn ask_again(&mut self, remaining: &RequestBudget, limit: usize) -> bool {
+    fn may_ask_again(&mut self, remaining: &RequestBudget, limit: usize) -> bool {
         if remaining.remaining_rounds == 0 || self.empty_replies >= limit {
             return false;
         }
         self.empty_replies += 1;
+        true
+    }
+
+    fn ask_again(&mut self, remaining: &RequestBudget, limit: usize) -> bool {
+        if !self.may_ask_again(remaining, limit) {
+            return false;
+        }
         if let Some(open) = self.open.as_mut() {
             open.parts.pop();
         }
         true
+    }
+
+    async fn wait_out(&mut self, error: &FactoryError, kind: &str) {
+        let wait = std::time::Duration::from_secs(1 << self.empty_replies);
+        tracing::warn!(kind, status = error.answered_status(), fault = %reply_fault(error), wait_s = wait.as_secs(), model = %self.config.model, "no model output; asking again");
+        pause(&self.deps.cancel, wait).await;
     }
 
     fn provider_cancelled(&self, error: &FactoryError) -> bool {
@@ -1167,6 +1189,12 @@ struct CallAcc {
     id: String,
     name: String,
     args: String,
+}
+
+fn is_busy(error: &FactoryError) -> bool {
+    error
+        .answered_status()
+        .is_some_and(crate::turn::retry::is_retryable)
 }
 
 fn interrupted_reply(error: &FactoryError) -> Option<&'static str> {

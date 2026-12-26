@@ -47,6 +47,9 @@ impl AsyncChatProvider for FakeProvider {
                 state.0 += 1;
                 chunks
             };
+            if let Some(status) = chunks.first().and_then(|chunk| chunk["_refused"].as_u64()) {
+                return Err(FactoryError::answered("busy", u16::try_from(status).ok()));
+            }
             let cancel = Arc::clone(&self.cancel);
             let stream = futures::stream::iter(chunks.into_iter().map(move |chunk| {
                 if chunk.get("_cancel").is_some() {
@@ -57,7 +60,10 @@ impl AsyncChatProvider for FakeProvider {
                     return Err(FactoryError::new(error));
                 }
                 if let Some(error) = chunk["_error"].as_str() {
-                    return Err(FactoryError::new(error));
+                    let status = chunk["_status"]
+                        .as_u64()
+                        .and_then(|s| u16::try_from(s).ok());
+                    return Err(FactoryError::answered(error, status));
                 }
                 Ok(chunk)
             }));
@@ -847,6 +853,8 @@ fn a_reply_fault_names_the_position_and_never_quotes_the_reply() {
 async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_the_turn()
 -> Result<(), FactoryError> {
     let broken = |error: &str| vec![json!({ "_error": error })];
+    let busy = |status: u16| vec![json!({"_error": "busy", "_status": status})];
+    let refused = |status: u16| vec![json!({"_refused": status})];
     let json_error = "JsonError: missing field `choices`";
     let answer = || vec![text_chunk("done")];
     let started = || vec![text_chunk("half"), json!({ "_error": json_error })];
@@ -885,6 +893,19 @@ async fn a_reply_broken_before_output_is_asked_again_and_any_other_failure_ends_
             Some(json_error),
         ),
         (vec![started(), answer()], 1, Some(json_error)),
+        (vec![busy(503), refused(503), busy(429), answer()], 4, None),
+        (
+            vec![busy(503), refused(503), busy(503), refused(503), answer()],
+            4,
+            Some("busy"),
+        ),
+        (vec![refused(401), answer()], 1, Some("busy")),
+        (vec![busy(400), answer()], 1, Some("busy")),
+        (
+            vec![vec![text_chunk("half"), busy(503).remove(0)], answer()],
+            1,
+            Some("busy"),
+        ),
         (
             vec![broken("invalid authentication: 401"), answer()],
             1,
