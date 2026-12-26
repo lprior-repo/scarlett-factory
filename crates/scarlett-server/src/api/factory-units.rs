@@ -256,8 +256,6 @@ pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]
 mod factory_observability_trace_aggregate;
-#[path = "factory-scarlett-api-a2a.rs"]
-mod factory_scarlett_api_a2a;
 #[path = "factory-scarlett-api-gate.rs"]
 mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]

@@ -37,6 +37,11 @@ section gives the prices, the failure rules and the settlement commands.
 
 The normalized [Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) contains the endpoint contract, requirements, implementation status, and verification artifacts. The source bundle is available locally at `~/Downloads/12-19-Scarlett-v4-cleaned.zip`; do not copy it into this repository. Extract it outside the checkout only if you need an artifact not included with the normalized specification. Archived status and check results describe the `42db5275` baseline, not the current checkout. A passing contract model does not establish that the Rust implementation passes the same cases.
 
+The agent-to-agent (A2A) API was removed on 2026-12-24. The v4 bundle still lists
+its two operations (`get_api_well_known_agentId_agent_card_json` and
+`post_api_a2a_agentId`). The bundle is checksummed, so it is left as written.
+Those two operations are superseded.
+
 ## Verified Factory reviews
 
 The [Verified Factory v3 workspace](verification/verified-factory/README.md) includes
