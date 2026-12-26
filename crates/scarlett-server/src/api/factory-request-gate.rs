@@ -36,10 +36,6 @@ const ROUTES: &[Route] = &[
         methods: &["GET", "POST", "DELETE"],
     },
     Route {
-        path: "/web/channel-accounts",
-        methods: &["GET", "DELETE"],
-    },
-    Route {
         path: "/web/factory/projects/{id}/audit",
         methods: &["GET"],
     },
@@ -138,8 +134,6 @@ fn unmatched(request: &Request) -> Option<Response> {
     let method = request.method();
     let exempt = path.starts_with("/auth/")
         || *method == Method::POST && matches!(path, "/web/github/webhook" | "/web/gitlab/webhook")
-        || *method == Method::GET
-            && (path == "/connect/slack" || path.starts_with("/connect/slack/"))
         || path == "/signin"
         || path.starts_with("/assets/")
         || matches!(
@@ -240,8 +234,7 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         | "/web/config/providers"
         | "/web/config/models"
         | "/web/github/status"
-        | "/web/linear/status"
-        | "/web/channel-accounts" => None,
+        | "/web/linear/status" => None,
         _ => Some(AuthMode::Standard),
     }
 }

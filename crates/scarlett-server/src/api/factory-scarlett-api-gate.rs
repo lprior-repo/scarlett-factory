@@ -114,16 +114,10 @@ fn is_public_route(method: &Method, path: &str) -> bool {
                     | "/api/auth/refresh"
                     | "/api/auth/credentials/sign-in"
                     | "/api/auth/credentials/sign-up"
-            ) || is_slack_channel_webhook(path)
+            )
         }
         _ => false,
     }
-}
-
-fn is_slack_channel_webhook(path: &str) -> bool {
-    path.strip_prefix("/api/agent-controllers/")
-        .and_then(|rest| rest.strip_suffix("/channels/slack/webhook"))
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 fn registered_method(method: &Method, path: &str) -> bool {

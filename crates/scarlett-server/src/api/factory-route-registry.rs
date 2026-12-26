@@ -18,18 +18,9 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     (method == Method::GET
         && (matches!(
             path,
-            "/ready"
-                | "/web/verification"
-                | "/web/jira/status"
-                | "/web/jira/projects"
-                | "/web/slack/status"
-                | "/connect/slack"
-                | "/connect/slack/oidc/start"
-                | "/connect/slack/oidc/callback"
+            "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
         ) || path_matches("/web/jira/issues/:identifier", path)
             || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
-        || (method == Method::DELETE && path == "/web/channel-accounts")
-        || (method == Method::PATCH && path == "/web/channel-accounts/default-factory")
         || (method == Method::POST
             && (path == "/web/verification/review"
                 || path_matches("/web/user-sessions/:id/title", path)

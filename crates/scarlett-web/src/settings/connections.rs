@@ -310,25 +310,6 @@ struct LinearStatus {
     reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct Accounts {
-    accounts: Vec<Account>,
-    #[serde(rename = "canConnect")]
-    can_connect: bool,
-    reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct Account {
-    platform: String,
-    #[serde(rename = "externalTeamName")]
-    external_team_name: Option<String>,
-    #[serde(rename = "externalUserName")]
-    external_user_name: Option<String>,
-}
-
 fn workspace_name(workspace: &Value) -> Option<String> {
     match workspace {
         Value::String(name) => Some(name.clone()),
@@ -362,53 +343,6 @@ fn linear_card(status: &LinearStatus) -> Card {
     }
 }
 
-fn slack_card(accounts: &Accounts) -> Card {
-    let connected: Vec<String> = accounts
-        .accounts
-        .iter()
-        .filter(|account| account.platform == "slack")
-        .map(|account| {
-            let team = account
-                .external_team_name
-                .as_deref()
-                .filter(|name| !name.is_empty());
-            let user = account
-                .external_user_name
-                .as_deref()
-                .filter(|name| !name.is_empty());
-            match (team, user) {
-                (Some(team), Some(user)) => format!("{team} · {user}"),
-                (Some(team), None) => team.to_owned(),
-                (None, Some(user)) => user.to_owned(),
-                (None, None) => "Slack account".into(),
-            }
-        })
-        .collect();
-    let description = if !connected.is_empty() {
-        "Slack accounts connected to this factory."
-    } else if accounts.reason.as_deref() == Some("not_registered") {
-        "Slack is not registered with this service."
-    } else if accounts.can_connect {
-        "No Slack accounts are connected."
-    } else {
-        "No Slack accounts are registered with this service."
-    };
-    Card {
-        name: "Slack",
-        description: description.into(),
-        connected,
-        guidance: "Slack account status is read from the native service; this page does not initiate authorization.".into(),
-    }
-}
-fn slack_resource() -> Resource<Result<Card, String>> {
-    use_resource(|| async {
-        api::get::<Accounts>("/web/channel-accounts")
-            .await
-            .map(|accounts| slack_card(&accounts))
-            .map_err(|error| error.to_string())
-    })
-}
-
 #[component]
 pub(super) fn Connections() -> Element {
     let linear = use_resource(|| async {
@@ -417,7 +351,6 @@ pub(super) fn Connections() -> Element {
             .map(|status| linear_card(&status))
             .map_err(|error| error.to_string())
     });
-    let slack = slack_resource();
     let github = use_resource(|| async {
         api::get::<GithubStatus>("/web/github/status")
             .await
@@ -438,19 +371,9 @@ pub(super) fn Connections() -> Element {
         h1 { "Connections" }
         p { class: "muted", "Accounts this factory syncs work from, plus source-control connections available to this deployment." }
         Status { name: "Linear", card: linear.read().clone() }
-        Status { name: "Slack", card: slack.read().clone() }
         Status { name: "GitHub", card: github.read().clone() }
         GithubPatSettings {}
         Status { name: "GitLab", card: gitlab.read().clone() }
-    }
-}
-
-#[component]
-pub(super) fn SlackConnection() -> Element {
-    let slack = slack_resource();
-    rsx! {
-        h1 { "Slack" }
-        Status { name: "Slack", card: slack.read().clone() }
     }
 }
 
@@ -508,32 +431,5 @@ mod tests {
         let stale: LinearStatus =
             parse(r#"{"enabled":false,"connected":true,"workspace":{"name":"Acme"}}"#);
         assert!(linear_card(&stale).connected.is_empty());
-    }
-
-    #[test]
-    fn slack_card_names_slack_accounts_and_tells_service_states_apart() {
-        let accounts: Accounts = parse(
-            r#"{"accounts":[
-                {"platform":"slack","externalTeamName":"Acme HQ","externalUserName":"ada"},
-                {"platform":"slack","externalTeamName":"Acme HQ"},
-                {"platform":"slack","externalTeamName":"","externalUserName":"grace"},
-                {"platform":"slack"},
-                {"platform":"discord","externalTeamName":"Other"}
-            ],"canConnect":true}"#,
-        );
-        assert_eq!(
-            slack_card(&accounts).connected,
-            ["Acme HQ · ada", "Acme HQ", "grace", "Slack account"]
-        );
-
-        let unregistered: Accounts =
-            parse(r#"{"accounts":[],"canConnect":false,"reason":"not_registered"}"#);
-        let unconnectable: Accounts = parse(r#"{"accounts":[],"canConnect":false}"#);
-        let connectable: Accounts = parse(r#"{"accounts":[],"canConnect":true}"#);
-        let [first, second, third] = [unregistered, unconnectable, connectable]
-            .map(|accounts| slack_card(&accounts).description);
-        assert_ne!(first, second);
-        assert_ne!(second, third);
-        assert_ne!(first, third);
     }
 }

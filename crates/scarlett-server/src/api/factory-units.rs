@@ -799,10 +799,8 @@ fn local_auth_host(request: &Request) -> bool {
 
 fn plain_loopback_request(request: &Request) -> bool {
     let path = request.uri().path();
-    matches!(
-        path,
-        "/web/config/features" | "/web/linear/status" | "/web/channel-accounts"
-    ) || factory_request_gate::local_request(request)
+    matches!(path, "/web/config/features" | "/web/linear/status")
+        || factory_request_gate::local_request(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {
