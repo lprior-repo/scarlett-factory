@@ -44,7 +44,3 @@ pub fn base64url_lenient(value: &str) -> String {
     }
     String::from_utf8_lossy(&bytes).into_owned()
 }
-
-pub fn js_string_len(value: &str) -> usize {
-    value.chars().count()
-}

@@ -246,10 +246,7 @@ mod tests {
     }
 }
 
-async fn published(
-    storage: &ProjectReads,
-    id: &str,
-) -> Result<Option<Value>, sqlx::Error> {
+async fn published(storage: &ProjectReads, id: &str) -> Result<Option<Value>, sqlx::Error> {
     if let Some(agent) = super::factory_scarlett_api_agents::rendered_agent("agents", id) {
         return Ok(Some(agent));
     }

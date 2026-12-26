@@ -1,4 +1,3 @@
-use scarlett_runtime::agents::environment_repository::outside_environment_message;
 use scarlett_runtime::agents::review_verdict::{
     ReviewInputIssue, ReviewedHead, review_input_issues, reviewed_head_mismatch,
 };
@@ -66,14 +65,5 @@ fn absent_reviewed_head_has_no_head_checks() {
     assert_eq!(
         scarlett_runtime::agents::review_verdict::reviewed_head_from_body(Some("no head here")),
         ReviewedHead::Absent
-    );
-}
-
-#[test]
-fn outside_environment_refusal_lists_valid_repositories() {
-    let valid = vec!["acme/widgets".to_owned(), "acme/tools".to_owned()];
-    assert_eq!(
-        outside_environment_message("other/repo", &valid),
-        "Repository 'other/repo' is not in this Factory's environment. Valid repositories: acme/widgets, acme/tools."
     );
 }

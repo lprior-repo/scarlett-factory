@@ -7,7 +7,6 @@ mod search_fetch;
 mod session;
 mod surface;
 mod token;
-mod tool_metadata;
 
 pub use caller::{
     HttpStatus, McpCallerProfile, OrganizationMembership, OrganizationMembershipRequest,
@@ -37,8 +36,4 @@ pub use token::{
     JwtVerificationFailure, JwtVerificationRequest, McpCallerResolverPort, McpJwtVerifier,
     McpTokenIssuerDecoder, McpTokenVerificationError, McpTokenVerifier, RequiredClaim,
     VerifiedJwtClaims,
-};
-pub use tool_metadata::{
-    FACTORY_TOOL_ANNOTATIONS, McpToolMetadata, ToolAnnotations, tool_annotations,
-    visible_tool_metadata,
 };
