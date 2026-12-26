@@ -46,18 +46,8 @@ impl Board {
         let Some(phase) = self.phases.get(key) else {
             return false;
         };
-        let goal = phase.pointer("/runner/goal").is_some_and(truthy);
-        let exit_tool = phase.get("exitTool").is_some_and(truthy);
-        goal || exit_tool
-    }
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
+        // Board compilation only accepts an object for either one.
+        phase.pointer("/runner/goal").is_some_and(Value::is_object)
+            || phase.get("exitTool").is_some_and(Value::is_object)
     }
 }
