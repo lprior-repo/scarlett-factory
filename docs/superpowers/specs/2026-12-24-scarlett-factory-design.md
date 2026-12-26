@@ -1568,3 +1568,26 @@ Treat reductions in repeated prefill, irrelevant context, duplicate builds, netw
 | 4 | High-speed communication | Identify a measured transport bottleneck and demonstrate an end-to-end improvement over the simpler transport. |
 
 Recursive improvement spans every stage after the baseline. Use AWS Inventory Rust for real workloads and Scarlett for controlled self-improvement. Start with the observed constraint, not the most impressive technology. If a simpler design wins, retain it and record why.
+
+## 47. Independent presentation and financial-report acceptance
+
+This section is a release-quality standard for independently testable, non-weapon presentation, accessibility, formatting, and financial-report calculations only. It neither specifies nor extends agent execution, control, deployment, or ballistics behavior.
+
+The intended final state for these components is a trustworthy Rust implementation with explicit domain contracts, correct and accessible rendered results, and reproducible evidence for each acceptance claim. Prefer small pure functions and existing maintained libraries over duplicate implementations. Separate calculation from rendering and external effects.
+
+Acceptance evidence is specific to the property being checked:
+
+| Evidence | What it establishes |
+| --- | --- |
+| Reviewed domain contract | The expected inputs, outputs, boundaries and error semantics are stated. |
+| TLA+ where a benign component has meaningful state | Model invariants are checked within the stated model and configuration; this is not proof of arbitrary Rust code. |
+| Rocq (formerly Coq), Verus and Flux where applicable | Mathematical lemmas or contracts support the exact relevant production calculation; assumptions and excluded paths are explicit. |
+| Kani | Bounded checks on the relevant Rust function; record bounds and what was not proved. |
+| Titania lint and ordinary Rust checks | The applicable source passes the stated lint, compile and test configuration. |
+| Regression, property, fuzz and mutation tests | Reproduce an observed defect, check boundary cases and demonstrate that an intentionally incorrect implementation is rejected. |
+| Deterministic fixtures and rendered UI checks | Identical sanitized financial or display inputs produce equivalent expected results; accessibility and visible error states are checked. |
+| Independent review and measured performance | A reviewer examines the claims and evidence. Compare equivalent workloads using peak memory, latency and CPU; no performance claim without measurement. |
+
+For these independent components, maintain a requirement-to-evidence record anchored to the exact commit and applicable tool versions. Use explicit statuses: not assessed, blocked, failed, verified within a stated scope. Record counterexamples, reproduction results, and limitations; an LLM's approval, a merged PR, or a green isolated proof alone does not establish release acceptance. Do not count a mathematical model as coverage of an unverified code path or report missing data as zero.
+
+Release acceptance for this section requires the relevant contracts, checks and UI/report outputs to agree, with no unresolved discrepancy in the claimed scope. The broader project remains subject to separate acceptance decisions; completion of this section must not be interpreted as verifying or authorizing the entire system.
