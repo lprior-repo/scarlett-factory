@@ -447,16 +447,4 @@
         path: "/web/telemetry/activity",
         methods: &["POST"],
     },
-    Route {
-        path: "/web/voice/settings",
-        methods: &["GET", "PUT"],
-    },
-    Route {
-        path: "/web/voice/transcribe",
-        methods: &["POST"],
-    },
-    Route {
-        path: "/web/voice/live-session",
-        methods: &["POST"],
-    },
 ]

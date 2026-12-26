@@ -23,10 +23,7 @@ pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
     crate::units::factory_model_preferences::ensure_schema(pool)
         .await
         .map_err(boot_error)?;
-    crate::units::factory_web_voice::ensure_schema(pool)
-        .await
-        .map_err(boot_error)?;
-    crate::units::factory_status_voice::ensure_schema(pool)
+    crate::units::factory_status::ensure_schema(pool)
         .await
         .map_err(boot_error)?;
     crate::units::factory_intake_init::ensure_schema(pool)
@@ -63,9 +60,6 @@ mod tests {
         "model_provider_credentials",
         "oauth_login_sessions",
         "user_default_models",
-        "voice_settings",
-        "voice_live_mint_quota",
-        "voice_live_mint_quota_slots",
         "source_control_installations",
         "intake_source_subscriptions",
         "intake_org_settings",

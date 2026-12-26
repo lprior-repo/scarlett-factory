@@ -242,8 +242,6 @@ mod factory_scarlett_api_agent_controller;
 mod factory_scarlett_api_agent_generate;
 #[path = "factory-scarlett-api-agent-subscribe.rs"]
 mod factory_scarlett_api_agent_subscribe;
-#[path = "factory-scarlett-api-agent-voice.rs"]
-mod factory_scarlett_api_agent_voice;
 #[path = "factory-scarlett-api-agents.rs"]
 mod factory_scarlett_api_agents;
 #[path = "factory-scarlett-api-background-tasks.rs"]
@@ -568,8 +566,8 @@ mod factory_source_control_settings_write_route;
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
-#[path = "factory-status-voice.rs"]
-pub(crate) mod factory_status_voice;
+#[path = "factory-status.rs"]
+pub(crate) mod factory_status;
 #[path = "factory-stored-judge-runtime.rs"]
 pub(crate) mod factory_stored_judge_runtime;
 #[path = "factory-tenant-model-fallback.rs"]
@@ -583,8 +581,6 @@ mod factory_turn_review;
 mod factory_web_jira_routes;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
-#[path = "factory-web-voice.rs"]
-pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 pub(crate) use factory_webhooks::{run_github_backlog, run_gitlab_backlog, run_notifications};
