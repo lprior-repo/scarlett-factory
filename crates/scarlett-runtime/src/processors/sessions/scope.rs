@@ -47,10 +47,6 @@ pub struct Scope {
     pub origin: Option<Origin>,
 }
 
-fn truthy(value: Option<&str>) -> Option<&str> {
-    value.filter(|v| !v.is_empty())
-}
-
 fn identity_of(row: &SessionRow) -> SessionIdentity {
     SessionIdentity {
         session_id: row.session_id.clone(),
@@ -70,9 +66,9 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
         return Ok(None);
     };
     let (Some(session_id), Some(resource_id), Some(thread_id)) = (
-        truthy(controller.session_id.as_deref()),
-        truthy(controller.resource_id.as_deref()),
-        truthy(controller.thread_id.as_deref()),
+        crate::non_empty(controller.session_id.as_deref()),
+        crate::non_empty(controller.resource_id.as_deref()),
+        crate::non_empty(controller.thread_id.as_deref()),
     ) else {
         return Ok(None);
     };
@@ -85,7 +81,7 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
     let Some(row) = store.session_by_id(session_id)? else {
         return Ok(None);
     };
-    let Some(project_id) = truthy(row.factory_project_id.as_deref()) else {
+    let Some(project_id) = crate::non_empty(row.factory_project_id.as_deref()) else {
         return Ok(None);
     };
     if let Caller::Known { org_id, .. } = caller
@@ -95,8 +91,8 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
     }
 
     let origin = match (
-        truthy(row.origin_session_id.as_deref()),
-        truthy(row.origin_thread_id.as_deref()),
+        crate::non_empty(row.origin_session_id.as_deref()),
+        crate::non_empty(row.origin_thread_id.as_deref()),
     ) {
         (Some(session), Some(thread)) => Some(Origin {
             session_id: session.to_owned(),
@@ -105,8 +101,11 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
         _ => None,
     };
 
-    let run_bound = if truthy(row.origin_session_id.as_deref()).is_none() {
-        match (truthy(Some(&row.org_id)), truthy(Some(project_id))) {
+    let run_bound = if crate::non_empty(row.origin_session_id.as_deref()).is_none() {
+        match (
+            crate::non_empty(Some(&row.org_id)),
+            crate::non_empty(Some(project_id)),
+        ) {
             (Some(org), Some(project)) => store.has_run_binding(org, project, &row.session_id)?,
             _ => false,
         }

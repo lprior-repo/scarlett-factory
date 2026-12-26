@@ -65,8 +65,9 @@ pub fn render_work_item(input: &RenderInput<'_>) -> Result<String, Thrown> {
             js::json_stringify(title.unwrap_or(&Value::Null))
         )
     };
-    let key = field(work_item, "key").filter(|v| js::truthy(Some(v)));
-    let url = field(field(Some(item), "externalSource"), "url").filter(|v| js::truthy(Some(v)));
+    let key = field(work_item, "key").filter(|v| crate::non_empty_str(v).is_some());
+    let url = field(field(Some(item), "externalSource"), "url")
+        .filter(|v| crate::non_empty_str(v).is_some());
     let session = session_url(
         input.public_origin,
         &binding.factory_project_id,

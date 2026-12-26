@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use crate::memory::js::truthy;
 use crate::memory::om::buffering::max_message_timestamp_ms;
 use crate::memory::om::message::OmMessage;
 use crate::memory::om::observation_groups::ObservationGroup;
@@ -202,11 +201,10 @@ pub fn message_has_visible_content(message: &OmMessage) -> Result<bool, ComposeE
             let Some(kind) = field(part, "type") else {
                 continue;
             };
-            if !truthy(Some(kind)) {
-                continue;
-            }
-            let Value::String(kind) = kind else {
-                return Err(ComposeError::NonStringPartType);
+            let kind = match kind {
+                Value::String(kind) if !kind.is_empty() => kind,
+                Value::String(_) | Value::Null => continue,
+                _ => return Err(ComposeError::NonStringPartType),
             };
             if !kind.starts_with("data-") && kind != "step-start" {
                 return Ok(true);
@@ -214,7 +212,9 @@ pub fn message_has_visible_content(message: &OmMessage) -> Result<bool, ComposeE
         }
         return Ok(false);
     }
-    Ok(truthy(field(content, "content")))
+    Ok(field(content, "content")
+        .and_then(crate::non_empty_str)
+        .is_some())
 }
 
 fn field<'v>(value: &'v Value, key: &str) -> Option<&'v Value> {

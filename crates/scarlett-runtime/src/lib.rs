@@ -59,3 +59,8 @@ pub mod workspace_sandbox;
 pub(crate) fn non_empty_str(value: &serde_json::Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }
+
+/// A string that is present and not empty.
+pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.is_empty())
+}
