@@ -1010,7 +1010,6 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_status_routes::router(Arc::clone(
             &integration_readiness,
         )))
-        .merge(factory_web_voice::routes())
         .merge(factory_web_channel_account_routes::router())
         .merge(factory_web_jira_routes::router())
         .merge(factory_web_project_routes::router(boards))
