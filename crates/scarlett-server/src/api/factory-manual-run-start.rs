@@ -582,31 +582,18 @@ async fn source_card_id(
 }
 
 fn external_source_key(source: Option<&Value>) -> Option<String> {
-    if !js_truthy(source) {
-        return None;
-    }
-    let field = |key: &str| source.and_then(|value| value.get(key));
-    let workspace = if js_truthy(field("workspaceId")) {
-        format!("{}:", js_string(field("workspaceId")))
-    } else {
-        String::new()
-    };
+    let source = source?.as_object()?;
+    let field = |key: &str| source.get(key);
+    let workspace = field("workspaceId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map_or_else(String::new, |id| format!("{id}:"));
     Some(format!(
         "{}:{}:{workspace}{}",
         js_string(field("integrationId")),
         js_string(field("type")),
         js_string(field("externalId")),
     ))
-}
-
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
 }
 
 fn js_string(value: Option<&Value>) -> String {

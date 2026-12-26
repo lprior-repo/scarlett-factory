@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::super::factory_js_text::is_whitespace;
-use super::issue_result::{array, insert_if_present, trimmed_name, truthy};
+use super::issue_result::{array, insert_if_present, trimmed_name, username};
 
 pub(super) fn project_merge_request(number: u64, upstream: &Value) -> Result<Value, &'static str> {
     if upstream.is_null() {
@@ -41,9 +41,8 @@ fn display_name(user: Option<&Value>) -> Result<Value, &'static str> {
     let Some(user) = user.filter(|value| !value.is_null()) else {
         return Ok(Value::Null);
     };
-    let username = user.get("username");
-    if let Some(username) = username.filter(|value| truthy(value)) {
-        return Ok(username.clone());
+    if let Some(username) = username(user) {
+        return Ok(Value::String(username.to_owned()));
     }
     Ok(trimmed_name(Some(user))?.map_or(Value::Null, |name| Value::String(name.to_owned())))
 }
