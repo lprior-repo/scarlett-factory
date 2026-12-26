@@ -188,7 +188,7 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
     assert_eq!(openapi["servers"][0]["url"], "/api");
     assert_eq!(
         openapi["paths"].as_object().map(serde_json::Map::len),
-        Some(312)
+        Some(307)
     );
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
