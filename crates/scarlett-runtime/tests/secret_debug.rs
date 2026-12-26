@@ -1,7 +1,6 @@
 //! `{:?}` on a value that holds a credential must never print the credential.
 
 use scarlett_runtime::linear::{oauth, refresh};
-use scarlett_runtime::slack::connect::OidcConfig;
 use scarlett_runtime::workspace_sandbox::repository::RepoPlan;
 
 const SECRET: &str = "not-a-real-secret-value";
@@ -34,12 +33,6 @@ fn debug_output_hides_credentials() {
         scope: None,
         workspace_name: None,
         workspace_url_key: None,
-    });
-    assert_hidden(&OidcConfig {
-        client_id: "client".to_owned(),
-        client_secret: secret(),
-        redirect_base_url: "http://localhost".to_owned(),
-        ui_origin: None,
     });
     assert_hidden(&RepoPlan {
         clone_url: "https://example.invalid/repo.git".to_owned(),

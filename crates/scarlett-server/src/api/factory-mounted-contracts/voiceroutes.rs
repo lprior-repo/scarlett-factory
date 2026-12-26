@@ -440,17 +440,3 @@ async fn mounted_voice_setting_write_persists_selection_after_startup_migration(
     assert!(slots_exist);
     Ok(())
 }
-
-#[tokio::test]
-async fn mounted_channel_accounts_get_reports_unregistered_state() -> TestResult {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-
-    let (status, accounts) = send(&router, Method::GET, "/web/channel-accounts", None).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        accounts,
-        json!({"accounts":[],"canConnect":false,"reason":"not_registered"})
-    );
-    Ok(())
-}

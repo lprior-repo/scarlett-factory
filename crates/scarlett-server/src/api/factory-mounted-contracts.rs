@@ -119,8 +119,6 @@ mod authpolicies;
 mod authsurface;
 #[path = "factory-mounted-contracts/browserstream.rs"]
 mod browserstream;
-#[path = "factory-mounted-contracts/channelplatforms.rs"]
-mod channelplatforms;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
 mod controllergoals;
 #[path = "factory-mounted-contracts/controllernotifications.rs"]

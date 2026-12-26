@@ -45,9 +45,6 @@ mod api_schedule_routes;
 mod api_score_routes;
 #[path = "factory-api-stored-routes.rs"]
 mod api_stored_routes;
-#[cfg(test)]
-#[path = "factory-channel-accounts-tests.rs"]
-mod channel_accounts_tests;
 #[path = "factory-api-agent-builder-routes.rs"]
 mod factory_api_agent_builder_routes;
 #[path = "factory-api-provider-routes.rs"]
@@ -60,8 +57,6 @@ mod factory_model_config_routes;
 mod factory_telemetry_activity;
 #[path = "factory-api-vector-routes.rs"]
 mod factory_vector_routes;
-#[path = "factory-web-channel-account-routes.rs"]
-mod factory_web_channel_account_routes;
 #[path = "factory-web-health-routes.rs"]
 mod factory_web_health_routes;
 #[path = "factory-web-project-routes.rs"]
@@ -993,7 +988,6 @@ pub(super) fn router_with_provider_registry(
         .merge(agent_api_routes::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
-        .merge(api_auth_routes::channel_routes())
         .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
         .merge(api_schedule_routes::system_router())
@@ -1011,7 +1005,6 @@ pub(super) fn router_with_provider_registry(
             &integration_readiness,
         )))
         .merge(factory_web_voice::routes())
-        .merge(factory_web_channel_account_routes::router())
         .merge(factory_web_jira_routes::router())
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())

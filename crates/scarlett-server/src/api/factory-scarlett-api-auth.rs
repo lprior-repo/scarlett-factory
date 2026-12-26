@@ -1,5 +1,5 @@
 use axum::Extension;
-use axum::extract::{Path, Request};
+use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::http::header::LOCATION;
 use axum::response::Response;
@@ -451,31 +451,6 @@ fn github_redirect(request: Request, location: &str) -> Response {
     response
 }
 
-pub(super) async fn platforms(request: Request) -> Response {
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
-    native_json(StatusCode::OK, json!([]), request.headers())
-}
-pub(super) async fn installations(Path(platform): Path<String>, request: Request) -> Response {
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": format!("Channel \"{platform}\" is not registered. Available: none")}),
-        request.headers(),
-    )
-}
-
 pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
     let path = request.uri().path().to_owned();
     if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
@@ -586,71 +561,6 @@ fn callback(request: Request) -> Response {
     }
     super::add_cors(request.headers(), response.headers_mut());
     response
-}
-
-pub(super) async fn channel_action(request: Request) -> Response {
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
-    let path = request.uri().path().to_owned();
-    if request.method() == axum::http::Method::POST && path.ends_with("/connect") {
-        let headers = request.headers().clone();
-        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
-            Ok(bytes) => bytes,
-            Err(_) => return payload_too_large(&headers),
-        };
-        let value = match parse_json_body(&headers, &bytes) {
-            Ok(value) => value,
-            Err(response) => return response,
-        };
-        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
-            return root_object_error(&headers, received_type(value.as_ref()));
-        };
-        if object
-            .get("agentId")
-            .and_then(serde_json::Value::as_str)
-            .is_none()
-        {
-            return expected_string_error(
-                &headers,
-                "agentId",
-                received_type(object.get("agentId")),
-            );
-        }
-        if let Some(field) = object
-            .keys()
-            .find(|field| !matches!(field.as_str(), "agentId" | "options"))
-        {
-            return field_validation_error(&headers, field, "Unrecognized key");
-        }
-        if let Some(options) = object.get("options")
-            && !options.is_object()
-        {
-            return field_validation_error(
-                &headers,
-                "options",
-                &format!(
-                    "Invalid input: expected object, received {}",
-                    received_type(Some(options))
-                ),
-            );
-        }
-        return channel_not_found(&headers, &path);
-    }
-    channel_not_found(request.headers(), &path)
-}
-
-fn channel_not_found(headers: &axum::http::HeaderMap, path: &str) -> Response {
-    let platform = path.split('/').nth(3).map_or("", |platform| platform);
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": format!("Channel \"{platform}\" is not registered. Available: none")}),
-        headers,
-    )
 }
 
 pub(super) async fn v1_routes(request: Request) -> Response {

@@ -169,8 +169,6 @@ enum Route {
         new: Option<String>,
         board: Option<String>,
     },
-    #[route("/factories/:project_id/settings/connections/slack")]
-    SettingsSlack { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
     #[route("/factories/:project_id/work/skills")]
@@ -810,11 +808,6 @@ fn BoardNewSkill(project_id: String, board_id: String) -> Element {
 }
 
 #[component]
-fn SettingsSlack(project_id: String) -> Element {
-    rsx! { settings::SlackSettingsPage { project_id } }
-}
-
-#[component]
 fn SettingsIndex(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
 }
@@ -1095,10 +1088,6 @@ mod tests {
         assert!(matches!(
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
-        ));
-        assert!(matches!(
-            route("/factories/f1/settings/connections/slack"),
-            Route::SettingsSlack { project_id } if project_id == "f1"
         ));
         for page in ["models", "preferences"] {
             assert!(matches!(

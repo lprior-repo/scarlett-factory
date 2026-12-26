@@ -22,16 +22,6 @@ pub fn is_navigation_request(path: &str, accept: Option<&str>) -> bool {
     accept.unwrap_or("").contains("text/html")
 }
 
-fn is_signature_verifying_channel_webhook(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/api/agent-controllers/") else {
-        return false;
-    };
-    match rest.split_once('/') {
-        Some((controller, tail)) => !controller.is_empty() && tail == "channels/slack/webhook",
-        None => false,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GateDecision {
     Next,
@@ -52,12 +42,6 @@ pub fn gate_decision(
         return GateDecision::Next;
     }
     if method == "POST" && (path == "/web/github/webhook" || path == "/web/gitlab/webhook") {
-        return GateDecision::Next;
-    }
-    if method == "POST" && is_signature_verifying_channel_webhook(path) {
-        return GateDecision::Next;
-    }
-    if method == "GET" && (path == "/connect/slack" || path.starts_with("/connect/slack/")) {
         return GateDecision::Next;
     }
     if method == "GET" && path == "/login" {
