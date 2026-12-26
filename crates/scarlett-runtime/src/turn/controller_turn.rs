@@ -686,6 +686,7 @@ impl AsyncTurn<'_, '_, '_> {
             return Ok(RoundControl::Break(ControllerEnd::BudgetExhausted));
         };
         *remaining = budget;
+        let busy = self.busy.take();
         let reply = self.deps.provider.stream(request, &self.deps.cancel).await;
         if !matches!(&reply, Ok(AsyncChatReply::Status { .. })) {
             let Value::Array(messages) = request["messages"].take() else {
@@ -705,7 +706,7 @@ impl AsyncTurn<'_, '_, '_> {
                     return Ok(RoundControl::Continue);
                 }
                 let unpaid = error.0 == FundingError::AttemptAllowanceExceeded.to_string();
-                let error = self.busy.take().filter(|_| unpaid).unwrap_or(error);
+                let error = busy.filter(|_| unpaid).unwrap_or(error);
                 Err(ControllerRoundError::Persist(StepFailure::provider(error)))
             }
             Ok(AsyncChatReply::Status {
@@ -975,7 +976,6 @@ impl AsyncTurn<'_, '_, '_> {
                     return Ok(RoundControl::Break(ControllerEnd::Finish("complete")));
                 }
                 self.empty_replies = 0;
-                self.busy = None;
                 let mid = message.unwrap_or_else(|| self.deps.ids.next_id());
                 let now = self.deps.clock.now();
                 let calls: Vec<_> = calls.into_values().collect();
@@ -1049,7 +1049,6 @@ impl AsyncTurn<'_, '_, '_> {
             return false;
         }
         self.empty_replies += 1;
-        self.busy = None;
         true
     }
 
