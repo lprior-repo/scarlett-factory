@@ -77,7 +77,6 @@ pub mod slack_settings_link;
 pub mod stream_v4_usage;
 mod utf16_json_error_position;
 pub mod v8_json_diagnostic;
-pub mod vector_filter;
 pub mod workflow_checkpoint;
 pub mod workflow_dynamic_graph;
 pub mod workflow_foreach;
