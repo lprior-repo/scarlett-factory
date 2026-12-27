@@ -939,6 +939,7 @@ async fn guarded_settlement_release_interrupts_backlog_pacing()
     Ok(())
 }
 
+#[tokio::test]
 async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycle() {
     let broker = MemoryBroker::new();
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);

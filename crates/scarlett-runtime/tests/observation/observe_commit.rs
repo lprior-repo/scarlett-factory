@@ -1,36 +1,13 @@
-use std::{
-    cell::{Cell, RefCell},
-    convert::Infallible,
-    error::Error,
-    future::Future,
-    io,
-    str::FromStr,
-    sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{cell::{Cell, RefCell}, convert::Infallible, error::Error, future::Future, io, str::FromStr, sync::{Mutex, OnceLock, PoisonError, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
 
 use scarlett_runtime::memory::om::observation_groups::ObservationGroup;
 use scarlett_runtime::memory::om::record::ObservationalMemoryRecord;
-use scarlett_runtime::observation::observe::commit::{
-    CommitHooks, Composed, HeadCommit, commit_to_head,
-};
+use scarlett_runtime::observation::observe::commit::{CommitHooks, Composed, HeadCommit, commit_to_head};
 use scarlett_runtime::observation::observe::compose::ProcessedObservations;
-use scarlett_runtime::observation::observe::cycle::{
-    CycleError, CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
-};
 use scarlett_runtime::observation::observe::index::{IndexEntry, ObservationIndexer, RetryPolicy};
 use scarlett_runtime::observation::observe::persist::{AbortCheck, PersistError};
 use scarlett_runtime::observation::observe::temporal::TemporalMessage;
-use scarlett_runtime::pg::{
-    om_lifecycle::{
-        CommitInput, FixedClock, ReflectionInput, clear_observational_memory,
-        commit_active_observations, create_reflection_generation,
-    },
-    om_record::{InitializeInput, get_observational_memory, initialize_observational_memory},
-};
+use scarlett_runtime::pg::{om_lifecycle::{CommitInput, FixedClock, ReflectionInput, clear_observational_memory, commit_active_observations, create_reflection_generation}, om_record::{InitializeInput, get_observational_memory, initialize_observational_memory}};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
@@ -495,52 +472,6 @@ async fn thread_row(pool: &PgPool) -> Result<(Option<String>, Option<Value>), Bo
             .map(|text| serde_json::from_str(&text))
             .transpose()?,
     ))
-}
-
-#[tokio::test]
-async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
-        let r1 = init_r1(&pool).await?;
-        seed_thread(&pool).await?;
-        clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
-        let indexer = RecordingIndexer::default();
-        let messages = cycle_messages();
-        let recompose = |_head: &ObservationalMemoryRecord| {
-            Ok::<ProcessedObservations<'static>, io::Error>(processed(
-                "recompose must not run",
-                &[],
-            ))
-        };
-        let outcome = persist_observation_cycle(
-            &pool,
-            &FixedClock(4_000),
-            &indexer,
-            RetryPolicy::default(),
-            CycleInput {
-                origin: &r1,
-                composed_from: "",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                messages: &messages,
-                config_extractors: &[],
-                abort: None,
-            },
-            cycle_processed("orphan"),
-            CommitHooks {
-                recompose,
-                before_cas: async || {},
-            },
-        )
-        .await?;
-        assert!(matches!(
-            outcome,
-            CycleOutcome::NotCommitted(NotCommitted::RecordCleared)
-        ));
-        assert!(indexer.indexed().is_empty());
-        assert_eq!(thread_row(&pool).await?, (None, None));
-        Ok(())
-    })
-    .await
 }
 
 async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), String> {

@@ -69,6 +69,7 @@ async fn unsupported_browser_routes_reject_agents_even_when_runtime_is_enabled()
     Ok(())
 }
 
+#[tokio::test]
 async fn close_and_ticket_routes_are_not_fabricated_without_browser_stream_service() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

@@ -811,7 +811,7 @@ impl ArtifactStore {
         #[cfg(unix)]
         let shard = self.open_shard_dir("indexes", &digest[..2], write)?;
         #[cfg(unix)]
-        let shard = {
+        let _shard = {
             if write {
                 shard.lock()?
             } else {
