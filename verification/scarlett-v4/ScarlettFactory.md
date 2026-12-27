@@ -1054,7 +1054,7 @@ The following names identify existing operator commands in the earlier transfer 
 | `bash check-evidence.sh` | Independently checks the archive, parent and published test from fresh directories. It performs no inference. |
 | `bash scarlett.sh down` | Stops the evaluation app and database. Stop the model separately. Retain private state for a planned restart. |
 
-For the newer repository checkout, the checked-in witness is `scripts/verified-one.sh` with `scripts/with-compiler.sh`. The kit launcher is an external operator helper. A future unified Rust acceptance command is a deliverable of M1.
+For the newer repository checkout, the checked-in witness is `scripts/verified-one.sh`. The Rust acceptance driver performs host compiler and namespace preflight itself. The kit launcher is an external operator helper.
 
 ### 4 · Inspect the evidence
 
@@ -9001,7 +9001,7 @@ DocRunbook ==
           port |-> 45731,
           role |-> "Trusted fixture repository and branch only"]>>],
     use_the_kit_entry_points |-> [notes |-> <<"The following names identify existing operator commands in the earlier transfer kit. Run them from its extracted directory in order. Stop on the first unexpected failure.",
-        "For the newer repository checkout, the checked-in witness is scripts/verified-one.sh with scripts/with-compiler.sh. The kit launcher is an external operator helper. A future unified Rust acceptance command is a deliverable of M1.">>,
+        "For the newer repository checkout, the checked-in witness is scripts/verified-one.sh. The Rust acceptance driver performs host compiler and namespace preflight itself. The kit launcher is an external operator helper.">>,
       operations |-> <<[entrypoint |-> "bash scarlett.sh doctor",
           expected |-> "Toolchain, utilities, PostgreSQL tools and model listing are available."],
         [entrypoint |-> "bash scarlett.sh build",
