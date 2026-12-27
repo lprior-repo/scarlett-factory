@@ -2485,7 +2485,6 @@ mod tests {
             ).execute(&pool).await?;
             let mut tx = pool.begin().await?;
             funding::ensure_schema_in(&mut tx).await?;
-            lineage::ensure_schema_in(&mut tx).await?;
             archive::ensure_schema_in(&mut tx).await?;
             tx.commit().await?;
 
