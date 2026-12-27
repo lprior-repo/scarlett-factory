@@ -97,8 +97,6 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
-#[path = "factory-credential-writer.rs"]
-mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 pub(crate) mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
