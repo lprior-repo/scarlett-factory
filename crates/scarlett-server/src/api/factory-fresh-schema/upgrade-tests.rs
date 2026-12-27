@@ -914,10 +914,14 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     let concurrent_dir = directory.path().join("concurrent backups");
     let mut first = command("backup-native.sh")
         .env("BACKUP_TEST_DELAY", "1")
+        .arg("--env-file")
+        .arg(&env_file)
         .arg(&concurrent_dir)
         .spawn()?;
     let mut second = command("backup-native.sh")
         .env("BACKUP_TEST_DELAY", "1")
+        .arg("--env-file")
+        .arg(&env_file)
         .arg(&concurrent_dir)
         .spawn()?;
     let first_output = first.wait_with_output()?;
