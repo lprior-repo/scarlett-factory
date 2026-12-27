@@ -513,7 +513,7 @@ async fn trace_alias_shadow_column_cannot_forge_older_version() -> TestResult<()
             .await?;
     let error = trace_changes::install(&pool)
         .await
-        .expect_err("actual [2] ledger must refuse, not downgrade to Older [1]");
+        .expect_err("actual [2] ledger must refuse, not downgrade to Legacy [1]");
     assert_eq!(
         protocol_message(error).await?,
         "trace ledger version set [2] is not supported"

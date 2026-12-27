@@ -308,8 +308,8 @@ impl Display for Indeterminate {
         match self {
             Self::PayloadUnparseable => formatter.write_str("payload unparseable"),
             Self::PayloadNotObject => formatter.write_str("payload is not an object"),
-            Self::OlderFallbackBody => formatter.write_str("older fallback string body"),
-            Self::OlderFallbackSynthetic => formatter.write_str("older synthetic empty output"),
+            Self::OlderFallbackBody => formatter.write_str("legacy fallback string body"),
+            Self::OlderFallbackSynthetic => formatter.write_str("legacy synthetic empty output"),
             Self::MissingStatus => formatter.write_str("no explicit body status"),
             Self::MalformedStatus => formatter.write_str("body status is not a string"),
             Self::MissingResponseId => formatter.write_str("no non-empty response id"),

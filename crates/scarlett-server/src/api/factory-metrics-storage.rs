@@ -40,7 +40,7 @@ impl std::fmt::Display for MetricsStorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sql(error) => write!(f, "{error}"),
-            Self::OlderReviewPlacement { id } => write!(f, "older review placement for {id}"),
+            Self::OlderReviewPlacement { id } => write!(f, "legacy review placement for {id}"),
             Self::MissingWorkItem { id } => write!(f, "no work item for card {id}"),
             Self::MalformedRow { id, field } => write!(f, "malformed card {id} field {field}"),
             Self::UnparsableTimestamp { id, field } => {

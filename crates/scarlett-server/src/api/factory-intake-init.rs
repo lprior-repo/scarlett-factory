@@ -450,7 +450,7 @@ fn is_identifier(name: &str) -> bool {
 }
 
 pub(super) fn unsupported(detail: &str) -> sqlx::Error {
-    sqlx::Error::Protocol(format!("unsupported older intake data: {detail}"))
+    sqlx::Error::Protocol(format!("unsupported legacy intake data: {detail}"))
 }
 
 #[cfg(test)]

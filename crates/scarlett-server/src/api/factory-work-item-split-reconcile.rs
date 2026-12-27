@@ -8,14 +8,14 @@ use super::{SplitCard, insert_board_item, insert_source, insert_work_item, split
 pub(crate) enum Error {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("cannot complete older split: card {id} ({org}/{project}) has a malformed source")]
+    #[error("cannot complete legacy split: card {id} ({org}/{project}) has a malformed source")]
     MalformedSource {
         id: String,
         org: String,
         project: String,
     },
     #[error(
-        "cannot complete older split: card {id} ({org}/{project}) has a conflicting normalized card, work-item link, or tombstone"
+        "cannot complete legacy split: card {id} ({org}/{project}) has a conflicting normalized card, work-item link, or tombstone"
     )]
     InvalidDisposition {
         id: String,
@@ -23,20 +23,20 @@ pub(crate) enum Error {
         project: String,
     },
     #[error(
-        "cannot complete older split: source for card {id} ({org}/{project}) is already owned; resolve the source identity before restarting"
+        "cannot complete legacy split: source for card {id} ({org}/{project}) is already owned; resolve the source identity before restarting"
     )]
     SourceConflict {
         id: String,
         org: String,
         project: String,
     },
-    #[error("cannot complete older split: older card {id} ({org}/{project}) could not be decoded")]
+    #[error("cannot complete legacy split: legacy card {id} ({org}/{project}) could not be decoded")]
     MalformedCard {
         id: String,
         org: String,
         project: String,
     },
-    #[error("work items changed during the older split; stop older writers and restart to resume")]
+    #[error("work items changed during the legacy split; stop legacy writers and restart to resume")]
     OlderChanged,
 }
 

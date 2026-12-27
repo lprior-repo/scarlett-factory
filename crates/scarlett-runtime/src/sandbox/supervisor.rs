@@ -1461,10 +1461,10 @@ mod tests {
             },
         )?;
         let JobToolchain::OlderData(first_path) = first else {
-            return Err("older selector unexpectedly used the compiler image".into());
+            return Err("legacy selector unexpectedly used the compiler image".into());
         };
         let JobToolchain::OlderData(second_path) = second else {
-            return Err("older selector unexpectedly used the compiler image".into());
+            return Err("legacy selector unexpectedly used the compiler image".into());
         };
         assert_ne!(first_path, second_path);
         assert_eq!(fs::read(first_path.join("bin/cargo"))?, b"source cargo");

@@ -811,7 +811,7 @@ async fn upgraded_scarlett_scorers_preserves_older_rows_and_adds_nullable_owner_
     let altered = super::reconcile_scarlett_tables(&pool).await?;
     assert_eq!(
         altered, 1,
-        "reconcile must add the userId owner column to exactly the older scarlett_scorers table"
+        "reconcile must add the userId owner column to exactly the legacy scarlett_scorers table"
     );
 
     let row: (String, String, f64, Option<String>) = sqlx::query_as(
@@ -824,7 +824,7 @@ async fn upgraded_scarlett_scorers_preserves_older_rows_and_adds_nullable_owner_
     assert_eq!(row.2, 0.75);
     assert_eq!(
         row.3, None,
-        "older row keeps NULL ownership; reconcile must not backfill"
+        "legacy row keeps NULL ownership; reconcile must not backfill"
     );
 
     let column: (String, String, Option<String>) = sqlx::query_as(

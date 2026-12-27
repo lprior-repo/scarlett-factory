@@ -944,7 +944,7 @@ mod tests {
             {"by": "local"},
             {"stage": "review", "by": "local"},
             {"stage": "done"},
-            "older entry"
+            "legacy entry"
         ]);
         let review = row("review".into(), history.clone());
 
@@ -960,7 +960,7 @@ mod tests {
                 {"by": "local"},
                 {"stage": "pr-review", "by": "local"},
                 {"stage": "done"},
-                "older entry"
+                "legacy entry"
             ])
         );
 

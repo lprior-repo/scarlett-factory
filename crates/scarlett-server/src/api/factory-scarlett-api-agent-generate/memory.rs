@@ -2032,7 +2032,7 @@ mod ordered_tool_tests {
             .iter()
             .find(|row| row["id"] == "same-raw")
             .ok_or("missing same-thread message")?;
-        assert_eq!(older_data["content"], "older plain text");
+        assert_eq!(older_data["content"], "legacy plain text");
         let foreign = super::last_messages(&pool, "foreign", "resource").await?;
         assert_eq!(foreign[0]["content"], "other thread plain text");
         pool.close().await;

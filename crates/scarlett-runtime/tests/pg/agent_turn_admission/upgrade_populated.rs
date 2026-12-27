@@ -39,7 +39,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
             thread_id: THREAD,
             resource_id: RESOURCE,
             role: "user",
-            content: v2_text_body("older prompt"),
+            content: v2_text_body("legacy prompt"),
             created_at: Some("2026-12-16T10:00:00.000Z"),
         };
         let older_assistant = NewMessage {
@@ -47,7 +47,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
             thread_id: THREAD,
             resource_id: RESOURCE,
             role: "assistant",
-            content: v2_text_body("older answer"),
+            content: v2_text_body("legacy answer"),
             created_at: Some("2026-12-16T10:00:01.000Z"),
         };
 
@@ -92,7 +92,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         // The older receipt stays readable through the redacted surface.
         let older_data = read_admission(&pool, RESOURCE, THREAD, &older_admitted.admission_id)
             .await?
-            .ok_or_else(|| io::Error::other("older admission vanished"))?;
+            .ok_or_else(|| io::Error::other("legacy admission vanished"))?;
         assert_eq!(older_data.state, AdmissionState::Completed);
         assert_eq!(older_data.outcome_detail, Some(older_detail.clone()));
 
@@ -139,7 +139,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         assert_eq!(
             older_after,
             None,
-            "older terminal receipts keep a NULL fingerprint and never match a replayed digest"
+            "legacy terminal receipts keep a NULL fingerprint and never match a replayed digest"
         );
 
         // A retry with the original live permission and exact settlement must
@@ -176,10 +176,10 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         assert_eq!(messages.len(), 2, "the rejected retry must append no rows");
         assert_eq!(messages[0]["id"], json!("msg-up-legacy-user"));
         assert_eq!(messages[0]["role"], json!("user"));
-        assert_eq!(messages[0]["content"]["content"], json!("older prompt"));
+        assert_eq!(messages[0]["content"]["content"], json!("legacy prompt"));
         assert_eq!(messages[1]["id"], json!("msg-up-legacy-assistant"));
         assert_eq!(messages[1]["role"], json!("assistant"));
-        assert_eq!(messages[1]["content"]["content"], json!("older answer"));
+        assert_eq!(messages[1]["content"]["content"], json!("legacy answer"));
         let older_after_replay = read_admission(
             &pool,
             RESOURCE,
@@ -187,7 +187,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
             &older_admitted.admission_id,
         )
         .await?
-            .ok_or_else(|| io::Error::other("older admission vanished after replay"))?;
+            .ok_or_else(|| io::Error::other("legacy admission vanished after replay"))?;
         assert_eq!(older_after_replay.state, AdmissionState::Completed);
         assert_eq!(older_after_replay.outcome_detail, Some(older_detail));
 

@@ -10,7 +10,7 @@ use axum::{
 use std::sync::{Arc, Mutex};
 
 const MODEL: &str = "openai/gpt-4o-mini";
-const ANSWER: &str = "older stream answer";
+const ANSWER: &str = "legacy stream answer";
 const FAILED: &str = concat!(
     "data: {\"type\":\"response.failed\",\"response\":{\"id\":\"response-1\",\"status\":\"failed\",\"error\":{\"message\":\"provider secret must not escape\"}}}\n\n"
 );
@@ -360,7 +360,7 @@ fn routed(router: Router, base: String) -> Router {
 
 fn execution_body() -> Value {
     json!({
-        "messages":[{"role":"user","content":"older request"}],
+        "messages":[{"role":"user","content":"legacy request"}],
         "model":MODEL,
         "activeTools":[]
     })

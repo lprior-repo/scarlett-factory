@@ -707,7 +707,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let split_window = units::SplitWindow::default();
     if !split_dry_run {
         let copied = units::complete_older_split(&pool, &split_window).await?;
-        eprintln!("work item split copied {copied} older card(s)");
+        eprintln!("work item split copied {copied} legacy card(s)");
     }
     units::preload_boards(&pool).await;
     units::run_boot_source_migrations(&pool).await;
@@ -716,7 +716,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let retired = workflow_import_boot::complete(&pool).await?;
     eprintln!(
-        "workflow history import complete; confirmed retirement of {retired} older snapshot(s)"
+        "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
     let custom_providers = Arc::new(units::CustomProviders::new(

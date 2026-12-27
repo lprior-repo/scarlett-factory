@@ -50,15 +50,15 @@ pub enum WorkflowHistoryImportError {
     InvalidSchema,
     #[error("PostgreSQL workflow history import failed")]
     Database(#[from] sqlx::Error),
-    #[error("older workflow snapshot JSON could not be decoded")]
+    #[error("legacy workflow snapshot JSON could not be decoded")]
     Decode(#[from] serde_json::Error),
     #[error(transparent)]
     Encode(#[from] WorkflowJsonError),
-    #[error("older workflow snapshot cannot be represented as a native workflow run")]
+    #[error("legacy workflow snapshot cannot be represented as a native workflow run")]
     InvalidSnapshot,
-    #[error("older workflow snapshot exceeds the native history read budget")]
+    #[error("legacy workflow snapshot exceeds the native history read budget")]
     ReadBudget,
-    #[error("older workflow snapshot has too many journal entries")]
+    #[error("legacy workflow snapshot has too many journal entries")]
     EntryLimit,
     #[error("workflow history import page limit {requested} exceeds maximum {maximum}")]
     PageLimit { requested: u32, maximum: u32 },

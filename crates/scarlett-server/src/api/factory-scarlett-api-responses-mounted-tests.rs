@@ -1186,7 +1186,7 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
     let mut agent = config(PROMPT_AGENT);
     agent["instructions"] = json!([
         {"type":"text","content":"Literal {{city}}"},
-        "Older prose",
+        "Legacy prose",
         {"type":"prompt_block_ref","id":" published-block ","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"not_exists"}]}},
         {"type":"prompt_block_ref","id":"published-block","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"exists"}]}},
         {"type":"prompt_block_ref","id":"  "},
@@ -1249,14 +1249,14 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
             BLOCKS,
             None,
             Some(json!({
-                "id":"legacy-unscoped","name":"Older block","content":"No trustworthy ownership"
+                "id":"legacy-unscoped","name":"Legacy block","content":"No trustworthy ownership"
             })),
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{older_data}");
     let version = older_data["resolvedVersionId"]
         .as_str()
-        .ok_or("no older prompt version")?;
+        .ok_or("no legacy prompt version")?;
     let activate = format!("{BLOCKS}/legacy-unscoped/versions/{version}/activate");
     assert_eq!(
         fixture

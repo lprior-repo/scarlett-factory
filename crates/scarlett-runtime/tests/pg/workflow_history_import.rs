@@ -127,7 +127,7 @@ async fn run_expired_owner_lock_order_case(
         "2024-01-01 00:00:00",
     )
     .await
-    .map_err(|error| std::io::Error::other(format!("insert test older snapshot: {error}")))?;
+    .map_err(|error| std::io::Error::other(format!("insert test legacy snapshot: {error}")))?;
     let expired = claim_run_ownership(pool, run_id, "expired-writer", 0, false, None)
         .await
         .map_err(|error| std::io::Error::other(format!("claim expired owner: {error}")))?;

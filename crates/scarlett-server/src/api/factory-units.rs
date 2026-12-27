@@ -773,7 +773,7 @@ pub struct ProjectReads {
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "only tests observe the older copy window")
+        expect(dead_code, reason = "only tests observe the legacy copy window")
     )]
     pub(crate) split_window: SplitWindow,
 }

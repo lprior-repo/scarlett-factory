@@ -605,7 +605,7 @@ async fn install_tx(
         State::OlderData => {
             let upgrade = spec.upgrade.as_ref().ok_or_else(|| {
                 protocol(format!(
-                    "{} older feed has no upgrade script; refuse startup",
+                    "{} legacy feed has no upgrade script; refuse startup",
                     spec.kind
                 ))
             })?;

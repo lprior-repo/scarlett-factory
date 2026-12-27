@@ -564,9 +564,9 @@ async fn manual_run_start_rejects_older_completed_key_after_schema_upgrade() -> 
     let start = format!("/web/factory/projects/{PROJECT}/runs/start");
     let body = json!({
         "sessionId": SESSION,
-        "threadTitle": "Older run",
+        "threadTitle": "Legacy run",
         "kickoffKey": KICKOFF,
-        "workItem": {"id": CARD, "role":"work", "input":{"title":"Older payload"}}
+        "workItem": {"id": CARD, "role":"work", "input":{"title":"Legacy payload"}}
     });
     let router = integration_router(&fx, &["github"]);
     let (status, first) = send(&router, Method::POST, &start, Some(body.clone())).await?;

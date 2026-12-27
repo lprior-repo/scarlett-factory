@@ -369,7 +369,7 @@ async fn merged_pull_request_delivery_tolerates_older_plaintext_and_deduplicates
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(older_data, "older assistant plaintext");
+    assert_eq!(older_data, "legacy assistant plaintext");
     let announcements: Vec<String> = sqlx::query_scalar(
         r#"SELECT content FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"='local' AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$2"#,
     )

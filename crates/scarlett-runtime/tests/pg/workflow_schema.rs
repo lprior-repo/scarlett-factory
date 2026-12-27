@@ -183,7 +183,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     let wrong = state_base_index_def(&pool, &schema).await?;
     assert!(
         wrong.as_deref().is_some_and(|d| d.contains("(payload)")),
-        "expected older whole-payload index, got {wrong:?}"
+        "expected legacy whole-payload index, got {wrong:?}"
     );
 
     initialize_workflow_schema_in(&pool, &schema).await?;
@@ -198,7 +198,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     );
     assert!(
         !repaired.contains("(payload)"),
-        "older definition kept: {repaired}"
+        "legacy definition kept: {repaired}"
     );
 
     let oid: i64 = sqlx::query_scalar(

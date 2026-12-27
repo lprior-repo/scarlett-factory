@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(
             queued[1]["workItem"],
             json!({"id":"73000000-0000-4000-8000-0000000000b1","key":"#42",
-            "title":"Older review conflict card","board":"work","phase":"pr-review"})
+            "title":"Legacy review conflict card","board":"work","phase":"pr-review"})
         );
         assert_eq!(
             queued[2]["decisionId"],

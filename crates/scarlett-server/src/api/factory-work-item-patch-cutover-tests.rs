@@ -162,7 +162,7 @@ async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResu
             .bind(OLDER_ONLY)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(older_title, "Older only");
+    assert_eq!(older_title, "Legacy only");
     Ok(())
 }
 

@@ -70,7 +70,7 @@ impl VectorPgConfig {
             return Ok(None);
         };
         let schema = read("SCARLETT_VECTOR_SCHEMA").ok_or_else(|| {
-            VectorPgError::new(500, "SCARLETT_VECTOR_SCHEMA must name a dedicated schema for the named vector store; older schemas are not adopted")
+            VectorPgError::new(500, "SCARLETT_VECTOR_SCHEMA must name a dedicated schema for the named vector store; legacy schemas are not adopted")
         })?;
         let config = Self {
             store_name,
@@ -102,7 +102,7 @@ impl VectorPgConfig {
         {
             return Err(VectorPgError::new(
                 500,
-                "Vector storage requires a dedicated non-public schema; older schemas are not adopted",
+                "Vector storage requires a dedicated non-public schema; legacy schemas are not adopted",
             ));
         }
         if self.namespace.is_empty()
@@ -375,14 +375,14 @@ WHERE t.oid::bigint = $1 AND a.atttypmod > 0 AND i.indisvalid AND i.indisready
 fn unowned_schema() -> VectorPgError {
     VectorPgError::new(
         409,
-        "Vector schema is not owned by this store; use a new dedicated schema. Older schema adoption and migration are not supported",
+        "Vector schema is not owned by this store; use a new dedicated schema. Legacy schema adoption and migration are not supported",
     )
 }
 
 fn unowned_index() -> VectorPgError {
     VectorPgError::new(
         409,
-        "Index is not an intact store-owned vector index. Older index adoption and migration are not supported",
+        "Index is not an intact store-owned vector index. Legacy index adoption and migration are not supported",
     )
 }
 
@@ -529,7 +529,7 @@ impl VectorPgStore {
     ) -> Result<IndexState, VectorPgError> {
         self.require_schema(conn).await?;
         let oid = self.table_oid(conn, name).await?.ok_or_else(|| {
-            VectorPgError::new(404, format!("Vector index {:?} does not exist in this store; older relations are not adopted", name.logical))
+            VectorPgError::new(404, format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical))
         })?;
         self.lock_index(conn, name, oid, mode).await
     }

@@ -446,7 +446,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     let older_snapshot = json!({
         "status":"success",
         "profile":{"name":"legacy-profile-exact","options":{"temperature":0.2}},
-        "value":{"result":"older result"}
+        "value":{"result":"legacy result"}
     });
     sqlx::query(
         "INSERT INTO public.scarlett_workflow_snapshot \
@@ -495,7 +495,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     .await?;
     assert!(
         custom_imported,
-        "an unregistered native-looking name is older history"
+        "an unregistered native-looking name is legacy history"
     );
     let archived_snapshot: String = sqlx::query_scalar(
         "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \

@@ -155,7 +155,7 @@ fn stored_theme() -> Theme {
     match storage.set_item(THEME_KEY, theme.value()) {
         Ok(()) => {
             if let Err(error) = storage.remove_item(OLDER_THEME_KEY) {
-                tracing::warn!("could not remove older theme preference: {error:?}");
+                tracing::warn!("could not remove legacy theme preference: {error:?}");
             }
         }
         Err(error) => tracing::warn!("could not migrate theme preference: {error:?}"),

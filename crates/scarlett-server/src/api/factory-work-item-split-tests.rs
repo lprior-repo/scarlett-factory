@@ -151,11 +151,11 @@ fn assert_queue(payload: &Value) {
             (&json!("37000000-0000-4000-8000-000000000002"), &Value::Null),
             (
                 &json!("37000000-0000-4000-8000-000000000203"),
-                &json!({"id":CONFLICT,"board":"work","phase":"done","key":null,"title":"Older 203"})
+                &json!({"id":CONFLICT,"board":"work","phase":"done","key":null,"title":"Legacy 203"})
             ),
             (
                 &json!("37000000-0000-4000-8000-000000000204"),
-                &json!({"id":LAST,"board":"work","phase":"done","key":"example/repo#42","title":"Older 204"})
+                &json!({"id":LAST,"board":"work","phase":"done","key":"example/repo#42","title":"Legacy 204"})
             ),
         ]
     );

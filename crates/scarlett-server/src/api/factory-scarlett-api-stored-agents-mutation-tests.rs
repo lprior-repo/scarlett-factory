@@ -277,7 +277,7 @@ async fn replayed_activation_and_patch_preserve_updated_at() -> Result<(), TestE
         older_before.0.as_ref().map(|agent| &agent["metadata"]),
         Some(&Value::Null)
     );
-    let older_timestamp = timestamp(&older_before.0).ok_or("missing older timestamp")?;
+    let older_timestamp = timestamp(&older_before.0).ok_or("missing legacy timestamp")?;
     let (status, older_patch) = app
         .send(
             Method::PATCH,

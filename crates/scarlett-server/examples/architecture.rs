@@ -256,7 +256,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
                 .unwrap_or(key);
             ensure!(
                 !is_older_input(Path::new(package_name)) && !is_older_package(package_name),
-                "production dependency {} uses older package name",
+                "production dependency {} uses legacy package name",
                 key
             );
             ensure!(
@@ -283,7 +283,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
             };
             ensure!(
                 !is_older_input(Path::new(dep_path)),
-                "production dependency {} uses older path {}",
+                "production dependency {} uses legacy path {}",
                 key,
                 dep_path
             );
@@ -297,7 +297,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
             if let Ok(relative) = resolved.strip_prefix(root) {
                 ensure!(
                     !is_older_input(relative),
-                    "production dependency {} uses older input {}",
+                    "production dependency {} uses legacy input {}",
                     key,
                     relative.display()
                 );
@@ -423,7 +423,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
                     let relative_target = resolved.strip_prefix(&root)?;
                     ensure!(
                         test_source,
-                        "production source {} includes older input {}",
+                        "production source {} includes legacy input {}",
                         relative.display(),
                         relative_target.display()
                     );
