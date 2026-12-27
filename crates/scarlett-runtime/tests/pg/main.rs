@@ -24,6 +24,7 @@ mod support;
 mod task_signal;
 mod thread_store;
 mod thread_transfer;
+mod three_lifecycle_replay;
 mod tool_provider_connections;
 mod verification_rejections;
 mod work_item_attempt_archive;

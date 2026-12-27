@@ -1,0 +1,74 @@
+{
+  "provenance": {
+    "capturedAtUtc": "2026-12-27T16:51:46Z",
+    "source": "https://api.github.com",
+    "apiVersion": "2022-11-28",
+    "detailRequest": {
+      "method": "GET",
+      "path": "/repos/actions/checkout/pulls/2622",
+      "status": 200,
+      "date": "Sun, 27 Dec 2026 16:51:46 GMT",
+      "etag": "\"3507694c59d1e96ebe0c3fdf335472f7a8fa69384de5015c062fd65c5da779d0\"",
+      "xGithubRequestId": "C2EA:1FF91C:39295AE:A4EECC3:6B314222"
+    },
+    "listRequest": {
+      "method": "GET",
+      "path": "/repos/actions/checkout/pulls?head=actions:fix-workflow-run-pin-check-v2&base=releases/v2&state=open",
+      "status": 200,
+      "etag": "\"b1ab815424062853c72878dd18daba9669aa10c918a6eb6c8027966aae437513\"",
+      "xGithubRequestId": "C2EC:1F8363:3AB7282:A96D4E5:6B314222"
+    },
+    "minimizedFields": [
+      "number",
+      "html_url",
+      "state",
+      "head.ref",
+      "head.sha",
+      "head.repo.full_name",
+      "base.ref",
+      "base.repo.id",
+      "base.repo.full_name"
+    ],
+    "note": "Responses captured read-only from public GitHub REST API for actions/checkout pull 2622, then minimized to the fields below. External checkout objects are not vendored; tests substitute only head.sha with the local session commit OID."
+  },
+  "detailReply": {
+    "number": 2622,
+    "html_url": "https://github.com/actions/checkout/pull/2622",
+    "state": "open",
+    "head": {
+      "ref": "fix-workflow-run-pin-check-v2",
+      "sha": "830bba2f1cc1b527ff6dc92c77bff8bff9435eda",
+      "repo": {
+        "full_name": "actions/checkout"
+      }
+    },
+    "base": {
+      "ref": "releases/v2",
+      "repo": {
+        "id": 197814629,
+        "full_name": "actions/checkout"
+      }
+    }
+  },
+  "listReply": [
+    {
+      "number": 2622,
+      "html_url": "https://github.com/actions/checkout/pull/2622",
+      "state": "open",
+      "head": {
+        "ref": "fix-workflow-run-pin-check-v2",
+        "sha": "830bba2f1cc1b527ff6dc92c77bff8bff9435eda",
+        "repo": {
+          "full_name": "actions/checkout"
+        }
+      },
+      "base": {
+        "ref": "releases/v2",
+        "repo": {
+          "id": 197814629,
+          "full_name": "actions/checkout"
+        }
+      }
+    }
+  ]
+}

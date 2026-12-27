@@ -865,12 +865,38 @@ impl Checkout {
                 Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await,
             );
         }
-        if let Err((code, message)) =
-            self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)?
-        {
-            return Err(Self::record_receipt_rejection(lease, tree, code, message).await);
+        match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
+            Ok((evidence, toolchain)) => {
+                let store = self
+                    .artifact_store
+                    .as_ref()
+                    .ok_or("Artifact store is not configured")?;
+                let artifact_id = self
+                    .applied_artifact
+                    .as_deref()
+                    .ok_or("Applied patch artifact is unavailable")?;
+                crate::evidence::publish_verification_evidence(
+                    &lease.pool,
+                    store,
+                    &self.artifact_access,
+                    &lease.worker_id,
+                    tree,
+                    &self.mapping.revision,
+                    &toolchain,
+                    passed,
+                    artifact_id,
+                    &evidence,
+                )
+                .await
+                .map_err(|error| {
+                    format!("could not publish verification evidence flight: {error}")
+                })?;
+                Ok(())
+            }
+            Err((code, message)) => {
+                Err(Self::record_receipt_rejection(lease, tree, code, message).await)
+            }
         }
-        Ok(())
     }
 
     /// Runs every receipt check without recording the outcome.
@@ -889,6 +915,7 @@ impl Checkout {
             || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
             || self.toolchain_version(),
         )
+        .map(|result| result.map(|_| ()))
     }
 
     fn inspect_receipt_with(
@@ -899,7 +926,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(), (RejectionCode, &'static str)>, String> {
+    ) -> Result<Result<(Vec<u8>, String), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -963,7 +990,7 @@ impl Checkout {
                 now: chrono::Utc::now().timestamp(),
             },
         ) {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => Ok(Ok((receipt_bytes, toolchain))),
             Err(rejection) => {
                 let code = RejectionCode::parse(rejection.code())
                     .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
@@ -1218,6 +1245,44 @@ impl Checkout {
         .await
     }
 
+    async fn require_delivery_integrity<'a, F, Fut, K, T>(
+        &self,
+        git: &Git<'a>,
+        tree: &str,
+        receipt_branch: &str,
+        package: &str,
+        passed: u64,
+        active: &mut F,
+        key: K,
+        toolchain_policy: T,
+    ) -> Result<(), publication::PublishError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = bool>,
+        K: FnOnce() -> Option<PathBuf>,
+        T: FnOnce() -> Option<String>,
+    {
+        let staged = publication::run_bounded(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &["write-tree"],
+            active,
+        )
+        .await?;
+        if staged.trim() != tree {
+            return Err(publication::PublishError::InvalidRequest(
+                "staged tree changed before delivery".into(),
+            ));
+        }
+        self.require_receipt_with(tree, receipt_branch, package, passed, key, toolchain_policy)
+            .await
+            .map_err(|error| {
+                publication::PublishError::InvalidRequest(format!(
+                    "delivery receipt rejected: {error}"
+                ))
+            })
+    }
+
     fn publishable_parent(
         &self,
         refs: &str,
@@ -1240,6 +1305,8 @@ impl Checkout {
         &self,
         tree: &str,
         branch: &str,
+        package: &str,
+        passed: u64,
         message: &str,
         authorized_repository: &str,
         authorization: Option<&ProtectedIntegrationAuthorization>,
@@ -1376,6 +1443,20 @@ impl Checkout {
                 self.record_protected_effect_commit(&effect_id, &commit)
                     .await?;
             }
+            self.require_delivery_integrity(
+                &git,
+                tree,
+                &authorization.candidate_branch,
+                package,
+                passed,
+                &mut active,
+                || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+                || self.toolchain_version(),
+            )
+            .await?;
+            if !active().await {
+                return Err(publication::PublishError::InactiveBinding);
+            }
             publication::deliver_protected_effect(
                 git.command(remote)
                     .map_err(publication::PublishError::GitStart)?,
@@ -1422,6 +1503,17 @@ impl Checkout {
             .await?;
             (String::new(), commit.trim().to_owned())
         };
+        self.require_delivery_integrity(
+            &git,
+            tree,
+            branch,
+            package,
+            passed,
+            &mut active,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || self.toolchain_version(),
+        )
+        .await?;
         if !active().await {
             return Err(publication::PublishError::InactiveBinding);
         }

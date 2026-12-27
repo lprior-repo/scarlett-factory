@@ -3677,6 +3677,14 @@ fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     }
 }
 
+fn unreviewed_complete(
+    terminal: TurnTerminalReason,
+    verdict_offered: bool,
+    reviewed: bool,
+) -> bool {
+    terminal == TurnTerminalReason::Complete && verdict_offered && !reviewed
+}
+
 #[cfg(test)]
 #[path = "factory-controller-turn-tests.rs"]
 mod tests;
@@ -4062,6 +4070,28 @@ async fn run_turn(
             send_role_async_streaming(config, text, tools, deps, emit).await
         }
         (None, (text, None), None) => send_async_streaming(config, text, deps, emit).await,
+    };
+    let result = match result {
+        Ok(completion)
+            if unreviewed_complete(
+                completion.terminal.clone(),
+                tools
+                    .tools
+                    .review
+                    .as_ref()
+                    .is_some_and(|(review, _)| review.offers(review::VERDICT)),
+                tools
+                    .tools
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|report| report.tool.reviewed()),
+            ) =>
+        {
+            Err(FactoryError::new(
+                "Review completed without recording a verdict on the current head with factory_record_review_verdict.",
+            ))
+        }
+        other => other,
     };
     thread_run_guard.finish(if result.is_ok() {
         "complete"

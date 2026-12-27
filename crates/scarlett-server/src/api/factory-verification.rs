@@ -24,19 +24,9 @@ use super::{Original, native_json};
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 /// Hard cap on raw CLI stdout before parsing; the bounded read stops at cap+1.
 const MAX_CERTIFICATE_BYTES: usize = 2 * 1024 * 1024;
-const EXPECTED_REVIEWERS: usize = 9;
-const ROLES: [&str; EXPECTED_REVIEWERS] = [
-    "SpecFidelityReviewer",
-    "ProofIntegrityAuditor",
-    "DeterminismPurityValidator",
-    "BareMetalPerfReviewer",
-    "SecurityRbacReviewer",
-    "ProtocolFuzzValidator",
-    "MutationTestAuditor",
-    "ChaosCoverageReviewer",
-    "ToolchainBuildValidator",
-];
-const INCONSISTENT: &str = "Incomplete or inconsistent review certificate";
+use scarlett_core::contracts::verification_certificate::validate_bytes;
+#[cfg(test)]
+use scarlett_core::contracts::verification_certificate::{EXPECTED_REVIEWERS, ROLES};
 
 #[derive(Debug, PartialEq, Eq)]
 enum ReviewFailure {
@@ -126,120 +116,11 @@ impl Runner {
     }
 }
 
-fn validate_verdict(
-    verdict: &Value,
-    role_seen: &mut [bool; EXPECTED_REVIEWERS],
-    approved_verdicts: &mut usize,
-    critical_findings: &mut usize,
-    high_findings: &mut usize,
-) -> Result<(), &'static str> {
-    let role = verdict["reviewer"].as_str().ok_or(INCONSISTENT)?;
-    let slot = ROLES
-        .iter()
-        .position(|known| *known == role)
-        .ok_or(INCONSISTENT)?;
-    if role_seen[slot] {
-        return Err(INCONSISTENT);
-    }
-    role_seen[slot] = true;
-    let approved = verdict["approved"].as_bool().ok_or(INCONSISTENT)?;
-    if approved {
-        *approved_verdicts += 1;
-    }
-    for field in ["llm_audited", "cross_model_isolated"] {
-        if !verdict[field].is_boolean() {
-            return Err(INCONSISTENT);
-        }
-    }
-    let findings = verdict["findings"].as_array().ok_or(INCONSISTENT)?;
-    for finding in findings {
-        for field in ["severity", "message", "file", "remediation"] {
-            finding[field].as_str().ok_or(INCONSISTENT)?;
-        }
-        let severity = finding["severity"].as_str().unwrap_or_default();
-        if severity.eq_ignore_ascii_case("critical") {
-            *critical_findings += 1;
-        } else if severity.eq_ignore_ascii_case("high") {
-            *high_findings += 1;
-        }
-    }
-    Ok(())
-}
-
 fn certificate(bytes: &[u8], exit: Option<i32>) -> Result<Value, &'static str> {
     if bytes.len() > MAX_CERTIFICATE_BYTES {
         return Err("Review output exceeds the bound");
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid review output")?;
-    let verdicts = value["verdicts"].as_array().ok_or(INCONSISTENT)?;
-    if verdicts.len() != EXPECTED_REVIEWERS {
-        return Err(INCONSISTENT);
-    }
-    let mut role_seen = [false; EXPECTED_REVIEWERS];
-    let mut approved_verdicts = 0usize;
-    let mut critical_findings = 0usize;
-    let mut high_findings = 0usize;
-    for verdict in verdicts {
-        validate_verdict(
-            verdict,
-            &mut role_seen,
-            &mut approved_verdicts,
-            &mut critical_findings,
-            &mut high_findings,
-        )?;
-    }
-    if value["issued_by"].as_str() != Some("ReleaseQuorumJudge") {
-        return Err(INCONSISTENT);
-    }
-    if value["unanimous_required"] != true {
-        return Err(INCONSISTENT);
-    }
-    if value["workspace_fnv1a_digest"]
-        .as_str()
-        .filter(|digest| !digest.is_empty())
-        .is_none()
-    {
-        return Err(INCONSISTENT);
-    }
-    let approved = value["approved"].as_bool().ok_or(INCONSISTENT)?;
-    let evidence_complete = value["evidence_complete"].as_bool().ok_or(INCONSISTENT)?;
-    let reviewers_approved = value["reviewers_approved"].as_u64().ok_or(INCONSISTENT)?;
-    if reviewers_approved != approved_verdicts as u64 {
-        return Err(INCONSISTENT);
-    }
-    if value["reviewers_total"].as_u64() != Some(EXPECTED_REVIEWERS as u64) {
-        return Err(INCONSISTENT);
-    }
-    let critical_count = value["critical_count"].as_u64().ok_or(INCONSISTENT)?;
-    let high_count = value["high_count"].as_u64().ok_or(INCONSISTENT)?;
-    let tickets = value["remediation_tickets"]
-        .as_array()
-        .ok_or(INCONSISTENT)?;
-    for ticket in tickets {
-        for field in ["severity", "file", "summary"] {
-            ticket[field].as_str().ok_or(INCONSISTENT)?;
-        }
-    }
-    // The aggregates must be the sum of the specialist findings.
-    if critical_count != critical_findings as u64 || high_count != high_findings as u64 {
-        return Err(INCONSISTENT);
-    }
-    // The CLI runs unanimously: approval means complete evidence, every
-    // specialist approving and zero critical or high findings; anything else
-    // is a rejection. The exit status must agree with the verdict.
-    let unanimous_clean = evidence_complete
-        && approved_verdicts == EXPECTED_REVIEWERS
-        && critical_count == 0
-        && high_count == 0;
-    let exit_agrees = match exit {
-        Some(0) => approved,
-        Some(1) => !approved,
-        _ => false,
-    };
-    if approved != unanimous_clean || !exit_agrees {
-        return Err(INCONSISTENT);
-    }
-    Ok(value)
+    validate_bytes(bytes, exit)
 }
 
 #[derive(Default)]

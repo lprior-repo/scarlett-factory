@@ -15,6 +15,13 @@ from pathlib import Path
 import yaml
 
 E = yaml.safe_load(open(os.environ.get("SCARLETT_CLASSIFICATION_YAML", str(Path(__file__).resolve().parent.parent / "http/classification.yaml"))))
+# Cleaned v4 contract: only operations in Scarlett-HTTP.openapi.yaml, plus the
+# single retired operation GET /web/jira/status. classification.yaml may carry
+# uncleaned handler rows that are not part of the cleaned contract.
+_openapi = yaml.safe_load(open(Path(__file__).resolve().parent.parent / "Scarlett-HTTP.openapi.yaml"))
+_openapi_ops = {(m.upper(), p) for p, item in _openapi["paths"].items() for m in item
+                if m in ("get", "post", "put", "patch", "delete", "options", "head")}
+E = [e for e in E if (e["method"], e["path"]) in _openapi_ops or (e["method"], e["path"]) == ("GET", "/web/jira/status")]
 # Corrections from the independent audits (audit/, idem/) and the schema-DDL sweep (ddl/).
 HTTP = Path(__file__).resolve().parent.parent / "http"
 CORRECTIONS = Path(os.environ.get("SCARLETT_CORRECTIONS_YAML", HTTP / "corrections.yaml"))
@@ -38,11 +45,25 @@ API_PUBLIC = {
     ("POST", "/api/auth/logout"), ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/credentials/sign-in"), ("POST", "/api/auth/credentials/sign-up"),
 }
+# auth_mode() in crates/scarlett-server/src/api/factory-request-gate.rs returns None
+# (public: no local-caller gate) only for the unconditional paths below and for the
+# method-restricted paths in NATIVE_PUBLIC_METHODS. Every other native path, and every
+# method not listed for a restricted path, gets Some(_) and must pass the local gate.
+# Note: /web/channel-accounts DELETE is unconditional-None in auth_mode, so it is
+# public even though it mutates; /web/factory/skills is SkillCatalog (gated).
 NATIVE_PUBLIC_PATHS = {
-    "/health", "/ready", "/web/config/features", "/web/config/default-model", "/web/config/model-packs",
-    "/web/config/custom-providers", "/web/config/providers", "/web/config/models", "/web/github/status",
-    "/web/linear/status", "/web/channel-accounts", "/web/factory/projects/{}/skills",
-    "/web/factory/projects/{}/skills/{}",
+    "/health", "/ready", "/web/config/features", "/web/config/providers", "/web/config/models",
+    "/web/github/status", "/web/linear/status", "/web/channel-accounts",
+}
+NATIVE_PUBLIC_METHODS = {
+    # custom-providers: Standard for all methods on the collection; DELETE on {id} only.
+    "/web/config/custom-providers/{}": {"GET", "HEAD", "PUT", "PATCH", "POST"},
+    # default-model / model-packs: PUT only is Standard; other methods are None.
+    "/web/config/default-model": {"GET", "HEAD", "DELETE", "PATCH", "POST"},
+    "/web/config/model-packs": {"GET", "HEAD", "DELETE", "PATCH", "POST"},
+    # projects/{id}/skills: POST only is Standard; skills/{name}: PUT/DELETE only.
+    "/web/factory/projects/{}/skills": {"GET", "HEAD", "DELETE", "PUT", "PATCH"},
+    "/web/factory/projects/{}/skills/{}": {"GET", "HEAD", "POST", "PATCH"},
 }
 # Contract: these may be reached without the local-caller gate. Everything else that
 # mutates must pass the gate (loopback host plus loopback or absent Origin).
@@ -61,6 +82,8 @@ def gate(method, path):
             return "signature"
         return "local"
     if n in NATIVE_PUBLIC_PATHS:
+        return "public"
+    if method in NATIVE_PUBLIC_METHODS.get(n, ()):
         return "public"
     if n == "/web/user-sessions/{}" and method not in ("GET", "HEAD", "DELETE"):
         return "public"

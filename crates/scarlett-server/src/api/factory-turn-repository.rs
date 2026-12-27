@@ -654,6 +654,8 @@ impl Repository {
             .publish(
                 &authorization.tree,
                 &authorization.branch,
+                package,
+                passed,
                 input.message,
                 &authorization.repository,
                 authorization.protected.as_ref(),

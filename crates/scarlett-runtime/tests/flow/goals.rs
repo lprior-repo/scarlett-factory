@@ -52,6 +52,20 @@ async fn publish(pool: &PgPool, id: &str, card: &str, at_ms: i64) {
     );
 }
 
+async fn end(pool: &PgPool, id: &str, card: &str, at_ms: i64, outcome: &str) {
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome) \
+         VALUES ('end:' || $1, 'run_end', to_timestamp($2::bigint / 1000.0), 'org', 'p1', $3, $1, 'work', 1, $4)",
+    )
+    .bind(id)
+    .bind(at_ms)
+    .bind(card)
+    .bind(outcome)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn act(pool: &PgPool, actor: &str, card: &str, at_ms: i64) {
     sqlx::query(
         "INSERT INTO audit_events VALUES ('org', $1, $2, to_timestamp($3::bigint / 1000.0))",
@@ -75,18 +89,21 @@ async fn only_cards_published_without_a_person_count(pool: PgPool) {
     start(&pool, "clean-2", "clean", T + 10).await;
     act(&pool, "agent", "clean", T + 15).await;
     publish(&pool, "clean-2", "clean", T + 20).await;
+    end(&pool, "clean-2", "clean", T + 20, "complete").await;
     act(&pool, "human", "clean", T + 21).await;
     publish(&pool, "clean-3", "clean", T + 30).await;
     // Retried by a person before it published.
     start(&pool, "helped-1", "helped", T).await;
     act(&pool, "human", "helped", T + 5).await;
     publish(&pool, "helped-1", "helped", T + 10).await;
+    end(&pool, "helped-1", "helped", T + 10, "complete").await;
     // Started and never published.
     start(&pool, "lost-1", "lost", T).await;
     // First started before the goal, so it is left out even though it ran again.
     start(&pool, "early-1", "early", T - 1).await;
     start(&pool, "early-2", "early", T + 1).await;
     publish(&pool, "early-2", "early", T + 2).await;
+    end(&pool, "early-2", "early", T + 2, "complete").await;
     // Another project.
     record_run_start(&pool, &run("other", "p2", "other"), T, None)
         .await
@@ -113,6 +130,85 @@ async fn only_cards_published_without_a_person_count(pool: PgPool) {
             started: 3,
             published: 1,
             unaided: 0
+        }
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn a_publish_counts_only_once_its_run_has_a_recorded_end(pool: PgPool) {
+    schema(&pool).await;
+    // A publish whose run never ended counts as a failure.
+    start(&pool, "missing", "missing", T).await;
+    publish(&pool, "missing", "missing", T + 1).await;
+    // A recorded end counts even when its recorded outcome is not complete.
+    for (id, outcome) in [
+        ("errored", "error"),
+        ("unknown", "unknown"),
+        ("interrupted", "interrupted"),
+    ] {
+        start(&pool, id, id, T).await;
+        publish(&pool, id, id, T + 1).await;
+        end(&pool, id, id, T + 2, outcome).await;
+    }
+    // A retry can supply the recorded end that the first publish lacked.
+    start(&pool, "retry-a", "retried", T).await;
+    publish(&pool, "retry-a", "retried", T + 1).await;
+    start(&pool, "retry-b", "retried", T + 1).await;
+    publish(&pool, "retry-b", "retried", T + 5).await;
+    end(&pool, "retry-b", "retried", T + 5, "complete").await;
+    // The same run id ending in another project must not complete this publish.
+    start(&pool, "cross", "cross", T).await;
+    publish(&pool, "cross", "cross", T + 1).await;
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome) \
+         VALUES ('other:end:cross', 'run_end', to_timestamp($1::bigint / 1000.0), 'org', 'p2', 'cross', 'cross', 'work', 1, 'complete')",
+    )
+    .bind(T + 2)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The same run id ending for another card must not complete this publish.
+    start(&pool, "wrong-card", "wrong-card", T).await;
+    publish(&pool, "wrong-card", "wrong-card", T + 1).await;
+    end(&pool, "wrong-card", "another-card", T + 2, "complete").await;
+    // A recorded end before its publish does not complete the publish.
+    start(&pool, "early-end", "early-end", T).await;
+    end(&pool, "early-end", "early-end", T + 1, "complete").await;
+    publish(&pool, "early-end", "early-end", T + 2).await;
+
+    let since = DateTime::from_timestamp_millis(T).unwrap();
+    assert_eq!(
+        card_publishes(&pool, "org", "p1", since, None)
+            .await
+            .unwrap(),
+        CardPublishes {
+            started: 8,
+            published: 4,
+            unaided: 4
+        }
+    );
+    // The publish is only complete once its run_end is before the cutoff.
+    let before_end = DateTime::from_timestamp_millis(T + 5);
+    assert_eq!(
+        card_publishes(&pool, "org", "p1", since, before_end)
+            .await
+            .unwrap(),
+        CardPublishes {
+            started: 8,
+            published: 3,
+            unaided: 3
+        }
+    );
+    let after_end = DateTime::from_timestamp_millis(T + 6);
+    assert_eq!(
+        card_publishes(&pool, "org", "p1", since, after_end)
+            .await
+            .unwrap(),
+        CardPublishes {
+            started: 8,
+            published: 4,
+            unaided: 4
         }
     );
 }
@@ -149,6 +245,7 @@ async fn a_goal_reports_its_value_and_follows_edits_to_the_file(pool: PgPool) {
     start(&pool, "r1", "c1", T).await;
     start(&pool, "r2", "c2", T).await;
     publish(&pool, "r1", "c1", T + 1).await;
+    end(&pool, "r1", "c1", T + 1, "complete").await;
     write(50);
     let result = &report(&pool, &path, "org", "p1").await.unwrap().goals[0].key_results[0];
     assert_eq!(

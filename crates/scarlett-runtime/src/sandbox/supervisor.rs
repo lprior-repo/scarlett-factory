@@ -4,13 +4,14 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use rustix::fs::{self as rustix_fs, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Semaphore, SemaphorePermit, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::fleet_pressure::own_oom_kills;
@@ -24,22 +25,142 @@ use crate::sandbox::{
     FetchCancellation, JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain,
 };
 
-// Bound concurrent staging and processes across all runner threads in this service.
-static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
+const JOB_SLOT_LIMIT: usize = 4;
+const JOB_SLOT_POLL: Duration = Duration::from_millis(10);
+const JOB_SLOT_DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
+const JOB_SLOT_NO_SYMLINKS: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_SYMLINKS);
 
-async fn admit<'a>(
-    slots: &'a Semaphore,
-    cancel: &mut watch::Receiver<bool>,
-) -> Result<Option<SemaphorePermit<'a>>, SandboxError> {
-    if *cancel.borrow() {
-        return Ok(None);
+static JOB_SLOTS: LazyLock<Result<SlotPool, SandboxError>> =
+    LazyLock::new(|| SlotPool::open_default(JOB_SLOT_LIMIT));
+
+struct SlotPool {
+    directory: fs::File,
+    limit: usize,
+}
+
+#[derive(Debug)]
+struct SlotGuard {
+    _file: fs::File,
+    _index: usize,
+}
+
+impl SlotPool {
+    fn open_default(limit: usize) -> Result<Self, SandboxError> {
+        if limit == 0 {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot limit must be positive".into(),
+            });
+        }
+        let temp =
+            rustix_fs::open("/tmp", JOB_SLOT_DIRECTORY_FLAGS, Mode::empty()).map_err(slot_error)?;
+        let name = format!(
+            ".scarlett-sandbox-job-slots-{}",
+            rustix::process::geteuid().as_raw()
+        );
+        match rustix_fs::mkdirat(&temp, name.as_str(), Mode::from_bits_retain(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+            Err(error) => return Err(slot_error(error)),
+        }
+        let directory = rustix_fs::openat2(
+            &temp,
+            name.as_str(),
+            JOB_SLOT_DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+            Mode::empty(),
+            JOB_SLOT_NO_SYMLINKS,
+        )
+        .map_err(slot_error)?;
+        let directory = Self::verified_directory(directory)?;
+        Ok(Self { directory, limit })
     }
-    tokio::select! {
-        biased;
-        _ = cancel_watched(cancel) => Ok(None),
-        slot = slots.acquire() => slot.map(Some).map_err(|_| SandboxError::Spawn {
-            message: "sandbox admission closed".into(),
-        }),
+
+    fn open(path: &Path, limit: usize) -> Result<Self, SandboxError> {
+        if limit == 0 {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot limit must be positive".into(),
+            });
+        }
+        let directory = rustix_fs::open(
+            path,
+            JOB_SLOT_DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(slot_error)?;
+        let directory = Self::verified_directory(directory)?;
+        Ok(Self { directory, limit })
+    }
+
+    fn verified_directory(directory: rustix::fd::OwnedFd) -> Result<fs::File, SandboxError> {
+        let stat = rustix_fs::fstat(&directory).map_err(slot_error)?;
+        if stat.st_uid != rustix::process::geteuid().as_raw()
+            || stat.st_mode & 0o077 != 0
+            || FileType::from_raw_mode(stat.st_mode) != FileType::Directory
+        {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot directory is unsafe".into(),
+            });
+        }
+        Ok(fs::File::from(directory))
+    }
+
+    fn try_acquire(&self) -> Result<Option<SlotGuard>, SandboxError> {
+        for index in 0..self.limit {
+            let name = format!("slot-{index}.lock");
+            let descriptor = rustix_fs::openat2(
+                &self.directory,
+                name.as_str(),
+                OFlags::RDWR.union(OFlags::CREATE).union(OFlags::CLOEXEC),
+                Mode::from_bits_retain(0o600),
+                JOB_SLOT_NO_SYMLINKS,
+            )
+            .map_err(slot_error)?;
+            let stat = rustix_fs::fstat(&descriptor).map_err(slot_error)?;
+            if stat.st_uid != rustix::process::geteuid().as_raw()
+                || stat.st_mode & 0o077 != 0
+                || FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
+            {
+                return Err(SandboxError::Spawn {
+                    message: "sandbox slot file is unsafe".into(),
+                });
+            }
+            match rustix_fs::flock(&descriptor, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => {
+                    return Ok(Some(SlotGuard {
+                        _file: fs::File::from(descriptor),
+                        _index: index,
+                    }));
+                }
+                Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => continue,
+                Err(error) => return Err(slot_error(error)),
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn slot_error(error: rustix::io::Errno) -> SandboxError {
+    SandboxError::Spawn {
+        message: format!("sandbox slot admission failed: {error}"),
+    }
+}
+
+async fn admit_slots(
+    slots: &SlotPool,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Option<SlotGuard>, SandboxError> {
+    loop {
+        if *cancel.borrow() {
+            return Ok(None);
+        }
+        if let Some(slot) = slots.try_acquire()? {
+            return Ok(Some(slot));
+        }
+        tokio::select! {
+            biased;
+            _ = cancel_watched(cancel) => return Ok(None),
+            _ = tokio::time::sleep(JOB_SLOT_POLL) => {}
+        }
     }
 }
 
@@ -214,7 +335,8 @@ async fn run_with_toolchain_store(
     mutation: Option<SourceMutation>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
-    let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
+    let slots = JOB_SLOTS.as_ref().map_err(|error| error.clone())?;
+    let Some(_slot) = admit_slots(slots, &mut cancel).await? else {
         return Ok(cancelled_outcome(started));
     };
     let configured = Scope::new(spec.roots.clone())?;
@@ -1567,10 +1689,11 @@ mod tests {
 
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
-        let slots = super::Semaphore::new(1);
-        let busy = slots.acquire().await?;
+        let directory = TempDir::new()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
+        let busy = slots.try_acquire()?.ok_or("expected a free slot")?;
         let (tx, mut rx) = tokio::sync::watch::channel(false);
-        let waiting = super::admit(&slots, &mut rx);
+        let waiting = super::admit_slots(&slots, &mut rx);
         tokio::pin!(waiting);
         tokio::select! {
             biased;
@@ -1584,7 +1707,78 @@ mod tests {
                 .is_none()
         );
         drop(busy);
-        assert!(slots.try_acquire().is_ok());
+        assert!(slots.try_acquire()?.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn job_slots_are_host_wide_and_release_after_a_process_crash()
+    -> Result<(), Box<dyn Error>> {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        const HOLDER_DIR: &str = "SCARLETT_TEST_SLOT_HOLDER_DIR";
+        const TEST_NAME: &str =
+            "sandbox::supervisor::tests::job_slots_are_host_wide_and_release_after_a_process_crash";
+        if let Some(directory) = std::env::var_os(HOLDER_DIR) {
+            let slots = super::SlotPool::open(Path::new(&directory), 1)?;
+            let _held = slots
+                .try_acquire()?
+                .ok_or("holder could not acquire its slot")?;
+            println!("slots-held");
+            std::thread::sleep(Duration::from_secs(60));
+            return Ok(());
+        }
+        let directory = TempDir::new()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
+        let initial = slots.try_acquire()?.ok_or("expected a free slot")?;
+        drop(initial);
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(HOLDER_DIR, directory.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let outcome = (|| -> Result<(bool, bool), Box<dyn Error>> {
+            let stdout = child.stdout.take().ok_or("missing child stdout")?;
+            let mut lines = BufReader::new(stdout).lines();
+            let mut saw_ready = false;
+            for line in lines.by_ref() {
+                if line?.contains("slots-held") {
+                    saw_ready = true;
+                    break;
+                }
+            }
+            let blocked = if saw_ready {
+                slots.try_acquire()?.is_none()
+            } else {
+                false
+            };
+            Ok((saw_ready, blocked))
+        })();
+        let _ = child.kill();
+        if let Err(error) = child.wait() {
+            return Err(error.into());
+        }
+        let (saw_ready, blocked) = outcome?;
+        if !saw_ready {
+            return Err("holder process did not acquire the slot".into());
+        }
+        assert!(
+            blocked,
+            "a second process acquired a slot beyond the shared limit"
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(slot) = slots.try_acquire()? {
+                drop(slot);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "slot stayed locked after the holder process crashed"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         Ok(())
     }
 
@@ -1698,12 +1892,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
     -> Result<(), Box<dyn Error>> {
-        let slots = super::Semaphore::new(1);
+        let directory = TempDir::new()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
         let (_cancel_tx, mut cancel) = tokio::sync::watch::channel(false);
-        let occupied = super::admit(&slots, &mut cancel)
+        let occupied = super::admit_slots(&slots, &mut cancel)
             .await?
             .ok_or("sandbox unexpectedly cancelled")?;
-        let waiting = super::admit(&slots, &mut cancel);
+        let waiting = super::admit_slots(&slots, &mut cancel);
         tokio::pin!(waiting);
         tokio::select! {
             biased;
@@ -1751,7 +1946,7 @@ mod tests {
         drop(occupied);
         let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
         drop(next);
-        assert!(slots.try_acquire().is_ok());
+        assert!(slots.try_acquire()?.is_some());
         Ok(())
     }
 
