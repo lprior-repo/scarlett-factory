@@ -338,6 +338,7 @@ milestones:
 model_checks:
   module: ScarlettFactory.tla
   module_sha256: 02485e4881abfc07ed7b3451ff8518882fac23bbb755bef271b8234f6bba8b35
+  module_revision: 0114b4ef2fee96273b5f766cf191dede54b4e118
   source_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
   checker: 'TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)'
   jar_sha256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
