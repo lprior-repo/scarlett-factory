@@ -4063,6 +4063,23 @@ async fn run_turn(
         }
         (None, (text, None), None) => send_async_streaming(config, text, deps, emit).await,
     };
+    let result = match result {
+        Ok(completion)
+            if tools.tools.review.as_ref().is_some_and(|(review, _)| {
+                review.offers(review::VERDICT)
+            }) =>
+        {
+            let outcome = tools.tools.outcome.as_ref();
+            if outcome.is_some_and(|report| report.tool.reviewed() || report.tool.escalated()) {
+                Ok(completion)
+            } else {
+                Err(FactoryError::new(
+                    "Review completed without recording a verdict on the current head with factory_record_review_verdict.",
+                ))
+            }
+        }
+        other => other,
+    };
     thread_run_guard.finish(if result.is_ok() {
         "complete"
     } else {

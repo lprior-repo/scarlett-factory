@@ -377,6 +377,16 @@ impl OutcomeTool {
         self.reviewed
     }
 
+    pub(super) fn escalated(&self) -> bool {
+        let report = &self.card.metadata["phaseOutcome"];
+        report["phase"] == self.current
+            && report["bindingId"] == self.binding.id
+            && report["runId"] == self.run_id
+            && report["to"].as_str().is_some_and(|to| {
+                to == "canceled" || self.phases.get(to).is_some_and(|phase| phase["kind"] == "resting")
+            })
+    }
+
     pub(super) fn project(&self) -> &str {
         &self.card.project
     }
@@ -700,6 +710,7 @@ pub(super) async fn finish(
     else {
         return Ok(Finished::Superseded);
     };
+    let missing_verdict = verdict_state(&tool);
     let card = tool.card;
     let snapshot =
         json!({"stages":card.stages,"stageHistory":card.stage_history,"metadata":card.metadata});
@@ -726,6 +737,9 @@ pub(super) async fn finish(
     let Some(target) = tool.phases.get(pending.to) else {
         return Ok(Finished::Superseded);
     };
+    if missing_verdict && !(target["kind"] == "resting" || pending.to == "canceled") {
+        return Ok(Finished::Superseded);
+    }
     let runner = (target["kind"] == "working").then_some(&target["runner"]);
     if runner.is_some_and(|runner| !supported_runner(runner)) {
         return Ok(Finished::Superseded);
@@ -773,6 +787,24 @@ pub(super) async fn finish(
         Outcome::Replay(result) => Ok(receipt_outcome(&result)),
         _ => Ok(Finished::Superseded),
     }
+}
+
+fn verdict_state(tool: &OutcomeTool) -> bool {
+    let head = tool.card.metadata["pullRequestHeadSha"]
+        .as_str()
+        .filter(|head| !head.trim().is_empty());
+    let Some(head) = head else {
+        return false;
+    };
+    let requires_verdict = tool.phases[&tool.current]["tools"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|tool| tool == "factory_record_review_verdict"));
+    requires_verdict
+        && tool
+            .card
+            .metadata["reviewedHeadSha"]
+            .as_str()
+            .is_none_or(|reviewed| !reviewed.eq_ignore_ascii_case(head))
 }
 
 fn receipt_outcome(receipt: &Value) -> Finished {
