@@ -132,9 +132,9 @@ mod tests {
         access::{
             ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload,
         },
-        tree::TreeEntryKind,
     };
-    use sqlx::postgres::PgPoolOptions;
+    use ring::signature::KeyPair;
+    use sqlx::{Row, postgres::PgPoolOptions};
     use std::{io, str::FromStr};
     use uuid::Uuid;
 
@@ -162,7 +162,10 @@ mod tests {
         Ok(store.authorize_signed_binding(&envelope)?)
     }
 
-    async fn pool() -> Result<sqlx::PgPool, Box<dyn std::error::Error>> {
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn first_and_duplicate_publication_with_scoped_readback()
+    -> Result<(), Box<dyn std::error::Error>> {
         let url = std::env::var("SCARLETT_PG_TEST_URL")?;
         let connect_options = sqlx::postgres::PgConnectOptions::from_str(&url)?;
         if !matches!(
@@ -219,12 +222,20 @@ mod tests {
                 evidence,
             )
             .await?;
+            let rows = sqlx::query(
+                "SELECT generation, artifact_digest FROM scarlett_action_flights",
+            )
+            .fetch_all(&pool)
+            .await?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].try_get::<i64, _>("generation")?, 1);
+            let tree_digest = rows[0].try_get::<String, _>("artifact_digest")?;
             let digest = blake3::hash(evidence).to_hex().to_string();
             assert_eq!(store.get_scoped(&digest, &access)?, evidence);
-            let entry = super::evidence_entry(digest.clone());
-            let tree_digest = store.put_tree(&access, &[entry.clone()])?;
-            let entries = store.get_tree_scoped(&tree_digest, &access)?;
-            assert_eq!(entries, [entry]);
+            assert_eq!(
+                store.get_tree_scoped(&tree_digest, &access)?,
+                [super::evidence_entry(digest)]
+            );
             let other = test_access(&store, "tenant-b", "repository")?;
             assert!(store.get_tree_scoped(&tree_digest, &other).is_err());
             Ok::<(), Box<dyn std::error::Error>>(())
@@ -236,16 +247,9 @@ mod tests {
             .await;
         admin.close().await;
         match (result, cleanup) {
-            (Ok(()), Ok(_)) => Ok(pool),
+            (Ok(()), Ok(_)) => Ok(()),
             (Err(error), _) => Err(error),
             (Ok(()), Err(error)) => Err(error.into()),
         }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
-    async fn first_and_duplicate_publication_with_scoped_readback()
-    -> Result<(), Box<dyn std::error::Error>> {
-        pool().await.map(|_| ())
     }
 }
