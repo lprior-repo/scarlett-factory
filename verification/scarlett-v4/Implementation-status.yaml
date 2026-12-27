@@ -1,8 +1,8 @@
 format_version: "4.0"
 product: Scarlett Factory
 contract_baseline: 42db5275b5b7662dad856f82d5b56b9e70ce7832
-implementation_baseline: 2db2de19f451aafe39db2fc334baeafa5d5d8e2a
-implementation_tree: 0da02252e50b68e098425df7110267a6e1704454
+implementation_baseline: 1031e5209051199ec37b07c218f48cfb08fb1a49
+implementation_tree: a9110bfcb9edfedb8fe0c6b8fc6e730c71df2e8f
 assessed_on: "2026-12-27"
 scope: >-
   How far the Rust at the implementation baseline satisfies the v4 contract. The contract, its
@@ -11,10 +11,10 @@ scope: >-
 method:
   reviewed_by: >-
     Four read-only audit passes at 42db5275 plus direct confirmation of each load-bearing finding;
-    header and facts refreshed 2026-12-27 against integrated HEAD 2db2de19f451aafe39db2fc334baeafa5d5d8e2a
+    header and facts refreshed 2026-12-27 against integrated HEAD 1031e5209051199ec37b07c218f48cfb08fb1a49
     (scarlett/dec27-integrate) by file/function existence only. No build was run for this refresh.
     Selective results below (IMP-004 PostgreSQL tests, IMP-009 land-rescued.sh disposable suite, host-slot
-    test) were reported as passed during the 2026-12-27 integration, not re-run here.
+    test, A16, M5) were reported as passed during the 2026-12-27 integration, not re-run here.
   built: false
   tests_executed: false
   model_rerun: false
@@ -140,6 +140,8 @@ milestones:
       - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: receipt_binds_tree_base_worker_generation_and_artifact_bytes}
       - {kind: code, ref: crates/scarlett-runtime/src/run_start/checkout.rs, note: "Receipts verify against an external Ed25519 public key named by SCARLETT_VERIFIER_PUBLIC_KEY."}
       - {kind: commit, ref: 3b4ef116, note: "Ambiguous pull request creation is reconciled."}
+      - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/receipt_gate_tests.rs, name: delivery_integrity_rejects_changed_artifact_after_prior_verification, note: "Reported passed during the 2026-12-27 integration."}
+      - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/receipt_gate_tests.rs, name: release_refuses_wrong_receipts_before_git_and_records_reason, note: "Reported passed during the 2026-12-27 integration."}
     remaining:
       - A standalone verifier that owns the signing key. See IMP-002.
       - Per-call funding tickets and settlement. See IMP-005.
@@ -152,9 +154,11 @@ milestones:
       - {kind: commit, ref: e77a2550a, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs: PostgreSQL action-key claims use fenced generations; bounded stable subscriber identities cancel independently, and published artifacts require a matching scoped access grant authorized by a store-pinned caller key."}
       - {kind: commit, ref: adb937750, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs with tests cancelling_unknown_subscriber_does_not_create_action_row, cancelling_one_subscriber_preserves_shared_work_and_other_subscribers, lost_leader_lease_is_reclaimed_and_old_generation_is_fenced, and concurrent_subscriber_admission_is_serialized_at_limit; added crates/scarlett-runtime/examples/action_flight_trial.rs, a disposable PostgreSQL trial exercising authorized artifact access, subscriber independence across producer loss, and stale-generation fencing."}
       - {kind: test, file: crates/scarlett-runtime/src/sandbox/compiler_image.rs, name: target_cache_only_reuses_verified_successful_builds}
+      - {kind: test, file: crates/scarlett-runtime/src/evidence.rs, name: first_and_duplicate_publication_with_scoped_readback, note: "Reported passed during the 2026-12-27 integration."}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/tree.rs, name: scoped_put_tree_is_readable_by_owner_and_denied_to_other_tenant, note: "Reported passed during the 2026-12-27 integration."}
     remaining:
       - Per-host source mirror and private source overlays.
-      - Versioned canonical tree encoding and per-access authorization from the BLAKE3 object contract.
+      - Versioned canonical tree encoding. Scoped readback is tested for owner and other-tenant denial; the broader per-access authorization contract remains open.
   M6:
     status: partial
     estimate_percent: 15
@@ -366,7 +370,8 @@ acceptance_cases:
     runs_under: [cargo_test]
     tests:
       - {file: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs, name: lost_pr_response_then_failed_audit_reconciles_without_reposting}
-    gap: Provider is a loopback stub.
+      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs, name: authentic_recorded_github_reply_reconciles_without_duplicate_post}
+    gap: Provider is a loopback stub. The authentic recorded-reply test was reported passed during the 2026-12-27 integration.
   A17:
     coverage: covered
     runs_under: [cargo_test]
@@ -507,6 +512,7 @@ implementation_obligations:
       mutating route. A page in the user's browser can target them across origins.
     evidence:
       - {kind: code, ref: "crates/scarlett-server/src/api/factory-request-gate.rs:205-232"}
+      - {kind: code, ref: verification/scarlett-v4/ScarlettHTTP.tla, note: "Actual model: ScarlettHTTP.tla at module_revision 853479c267b1ecbb9cbddb13f65cb37f8de38d50, declaring HMutationsGated. The gate facts above were inspected in source. The 177 HMutationsGated passes are separate scoped runs, not the Requirements.yaml historical contract/as-built family counts; no claim about other invariants."}
     exit: Each route passes the local-caller gate, and HMutationsGated holds in as-built mode.
   IMP-012:
     title: Move schema setup out of request handlers
@@ -525,6 +531,7 @@ implementation_obligations:
       - {kind: code, ref: "crates/scarlett-server/src/api/factory-status-voice.rs:132-133"}
       - {kind: code, ref: "crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91"}
       - {kind: code, ref: "crates/scarlett-server/src/api/factory-scarlett-api-datasets.rs:33"}
+      - {kind: code, ref: verification/scarlett-v4/ScarlettHTTP.tla, note: "Actual model: ScarlettHTTP.tla at module_revision 853479c267b1ecbb9cbddb13f65cb37f8de38d50, declaring HReadsPure. The DDL facts above were inspected in source. The 177 HReadsPure passes are separate scoped runs, not the Requirements.yaml historical contract/as-built family counts; no claim about other invariants."}
     exit: >-
       All schema comes from startup migrations, no handler issues DDL, and HReadsPure holds in as-built mode for
       every family.

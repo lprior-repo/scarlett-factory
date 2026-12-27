@@ -398,6 +398,7 @@ def result_rows(path):
 
 contract_rows = result_rows(http["results"])
 asbuilt_rows = result_rows("checks/http/asbuilt-results.txt")
+coverage_rows_checked = len(contract_rows) + len(asbuilt_rows)
 for mode, rows in (("contract", contract_rows), ("asbuilt", asbuilt_rows)):
     if [row[0] for row in rows] != list(range(1, len(families) + 1)):
         fail(f"model_checks: {mode} results do not cover each family exactly once")
@@ -671,7 +672,7 @@ print(json.dumps({
     "requirements": len(status["requirements"]),
     "acceptance_cases": len(status["acceptance_cases"]),
     "cited_case_tests": cited_tests,
-    "coverage_rows_checked": len(present),
+    "coverage_rows_checked": coverage_rows_checked,
     "http_operations": len(ids),
     "failures": len(failures),
 }, indent=1))
