@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use scarlett_core::daily::{
     DailyBoard, DailyGoal, DailyReport, Failure, Measure, Station, before, due, latest,
 };
@@ -165,6 +165,12 @@ pub async fn report<Z: TimeZone>(
         .map(|flow| Some(f64::from(flow.runs.started)))
         .collect();
     let last = days.last();
+    let (cards, priced, cost_usd, returned) = sqlx::query_as(include_str!("review_replay.sql"))
+        .bind(org_id)
+        .bind(project_id)
+        .bind(to)
+        .fetch_one(pool)
+        .await?;
     Ok(DailyReport {
         date,
         from,
@@ -192,7 +198,74 @@ pub async fn report<Z: TimeZone>(
                 .collect()
         }),
         boards: daily_boards(&flows),
+        weeks: weeks(&loaded, &days, &windows, date, zone, first),
+        review_replay: scarlett_core::daily::ReviewReplay {
+            cards,
+            priced,
+            cost_usd,
+            returned,
+        },
     })
+}
+
+fn weeks<Z: TimeZone>(
+    loaded: &crate::flow::store::Loaded,
+    days: &[Day],
+    windows: &[(DateTime<Utc>, DateTime<Utc>)],
+    date: NaiveDate,
+    zone: &Z,
+    first: Option<DateTime<Utc>>,
+) -> Vec<scarlett_core::daily::Week> {
+    let offset = u64::from(date.weekday().num_days_from_monday());
+    let monday = before(date, offset);
+    let mut end = date;
+    let mut reports = Vec::new();
+    for n in 0..=4 {
+        let start = before(monday, n * 7);
+        if start == end {
+            continue;
+        }
+        let (from, to) = (due(start, zone), due(end, zone));
+        if first.is_none_or(|at| at >= to)
+            && !loaded.cards.iter().any(|card| {
+                card.history
+                    .iter()
+                    .any(|stay| stay.entered_ms < to.timestamp_millis())
+            })
+        {
+            break;
+        }
+        let mut counts = BTreeMap::new();
+        for (day, &(at, _)) in days.iter().zip(windows) {
+            if at >= from && at < to {
+                for (class, runs) in &day.failures {
+                    *counts.entry(class.clone()).or_insert(0u32) += runs;
+                }
+            }
+        }
+        let mut failures: Vec<_> = counts
+            .into_iter()
+            .map(|(class, runs)| Failure { class, runs })
+            .collect();
+        failures.sort_by_key(|f| (f.class.is_none(), std::cmp::Reverse(f.runs)));
+        let (waits, excluded_cards) = scarlett_core::flow::weekly::waits(
+            &loaded.boards,
+            &loaded.cards,
+            &loaded.runs,
+            from.timestamp_millis(),
+            to.timestamp_millis(),
+        );
+        reports.push(scarlett_core::daily::Week {
+            from,
+            to,
+            partial: n == 0,
+            waits,
+            excluded_cards,
+            failures,
+        });
+        end = start;
+    }
+    reports
 }
 
 async fn daily_goals(

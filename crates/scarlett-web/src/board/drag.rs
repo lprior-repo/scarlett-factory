@@ -58,7 +58,7 @@ impl Drag {
         self.hover.set(None);
         self.status.set(MoveStatus::Sending);
         spawn(async move {
-            let reply = super::submit_move(&project, &board, &item, &stage).await;
+            let reply = super::submit_move(&project, &board, &item, &stage, false).await;
             if *self.generation.peek() != generation {
                 return;
             }

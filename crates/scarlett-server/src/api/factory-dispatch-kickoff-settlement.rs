@@ -1,5 +1,5 @@
 use scarlett_core::contracts::factory_dispatch_errors::{
-    FailureCode, is_terminal_failure, retry_at_ms,
+    FailureCode, RUN_STOPPED, is_terminal_failure, retry_at_ms,
 };
 use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
@@ -191,17 +191,56 @@ impl Attempt<'_> {
         code: FailureCode,
         message: &str,
     ) -> Result<(), Error> {
+        self.end_before_provider(
+            pool,
+            now,
+            code,
+            message,
+            failed_end(FailureClass::EnvFailure),
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn stop_before_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        card: &str,
+    ) -> Result<(), Error> {
+        self.end_before_provider(
+            pool,
+            now,
+            FailureCode::RunFailed,
+            RUN_STOPPED,
+            bare_end(RunOutcome::Interrupted),
+            Some(card),
+        )
+        .await
+    }
+
+    async fn end_before_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        code: FailureCode,
+        message: &str,
+        end: RunEnd<'_>,
+        stopped_card: Option<&str>,
+    ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
         let run = self
             .latest(&mut tx)
             .await?
-            .filter(|run| run.attempt == self.record.attempts && is_open(run));
+            .filter(|run| run.attempt == self.record.attempts);
+        if run.as_ref().is_some_and(|run| !is_open(run)) {
+            return Err(Error::OwnershipLost);
+        }
         if let Some(run) = &run {
             if run.run.owner_id.as_deref() != Some(self.owner) {
                 return Err(Error::OwnershipLost);
             }
             lock_settling_binding(&mut tx, run).await?;
-            let end = failed_end(FailureClass::EnvFailure);
             record_unmetered_end(&mut tx, run, now, history_reason(end.outcome)).await?;
             apply_end(&mut tx, run, self.record.attempts, now, &end).await?;
         }
@@ -209,6 +248,15 @@ impl Attempt<'_> {
             .await?;
         if let Some(run) = &run {
             retire_stopped_run(&mut tx, run).await?;
+        } else if let Some(card) = stopped_card {
+            super::super::factory_work_item_transition_store::retire_stopped_bindings(
+                &mut tx,
+                &self.record.org_id,
+                &self.record.factory_project_id,
+                card,
+                &[&self.record.binding_id],
+            )
+            .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -342,7 +390,11 @@ impl Attempt<'_> {
         };
         let terminal =
             end.outcome == RunOutcome::Interrupted || is_terminal_failure(run.attempt, code);
-        let message = code.metadata().label;
+        let message = if end.outcome == RunOutcome::Interrupted {
+            RUN_STOPPED
+        } else {
+            code.metadata().label
+        };
         self.acknowledge_failure(tx, run.attempt, now, terminal, code, message)
             .await
     }
@@ -390,7 +442,14 @@ impl Attempt<'_> {
         if native {
             lock_settling_binding(tx, run).await?;
         }
-        let outcome = recover_without_receipt(tx, run, now, native).await?;
+        let outcome = if native && interrupted && is_open(run) {
+            let end = bare_end(RunOutcome::Interrupted);
+            record_unmetered_end(tx, run, now, history_reason(end.outcome)).await?;
+            apply_end(tx, run, attempt, now, &end).await?;
+            Some(end.outcome)
+        } else {
+            recover_without_receipt(tx, run, now, native).await?
+        };
         if native {
             if outcome.is_none() && is_open(run) {
                 record_unmetered_end(tx, run, now, unknown_reason).await?;
@@ -417,7 +476,7 @@ impl Attempt<'_> {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Interrupted) => {
-                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                self.acknowledge_run_failure(tx, attempt, now, true, RUN_STOPPED)
                     .await
             }
             Some(_)

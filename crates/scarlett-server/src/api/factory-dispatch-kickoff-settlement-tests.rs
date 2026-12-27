@@ -43,6 +43,18 @@ impl Fixture {
         pool: PgPool,
         database: Option<replay_db_rs::ReplayDb>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let fixture = Self::reserved(pool, database).await?;
+        fixture
+            .attempt(OWNER)
+            .open(&fixture.pool, &fixture.run(), STARTED, None)
+            .await?;
+        Ok(fixture)
+    }
+
+    async fn reserved(
+        pool: PgPool,
+        database: Option<replay_db_rs::ReplayDb>,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         scarlett_runtime::events::ensure_schema(&pool).await?;
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
@@ -80,10 +92,6 @@ impl Fixture {
             record,
             claim_generation: 1,
         };
-        fixture
-            .attempt(OWNER)
-            .open(&fixture.pool, &fixture.run(), STARTED, None)
-            .await?;
         Ok(fixture)
     }
 
@@ -758,6 +766,7 @@ async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> Te
         ("failed", true, Some("done"), "done"),
         ("stopped", true, None, "execute"),
         ("unknown and stopped", true, None, "execute"),
+        ("unknown and stopped", false, None, "execute"),
         ("failed", false, None, "execute"),
         ("unknown", false, None, "execute"),
         ("crashed", false, None, "execute"),
@@ -829,6 +838,26 @@ async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> Te
             assert_eq!(again, recovery, "{case}");
         }
         assert_eq!(card_stage(pool).await?, stage, "{case}");
+        if end.ends_with("stopped") {
+            let saved: (String, String, String) = sqlx::query_as(
+                "SELECT e.outcome, s.status, s.last_error FROM scarlett.event e
+                 JOIN factory_pending_starts s ON s.id=$2::uuid
+                 WHERE e.run_id=$1 AND e.kind='run_end'",
+            )
+            .bind(&run)
+            .bind(&record.id)
+            .fetch_one(pool)
+            .await?;
+            assert_eq!(
+                saved,
+                (
+                    "interrupted".into(),
+                    "failed".into(),
+                    "The run was stopped.".into()
+                ),
+                "{case}"
+            );
+        }
         if end == "failed" {
             let recorded: String = sqlx::query_scalar(
                 "SELECT outcome FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
@@ -1523,6 +1552,61 @@ async fn card_movable(pool: &PgPool) -> Result<bool, sqlx::Error> {
     )
     .fetch_one(pool)
     .await
+}
+
+#[tokio::test]
+async fn stop_before_open_retires_the_marked_binding() -> TestResult {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    let fixture = Fixture::reserved(pool, Some(database)).await?;
+    sqlx::query("UPDATE factory_run_bindings SET stop_requested_at=now() WHERE id=$1::uuid")
+        .bind(BINDING)
+        .execute(&fixture.pool)
+        .await?;
+    fixture
+        .attempt(OWNER)
+        .stop_before_provider(&fixture.pool, ENDED, "work1")
+        .await?;
+    let row: (String, String, String) = sqlx::query_as(
+        "SELECT b.status, p.status, p.last_error FROM factory_run_bindings b
+         JOIN factory_pending_starts p ON p.binding_id=b.id::text WHERE p.id=$1::uuid",
+    )
+    .bind(ID)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(
+        row,
+        (
+            "revoked".into(),
+            "failed".into(),
+            "The run was stopped.".into()
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_during_setup_does_not_blame_the_environment() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture
+        .attempt(OWNER)
+        .stop_before_provider(&fixture.pool, ENDED, "work1")
+        .await?;
+    let row: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT e.outcome, e.failure_class, s.last_error FROM scarlett.event e
+         JOIN factory_pending_starts s ON s.id=$1::uuid
+         WHERE e.run_id=$2 AND e.kind='run_end'",
+    )
+    .bind(ID)
+    .bind(FIRST)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(
+        row,
+        ("interrupted".into(), None, "The run was stopped.".into())
+    );
+    Ok(())
 }
 
 #[tokio::test]

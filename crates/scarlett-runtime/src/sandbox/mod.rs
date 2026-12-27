@@ -7,7 +7,46 @@ pub(crate) mod vendor;
 pub(crate) mod vendor_fetch;
 
 use std::path::PathBuf;
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
+use tokio::sync::watch;
+
+#[derive(Clone)]
+pub(crate) enum FetchCancellation {
+    Never,
+    Atomic(Arc<AtomicBool>),
+    Watch(watch::Receiver<bool>),
+}
+
+impl FetchCancellation {
+    pub(crate) fn cancelled(&self) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Atomic(flag) => flag.load(std::sync::atomic::Ordering::Relaxed),
+            Self::Watch(receiver) => *receiver.borrow(),
+        }
+    }
+
+    pub(crate) async fn wait(&mut self) {
+        match self {
+            Self::Never => std::future::pending().await,
+            Self::Atomic(flag) => loop {
+                if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            },
+            Self::Watch(receiver) => loop {
+                if *receiver.borrow() {
+                    return;
+                }
+                if receiver.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            },
+        }
+    }
+}
 
 pub use limits::ResourceLimits;
 
@@ -30,9 +69,14 @@ pub enum JobRequest {
         package: String,
         filter: Option<String>,
     },
+    ExactCargoTest {
+        package: String,
+        test: String,
+    },
     CargoCheck {
         package: String,
     },
+    CargoFmt,
     Probe(Probe),
 }
 

@@ -20,7 +20,9 @@ use crate::sandbox::compiler_image::{
 };
 use crate::sandbox::paths::Scope;
 use crate::sandbox::vendor::LockedSources;
-use crate::sandbox::{JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain};
+use crate::sandbox::{
+    FetchCancellation, JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain,
+};
 
 // Bound concurrent staging and processes across all runner threads in this service.
 static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -147,8 +149,61 @@ pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutc
         cancel,
         std::env::var_os(OLDER_TOOLCHAIN_STAGING_ENV).as_deref(),
         CompilerImageStore::from_environment,
+        None,
     )
     .await
+}
+
+pub struct SourceMutation {
+    pub file: std::path::PathBuf,
+    pub original: String,
+    pub replacement: String,
+}
+
+pub async fn run_mutated_test(
+    spec: JobSpec,
+    cancel: watch::Receiver<bool>,
+    mutation: SourceMutation,
+) -> Result<JobOutcome, SandboxError> {
+    if !matches!(
+        spec.request,
+        crate::sandbox::JobRequest::ExactCargoTest { .. }
+    ) {
+        return Err(SandboxError::Staging {
+            message: "mutation requires an exact Cargo test".into(),
+        });
+    }
+    run_with_toolchain_store(
+        spec,
+        cancel,
+        std::env::var_os(OLDER_TOOLCHAIN_STAGING_ENV).as_deref(),
+        CompilerImageStore::from_environment,
+        Some(mutation),
+    )
+    .await
+}
+
+fn apply_source_mutation(workspace: &Path, mutation: SourceMutation) -> Result<(), SandboxError> {
+    let path = workspace.join(&mutation.file);
+    let resolved = path
+        .canonicalize()
+        .map_err(|error| staging_error(&path, error))?;
+    if mutation
+        .file
+        .components()
+        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        || resolved != path
+        || !resolved.is_file()
+    {
+        return Err(SandboxError::PathEscape { path });
+    }
+    let bytes = fs::read(&resolved).map_err(|error| staging_error(&resolved, error))?;
+    if bytes != mutation.original.as_bytes() {
+        return Err(SandboxError::Staging {
+            message: "the mutation source does not match the reviewed head".into(),
+        });
+    }
+    fs::write(&resolved, mutation.replacement).map_err(|error| staging_error(&resolved, error))
 }
 
 async fn run_with_toolchain_store(
@@ -156,6 +211,7 @@ async fn run_with_toolchain_store(
     mut cancel: watch::Receiver<bool>,
     older_selection: Option<&OsStr>,
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError> + Send,
+    mutation: Option<SourceMutation>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
     let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
@@ -169,6 +225,9 @@ async fn run_with_toolchain_store(
     let workspace = job.path().join("workspace");
     let source_digest =
         snapshot_workspace(configured.worktree(), &workspace, spec.staging_limit_bytes)?;
+    if let Some(mutation) = mutation {
+        apply_source_mutation(&workspace, mutation)?;
+    }
     // Drain cancel lands between phases instead of after the whole snapshot.
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
@@ -197,6 +256,12 @@ async fn run_with_toolchain_store(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
+    if matches!(spec.request, crate::sandbox::JobRequest::CargoFmt) {
+        let bin = toolchain_root(&spec.toolchain)?.join("bin");
+        for tool in ["cargo-fmt", "rustfmt"] {
+            ensure_file(&bin.join(tool))?;
+        }
+    }
     let toolchain = select_job_toolchain(&spec, job.path(), older_selection, image_store)?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
@@ -221,10 +286,13 @@ async fn run_with_toolchain_store(
         Some(directory) => scope.cargo_directory(directory)?,
         None => scope.worktree().to_path_buf(),
     };
-    tokio::select! {
-        biased;
-        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
-        () = crate::sandbox::vendor_fetch::fetch_missing(&cargo_directory) => {}
+    crate::sandbox::vendor_fetch::fetch_missing(
+        &cargo_directory,
+        FetchCancellation::Watch(cancel.clone()),
+    )
+    .await;
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
     }
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
     let plan = match &toolchain {
@@ -677,8 +745,18 @@ fn stage_toolchain_to(toolchain: &Toolchain, staged_root: &Path) -> Result<(), S
     create_dir_all(&staged_bin)?;
     create_dir_all(&staged_lib)?;
     let mut budget = StageBudget::new(TOOLCHAIN_STAGE_LIMIT_BYTES);
-    for name in ["cargo", "rustc", "rustdoc"] {
+    let tools = [
+        ("cargo", false),
+        ("rustc", false),
+        ("rustdoc", false),
+        ("cargo-fmt", true),
+        ("rustfmt", true),
+    ];
+    for (name, optional) in tools {
         let source = bin.join(name);
+        if optional && !source.exists() {
+            continue;
+        }
         ensure_file(&source)?;
         copy_entry(
             &source,
@@ -1301,7 +1379,7 @@ mod tests {
         };
         let store = super::CompilerImageStore::new(&images)?;
         let (cancel, rx) = tokio::sync::watch::channel(false);
-        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store));
+        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store), None);
         tokio::pin!(run);
         let target = tokio::time::timeout(Duration::from_secs(5), async {
             loop {

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -73,6 +74,7 @@ fn names(vendor: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<_> = fs::read_dir(vendor)?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
         .collect::<io::Result<_>>()?;
+    names.retain(|name| name != VENDOR_LOCK);
     names.sort();
     Ok(names)
 }
@@ -95,7 +97,7 @@ async fn only_missing_crates_are_downloaded_and_unpacked() -> TestResult {
     text.push_str(&lock(&[("added", "1.0.0+x.1", &added)]));
     // Neither the project itself nor another registry's package is on crates.io.
     text.push_str("[[package]]\nname = \"own\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"other\"\nversion = \"1.0.0\"\nsource = \"registry+https://example.com/index\"\nchecksum = \"00\"\n");
-    fetch(&text, vendor.path(), &address).await;
+    fetch(text, vendor.path(), &address).await;
 
     let package = vendor.path().join("added-1.0.0+x.1");
     assert_eq!(
@@ -129,9 +131,74 @@ async fn a_crate_that_differs_from_the_lockfile_is_refused() -> TestResult {
         ("gone", "1.0.0", b"never served"),
         ("b", "1.0.0", &good),
     ]);
-    fetch(&text, vendor.path(), &address).await;
+    fetch(text, vendor.path(), &address).await;
     // One bad crate must not stop the others, nor leave anything behind.
     assert_eq!(names(vendor.path())?, ["b-1.0.0"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_fetches_share_vendor_capacity() -> TestResult {
+    let vendor = tempfile::tempdir()?;
+    fs::File::create(vendor.path().join("existing"))?.set_len(MAX_VENDOR - 2 * BLOCK)?;
+    let a = archive(&[("a-1.0.0/Cargo.toml", "[package]")])?;
+    let b = archive(&[("b-1.0.0/Cargo.toml", "[package]")])?;
+    let first = lock(&[("a", "1.0.0", &a)]);
+    let second = lock(&[("b", "1.0.0", &b)]);
+    let (address, requests) = serve(BTreeMap::from([
+        ("/a/a-1.0.0.crate".to_owned(), a),
+        ("/b/b-1.0.0.crate".to_owned(), b),
+    ]))
+    .await?;
+    let start = |lock| {
+        let path = vendor.path().to_path_buf();
+        let address = address.clone();
+        tokio::spawn(async move { fetch(lock, &path, &address).await })
+    };
+    let a = start(first);
+    let b = start(second);
+    let (a, b) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(a, b) }).await?;
+    a?;
+    b?;
+    assert_eq!(vendor_usage(vendor.path())?, MAX_VENDOR);
+    let names = names(vendor.path())?;
+    assert!(names == ["a-1.0.0", "existing"] || names == ["b-1.0.0", "existing"]);
+    assert_eq!(requests.lock().map_err(|_| "poisoned")?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn atomic_cancellation_closes_in_progress_download() -> TestResult {
+    let vendor = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let bytes = archive(&[("a-1.0.0/Cargo.toml", "[package]")])?;
+    let lock = lock(&[("a", "1.0.0", &bytes)]);
+    let flag = Arc::new(AtomicBool::new(false));
+    let server = async {
+        let (mut stream, _) = listener.accept().await?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(stream.read_u8().await?);
+        }
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", bytes.len());
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&bytes[..1]).await?;
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(stream.read(&mut [0]).await?, 0);
+        io::Result::Ok(())
+    };
+    let cancel = FetchCancellation::Atomic(Arc::clone(&flag));
+    let (server, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            server,
+            fetch_until(cancel, fetch(lock, vendor.path(), &address))
+        )
+    })
+    .await?;
+    server?;
+    assert_eq!(vendor_usage(vendor.path())?, 0);
+    assert!(names(vendor.path())?.is_empty());
     Ok(())
 }
 

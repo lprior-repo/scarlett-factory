@@ -16,10 +16,10 @@ use std::process::Stdio;
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::sandbox::Toolchain;
 use crate::sandbox::bwrap::merged_usr_symlinks;
 use crate::sandbox::compiler_image::toolchain_root;
 use crate::sandbox::vendor::LockedSources;
+use crate::sandbox::{FetchCancellation, Toolchain};
 
 const POLICY_FILE: &str = ".scarlett-verification-policy.json";
 /// Where Cargo finds the trusted checkout.
@@ -251,19 +251,23 @@ struct Dependency {
 impl TrustedBuild {
     /// Asks Cargo about the trusted checkout. Cargo sees what a sandboxed build
     /// sees and nothing else, so no configuration of the user reaches it.
-    pub async fn read(
+    pub(crate) async fn read(
         checkout: &Path,
         fixed: FixedPaths,
         cargo: &Path,
         rustc: &Path,
         scratch: &Path,
+        mut cancel: FetchCancellation,
     ) -> Result<Self, String> {
         let root = canonical(checkout)?;
         let home = tempfile::Builder::new()
             .prefix("cargo-metadata-")
             .tempdir_in(scratch)
             .map_err(|_| "could not create a private Cargo home")?;
-        crate::sandbox::vendor_fetch::fetch_missing(&root).await;
+        crate::sandbox::vendor_fetch::fetch_missing(&root, cancel.clone()).await;
+        if cancel.cancelled() {
+            return Err("Reading trusted packages was cancelled".into());
+        }
         let mut mounts: Vec<OsString> = Vec::new();
         if let Some(vendor) =
             std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty())
@@ -283,7 +287,8 @@ impl TrustedBuild {
             rustc: rustc.to_owned(),
         };
         let toolchain = toolchain_root(&toolchain).map_err(|error| error.to_string())?;
-        let output = Command::new("/usr/bin/timeout")
+        let mut command = Command::new("/usr/bin/timeout");
+        command
             .args(["--kill-after=5s", "60s", "/usr/bin/bwrap"])
             .args(["--unshare-all", "--die-with-parent", "--clearenv"])
             .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
@@ -319,10 +324,13 @@ impl TrustedBuild {
             .args(["--all-features", "--format-version", "1"])
             .env_clear()
             .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|_| "Cargo could not be started to read the trusted packages")?;
+            .kill_on_drop(true);
+        let output = tokio::select! {
+            biased;
+            _ = cancel.wait() => return Err("Reading trusted packages was cancelled".into()),
+            output = command.output() => output,
+        }
+        .map_err(|_| "Cargo could not be started to read the trusted packages")?;
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr);
             let error: String = error.trim().chars().take(600).collect();
@@ -988,6 +996,7 @@ mod tests {
                 &root.path().join("bin/cargo"),
                 &root.path().join("bin/rustc"),
                 root.path(),
+                FetchCancellation::Never,
             )
             .await;
             assert!(build.is_err(), "{program}");

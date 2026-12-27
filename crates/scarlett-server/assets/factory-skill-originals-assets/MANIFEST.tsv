@@ -1,13 +1,13 @@
-# Original Factory SKILL.md texts, vendored byte-for-byte.
-# Source: @scarlett/factory 0.32.0-alpha.12, factory-skills/<name>/SKILL.md, byte-identical to the same entries in vendor/scarlett-factory-0.32.0-alpha.12-single-board.tgz (and the installed node_modules copy).
+# Factory SKILL.md texts vendored from @scarlett/factory, with Scarlett amendments applied (review skills require a mutation check for test-only changes). Hashes and byte counts below are for the current Scarlett files.
+# Source: @scarlett/factory 0.32.0-alpha.12, factory-skills/<name>/SKILL.md, taken from vendor/scarlett-factory-0.32.0-alpha.12-single-board.tgz (and the installed node_modules copy).
 # License: Apache-2.0 (@scarlett/factory package.json). The ee/ carve-out in its LICENSE.md does not cover these files.
 # Columns: name, sha256, bytes
 configure-factory-rules	cb96cd8310a997091021016e59a0b6a9c2f5ff000320223a50437ede113c78d6	15497
 factory-build	e450b65dcfddaee90426519fa2dc8b50bb554d5c5fab52d4506452449a6d6ae2	11472
-factory-gitlab-rereview	6df62752c8bedfe6a739cc823a762347091dd9102ab0cdfed7a767f80d9a3342	15142
-factory-gitlab-review	97fbbc992f00fa852cd9e11b58220a7b0df12acefc5faa96fc4fedafccb0c8b8	19648
+factory-gitlab-rereview	b71f2ba22bdc0b89ab7fc328b6dd5893efdae1c856898e064ffcc1658e06b227	15976
+factory-gitlab-review	c879abb1e487356f8879333711775a61ea7be038cb580a0cb26b351209fa953f	20482
 factory-plan	f55d470522a9c1633c6ea92a311d68b5d9a3c050a0b4bc3fab7d62effe94905c	9226
-factory-rereview	e8f0944ebfdee9b91e2bb48b7319c39a14e35e66907ce8cc5a46aaa4aa2dc41e	62013
-factory-review	727cf97c45e4b4d36dfbf52b899872e6b2cf03670f99af43ae7909bccb07367c	56637
-factory-self-review	bf0b7ac2e75a4f03df70153176916f51fda92da0b32902da018d9a5d34f51b2e	10055
+factory-rereview	94b0a5d8edb2313b5264e9eef16fc1e6081ad80091e55b0a2ffbcfc399218ecd	62803
+factory-review	3606c738a5bd85e4f61a94abb72a338c75df6408a2edde1e224c5f4838c1fbd8	57637
+factory-self-review	3dece99796fe40071575ee318922a6406241be7ddfd2c443399b22d3e657fc37	10650
 factory-triage	8d3024f15cd2255fa644c5694d7bfecac7aa40e66caaed5757fc2cbb1d2d87af	27875

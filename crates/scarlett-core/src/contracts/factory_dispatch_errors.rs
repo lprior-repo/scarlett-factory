@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+pub const RUN_STOPPED: &str = "The run was stopped.";
 pub const MAX_ERROR_LENGTH: usize = 512;
 pub const MAX_BACKOFF_MS: i64 = 60_000;
 pub const MAX_ATTEMPTS: i64 = 5;

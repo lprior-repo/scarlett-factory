@@ -178,10 +178,21 @@ impl Verification {
     }
 
     /// Reads the edit rules from the trusted base, before the patch is applied.
-    async fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
+    async fn edit_rules(
+        &self,
+        scratch: &Path,
+        cancel: &tokio::sync::watch::Receiver<bool>,
+    ) -> Result<EditRules> {
         let fixed = FixedPaths::read(&self.checkout, &self.git(&["ls-files", "-s", "-z"])?)?;
-        let build =
-            TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch).await?;
+        let build = TrustedBuild::read(
+            &self.checkout,
+            fixed,
+            &self.cargo,
+            &self.rustc,
+            scratch,
+            crate::sandbox::FetchCancellation::Watch(cancel.clone()),
+        )
+        .await?;
         Ok(build.rules(&self.package, &self.editable)?)
     }
 
@@ -715,10 +726,12 @@ struct Candidate<'a> {
     cache_authority: Option<&'a [u8]>,
 }
 
-async fn cargo_test(
+async fn run_cargo(
     v: &Verification,
     temp: &Path,
+    request: JobRequest,
     cancel: &tokio::sync::watch::Receiver<bool>,
+    label: &str,
 ) -> Result<JobOutcome> {
     let outcome = supervisor::run(
         JobSpec {
@@ -730,10 +743,7 @@ async fn cargo_test(
                 cargo: v.cargo.clone(),
                 rustc: v.rustc.clone(),
             },
-            request: JobRequest::CargoTest {
-                package: v.package.clone(),
-                filter: None,
-            },
+            request,
             directory: None,
             timeout: Duration::from_secs(900),
             output_limit_bytes: 1_048_576,
@@ -748,10 +758,43 @@ async fn cargo_test(
         return Err("verification was cancelled".into());
     }
     if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
-        eprintln!("Sandboxed tests ended with {:?}", outcome.status);
+        eprintln!("{label} ended with {:?}", outcome.status);
         log_tail(&outcome.stderr);
     }
     Ok(outcome)
+}
+
+async fn cargo_test(
+    v: &Verification,
+    temp: &Path,
+    cancel: &tokio::sync::watch::Receiver<bool>,
+) -> Result<JobOutcome> {
+    run_cargo(
+        v,
+        temp,
+        JobRequest::CargoTest {
+            package: v.package.clone(),
+            filter: None,
+        },
+        cancel,
+        "Sandboxed tests",
+    )
+    .await
+}
+
+async fn cargo_format(
+    v: &Verification,
+    temp: &Path,
+    cancel: &tokio::sync::watch::Receiver<bool>,
+) -> Result<JobOutcome> {
+    run_cargo(
+        v,
+        temp,
+        JobRequest::CargoFmt,
+        cancel,
+        "Sandboxed formatting check",
+    )
+    .await
 }
 
 /// Runs the hidden tests after the visible ones passed. One build covers all of
@@ -835,8 +878,9 @@ async fn verify_patch(
     let base = v.base.clone();
     v.git(&["checkout", "--detach", &base])?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
-    let rules = match v.edit_rules(temp).await {
+    let rules = match v.edit_rules(temp, &cancel).await {
         Ok(rules) => rules,
+        Err(_) if *cancel.borrow() => return Err("verification was cancelled".into()),
         Err(error) => {
             eprintln!("Could not work out what the candidate may change: {error}");
             return Err(report_detailed_rejection(
@@ -909,6 +953,10 @@ async fn verify_patch(
         ));
     }
     let inputs = VerificationInputs::new(&v.tree, toolchain, "scarlett-cargo-v1", inputs)?;
+    let formatting = cargo_format(&v, temp, &cancel).await?;
+    if formatting.status != JobStatus::Succeeded || formatting.exit_code != Some(0) {
+        return reject(&v.store, RejectionCode::FormattingFailed);
+    }
     // The evidence cache is written only after today's independent run passes;
     // it never skips verification or decides whether verified output is emitted.
     let outcome = cargo_test(&v, temp, &cancel).await?;
@@ -938,7 +986,7 @@ async fn verify_patch(
     )
     .await?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
-        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0});
+        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0, "formatted":true});
     if !v.require_tests.is_empty() {
         evidence["required_tests"] = required_tests_json;
     }
@@ -1206,7 +1254,8 @@ mod tests {
         let v = signing_fixture(directory.path())?;
         let mut evidence = serde_json::json!({
             "tree":"tree", "base":"base", "artifact_id":"artifact",
-            "policy":"scarlett-cargo-v1", "passed":1, "failed":0, "ignored":0
+            "policy":"scarlett-cargo-v1", "passed":1, "failed":0, "ignored":0,
+            "formatted":true
         });
         issue_receipt(&v, &source_checkout, &temp_root, &mut evidence)?;
         let bytes = fs::read(

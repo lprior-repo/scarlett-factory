@@ -125,7 +125,7 @@ impl Fixture {
         Ok(json!({
             "task_id": lease.task_id, "worker_id": lease.worker_id, "author_id": lease.worker_id,
             "reviewer_id": "fixture-verifier", "generation": lease.generation,
-            "tree": tree, "base": self.base, "branch": BRANCH, "approved": true,
+            "tree": tree, "base": self.base, "branch": BRANCH, "approved": true, "formatted": true,
             "repository": self.checkout.remote_url(), "package": "fixture", "policy": "scarlett-cargo-v1",
             "toolchain": TOOLCHAIN, "artifact_id": artifact, "passed": 1, "failed": 0, "ignored": 0,
             "expires": chrono::Utc::now().timestamp() + 600,
@@ -223,6 +223,7 @@ async fn release_refuses_wrong_receipts_before_git_and_records_reason() -> TestR
         ("policy", json!("wrong"), "policy"),
         ("generation", json!(1), "stale"),
         ("expires", json!(1), "expiry"),
+        ("formatted", json!(false), "formatting_failed"),
     ] {
         let mut receipt = valid.clone();
         receipt[field] = value;

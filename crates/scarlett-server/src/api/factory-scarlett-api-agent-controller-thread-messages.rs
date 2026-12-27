@@ -857,7 +857,12 @@ mod tests {
                 r#"{"metadata":null}"#,
                 "2026-03-01T00:00:08.000Z",
             ),
-            ("n7", "user", "plain legacy text", "2026-03-01T00:00:09.000Z"),
+            (
+                "n7",
+                "user",
+                "plain legacy text",
+                "2026-03-01T00:00:09.000Z",
+            ),
             ("n8", "user", "{malformed JSON", "2026-03-01T00:00:10.000Z"),
             (
                 "n9",

@@ -734,6 +734,7 @@ struct MoveCard<'a> {
     expected_revision: u64,
     request_id: String,
     cause: &'static str,
+    reenter: bool,
 }
 
 #[derive(Deserialize)]
@@ -761,6 +762,7 @@ pub(super) async fn move_card(
     card_id: &str,
     expected_revision: u64,
     stage: &str,
+    reenter: bool,
 ) -> Result<MoveResponse, ApiError> {
     let request_id = web_sys::window()
         .and_then(|window| window.crypto().ok())
@@ -779,6 +781,7 @@ pub(super) async fn move_card(
             expected_revision,
             request_id,
             cause: "Moved in Scarlett",
+            reenter,
         },
     )
     .await

@@ -139,6 +139,16 @@ pub fn settle(
     }
 }
 
+pub fn settle_answered(
+    mut decisions: Vec<OpenDecision>,
+    answers: &Value,
+) -> Result<Vec<SettledDecision>, String> {
+    let mut typed = answers.as_object().cloned().unwrap_or_default();
+    typed.retain(|_, answer| answer.as_str().is_none_or(|text| !text.trim().is_empty()));
+    decisions.retain(|decision| typed.contains_key(&decision.id));
+    settle(decisions, Some(&Value::Object(typed)))
+}
+
 pub fn record(earlier: &Value, settled: &[SettledDecision]) -> Result<Value, serde_json::Error> {
     let mut entries = earlier
         .as_array()
@@ -267,6 +277,28 @@ mod tests {
             ]
         );
         assert!(settle(decisions, Some(&json!({"gone":"yes"}))).is_err());
+    }
+
+    #[test]
+    fn a_refused_plan_settles_only_what_the_owner_typed() {
+        let decisions = parse(&json!([
+            decision("a", "consequential"),
+            decision("b", "consequential"),
+            decision("c", "harmless")
+        ]))
+        .unwrap();
+        let settled =
+            settle_answered(decisions.clone(), &json!({"a":"stream it","b":" "})).unwrap();
+        assert_eq!(
+            describe(&record(&Value::Null, &settled).unwrap()).collect::<Vec<_>>(),
+            ["Decided by the owner: What about a? -> stream it"]
+        );
+        assert!(
+            settle_answered(decisions.clone(), &Value::Null)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(settle_answered(decisions, &json!({"gone":"yes"})).is_err());
     }
 
     #[test]

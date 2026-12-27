@@ -30,13 +30,17 @@ pub(crate) enum Error {
         org: String,
         project: String,
     },
-    #[error("cannot complete legacy split: legacy card {id} ({org}/{project}) could not be decoded")]
+    #[error(
+        "cannot complete legacy split: legacy card {id} ({org}/{project}) could not be decoded"
+    )]
     MalformedCard {
         id: String,
         org: String,
         project: String,
     },
-    #[error("work items changed during the legacy split; stop legacy writers and restart to resume")]
+    #[error(
+        "work items changed during the legacy split; stop legacy writers and restart to resume"
+    )]
     OlderChanged,
 }
 

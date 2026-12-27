@@ -512,6 +512,23 @@ impl OutcomeTool {
         Ok(())
     }
 
+    pub(super) async fn keep_answers(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        settled: &[SettledDecision],
+    ) -> Result<(), String> {
+        let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
+            .map_err(|error| error.to_string())?;
+        self.card.revision = self
+            .persist(storage, claim, json!({"openDecisions":decisions}), None)
+            .await?;
+        self.card.metadata["openDecisions"] = decisions;
+        feed.touch(&self.card.project);
+        Ok(())
+    }
+
     pub(super) fn card_id(&self) -> &str {
         &self.card.id
     }

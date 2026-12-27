@@ -420,6 +420,11 @@ async fn failed_registered_child_fails_decision_without_restarting_it() -> Resul
         ("run_failed", Some("provider text"), exhausted),
         ("run_failed", Some(UNANSWERED_REQUEST), UNANSWERED_REQUEST),
         (
+            "run_failed",
+            Some("The run was stopped."),
+            "The run was stopped.",
+        ),
+        (
             "run_allowance_spent",
             Some("provider text"),
             "Agent used up its model allowance before finishing",
