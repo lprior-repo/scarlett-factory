@@ -798,7 +798,8 @@ impl Effects {
                     )
                     .await
                 {
-                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt, &id).await),
+                    Ok(_) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),
                 };
             }

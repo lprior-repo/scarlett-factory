@@ -1,5 +1,7 @@
 use chrono::{SecondsFormat, Utc};
-use scarlett_core::contracts::factory_phase_outcomes::{pending_phase_outcome, phase_outcomes};
+use scarlett_core::contracts::factory_phase_outcomes::{
+    Outcome as PhaseChoice, pending_phase_outcome, phase_outcomes,
+};
 use scarlett_runtime::pg::factory_dispatch_leases::{LeaseIdentity, begin_claim_transaction};
 use scarlett_runtime::pg::factory_open_runs::{FactoryOpenRun, lock_kickoff_lease};
 use scarlett_runtime::run_start::{
@@ -194,6 +196,7 @@ pub(super) struct OutcomeTool {
     phases: Map<String, Value>,
     current: String,
     reviewed: bool,
+    reported: bool,
 }
 
 pub(super) async fn prepare(
@@ -262,6 +265,7 @@ pub(super) async fn prepare(
         phases,
         current,
         reviewed: false,
+        reported: false,
     }))
 }
 
@@ -337,12 +341,11 @@ impl OutcomeTool {
         } else {
             reason.to_owned()
         };
-        let stamp = json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
-            "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
-            "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
+        let stamp = self.outcome_stamp(&choice, &reason);
         self.card.revision = self
             .persist(storage, claim, json!({"phaseOutcome":stamp}), None)
             .await?;
+        self.reported = true;
         feed.touch(&self.card.project);
         let target = self
             .phases
@@ -353,6 +356,20 @@ impl OutcomeTool {
             json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
             "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
         )
+    }
+
+    fn outcome_stamp(&self, choice: &PhaseChoice<'_>, reason: &str) -> Value {
+        json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
+            "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
+            "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision})
+    }
+
+    fn review_outcome(&self) -> Option<PhaseChoice<'_>> {
+        phase_outcomes(&self.phases, &self.phases[&self.current], &self.current).find(|choice| {
+            self.phases.get(choice.to).is_some_and(|phase| {
+                phase["kind"] == "working" && phase["runner"]["context"] == "review"
+            })
+        })
     }
 
     pub(super) fn reviewed(&self) -> bool {
@@ -512,11 +529,19 @@ impl OutcomeTool {
         pull: &PullRequest,
         head: &str,
     ) -> Result<(), String> {
-        let update = json!({
+        let mut update = json!({
             "openPullRequestNumber": pull.number,
             "pullRequestHeadSha": head,
             "pullRequestHeadAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            "pullRequestRunId": self.run_id,
         });
+        if !self.reported
+            && !self.plan_exit()
+            && let Some(choice) = self.review_outcome()
+        {
+            let reason = format!("Opened pull request #{}.", pull.number);
+            update["phaseOutcome"] = self.outcome_stamp(&choice, &reason);
+        }
         self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
         feed.touch(&self.card.project);
         Ok(())

@@ -39,6 +39,10 @@ fn text_round(text: &str) -> Vec<Value> {
 
 /// The requests of a turn whose tool returns about 12k tokens a call.
 async fn requests(rounds: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+    requests_for("fix the failing build", rounds).await
+}
+
+async fn requests_for(prompt: &str, rounds: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     let provider = ScriptedProvider {
         rounds,
         requests: Mutex::new(Vec::new()),
@@ -67,7 +71,7 @@ async fn requests(rounds: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     };
     send_async_streaming(
         &config,
-        "fix the failing build",
+        prompt,
         AsyncTurnDeps {
             provider: &provider,
             ids: &mut ids,
@@ -259,6 +263,39 @@ async fn long_replies_after_a_failed_summary_drop_the_oldest_rounds() {
         .find(|content| content.starts_with(DROPPED_HISTORY))
         .expect("the oldest rounds are dropped");
     assert!(dropped.contains("fix the failing build"));
+}
+
+#[tokio::test]
+async fn a_typed_message_too_long_for_the_router_is_sent_without_its_middle() {
+    for filler in ["x", "\"\n", "é", "\u{1}"] {
+        let prompt = format!("FIRST WORDS {} LAST WORDS", filler.repeat(400_000));
+        let sent = requests_for(&prompt, vec![tool_round(1, 40_000), text_round("done")]).await;
+
+        assert_eq!(sent.len(), 2, "{filler:?}");
+        assert_router_accepts(&sent);
+        let request = sent[0][1]["content"].as_str().expect("request");
+        assert!(request.starts_with("FIRST WORDS "), "{filler:?}");
+        assert!(request.ends_with(" LAST WORDS"), "{filler:?}");
+        let (head, rest) = request.split_once("\n\n[").expect("notice");
+        let (omitted, rest) = rest.split_once(" bytes of this message").expect("notice");
+        let (_, tail) = rest.split_once("]\n\n").expect("notice");
+        assert_eq!(
+            head.len() + omitted.parse::<usize>().expect("count") + tail.len(),
+            prompt.len(),
+            "{filler:?}"
+        );
+        let result = tool_contents(&sent[1])[0];
+        assert!(result.len() > 40_000, "the tool output still fits");
+    }
+}
+
+#[tokio::test]
+async fn a_long_typed_message_that_fits_is_sent_whole() {
+    let prompt = "x".repeat(300_000);
+    let sent = requests_for(&prompt, vec![text_round("done")]).await;
+
+    assert_eq!(sent[0][1]["content"], prompt);
+    assert_router_accepts(&sent);
 }
 
 #[tokio::test]
