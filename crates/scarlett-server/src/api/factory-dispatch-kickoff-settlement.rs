@@ -1,5 +1,5 @@
 use scarlett_core::contracts::factory_dispatch_errors::{
-    FailureCode, is_terminal_failure, retry_at_ms,
+    FailureCode, RUN_STOPPED, is_terminal_failure, retry_at_ms,
 };
 use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
@@ -342,7 +342,11 @@ impl Attempt<'_> {
         };
         let terminal =
             end.outcome == RunOutcome::Interrupted || is_terminal_failure(run.attempt, code);
-        let message = code.metadata().label;
+        let message = if end.outcome == RunOutcome::Interrupted {
+            RUN_STOPPED
+        } else {
+            code.metadata().label
+        };
         self.acknowledge_failure(tx, run.attempt, now, terminal, code, message)
             .await
     }
@@ -390,7 +394,14 @@ impl Attempt<'_> {
         if native {
             lock_settling_binding(tx, run).await?;
         }
-        let outcome = recover_without_receipt(tx, run, now, native).await?;
+        let outcome = if native && interrupted && is_open(run) {
+            let end = bare_end(RunOutcome::Interrupted);
+            record_unmetered_end(tx, run, now, history_reason(end.outcome)).await?;
+            apply_end(tx, run, attempt, now, &end).await?;
+            Some(end.outcome)
+        } else {
+            recover_without_receipt(tx, run, now, native).await?
+        };
         if native {
             if outcome.is_none() && is_open(run) {
                 record_unmetered_end(tx, run, now, unknown_reason).await?;
@@ -417,7 +428,7 @@ impl Attempt<'_> {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Interrupted) => {
-                self.acknowledge_run_failure(tx, attempt, now, true, message)
+                self.acknowledge_run_failure(tx, attempt, now, true, RUN_STOPPED)
                     .await
             }
             Some(_)

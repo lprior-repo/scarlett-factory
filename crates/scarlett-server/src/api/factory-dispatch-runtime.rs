@@ -17,7 +17,7 @@ use scarlett_core::board_engine::phase_automation::{
     Decision as PhaseDecision, StageEntry, WorkItem, auto_approved_exit_tool, starts_in_auto_phase,
 };
 use scarlett_core::board_engine::rule_group::JsRuleEvaluator;
-use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
+use scarlett_core::contracts::factory_dispatch_errors::{FailureCode, RUN_STOPPED};
 use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use scarlett_runtime::dispatcher::effects::{
     DispatchAttempt, PgDecisionStore, SystemClock, dispatch_decision,
@@ -323,6 +323,8 @@ impl DecisionEffects for Effects {
                     FailureCode::ManualApprovalRequired | FailureCode::RunAllowanceSpent
                 ) {
                     typed_code.metadata().label.to_owned()
+                } else if message.as_deref() == Some(RUN_STOPPED) {
+                    RUN_STOPPED.to_owned()
                 } else if message.as_deref() == Some(UNANSWERED_REQUEST) {
                     UNANSWERED_REQUEST.to_owned()
                 } else {

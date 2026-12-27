@@ -758,6 +758,7 @@ async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> Te
         ("failed", true, Some("done"), "done"),
         ("stopped", true, None, "execute"),
         ("unknown and stopped", true, None, "execute"),
+        ("unknown and stopped", false, None, "execute"),
         ("failed", false, None, "execute"),
         ("unknown", false, None, "execute"),
         ("crashed", false, None, "execute"),
@@ -829,6 +830,26 @@ async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> Te
             assert_eq!(again, recovery, "{case}");
         }
         assert_eq!(card_stage(pool).await?, stage, "{case}");
+        if end.ends_with("stopped") {
+            let saved: (String, String, String) = sqlx::query_as(
+                "SELECT e.outcome, s.status, s.last_error FROM scarlett.event e
+                 JOIN factory_pending_starts s ON s.id=$2::uuid
+                 WHERE e.run_id=$1 AND e.kind='run_end'",
+            )
+            .bind(&run)
+            .bind(&record.id)
+            .fetch_one(pool)
+            .await?;
+            assert_eq!(
+                saved,
+                (
+                    "interrupted".into(),
+                    "failed".into(),
+                    "The run was stopped.".into()
+                ),
+                "{case}"
+            );
+        }
         if end == "failed" {
             let recorded: String = sqlx::query_scalar(
                 "SELECT outcome FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
