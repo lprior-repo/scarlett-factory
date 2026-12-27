@@ -377,16 +377,6 @@ impl OutcomeTool {
         self.reviewed
     }
 
-    pub(super) fn escalated(&self) -> bool {
-        let report = &self.card.metadata["phaseOutcome"];
-        report["phase"] == self.current
-            && report["bindingId"] == self.binding.id
-            && report["runId"] == self.run_id
-            && report["to"].as_str().is_some_and(|to| {
-                to == "canceled" || self.phases.get(to).is_some_and(|phase| phase["kind"] == "resting")
-            })
-    }
-
     pub(super) fn project(&self) -> &str {
         &self.card.project
     }

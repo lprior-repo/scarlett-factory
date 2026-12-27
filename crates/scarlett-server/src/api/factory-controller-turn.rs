@@ -3677,6 +3677,14 @@ fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     }
 }
 
+fn unreviewed_complete(
+    terminal: TurnTerminalReason,
+    verdict_offered: bool,
+    reviewed: bool,
+) -> bool {
+    terminal == TurnTerminalReason::Complete && verdict_offered && !reviewed
+}
+
 #[cfg(test)]
 #[path = "factory-controller-turn-tests.rs"]
 mod tests;
@@ -4065,18 +4073,17 @@ async fn run_turn(
     };
     let result = match result {
         Ok(completion)
-            if tools.tools.review.as_ref().is_some_and(|(review, _)| {
-                review.offers(review::VERDICT)
-            }) =>
+            if unreviewed_complete(
+                completion.terminal.clone(),
+                tools.tools.review.as_ref().is_some_and(|(review, _)| {
+                    review.offers(review::VERDICT)
+                }),
+                tools.tools.outcome.as_ref().is_some_and(|report| report.tool.reviewed()),
+            ) =>
         {
-            let outcome = tools.tools.outcome.as_ref();
-            if outcome.is_some_and(|report| report.tool.reviewed() || report.tool.escalated()) {
-                Ok(completion)
-            } else {
-                Err(FactoryError::new(
-                    "Review completed without recording a verdict on the current head with factory_record_review_verdict.",
-                ))
-            }
+            Err(FactoryError::new(
+                "Review completed without recording a verdict on the current head with factory_record_review_verdict.",
+            ))
         }
         other => other,
     };
