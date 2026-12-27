@@ -6,9 +6,9 @@ pub mod workflow;
 pub mod adapters;
 pub mod agents;
 pub mod artifacts;
-mod evidence;
 pub mod auth;
 pub mod boards;
+mod evidence;
 pub mod cli {
     pub mod fleet_control;
     pub mod verify;

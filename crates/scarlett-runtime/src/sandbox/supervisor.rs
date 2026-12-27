@@ -1687,9 +1687,18 @@ mod tests {
         Ok(())
     }
 
+    /// `SlotPool` refuses a directory other users can access, and the umask decides
+    /// what `TempDir::new` grants.
+    fn private_tempdir() -> std::io::Result<TempDir> {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = TempDir::new()?;
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))?;
+        Ok(directory)
+    }
+
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
-        let directory = TempDir::new()?;
+        let directory = private_tempdir()?;
         let slots = super::SlotPool::open(directory.path(), 1)?;
         let busy = slots.try_acquire()?.ok_or("expected a free slot")?;
         let (tx, mut rx) = tokio::sync::watch::channel(false);
@@ -1728,7 +1737,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(60));
             return Ok(());
         }
-        let directory = TempDir::new()?;
+        let directory = private_tempdir()?;
         let slots = super::SlotPool::open(directory.path(), 1)?;
         let initial = slots.try_acquire()?.ok_or("expected a free slot")?;
         drop(initial);
@@ -1892,7 +1901,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
     -> Result<(), Box<dyn Error>> {
-        let directory = TempDir::new()?;
+        let directory = private_tempdir()?;
         let slots = super::SlotPool::open(directory.path(), 1)?;
         let (_cancel_tx, mut cancel) = tokio::sync::watch::channel(false);
         let occupied = super::admit_slots(&slots, &mut cancel)
