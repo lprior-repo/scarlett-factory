@@ -24,17 +24,23 @@ pub enum GoalReadError {
     Count,
 }
 
-// Audit rows and run events both name a card by its board item id.
+/// Audit rows and run events both name a card by its board item id. A publish
+/// only counts once the run that published has a matching recorded end before
+/// the reporting cutoff. A run with no recorded end counts as a failure.
 const CARD_PUBLISHES_SQL: &str = "WITH started AS ( \
   SELECT work_item_id, min(at) AS at FROM scarlett.event \
   WHERE kind = 'run_start' AND org_id = $1 AND factory_project_id = $2 \
     AND ($4::timestamptz IS NULL OR at < $4) \
   GROUP BY work_item_id HAVING min(at) >= $3 \
 ), published AS ( \
-  SELECT work_item_id, min(at) AS at FROM scarlett.event \
-  WHERE kind = 'publish' AND org_id = $1 AND factory_project_id = $2 \
-    AND ($4::timestamptz IS NULL OR at < $4) \
-  GROUP BY work_item_id \
+  SELECT p.work_item_id, min(p.at) AS at FROM scarlett.event p \
+  JOIN scarlett.event e ON e.kind = 'run_end' \
+    AND e.org_id = p.org_id AND e.factory_project_id = p.factory_project_id \
+    AND e.work_item_id = p.work_item_id AND e.run_id = p.run_id \
+    AND e.at >= p.at \
+  WHERE p.kind = 'publish' AND p.org_id = $1 AND p.factory_project_id = $2 \
+    AND ($4::timestamptz IS NULL OR (p.at < $4 AND e.at < $4)) \
+  GROUP BY p.work_item_id \
 ), cards AS ( \
   SELECT p.at IS NOT NULL AS published, EXISTS ( \
     SELECT 1 FROM audit_events a \

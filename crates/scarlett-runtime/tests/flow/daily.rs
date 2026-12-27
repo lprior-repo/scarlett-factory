@@ -214,8 +214,19 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     std::fs::write(&path, goals.to_string()).unwrap();
     start(&pool, "p1", "r1", "c1", "2026-12-21T15:00:00Z").await;
     start(&pool, "p1", "r2", "c2", "2026-12-21T15:00:00Z").await;
+    start(&pool, "p1", "r3", "c3", "2026-12-21T15:00:00Z").await;
+    start(&pool, "p1", "r4", "c4", "2026-12-21T15:00:00Z").await;
     publish(&pool, "r1", "c1", "2026-12-22T15:00:00Z").await;
     publish(&pool, "r2", "c2", "2026-12-23T15:00:00Z").await;
+    publish(&pool, "r3", "c3", "2026-12-22T16:00:00Z").await;
+    sqlx::raw_sql(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome)
+         VALUES ('goal-end:r1', 'run_end', '2026-12-22T15:00:00Z', 'org', 'p1', 'c1', 'r1', 'work', 1, 'complete'),
+                ('goal-end:r2', 'run_end', '2026-12-23T15:00:00Z', 'org', 'p1', 'c2', 'r2', 'work', 1, 'complete');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let history = json!([
         {"stage": "execute", "enteredAt": "2026-12-22T15:00:00Z", "exitedAt": "2026-12-22T16:00:00Z"},
         {"stage": "pr-review", "enteredAt": "2026-12-22T16:00:00Z", "exitedAt": "2026-12-23T15:00:00Z"},
@@ -234,7 +245,7 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     let goal = report.goals.first().unwrap();
     assert_eq!(
         (goal.current_percent, goal.previous_percent),
-        (Some(50.0), Some(0.0))
+        (Some(25.0), Some(0.0))
     );
     assert_eq!(report.weeks[0].waits[0].phase, "pr-review");
     assert_eq!(report.weeks[0].waits[0].wait_ms, 22 * 3_600_000);

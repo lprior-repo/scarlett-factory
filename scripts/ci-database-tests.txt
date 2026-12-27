@@ -5,6 +5,7 @@
 # Not listed: lane_predicates_agree_with_captured_original_lanes and
 # prepare_run_start_matches_the_original_capture (from moon test-pg-safety);
 # no test by those names exists in the repository.
+scarlett-runtime flow a_publish_counts_only_once_its_run_has_a_recorded_end
 scarlett-runtime pg two_owners_never_claim_the_same_decision
 scarlett-runtime pg expired_lease_is_reclaimed_and_old_owner_is_fenced
 scarlett-runtime pg same_worker_reacquisition_fences_previous_deferred_and_pending_tokens
