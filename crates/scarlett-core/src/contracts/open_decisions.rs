@@ -146,14 +146,21 @@ pub fn record(earlier: &Value, settled: &[SettledDecision]) -> Result<Value, ser
         .flatten()
         .filter(|entry| {
             entry["status"] == "answered"
-                && !settled
-                    .iter()
-                    .any(|new| entry["question"] == new.decision.question.as_str())
+                && !settled.iter().any(|new| {
+                    new.status == Status::Answered
+                        && entry["question"] == new.decision.question.as_str()
+                })
         })
         .cloned()
         .collect::<Vec<_>>();
-    for decision in settled {
-        entries.push(serde_json::to_value(decision)?);
+    for new in settled {
+        if new.status == Status::Answered
+            || !entries
+                .iter()
+                .any(|entry| entry["question"] == new.decision.question.as_str())
+        {
+            entries.push(serde_json::to_value(new)?);
+        }
     }
     let surplus = entries.len().saturating_sub(MAX_RECORDED);
     entries.drain(..surplus);
@@ -294,6 +301,12 @@ mod tests {
                 "Decided by the owner: What about b? -> split it",
             ]
         );
+        let third = record(
+            &second,
+            &settled(json!([decision("a", "harmless")]), json!({})),
+        )
+        .unwrap();
+        assert_eq!(third, second);
     }
 
     #[test]
