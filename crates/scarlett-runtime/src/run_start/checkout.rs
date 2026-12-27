@@ -865,12 +865,36 @@ impl Checkout {
                 Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await,
             );
         }
-        if let Err((code, message)) =
-            self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)?
-        {
-            return Err(Self::record_receipt_rejection(lease, tree, code, message).await);
+        match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
+            Ok((evidence, toolchain)) => {
+                let store = self
+                    .artifact_store
+                    .as_ref()
+                    .ok_or("Artifact store is not configured")?;
+                let artifact_id = self
+                    .applied_artifact
+                    .as_deref()
+                    .ok_or("Applied patch artifact is unavailable")?;
+                crate::evidence::publish_verification_evidence(
+                    &lease.pool,
+                    store,
+                    &self.artifact_access,
+                    &lease.worker_id,
+                    tree,
+                    &self.mapping.revision,
+                    &toolchain,
+                    passed,
+                    artifact_id,
+                    &evidence,
+                )
+                .await
+                .map_err(|error| format!("could not publish verification evidence flight: {error}"))?;
+                Ok(())
+            }
+            Err((code, message)) => {
+                Err(Self::record_receipt_rejection(lease, tree, code, message).await)
+            }
         }
-        Ok(())
     }
 
     /// Runs every receipt check without recording the outcome.
@@ -889,6 +913,7 @@ impl Checkout {
             || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
             || self.toolchain_version(),
         )
+        .map(|result| result.map(|_| ()))
     }
 
     fn inspect_receipt_with(
@@ -899,7 +924,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(), (RejectionCode, &'static str)>, String> {
+    ) -> Result<Result<(Vec<u8>, String), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -963,7 +988,7 @@ impl Checkout {
                 now: chrono::Utc::now().timestamp(),
             },
         ) {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => Ok(Ok((receipt_bytes, toolchain))),
             Err(rejection) => {
                 let code = RejectionCode::parse(rejection.code())
                     .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;

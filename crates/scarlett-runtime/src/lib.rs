@@ -6,6 +6,7 @@ pub mod workflow;
 pub mod adapters;
 pub mod agents;
 pub mod artifacts;
+mod evidence;
 pub mod auth;
 pub mod boards;
 pub mod cli {
