@@ -61,7 +61,9 @@ fn category(tool: &str) -> Option<&'static str> {
     match tool {
         "factory_read_file" | "factory_review_source" => Some("read"),
         "factory_apply_patch" | "factory_write_plan" => Some("edit"),
-        "factory_publish" | "run_cargo_check" | "run_cargo_test" => Some("execute"),
+        "factory_publish" | "run_cargo_check" | "run_cargo_test" | "factory_review_mutation" => {
+            Some("execute")
+        }
         "factory_report_outcome" | "factory_record_review_verdict" | "ask_user" | "submit_plan" => {
             Some("other")
         }
@@ -179,6 +181,7 @@ fn decide(
                 tool,
                 "factory_report_outcome"
                     | "factory_review_source"
+                    | "factory_review_mutation"
                     | "factory_record_review_verdict"
             ))
     {

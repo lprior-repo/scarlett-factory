@@ -286,10 +286,31 @@ fn request_ops(request: &JobRequest, scope: &Scope) -> Result<Vec<OsString>, San
             }
             Ok(argv)
         }
+        JobRequest::ExactCargoTest { package, test } => {
+            validate_name(package, package_char)?;
+            if test.len() > 256
+                || test.is_empty()
+                || test.starts_with('-')
+                || !test.chars().all(filter_char)
+            {
+                return Err(SandboxError::InvalidName {
+                    value: test.clone(),
+                });
+            }
+            let mut argv = cargo_ops("test", package);
+            argv.extend(["--tests", test.as_str(), "--", "--exact"].map(OsString::from));
+            Ok(argv)
+        }
         JobRequest::CargoCheck { package } => {
             validate_name(package, package_char)?;
             Ok(cargo_ops("check", package))
         }
+        JobRequest::CargoFmt => Ok(vec![
+            "cargo".into(),
+            "fmt".into(),
+            "--all".into(),
+            "--check".into(),
+        ]),
         JobRequest::Probe(probe) => probe_ops(probe, scope),
     }
 }

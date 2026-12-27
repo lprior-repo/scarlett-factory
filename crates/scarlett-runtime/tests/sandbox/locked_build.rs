@@ -75,6 +75,58 @@ async fn run(spec: JobSpec) -> Result<JobOutcome, Box<dyn Error>> {
     Ok(supervisor::run(spec, rx).await?)
 }
 
+#[tokio::test]
+async fn exact_mutation_fails_the_same_test_without_changing_the_checkout() -> TestResult {
+    let worktree = tempfile::tempdir()?;
+    let scratch = tempfile::tempdir()?;
+    fixture_crate(worktree.path())?;
+    let original = "fn max() -> u8 { 2 }\n#[cfg(test)] mod tests {\n    #[test] fn bound() { assert_eq!(super::max(), 2); }\n    #[test] fn bound_other() { panic!(\"not the exact test\"); }\n}";
+    let path = worktree.path().join("src/lib.rs");
+    std::fs::write(&path, original)?;
+    let spec = spec(
+        worktree.path(),
+        scratch.path(),
+        JobRequest::ExactCargoTest {
+            package: "tiny".into(),
+            test: "tests::bound".into(),
+        },
+    )?;
+    let baseline = run(spec.clone()).await?;
+    assert_eq!(baseline.status, JobStatus::Succeeded, "{baseline:?}");
+    assert!(
+        baseline.stdout.contains("test tests::bound ... ok"),
+        "{baseline:?}"
+    );
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let outcome = supervisor::run_mutated_test(
+        spec,
+        rx,
+        supervisor::SourceMutation {
+            file: "src/lib.rs".into(),
+            original: original.into(),
+            replacement: original.replace("{ 2 }", "{ 3 }"),
+        },
+    )
+    .await?;
+    assert_eq!(
+        outcome.status,
+        JobStatus::Failed { code: Some(101) },
+        "{outcome:?}"
+    );
+    assert!(
+        outcome.stdout.contains("test tests::bound ... FAILED"),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome
+            .stdout
+            .contains("test result: FAILED. 0 passed; 1 failed;"),
+        "{outcome:?}"
+    );
+    assert_eq!(std::fs::read_to_string(path)?, original);
+    Ok(())
+}
+
 #[test]
 fn isolation_probe_confirms_a_fresh_root() -> TestResult {
     scarlett_runtime::sandbox::bwrap::ensure_isolated_root()?;

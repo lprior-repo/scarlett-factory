@@ -44,6 +44,8 @@ pub enum RejectionCode {
     HoldoutFailed,
     #[serde(rename = "verification_failed")]
     VerificationFailed,
+    #[serde(rename = "formatting_failed")]
+    FormattingFailed,
     #[serde(rename = "tests_filtered")]
     TestsFiltered,
     #[serde(rename = "tests_empty")]
@@ -223,6 +225,7 @@ impl RejectionCode {
             | Self::RequiredTestDuplicate
             | Self::HoldoutFailed
             | Self::VerificationFailed
+            | Self::FormattingFailed
             | Self::TestsFiltered
             | Self::TestsEmpty
             | Self::TestsIgnored
@@ -259,6 +262,7 @@ impl RejectionCode {
             Self::RequiredTestDuplicate => "required_test_duplicate",
             Self::HoldoutFailed => "holdout_failed",
             Self::VerificationFailed => "verification_failed",
+            Self::FormattingFailed => "formatting_failed",
             Self::TestsFiltered => "tests_filtered",
             Self::TestsEmpty => "tests_empty",
             Self::TestsIgnored => "tests_ignored",
@@ -295,6 +299,7 @@ impl RejectionCode {
             "required_test_duplicate" => Self::RequiredTestDuplicate,
             "holdout_failed" => Self::HoldoutFailed,
             "verification_failed" => Self::VerificationFailed,
+            "formatting_failed" => Self::FormattingFailed,
             "tests_filtered" => Self::TestsFiltered,
             "tests_empty" => Self::TestsEmpty,
             "tests_ignored" => Self::TestsIgnored,
@@ -334,6 +339,7 @@ impl RejectionCode {
             }
             Self::HoldoutFailed => "A hidden test shows that a requirement is not met",
             Self::VerificationFailed => "Independent verification failed",
+            Self::FormattingFailed => "Verification formatting check failed",
             Self::TestsFiltered => "Verification tests were filtered",
             Self::TestsEmpty => "No verification tests ran",
             Self::TestsIgnored => "Verification tests were ignored",

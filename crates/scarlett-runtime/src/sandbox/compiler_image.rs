@@ -249,7 +249,7 @@ impl CompilerImageStore {
             JobRequest::CargoTest { package, filter } => {
                 format!("test\0{package}\0{}", filter.as_deref().unwrap_or(""))
             }
-            JobRequest::Probe(_) => {
+            JobRequest::CargoFmt | JobRequest::Probe(_) | JobRequest::ExactCargoTest { .. } => {
                 fs::create_dir_all(private_target)
                     .map_err(|error| staging_error(private_target, error))?;
                 return Ok(None);
@@ -521,19 +521,22 @@ fn usable_toolchain(path: &Path) -> bool {
     let Ok(root) = path.canonicalize() else {
         return false;
     };
-    let executables_are_usable =
-        ["bin/cargo", "bin/rustc", "bin/rustdoc"]
-            .into_iter()
-            .all(|name| {
-                let entry = path.join(name);
-                fs::metadata(&entry).is_ok_and(|metadata| {
-                    metadata.is_file()
-                        && metadata.mode() & 0o111 != 0
-                        && entry
-                            .canonicalize()
-                            .is_ok_and(|resolved| resolved.starts_with(&root))
-                })
-            });
+    let executable_is_usable = |name: &str| {
+        let entry = path.join(name);
+        fs::metadata(&entry).is_ok_and(|metadata| {
+            metadata.is_file()
+                && metadata.mode() & 0o111 != 0
+                && entry
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved.starts_with(&root))
+        })
+    };
+    let executables_are_usable = ["bin/cargo", "bin/rustc", "bin/rustdoc"]
+        .into_iter()
+        .all(executable_is_usable)
+        && ["bin/cargo-fmt", "bin/rustfmt"].into_iter().all(|name| {
+            fs::symlink_metadata(path.join(name)).is_err() || executable_is_usable(name)
+        });
     let rustlib = path.join("lib/rustlib");
     executables_are_usable
         && fs::metadata(&rustlib).is_ok_and(|metadata| metadata.is_dir())
@@ -851,8 +854,11 @@ fn toolchain_metadata_digest(root: &Path) -> Option<String> {
             false,
         )?;
         let bin = canonical.join("bin");
-        for tool in ["cargo", "rustc", "rustdoc"] {
+        for tool in ["cargo", "rustc", "rustdoc", "cargo-fmt", "rustfmt"] {
             let path = bin.join(tool);
+            if matches!(tool, "cargo-fmt" | "rustfmt") && fs::symlink_metadata(&path).is_err() {
+                continue;
+            }
             let resolved = path.canonicalize()?;
             write_bytes(writer, tool.as_bytes())?;
             write_bytes(writer, resolved.as_os_str().as_encoded_bytes())?;
@@ -913,8 +919,11 @@ fn toolchain_content_digest(
             false,
         )?;
         let bin = canonical.join("bin");
-        for tool in ["cargo", "rustc", "rustdoc"] {
+        for tool in ["cargo", "rustc", "rustdoc", "cargo-fmt", "rustfmt"] {
             let path = bin.join(tool);
+            if matches!(tool, "cargo-fmt" | "rustfmt") && fs::symlink_metadata(&path).is_err() {
+                continue;
+            }
             let resolved = path.canonicalize()?;
             write_bytes(writer, tool.as_bytes())?;
             write_bytes(writer, resolved.as_os_str().as_encoded_bytes())?;

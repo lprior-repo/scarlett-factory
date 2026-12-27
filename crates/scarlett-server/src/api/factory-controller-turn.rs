@@ -2143,7 +2143,15 @@ impl TurnRuntime {
             })
         })?;
         let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
-        let is_review = dispatched_skill == Some(review::SKILL);
+        let is_review = matches!(
+            dispatched_skill,
+            Some(
+                review::SKILL
+                    | "factory-rereview"
+                    | "factory-gitlab-review"
+                    | "factory-gitlab-rereview"
+            )
+        );
         let trusted = self.sandbox.as_ref().filter(|_| match &dispatch {
             // A review of outside content keeps its memory to itself, and still
             // reads the change it judges: its repository tools are read-only.
@@ -2247,7 +2255,7 @@ impl TurnRuntime {
             Some(job) => {
                 let review_tools = match &checkout {
                     Some(checkout) if is_review => {
-                        ReviewTools::prepare(&self.pool, job.binding, checkout)
+                        ReviewTools::prepare(&self.pool, job.binding, checkout, Arc::clone(&cancel))
                             .await
                             .map_err(TurnStartError::Failed)?
                             .map(|tools| (tools, Arc::clone(job.feed)))
