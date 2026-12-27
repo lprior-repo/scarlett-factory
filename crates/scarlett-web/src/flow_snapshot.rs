@@ -528,44 +528,4 @@ mod tests {
         assert!(!coherent_runs(&runs(5, 2, 1, None)));
         assert!(!coherent_runs(&runs(1, u32::MAX, 0, Some(0.25))));
     }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Step {
-        Clear,
-        Select,
-        Oversize,
-        Success,
-        Alternate,
-        Invalid,
-        ReadError,
-        OversizeDecoded,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Seen {
-        Empty,
-        Reading,
-        Work,
-        Other,
-        Malformed,
-        Oversize,
-        ReadError,
-    }
-
-    fn expected(seen: Seen, step: Step) -> (bool, Seen) {
-        use Seen as S;
-        use Step as E;
-        match (seen, step) {
-            (S::Reading, E::Success) => (false, S::Work),
-            (S::Reading, E::Alternate) => (false, S::Other),
-            (S::Reading, E::Invalid) => (false, S::Malformed),
-            (S::Reading, E::ReadError) => (false, S::ReadError),
-            (S::Reading, E::OversizeDecoded) => (false, S::Oversize),
-            (S::Reading, _) => (false, S::Reading),
-            (_, E::Clear) => (false, S::Empty),
-            (_, E::Select) => (true, S::Reading),
-            (_, E::Oversize) => (false, S::Oversize),
-            _ => (false, seen),
-        }
-    }
 }

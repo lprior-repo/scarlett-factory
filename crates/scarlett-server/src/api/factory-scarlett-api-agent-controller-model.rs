@@ -153,7 +153,7 @@ fn parse_value(value: &Value) -> Result<(String, Option<String>), Vec<Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
+
     use super::*;
     use crate::units::factory_scarlett_api_agent_controller::BODY_LIMIT;
     use axum::{
@@ -546,38 +546,5 @@ mod tests {
         stop.send(true)?;
         provider_server.abort_all();
         Ok(())
-    }
-
-    async fn replay_with(
-        registry: &Registry,
-        storage: &ProjectReads,
-        controller: &str,
-        session_id: &str,
-        raw_body: Option<&[u8]>,
-        content_type: Option<&str>,
-    ) -> (u64, Value) {
-        let mut builder = Request::builder().method(Method::POST).uri(format!(
-            "/api/agent-controller/{controller}/sessions/{session_id}/model"
-        ));
-        if let Some(content_type) = content_type {
-            builder = builder.header(header::CONTENT_TYPE, content_type);
-        }
-        let request = builder.body(Body::empty()).expect("request builds");
-        let (parts, _body) = request.into_parts();
-        let response = select(
-            registry,
-            storage,
-            controller,
-            session_id,
-            raw_body,
-            &parts.headers,
-        )
-        .await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), BODY_LIMIT)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
     }
 }

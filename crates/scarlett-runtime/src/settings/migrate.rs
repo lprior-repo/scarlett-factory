@@ -52,7 +52,10 @@ fn fill_if_unset(target: Option<&mut Value>, key: &str, value: &str) -> Result<(
 pub(crate) fn migrate_older_varied_pack(doc: &mut Obj) -> Result<bool, SettingsError> {
     const OLDER_DATA: &str = "varied";
     const CUSTOM: &str = "custom:varied";
-    let active_is = is_string_eq(js::field(doc.get("models"), "activeModelPackId"), OLDER_DATA);
+    let active_is = is_string_eq(
+        js::field(doc.get("models"), "activeModelPackId"),
+        OLDER_DATA,
+    );
     let onboarding_is = is_string_eq(js::field(doc.get("onboarding"), "modePackId"), OLDER_DATA);
     if !active_is && !onboarding_is {
         return Ok(false);

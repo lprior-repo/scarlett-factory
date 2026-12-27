@@ -5,8 +5,6 @@
     reason = "test helpers fail loudly on malformed fixtures"
 )]
 
-use std::sync::Arc;
-
 use serde_json::Value;
 
 const FIXTURES: &str = include_str!("fixtures/slack_voice_card_link.jsonl");

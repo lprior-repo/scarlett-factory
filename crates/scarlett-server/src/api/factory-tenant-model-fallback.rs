@@ -94,60 +94,6 @@ pub fn default_candidate<'a>(
 }
 
 #[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HttpFallback<'a> {
-    pub candidate_model_id: Option<&'a str>,
-    pub fallback_model_id: Option<&'a str>,
-    pub resolution: Resolution<'a>,
-}
-
-#[cfg(test)]
-#[must_use]
-pub fn select_http_fallback<'a>(
-    credential_state: CredentialState<'_>,
-    mode_model_id: Option<&'a str>,
-    catalog_model_ids: &[&str],
-) -> HttpFallback<'a> {
-    let resolution = resolve_tenant_provider_default_model(credential_state, mode_model_id);
-    let candidate_model_id = default_candidate(credential_state, mode_model_id);
-    let fallback_model_id =
-        candidate_model_id.filter(|candidate| catalog_model_ids.contains(candidate));
-
-    HttpFallback {
-        candidate_model_id,
-        fallback_model_id,
-        resolution,
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use serde::Deserialize;
-
-    use super::{CredentialState, FreshCredentials, Resolution, select_http_fallback};
-
-    #[derive(Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum State {
-        Unregistered,
-        Error,
-        Fresh,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Case<'a> {
-        name: &'a str,
-        state: State,
-        #[serde(borrow, default)]
-        available: Vec<&'a str>,
-        #[serde(borrow, default)]
-        deployment: Vec<&'a str>,
-        configured: Option<&'a str>,
-        #[serde(borrow, default)]
-        catalog: Vec<&'a str>,
-        candidate: Option<&'a str>,
-        fallback: Option<&'a str>,
-        resolver_failed: bool,
-    }
 }

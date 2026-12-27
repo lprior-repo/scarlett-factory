@@ -417,7 +417,10 @@ fn openai_chat_replay_preserves_explicit_zero_price_in_both_handoffs() {
         sample.usage.cost,
         Some(rig_core::completion::Cost::from_total(0.0))
     );
-    assert_eq!(older_data["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+    assert_eq!(
+        older_data["usage"],
+        json!({"total_tokens": 0, "cost_usd": 0.0})
+    );
 }
 
 #[test]
@@ -441,5 +444,8 @@ fn openai_chat_total_does_not_turn_a_missing_output_into_reported_zero() {
         sample.usage.cost,
         Some(rig_core::completion::Cost::from_total(0.0))
     );
-    assert_eq!(older_data["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+    assert_eq!(
+        older_data["usage"],
+        json!({"total_tokens": 0, "cost_usd": 0.0})
+    );
 }

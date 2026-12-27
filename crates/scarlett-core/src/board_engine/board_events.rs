@@ -179,8 +179,7 @@ pub fn arrival_kinds(on: &[String], pull_request_opened_moves_only: bool) -> Vec
     if has("work_item.opened") || has(OLDER_ARRIVAL_EVENT) {
         kinds.push(ArrivalKind::Issue);
     }
-    if (has("pull_request.opened") && !pull_request_opened_moves_only) || has(OLDER_ARRIVAL_EVENT)
-    {
+    if (has("pull_request.opened") && !pull_request_opened_moves_only) || has(OLDER_ARRIVAL_EVENT) {
         kinds.push(ArrivalKind::PullRequest);
     }
     kinds

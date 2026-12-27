@@ -257,146 +257,16 @@ fn failed(error: sqlx::Error, headers: &HeaderMap) -> Response {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use super::super::BODY_LIMIT;
-    use super::super::test_support::{assert_disposable_database_url, ensure_schema, storage_at};
+    use super::super::test_support::storage_at;
     use super::*;
     use axum::{
-        body::{Body, to_bytes},
+        body::Body,
         extract::State,
         http::{Method, Request, header},
         response::Response,
     };
     use futures_util::StreamExt;
     use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
-    use serde_json::json;
+
     use tokio::time::timeout;
-
-    async fn seed(pool: &PgPool) {
-        sqlx::query(
-            "ALTER TABLE scarlett_threads DROP CONSTRAINT IF EXISTS thread_rename_retry_guard",
-        )
-        .execute(pool)
-        .await
-        .expect("clear retry guard from previous replay");
-        sqlx::query("DELETE FROM scarlett_threads WHERE id = 'thread-rename-live'")
-            .execute(pool)
-            .await
-            .expect("reset live session fixture");
-        for (id, resource, title) in [
-            ("thread-rename-foreign", "local", "Foreign synthetic"),
-            ("thread-rename-retry", "local", "Retry original"),
-            (
-                "thread-rename-concurrent-a",
-                "local",
-                "Concurrent A original",
-            ),
-            (
-                "thread-rename-concurrent-b",
-                "local",
-                "Concurrent B original",
-            ),
-            (
-                "thread-rename-unowned",
-                "other-resource",
-                "Unowned synthetic",
-            ),
-            (
-                "thread-rename-unreachable",
-                "unreachable-synthetic",
-                "Unreachable synthetic",
-            ),
-        ] {
-            sqlx::query(
-                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
-                   VALUES ($1,$2,$3,'{}'::jsonb,now(),now())
-                   ON CONFLICT (id) DO UPDATE SET "resourceId" = EXCLUDED."resourceId",
-                       title = EXCLUDED.title, metadata = EXCLUDED.metadata"#,
-            )
-            .bind(id)
-            .bind(resource)
-            .bind(title)
-            .execute(pool)
-            .await
-            .expect("seed thread");
-        }
-    }
-
-    async fn route_response(
-        registry: &Arc<Registry>,
-        live_runs: &Arc<LiveRunRegistry>,
-        database_url: &str,
-        method: Method,
-        path: &str,
-        body: Option<&str>,
-        content_type: Option<&str>,
-        origin: &str,
-    ) -> Response {
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::HOST, "127.0.0.1:4127")
-            .header(header::ORIGIN, origin);
-        if let Some(content_type) = content_type {
-            builder = builder.header(header::CONTENT_TYPE, content_type);
-        }
-        let request = builder
-            .body(Body::from(body.map_or_else(String::new, str::to_owned)))
-            .expect("request builds");
-        super::super::handle(
-            State(crate::units::original::Original::Disabled),
-            axum::Extension(storage_at(database_url)),
-            axum::Extension(Arc::clone(registry)),
-            axum::Extension(Arc::clone(live_runs)),
-            request,
-        )
-        .await
-    }
-
-    struct ReplayContext<'a> {
-        registry: &'a Arc<Registry>,
-        live_runs: &'a Arc<LiveRunRegistry>,
-        database_url: &'a str,
-    }
-
-    async fn row_snapshot(pool: &PgPool, thread_id: &str) -> Value {
-        sqlx::query_scalar::<_, Value>(
-            r#"SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id=$1"#,
-        )
-        .bind(thread_id)
-        .fetch_one(pool)
-        .await
-        .expect("thread snapshot reads")
-    }
-
-    async fn captured_events(body: Body, count: usize) -> Vec<Value> {
-        let mut stream = Box::pin(body.into_data_stream());
-        let mut pending = String::new();
-        let mut events = Vec::new();
-        while events.len() < count {
-            let chunk = timeout(Duration::from_secs(10), stream.next())
-                .await
-                .expect("stream event arrives before deadline")
-                .expect("stream remains open")
-                .expect("stream chunk reads");
-            pending.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(boundary) = pending.find("\n\n") {
-                let frame = pending[..boundary].to_owned();
-                pending.drain(..boundary + 2);
-                for line in frame.lines().filter_map(|line| line.strip_prefix("data:")) {
-                    if let Ok(event) = serde_json::from_str::<Value>(line.trim())
-                        && matches!(
-                            event["type"].as_str(),
-                            Some("thread_title_updated" | "thread_changed")
-                        )
-                    {
-                        events.push(event);
-                        if events.len() == count {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        events
-    }
 }

@@ -13,7 +13,7 @@ use super::factory_run_start_session::{self, CreateSession};
 use super::factory_scarlett_api_agent_generate::queue_reserved;
 use super::factory_session_repository::RunCard;
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_patch_store::{older_review_in_use, normalize_split_older_review};
+use super::factory_work_item_patch_store::{normalize_split_older_review, older_review_in_use};
 use super::factory_work_item_split_migration::insert_split_card;
 
 const LOCAL: &str = "local";
@@ -1031,6 +1031,4 @@ async fn insert_card(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-}
+mod tests {}

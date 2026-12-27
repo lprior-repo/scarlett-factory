@@ -374,17 +374,8 @@ fn storage_error(error: impl std::fmt::Display, kind: &str, headers: &HeaderMap)
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
-    use super::*;
 
-    fn assert_original(produced: Value, expected: &Value) {
-        assert_eq!(produced, *expected, "merged permission rules");
-        assert_eq!(
-            serde_json::to_string(&produced).expect("serialize produced"),
-            serde_json::to_string(expected).expect("serialize expected"),
-            "merged permission rules key order",
-        );
-    }
+    use super::*;
 
     #[test]
     fn validate_rejects_empty_tool_name() {

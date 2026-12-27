@@ -672,10 +672,17 @@ async fn observe(
         return Err(MISSING);
     }
     if run["status"] != "running" {
-        return Ok(stream::respond_run(WORKFLOW, &id, &run, older_data, headers));
+        return Ok(stream::respond_run(
+            WORKFLOW, &id, &run, older_data, headers,
+        ));
     }
-    Ok(live(WORKFLOW, id.clone(), older_data, headers, async move {
-        tokio::time::timeout(Duration::from_secs(160),async {
+    Ok(live(
+        WORKFLOW,
+        id.clone(),
+        older_data,
+        headers,
+        async move {
+            tokio::time::timeout(Duration::from_secs(160),async {
             let mut backoff=Duration::from_millis(50);
             loop {
                 tokio::time::sleep(backoff).await;
@@ -684,7 +691,8 @@ async fn observe(
                 backoff=(backoff*2).min(Duration::from_millis(750));
             }
         }).await.map_err(|_|STORE_ERROR)?
-    }))
+        },
+    ))
 }
 pub(super) async fn handle(
     storage: ProjectReads,

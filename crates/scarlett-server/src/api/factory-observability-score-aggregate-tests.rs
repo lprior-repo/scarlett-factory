@@ -470,8 +470,13 @@ async fn score_timestamp_domain_and_older_source_match_storage() -> TestResult<(
     let f = Fixture::start().await?;
     let router = f.router(true);
     let older_data = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
-    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", older_data(2))
-        .await?;
+    f.event(
+        "score",
+        "exact-ms",
+        "2026-02-10T00:00:00.123Z",
+        older_data(2),
+    )
+    .await?;
     f.event(
         "score",
         "within-ms",

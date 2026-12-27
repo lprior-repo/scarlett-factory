@@ -1,7 +1,5 @@
 use crate::decisions::js_compat::{base64url_lenient, js_trim, js_trim_start};
 use crate::decisions::js_date::{parse_js_date, to_iso_string};
-#[cfg(test)]
-use base64::Engine as _;
 use serde_json::{Value, json};
 
 const STATUSES: [&str; 8] = [

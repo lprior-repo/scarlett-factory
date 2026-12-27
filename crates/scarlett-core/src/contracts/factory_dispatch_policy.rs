@@ -1,6 +1,5 @@
 use crate::contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure};
 
-
 pub const LEASE_MS: i64 = 30_000;
 pub const POLL_MS: i64 = 1_000;
 pub const IDLE_RECHECK_MS: i64 = 3_600_000;

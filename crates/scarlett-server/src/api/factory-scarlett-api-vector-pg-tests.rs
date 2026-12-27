@@ -831,8 +831,15 @@ async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric(
         json_body(response, StatusCode::OK).await?,
         json!({"success":true})
     );
-    assert_eq!(describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
-               Some(format!("Vector index {dot:?} does not exist in this store; older relations are not adopted").as_str()));
+    assert_eq!(
+        describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
+        Some(
+            format!(
+                "Vector index {dot:?} does not exist in this store; older relations are not adopted"
+            )
+            .as_str()
+        )
+    );
     post(
         &router,
         "create-index",

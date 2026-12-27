@@ -148,11 +148,6 @@ pub(super) async fn try_handle(
 mod tests {
     use super::*;
 
-    fn rows(bytes: &[u8]) -> Vec<Value> {
-        let fixture: Value = serde_json::from_slice(bytes).expect("fixture parses");
-        fixture["rows"].as_array().expect("rows").clone()
-    }
-
     fn factory(root: &Path) -> LocalFactorySandbox {
         use scarlett_runtime::workspace::local_sandbox::SandboxEnv;
         LocalFactorySandbox::new(

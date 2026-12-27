@@ -94,46 +94,6 @@ mod tests {
     use serde_json::Value;
     use serde_json::json;
 
-    #[derive(serde::Deserialize)]
-    struct Recorded<'a> {
-        name: &'a str,
-        #[serde(flatten)]
-        input: Input,
-        expect: Value,
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(tag = "op", rename_all = "lowercase")]
-    enum Input {
-        Encode {
-            cursors: Vec<(AttentionKind, Option<Position>)>,
-        },
-        Parse {
-            before: Option<String>,
-        },
-        Merge {
-            pages: Vec<RecordedPage>,
-            limit: usize,
-        },
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct RecordedPage {
-        kind: AttentionKind,
-        incoming: Option<Position>,
-        entries: Vec<AttentionEntry<String>>,
-        has_more: bool,
-        continuation: Option<Position>,
-    }
-
-    fn position_value(position: Option<&Position>) -> Value {
-        position.map_or(
-            Value::Null,
-            |position| json!({"occurredMs": position.millis(), "id": position.id()}),
-        )
-    }
-
     #[test]
     fn encoder_writes_null_for_active_kinds_and_iso_for_positions()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -198,42 +158,5 @@ mod tests {
         assert!(cursor.contains(AttentionKind::AgentWaiting));
         assert!(cursor.incoming(AttentionKind::AgentWaiting).is_none());
         Ok(())
-    }
-
-    fn parse_case(before: Option<&str>) -> Value {
-        match parse_attention_cursor(before) {
-            Err(InvalidAttentionCursor) => json!({"ok": false}),
-            Ok(None) => json!({"ok": true, "absent": true}),
-            Ok(Some(cursor)) => {
-                let cursors: Vec<Value> = AttentionKind::ALL
-                    .into_iter()
-                    .filter(|kind| cursor.contains(*kind))
-                    .map(|kind| json!([kind.wire(), position_value(cursor.incoming(kind))]))
-                    .collect();
-                json!({"ok": true, "cursors": cursors})
-            }
-        }
-    }
-
-    fn merge_case(recorded: &[RecordedPage], limit: usize) -> Value {
-        let pages: Vec<_> = recorded
-            .iter()
-            .map(|page| AttentionPage {
-                kind: page.kind,
-                incoming: page.incoming.as_ref(),
-                entries: &page.entries,
-                has_more: page.has_more,
-                continuation: page.continuation.as_ref(),
-            })
-            .collect();
-        let merged = merge_attention_pages(&pages, limit);
-        let mut out = json!({
-            "items": merged.items,
-            "hasMore": merged.next_cursor.is_some(),
-        });
-        if let Some(next) = merged.next_cursor {
-            out["nextCursor"] = json!(next);
-        }
-        out
     }
 }

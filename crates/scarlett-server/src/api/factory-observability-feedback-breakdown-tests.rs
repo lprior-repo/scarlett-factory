@@ -444,8 +444,7 @@ async fn string_values_are_excluded_and_review_user_source_filters_apply() -> Te
 }
 
 #[tokio::test]
-async fn feedback_source_identity_coalesces_older_source_and_filter_falls_back() -> TestResult<()>
-{
+async fn feedback_source_identity_coalesces_older_source_and_filter_falls_back() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);

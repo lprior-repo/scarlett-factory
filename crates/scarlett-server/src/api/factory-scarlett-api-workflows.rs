@@ -939,7 +939,7 @@ mod timetravel_tests;
 mod processor_tests {
     use serde_json::json;
 
-    use super::{processor_output, processor_run};
+    use super::processor_output;
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

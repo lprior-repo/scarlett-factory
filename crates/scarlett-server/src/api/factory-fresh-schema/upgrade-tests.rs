@@ -912,13 +912,13 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     // Hold both backups inside pg_dump and pin their timestamps to the same second. The lock
     // serializes publication, while the collision suffix and no-clobber links preserve both pairs.
     let concurrent_dir = directory.path().join("concurrent backups");
-    let mut first = command("backup-native.sh")
+    let first = command("backup-native.sh")
         .env("BACKUP_TEST_DELAY", "1")
         .arg("--env-file")
         .arg(&env_file)
         .arg(&concurrent_dir)
         .spawn()?;
-    let mut second = command("backup-native.sh")
+    let second = command("backup-native.sh")
         .env("BACKUP_TEST_DELAY", "1")
         .arg("--env-file")
         .arg(&env_file)

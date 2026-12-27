@@ -626,28 +626,4 @@ mod tests {
     use super::*;
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
-
-    async fn replay(
-        controller_id: &str,
-        session_id: &str,
-        query: &str,
-        origin: Option<&str>,
-    ) -> (u64, Value) {
-        let uri = format!(
-            "http://localhost/api/agent-controller/{controller_id}/sessions/{session_id}{query}"
-        );
-        let mut builder = Request::builder().method(Method::GET).uri(&uri);
-        if let Some(origin) = origin {
-            builder = builder.header("origin", origin);
-        }
-        let request = builder.body(Body::empty()).expect("request builds");
-        let response =
-            handle_overview(&storage(), &registry(), controller_id, session_id, request).await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), 1_048_576)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
-    }
 }

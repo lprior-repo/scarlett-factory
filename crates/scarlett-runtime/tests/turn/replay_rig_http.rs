@@ -8,7 +8,7 @@ use scarlett_runtime::providers::RigChatProvider;
 use scarlett_runtime::turn::controller_chat::{ChatProvider, ChatReply};
 use scarlett_runtime::turn::provider::{Provider, WireRequest};
 use scarlett_runtime::turn::rig_http::RigProvider;
-use serde_json::{Value, json};
+use serde_json::json;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -67,20 +67,6 @@ fn serve_once(
         Ok(received)
     });
     Ok((base, handle))
-}
-
-fn header_map(headers: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
-    let mut map = BTreeMap::new();
-    for (name, value) in headers.as_object().ok_or("headers is not an object")? {
-        map.insert(
-            name.clone(),
-            value
-                .as_str()
-                .ok_or("header value is not a string")?
-                .to_owned(),
-        );
-    }
-    Ok(map)
 }
 
 #[test]

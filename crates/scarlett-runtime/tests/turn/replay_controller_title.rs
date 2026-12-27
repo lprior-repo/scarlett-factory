@@ -4,12 +4,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderName, HeaderValue};
-use scarlett_runtime::turn::ResolvedEndpoint;
 use scarlett_runtime::turn::controller_title::ControllerTitle;
 use serde_json::Value;
 
@@ -92,33 +88,6 @@ fn serve_once(
         let (stream, _) = listener.accept()?;
         answer_request(stream, status, &content_type, &response_body)
     })
-}
-
-fn title_cancel_peer(
-    listener: TcpListener,
-    seen: mpsc::SyncSender<SeenRequest>,
-    release: mpsc::Receiver<()>,
-) -> std::io::Result<()> {
-    listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let request = answer_request(stream, 200, "application/json", "")?;
-                seen.send(request).map_err(std::io::Error::other)?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if release.try_recv().is_ok() {
-                    return Ok(());
-                }
-                if Instant::now() >= deadline {
-                    return Ok(());
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 #[test]

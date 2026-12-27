@@ -1273,7 +1273,7 @@ mod retry_tests;
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{gitlab_note_decision, owns_gitlab_branch};
+    use super::owns_gitlab_branch;
 
     #[tokio::test]
     async fn github_routing_failure_reply_names_no_database_detail() {

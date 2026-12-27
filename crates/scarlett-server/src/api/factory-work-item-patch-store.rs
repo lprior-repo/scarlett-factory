@@ -387,8 +387,7 @@ pub(super) fn normalize_split_older_review(
     primary_type: Option<&str>,
 ) -> bool {
     let board_kind = board["board"].as_str();
-    if !older_placement(board_kind, primary_type) || review_in_use && board_kind == Some("review")
-    {
+    if !older_placement(board_kind, primary_type) || review_in_use && board_kind == Some("review") {
         return false;
     }
     board["board"] = Value::String("work".into());

@@ -97,7 +97,11 @@ fn select_job_toolchain(
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError>,
 ) -> Result<JobToolchain, SandboxError> {
     let older_data = parse_older_staging_selection(older_selection)?;
-    let store = if older_data { None } else { Some(image_store()?) };
+    let store = if older_data {
+        None
+    } else {
+        Some(image_store()?)
+    };
     prepare_job_toolchain(&spec.toolchain, job_root, store)
 }
 
@@ -227,7 +231,9 @@ async fn run_with_toolchain_store(
         JobToolchain::Cached { .. } => {
             BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?
         }
-        JobToolchain::OlderData(path) => BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?,
+        JobToolchain::OlderData(path) => {
+            BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?
+        }
     };
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());

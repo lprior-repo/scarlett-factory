@@ -509,9 +509,6 @@ mod factory_sandbox_env_routes;
 #[path = "factory-sandbox-env-store.rs"]
 mod factory_sandbox_env_store;
 
-#[cfg(test)]
-#[path = "factory-session-model-context.rs"]
-mod factory_session_model_context;
 #[path = "factory-session-model-policy.rs"]
 mod factory_session_model_policy;
 #[path = "factory-session-mutations.rs"]

@@ -169,48 +169,14 @@ fn storage_failure(headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::Arc, time::Duration};
+    use std::sync::Arc;
 
     use axum::{
-        body::{Body, to_bytes},
+        body::Body,
         extract::State,
         http::{Method, Request},
     };
-    use futures_util::StreamExt;
+
     use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
-    use serde_json::{Value, json};
-    use tokio::time::timeout;
-
-    use super::{acknowledgement, mode_event};
-
-    async fn response(
-        registry: &Arc<super::super::Registry>,
-        live_runs: &Arc<LiveRunRegistry>,
-        method: Method,
-        path: &str,
-        input: Option<Value>,
-        origin: &str,
-    ) -> axum::response::Response {
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "127.0.0.1:4127")
-            .header("origin", origin);
-        let body = match input {
-            Some(value) => {
-                builder = builder.header("content-type", "application/json");
-                Body::from(serde_json::to_vec(&value).expect("request body serializes"))
-            }
-            None => Body::empty(),
-        };
-        let request = builder.body(body).expect("request builds");
-        super::super::handle(
-            State(crate::units::original::Original::Disabled),
-            axum::Extension(super::super::test_support::storage()),
-            axum::Extension(Arc::clone(registry)),
-            axum::Extension(Arc::clone(live_runs)),
-            request,
-        )
-        .await
-    }
+    use serde_json::Value;
 }

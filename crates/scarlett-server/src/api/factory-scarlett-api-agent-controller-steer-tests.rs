@@ -1,11 +1,6 @@
 use super::*;
 use axum::http::header;
 
-fn db_url() -> String {
-    let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
-    format!("postgres://factory@127.0.0.1:{port}/scarlett_test")
-}
-
 fn json_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
@@ -326,21 +321,4 @@ fn body_schema_issues_match_the_original() {
         });
         assert_eq!(observed, expected, "issues for {body:?}");
     }
-}
-#[derive(serde::Deserialize)]
-struct ReplayReceipt {
-    name: String,
-    path: String,
-    body: Option<String>,
-    #[serde(rename = "contentType")]
-    content_type: Option<bool>,
-    origin: Option<bool>,
-    live: Option<String>,
-    status: u16,
-    response: Value,
-}
-
-#[derive(serde::Deserialize)]
-struct Receipts {
-    requests: Vec<ReplayReceipt>,
 }

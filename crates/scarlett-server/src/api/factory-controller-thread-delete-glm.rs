@@ -280,104 +280,15 @@ fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
+    use super::super::test_support::storage;
     use super::*;
-    use crate::units::factory_scarlett_api_agent_controller::BODY_LIMIT;
+
     use axum::{
-        body::{Body, to_bytes},
+        body::Body,
         extract::{Extension, State},
         http::{Method, Request, header},
     };
     use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
     use serde_json::Value;
     use std::sync::Arc;
-
-    async fn route_response(
-        registry: &Arc<Registry>,
-        live_runs: &Arc<LiveRunRegistry>,
-        uri: &str,
-        origin: Option<&str>,
-    ) -> Response {
-        let mut builder = Request::builder()
-            .method(Method::DELETE)
-            .uri(uri)
-            .header(header::HOST, "127.0.0.1:4127");
-        if let Some(origin) = origin {
-            builder = builder.header(header::ORIGIN, origin);
-        }
-        super::super::handle(
-            State(super::super::Original::Disabled),
-            Extension(storage()),
-            Extension(Arc::clone(registry)),
-            Extension(Arc::clone(live_runs)),
-            builder.body(Body::empty()).expect("request builds"),
-        )
-        .await
-    }
-
-    async fn next_stream_value(
-        subscription: &mut scarlett_runtime::stream::session_sse::SessionSseSubscription,
-    ) -> Value {
-        let frame = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            std::future::poll_fn(|context| {
-                subscription.poll_frame(std::time::Instant::now(), context)
-            }),
-        )
-        .await
-        .expect("captured stream frame arrives")
-        .expect("captured stream remains open");
-        let frame = frame.as_str().trim_end_matches("\n\n");
-        if frame == ": connected" {
-            Value::String(frame.to_owned())
-        } else {
-            serde_json::from_str(
-                frame
-                    .strip_prefix("data: ")
-                    .expect("captured stream data frame"),
-            )
-            .expect("captured stream event parses")
-        }
-    }
-
-    async fn assert_stream_prefix(
-        subscription: &mut scarlett_runtime::stream::session_sse::SessionSseSubscription,
-        expected: &[Value],
-    ) {
-        for expected in expected {
-            assert_eq!(next_stream_value(subscription).await, *expected);
-        }
-    }
-
-    async fn database_snapshot(pool: &sqlx::PgPool, omit_active: bool) -> Value {
-        let mut snapshot = sqlx::query_scalar::<_, Value>(
-            r#"SELECT json_build_object(
-                'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'td-glm-%' AND (NOT $1 OR id NOT LIKE 'td-glm-active%')),
-                'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM scarlett_messages WHERE thread_id LIKE 'td-glm-%' AND (NOT $1 OR thread_id NOT LIKE 'td-glm-active%')),
-                'states',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM scarlett_thread_state WHERE "threadId" LIKE 'td-glm-%' AND (NOT $1 OR "threadId" NOT LIKE 'td-glm-active%')) )"#,
-        )
-        .bind(omit_active)
-        .fetch_one(pool)
-        .await
-        .expect("thread delete snapshot reads");
-        let vectors = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT to_regclass('public.memory_messages')::text",
-        )
-        .fetch_one(pool)
-        .await
-        .expect("vector table lookup");
-        let vector_rows = if vectors.is_some() {
-            sqlx::query_scalar::<_, Value>(
-                "SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',metadata->>'thread_id') ORDER BY id),'[]'::json) FROM memory_messages WHERE metadata->>'thread_id' LIKE 'td-glm-%' AND (NOT $1 OR metadata->>'thread_id' NOT LIKE 'td-glm-active%')",
-            )
-            .bind(omit_active)
-            .fetch_one(pool)
-            .await
-            .expect("vector rows snapshot reads")
-        } else {
-            Value::Array(Vec::new())
-        };
-        snapshot["vectors"] = vector_rows;
-        snapshot
-    }
 }

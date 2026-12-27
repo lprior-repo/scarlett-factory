@@ -290,9 +290,7 @@ async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), B
     .bind(&f.project)
     .execute(&f.pool)
     .await?;
-    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL)
-        .execute(&f.pool)
-        .await?;
+    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL).execute(&f.pool).await?;
     let older_id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
@@ -762,9 +760,7 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
     let f = TransitionFixture::start(None).await?;
     let older_id = uuid::Uuid::new_v4();
     let id = uuid::Uuid::new_v4();
-    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL)
-        .execute(&f.pool)
-        .await?;
+    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL).execute(&f.pool).await?;
     sqlx::query(
         "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
              stage_history, sessions, revision, created_by, created_at, updated_by, updated_at)

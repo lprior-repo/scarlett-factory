@@ -220,7 +220,3 @@ fn hydrate_session_memory_settings_matches_original() -> TestResult {
     }
     Ok(())
 }
-
-struct CapturedRouter;
-
-

@@ -347,7 +347,10 @@ async fn assert_v2_row_count(
     .bind(run)
     .fetch_one(pool)
     .await?;
-    assert_eq!(older_data, 0, "workflow start must not create a V1 snapshot");
+    assert_eq!(
+        older_data, 0,
+        "workflow start must not create a V1 snapshot"
+    );
     assert_eq!(journal, expected);
     Ok(())
 }

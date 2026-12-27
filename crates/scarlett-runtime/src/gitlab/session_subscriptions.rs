@@ -3,8 +3,6 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::gitlab::subscriptions::{GitLabId, normalize_subscription_host};
-#[cfg(test)]
-use crate::integration_core::subscription_session::non_empty as present;
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const MERGE_REQUEST_SEGMENT: &str = "/-/merge_requests/";

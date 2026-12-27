@@ -2,9 +2,7 @@ use serde_json::Value;
 use sqlx::PgConnection;
 
 use super::super::factory_work_item_create_source::IDENTITY_CONSTRAINT;
-use super::{
-    SplitCard, insert_board_item, insert_source, insert_work_item, split_older_work_item,
-};
+use super::{SplitCard, insert_board_item, insert_source, insert_work_item, split_older_work_item};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -32,17 +30,13 @@ pub(crate) enum Error {
         org: String,
         project: String,
     },
-    #[error(
-        "cannot complete older split: older card {id} ({org}/{project}) could not be decoded"
-    )]
+    #[error("cannot complete older split: older card {id} ({org}/{project}) could not be decoded")]
     MalformedCard {
         id: String,
         org: String,
         project: String,
     },
-    #[error(
-        "work items changed during the older split; stop older writers and restart to resume"
-    )]
+    #[error("work items changed during the older split; stop older writers and restart to resume")]
     OlderChanged,
 }
 

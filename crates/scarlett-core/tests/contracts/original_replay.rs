@@ -1,7 +1,7 @@
 use scarlett_core::contracts::{
     factory::{
-        SessionActivity, feed_topic, is_person_session_branch, older_github_work_item_branch,
-        merge_request_number_from_branch, pull_request_number_from_branch,
+        SessionActivity, feed_topic, is_person_session_branch, merge_request_number_from_branch,
+        older_github_work_item_branch, pull_request_number_from_branch,
     },
     is_eu_region, task_key_of,
 };
@@ -74,10 +74,7 @@ fn native_contracts_replay_rust_anything_original_results() -> Result<(), Box<dy
                     Ok((matched + 1, unrepresentable))
                 } else {
                     assert_eq!(case["error_type"], "TypeError", "fixture {}", index + 1);
-                    assert!(matches!(
-                        name,
-                        "sessionRowStatus"
-                    ));
+                    assert!(matches!(name, "sessionRowStatus"));
                     assert!(actual.is_none(), "fixture {}: {name} {args:?}", index + 1);
                     Ok((matched, unrepresentable + 1))
                 }

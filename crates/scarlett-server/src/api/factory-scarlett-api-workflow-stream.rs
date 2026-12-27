@@ -220,7 +220,12 @@ pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     response
 }
 
-pub(super) fn events(workflow_id: &str, run_id: &str, run: &Value, older_data: bool) -> Vec<String> {
+pub(super) fn events(
+    workflow_id: &str,
+    run_id: &str,
+    run: &Value,
+    older_data: bool,
+) -> Vec<String> {
     replay_events(workflow_id, run_id, run, older_data, 0)
 }
 

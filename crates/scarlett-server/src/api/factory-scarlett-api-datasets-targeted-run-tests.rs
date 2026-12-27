@@ -176,32 +176,6 @@ async fn check_utc_dates(full_schema: bool) -> TestResult {
     Ok(())
 }
 
-async fn concurrent_attempts(router: &Router, path: &str) -> TestResult<(Value, Value)> {
-    let left_hook = Arc::new(BeforeSettlement::default());
-    let right_hook = Arc::new(BeforeSettlement::default());
-    let left = BEFORE_SETTLEMENT.scope(
-        left_hook.clone(),
-        ok(router, Method::POST, path, json!({"attempt":1})),
-    );
-    let right = BEFORE_SETTLEMENT.scope(
-        right_hook.clone(),
-        ok(router, Method::POST, path, json!({"attempt":1.0})),
-    );
-    let release = async {
-        tokio::join!(
-            left_hook.captured.notified(),
-            right_hook.captured.notified()
-        );
-        left_hook.resume.notify_one();
-        right_hook.resume.notify_one();
-    };
-    let (left, right, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(left, right, release)
-    })
-    .await?;
-    Ok((left?, right?))
-}
-
 #[tokio::test]
 async fn targeted_run_settlement_observes_mounted_finalize_and_purge() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

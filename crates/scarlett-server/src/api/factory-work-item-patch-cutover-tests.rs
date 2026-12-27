@@ -114,13 +114,8 @@ async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResu
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(payload["error"], "Work item not found");
     }
-    let (status, payload) = edit(
-        &router,
-        CARD,
-        "3:1",
-        json!({"parentWorkItemId":OLDER_ONLY}),
-    )
-    .await?;
+    let (status, payload) =
+        edit(&router, CARD, "3:1", json!({"parentWorkItemId":OLDER_ONLY})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(payload["error"], "invalid_work_item_relation");
     assert_eq!(
@@ -172,8 +167,7 @@ async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResu
 }
 
 #[tokio::test]
-async fn ordinary_patch_projects_closed_review_without_consulting_older_placements() -> TestResult
-{
+async fn ordinary_patch_projects_closed_review_without_consulting_older_placements() -> TestResult {
     let (db, router, pool) = fixture().await?;
     db.apply(
         "UPDATE factory_board_items SET board = 'review', stages = '[\"done\"]',
