@@ -867,6 +867,56 @@ mod tests {
     }
 
     #[test]
+    fn scoped_put_tree_is_readable_by_owner_and_denied_to_other_tenant() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .map_err(|_| io::Error::other("invalid test signing seed"))?;
+        let store = ArtifactStore::initialize_with_trusted_caller_authority(
+            directory.path(),
+            private.public_key().as_ref(),
+        )?;
+        let owner_scope = ArtifactAccessScope::new("tenant-a", "repository")?;
+        let other_scope = ArtifactAccessScope::new("tenant-b", "repository")?;
+        let owner_access = AuthorizedAccess::authorize(
+            &TrustedCallerScope::from_verified_database_scope(owner_scope.clone()),
+            &owner_scope,
+        )?;
+        let other_access = AuthorizedAccess::authorize(
+            &TrustedCallerScope::from_verified_database_scope(other_scope.clone()),
+            &other_scope,
+        )?;
+
+        let child_digest = store.put_scoped(&owner_access, b"private tree child")?;
+        let tree = [entry(
+            b"child",
+            TreeEntryKind::File {
+                digest: child_digest.clone(),
+            },
+        )];
+        let tree_digest = store.put_tree(&owner_access, &tree)?;
+
+        assert_eq!(store.get_tree_scoped(&tree_digest, &owner_access)?, tree);
+        assert_eq!(
+            store.get_scoped(&child_digest, &owner_access)?,
+            b"private tree child"
+        );
+        for error in [
+            store.get_tree_scoped(&tree_digest, &other_access),
+            store.get_scoped(&tree_digest, &other_access),
+            store.get_scoped(&child_digest, &other_access),
+        ]
+        .into_iter()
+        .map(Result::err)
+        {
+            assert_eq!(
+                error.map(|error| error.kind()),
+                Some(io::ErrorKind::PermissionDenied)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn decoder_rejects_duplicate_and_out_of_order_serialized_paths() -> io::Result<()> {
         let entries = [
             entry(b"a", TreeEntryKind::Directory),
