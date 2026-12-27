@@ -563,7 +563,6 @@ fn recorded_actions_checkout_reply(which: &str, sha: &str) -> Value {
     reply
 }
 
-
 async fn recorded_actions_checkout_create(
     State(root): State<PathBuf>,
     headers: HeaderMap,
@@ -648,8 +647,14 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
     let upstream = Router::new()
         .route("/actions/checkout.git/info/refs", get(receive))
         .route("/actions/checkout.git/git-receive-pack", post(receive))
-        .route("/repos/actions/checkout/pulls", post(recorded_actions_checkout_create))
-        .route("/repos/actions/checkout/pulls", get(recorded_actions_checkout_pulls))
+        .route(
+            "/repos/actions/checkout/pulls",
+            post(recorded_actions_checkout_create),
+        )
+        .route(
+            "/repos/actions/checkout/pulls",
+            get(recorded_actions_checkout_pulls),
+        )
         .with_state(remote.clone());
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
     let router = native.router();
@@ -666,7 +671,12 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
         start(&router).await?,
         (StatusCode::OK, json!({"started":true}))
     );
-    let root = native.temp.path().join("sandboxes").join(PUBLIC).join("checkout");
+    let root = native
+        .temp
+        .path()
+        .join("sandboxes")
+        .join(PUBLIC)
+        .join("checkout");
     fs::write(root.join("recorded.txt"), "recovery proof\n")?;
     assert_eq!(
         post(
@@ -726,11 +736,10 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
         fs::read_to_string(remote.join("lookup-log"))?,
         "actions:fix-workflow-run-pin-check-v2 releases/v2\n"
     );
-    let (result, completed): (Value, bool) = sqlx::query_as(
-        "SELECT result,completed FROM scarlett_session_pull_receipts",
-    )
-    .fetch_one(&native.storage.pool)
-    .await?;
+    let (result, completed): (Value, bool) =
+        sqlx::query_as("SELECT result,completed FROM scarlett_session_pull_receipts")
+            .fetch_one(&native.storage.pool)
+            .await?;
     assert_eq!(
         result,
         json!({"number":2622,"url":"https://github.com/actions/checkout/pull/2622"})

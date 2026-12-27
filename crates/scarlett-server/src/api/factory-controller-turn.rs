@@ -4075,10 +4075,16 @@ async fn run_turn(
         Ok(completion)
             if unreviewed_complete(
                 completion.terminal.clone(),
-                tools.tools.review.as_ref().is_some_and(|(review, _)| {
-                    review.offers(review::VERDICT)
-                }),
-                tools.tools.outcome.as_ref().is_some_and(|report| report.tool.reviewed()),
+                tools
+                    .tools
+                    .review
+                    .as_ref()
+                    .is_some_and(|(review, _)| review.offers(review::VERDICT)),
+                tools
+                    .tools
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|report| report.tool.reviewed()),
             ) =>
         {
             Err(FactoryError::new(

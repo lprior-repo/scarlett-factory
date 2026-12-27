@@ -879,7 +879,10 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
             Finished::NoReport => "no-report",
             Finished::Superseded => "superseded",
         };
-        assert_eq!(actual, expected_finished, "reviewed={reviewed:?} outcome={outcome}");
+        assert_eq!(
+            actual, expected_finished,
+            "reviewed={reviewed:?} outcome={outcome}"
+        );
         let stages: Value =
             sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id = $1::uuid")
                 .bind(&card)

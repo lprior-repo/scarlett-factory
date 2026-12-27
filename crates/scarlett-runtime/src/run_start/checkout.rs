@@ -888,7 +888,9 @@ impl Checkout {
                     &evidence,
                 )
                 .await
-                .map_err(|error| format!("could not publish verification evidence flight: {error}"))?;
+                .map_err(|error| {
+                    format!("could not publish verification evidence flight: {error}")
+                })?;
                 Ok(())
             }
             Err((code, message)) => {

@@ -4,13 +4,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use rustix::fs::{
-    self as rustix_fs, FileType, FlockOperation, Mode, OFlags, ResolveFlags,
-};
+use rustix::fs::{self as rustix_fs, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
@@ -55,8 +53,8 @@ impl SlotPool {
                 message: "sandbox slot limit must be positive".into(),
             });
         }
-        let temp = rustix_fs::open("/tmp", JOB_SLOT_DIRECTORY_FLAGS, Mode::empty())
-            .map_err(slot_error)?;
+        let temp =
+            rustix_fs::open("/tmp", JOB_SLOT_DIRECTORY_FLAGS, Mode::empty()).map_err(slot_error)?;
         let name = format!(
             ".scarlett-sandbox-job-slots-{}",
             rustix::process::geteuid().as_raw()
@@ -333,9 +331,7 @@ async fn run_with_toolchain_store(
     mutation: Option<SourceMutation>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
-    let slots = JOB_SLOTS
-        .as_ref()
-        .map_err(|error| error.clone())?;
+    let slots = JOB_SLOTS.as_ref().map_err(|error| error.clone())?;
     let Some(_slot) = admit_slots(slots, &mut cancel).await? else {
         return Ok(cancelled_outcome(started));
     };
@@ -1719,7 +1715,9 @@ mod tests {
             "sandbox::supervisor::tests::job_slots_are_host_wide_and_release_after_a_process_crash";
         if let Some(directory) = std::env::var_os(HOLDER_DIR) {
             let slots = super::SlotPool::open(Path::new(&directory), 1)?;
-            let _held = slots.try_acquire()?.ok_or("holder could not acquire its slot")?;
+            let _held = slots
+                .try_acquire()?
+                .ok_or("holder could not acquire its slot")?;
             println!("slots-held");
             std::thread::sleep(Duration::from_secs(60));
             return Ok(());
@@ -1759,7 +1757,10 @@ mod tests {
         if !saw_ready {
             return Err("holder process did not acquire the slot".into());
         }
-        assert!(blocked, "a second process acquired a slot beyond the shared limit");
+        assert!(
+            blocked,
+            "a second process acquired a slot beyond the shared limit"
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(slot) = slots.try_acquire()? {

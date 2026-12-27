@@ -788,11 +788,13 @@ fn verdict_state(tool: &OutcomeTool) -> bool {
     };
     let requires_verdict = tool.phases[&tool.current]["tools"]
         .as_array()
-        .is_some_and(|tools| tools.iter().any(|tool| tool == "factory_record_review_verdict"));
+        .is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| tool == "factory_record_review_verdict")
+        });
     requires_verdict
-        && tool
-            .card
-            .metadata["reviewedHeadSha"]
+        && tool.card.metadata["reviewedHeadSha"]
             .as_str()
             .is_none_or(|reviewed| !reviewed.eq_ignore_ascii_case(head))
 }
