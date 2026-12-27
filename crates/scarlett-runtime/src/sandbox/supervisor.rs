@@ -1715,39 +1715,51 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
         const HOLDER_DIR: &str = "SCARLETT_TEST_SLOT_HOLDER_DIR";
-        const HOLDER_NAME: &str = "sandbox::supervisor::tests::slow_slot_holder_process";
+        const TEST_NAME: &str =
+            "sandbox::supervisor::tests::job_slots_are_host_wide_and_release_after_a_process_crash";
         if let Some(directory) = std::env::var_os(HOLDER_DIR) {
             let slots = super::SlotPool::open(Path::new(&directory), 1)?;
-            let held = slots.try_acquire()?.ok_or("holder could not acquire its slot")?;
+            let _held = slots.try_acquire()?.ok_or("holder could not acquire its slot")?;
             println!("slots-held");
             std::thread::sleep(Duration::from_secs(60));
-            drop(held);
             return Ok(());
         }
         let directory = TempDir::new()?;
         let slots = super::SlotPool::open(directory.path(), 1)?;
-        assert!(slots.try_acquire()?.is_some());
+        let initial = slots.try_acquire()?.ok_or("expected a free slot")?;
+        drop(initial);
         let mut child = Command::new(std::env::current_exe()?)
-            .args(["--exact", HOLDER_NAME, "--nocapture"])
+            .args(["--exact", TEST_NAME, "--nocapture"])
             .env(HOLDER_DIR, directory.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let mut lines = BufReader::new(child.stdout.take().ok_or("missing child stdout")?).lines();
-        let mut saw_ready = false;
-        for line in lines.by_ref() {
-            if line?.contains("slots-held") {
-                saw_ready = true;
-                break;
+        let outcome = (|| -> Result<(bool, bool), Box<dyn Error>> {
+            let stdout = child.stdout.take().ok_or("missing child stdout")?;
+            let mut lines = BufReader::new(stdout).lines();
+            let mut saw_ready = false;
+            for line in lines.by_ref() {
+                if line?.contains("slots-held") {
+                    saw_ready = true;
+                    break;
+                }
             }
+            let blocked = if saw_ready {
+                slots.try_acquire()?.is_none()
+            } else {
+                false
+            };
+            Ok((saw_ready, blocked))
+        })();
+        let _ = child.kill();
+        if let Err(error) = child.wait() {
+            return Err(error.into());
         }
-        assert!(saw_ready, "holder process did not acquire the slot");
-        assert!(
-            slots.try_acquire()?.is_none(),
-            "a second process acquired a slot beyond the shared limit"
-        );
-        child.kill()?;
-        child.wait()?;
+        let (saw_ready, blocked) = outcome?;
+        if !saw_ready {
+            return Err("holder process did not acquire the slot".into());
+        }
+        assert!(blocked, "a second process acquired a slot beyond the shared limit");
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(slot) = slots.try_acquire()? {
@@ -1928,20 +1940,6 @@ mod tests {
         let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
         drop(next);
         assert!(slots.try_acquire()?.is_some());
-        Ok(())
-    }
-
-    #[test]
-    fn slow_slot_holder_process() -> Result<(), Box<dyn Error>> {
-        if std::env::var_os("SCARLETT_TEST_SLOT_HOLDER_DIR").is_none() {
-            return Ok(());
-        }
-        let directory = TempDir::new()?;
-        let slots = super::SlotPool::open(directory.path(), 1)?;
-        let held = slots.try_acquire()?.ok_or("expected a free slot")?;
-        println!("slots-held");
-        std::thread::sleep(Duration::from_secs(60));
-        drop(held);
         Ok(())
     }
 
