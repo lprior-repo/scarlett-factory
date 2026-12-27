@@ -140,6 +140,4 @@ async fn list(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-}
+mod tests {}

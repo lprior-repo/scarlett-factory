@@ -244,7 +244,7 @@ async fn post_move(
     }))).await
 }
 
-const LEGACY_WORK_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS work_items (
+const OLDER_WORK_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS work_items (
     id uuid NOT NULL PRIMARY KEY,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -290,17 +290,15 @@ async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), B
     .bind(&f.project)
     .execute(&f.pool)
     .await?;
-    sqlx::raw_sql(LEGACY_WORK_ITEMS_DDL)
-        .execute(&f.pool)
-        .await?;
-    let legacy_id = uuid::Uuid::new_v4().to_string();
+    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL).execute(&f.pool).await?;
+    let older_id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
              stage_history, sessions, created_by, created_at, updated_by, updated_at)
          VALUES ($1::uuid, 'local', $2, 'work', 'Unimported card', '[]', '[]', '{}',
              'local', now(), 'local', now())",
     )
-    .bind(&legacy_id)
+    .bind(&older_id)
     .bind(&f.project)
     .execute(&f.pool)
     .await?;
@@ -326,7 +324,7 @@ async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), B
         request(
             &f.router,
             Method::GET,
-            &format!("{items}?workItemId={id}&workItemId={legacy_id}"),
+            &format!("{items}?workItemId={id}&workItemId={older_id}"),
             None,
         )
         .await?,
@@ -760,24 +758,22 @@ async fn mounted_transition_missing_item_is_not_found_on_exact_replay() -> Resul
 #[tokio::test]
 async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(None).await?;
-    let legacy_id = uuid::Uuid::new_v4();
+    let older_id = uuid::Uuid::new_v4();
     let id = uuid::Uuid::new_v4();
-    sqlx::raw_sql(LEGACY_WORK_ITEMS_DDL)
-        .execute(&f.pool)
-        .await?;
+    sqlx::raw_sql(OLDER_WORK_ITEMS_DDL).execute(&f.pool).await?;
     sqlx::query(
         "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
              stage_history, sessions, revision, created_by, created_at, updated_by, updated_at)
          VALUES ($1::uuid, 'local', $2, 'move-test', 'Legacy card', '[\"queued\"]'::jsonb,
              '[]'::jsonb, '{}'::jsonb, 1, 'local', now(), 'local', now())",
     )
-    .bind(legacy_id.to_string())
+    .bind(older_id.to_string())
     .bind(&f.project)
     .execute(&f.pool)
     .await?;
     let path = format!(
         "/web/factory/projects/{}/work-items/{}/transition",
-        f.project, legacy_id
+        f.project, older_id
     );
     let response = request(
         &f.router,
@@ -795,7 +791,7 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
     let payload = response_json(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(payload["error"], "Work item not found");
     assert_eq!(
-        crate::units::complete_legacy_split(&f.pool, &crate::units::SplitWindow::default()).await?,
+        crate::units::complete_older_split(&f.pool, &crate::units::SplitWindow::default()).await?,
         1
     );
     let mut guard = f.pool.begin().await?;
@@ -806,35 +802,35 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
     assert_eq!(moved["status"], json!("accepted"));
     assert_eq!(moved["stage"], json!("held"));
     assert_eq!(moved["revision"], json!(2));
-    assert_eq!(moved["itemId"], json!(legacy_id.to_string()));
+    assert_eq!(moved["itemId"], json!(older_id.to_string()));
     let card: (Value, i32) =
         sqlx::query_as("SELECT stages, revision FROM factory_board_items WHERE id = $1::uuid")
-            .bind(legacy_id.to_string())
+            .bind(older_id.to_string())
             .fetch_one(&f.pool)
             .await?;
     assert_eq!(card.0, json!(["held"]));
     assert_eq!(card.1, 2);
     guard.rollback().await?;
-    let legacy: (Value, i32) =
+    let older_data: (Value, i32) =
         sqlx::query_as("SELECT stages, revision FROM work_items WHERE id = $1::uuid")
-            .bind(legacy_id.to_string())
+            .bind(older_id.to_string())
             .fetch_one(&f.pool)
             .await?;
-    assert_eq!(legacy.0, json!(["queued"]));
-    assert_eq!(legacy.1, 1);
+    assert_eq!(older_data.0, json!(["queued"]));
+    assert_eq!(older_data.1, 1);
     let mirrored: (String, i32) = sqlx::query_as(
         "SELECT w.id::text, w.revision FROM factory_work_items w
          JOIN factory_board_items b ON b.work_item_id = w.id::text
          WHERE b.id = $1::uuid",
     )
-    .bind(legacy_id.to_string())
+    .bind(older_id.to_string())
     .fetch_one(&f.pool)
     .await?;
     assert_eq!(mirrored.1, 1);
     let board_link: String = sqlx::query_scalar(
         "SELECT work_item_id::text FROM factory_board_items WHERE id = $1::uuid",
     )
-    .bind(legacy_id.to_string())
+    .bind(older_id.to_string())
     .fetch_one(&f.pool)
     .await?;
     assert_eq!(board_link, mirrored.0);

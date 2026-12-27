@@ -561,8 +561,8 @@ fn validate_until_idle(body: &serde_json::Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-fn validate_legacy_fields(body: &serde_json::Map<String, Value>, legacy: bool) -> Vec<Value> {
-    if !legacy {
+fn validate_older_fields(body: &serde_json::Map<String, Value>, older_data: bool) -> Vec<Value> {
+    if !older_data {
         return Vec::new();
     }
     ["resourceId", "resourceid", "threadId"]
@@ -574,7 +574,7 @@ fn validate_legacy_fields(body: &serde_json::Map<String, Value>, legacy: bool) -
         .collect()
 }
 
-fn validate_agent_body_value(payload: &Value, legacy: bool) -> Vec<Value> {
+fn validate_agent_body_value(payload: &Value, older_data: bool) -> Vec<Value> {
     let Some(body) = payload.as_object() else {
         return vec![execution_type_issue("root", Some(payload), "object")];
     };
@@ -603,7 +603,7 @@ fn validate_agent_body_value(payload: &Value, legacy: bool) -> Vec<Value> {
         validate_tracing_options(body),
         validate_structured_output(body),
         validate_until_idle(body),
-        validate_legacy_fields(body, legacy),
+        validate_older_fields(body, older_data),
     ]
     .into_iter()
     .flatten()
@@ -637,10 +637,10 @@ async fn parse_agent_execution_request(request: Request) -> Result<(Request, Val
 
 fn validate_agent_execution_value(
     payload: &Value,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
 ) -> Result<(), Response> {
-    let issues = validate_agent_body_value(payload, legacy);
+    let issues = validate_agent_body_value(payload, older_data);
     if !issues.is_empty() {
         return Err(native_json(
             StatusCode::BAD_REQUEST,

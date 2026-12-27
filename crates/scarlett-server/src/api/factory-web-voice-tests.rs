@@ -1,17 +1,4 @@
 use super::*;
-use serde_json::Value;
-
-fn status_of(row: &Value) -> StatusCode {
-    StatusCode::from_u16(row["status"].as_u64().expect("status") as u16).expect("valid status")
-}
-
-async fn response_json(response: Response) -> (StatusCode, Value) {
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("readable body");
-    (status, serde_json::from_slice(&bytes).expect("json body"))
-}
 
 struct RateTestKey(String);
 
@@ -28,19 +15,6 @@ impl Drop for RateTestKey {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.0);
     }
-}
-
-fn user_keys() -> Vec<ApiKey> {
-    [
-        ("openai-codex", "synthetic-local-openai"),
-        ("mistral", "synthetic-local-mistral"),
-    ]
-    .into_iter()
-    .map(|(provider, key)| ApiKey {
-        provider: provider.to_owned(),
-        key: Some(key.to_owned()),
-    })
-    .collect()
 }
 
 #[test]

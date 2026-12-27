@@ -32,7 +32,7 @@ impl Scenario {
         match self {
             Self::Plan(_) => (
                 "submit_plan",
-                json!({"path":".artifacts/plans/original.md"}),
+                json!({"path":".artifacts/plans/original.md","openDecisions":[]}),
             ),
             Self::Tool(_) | Self::Revoked | Self::Interrupted => (
                 "factory_write_plan",

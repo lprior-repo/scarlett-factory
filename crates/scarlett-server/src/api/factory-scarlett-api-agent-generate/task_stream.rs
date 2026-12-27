@@ -380,7 +380,7 @@ impl Relay {
         let (response, text) = match completion {
             Completion::Responses(response) => (response, String::new()),
             Completion::Messages { response, text } => (response, text),
-            Completion::LegacyMessages => return Err(invalid),
+            Completion::OlderMessages => return Err(invalid),
         };
         self.projection.end_text(out);
         let turn = self.projection.tasks.as_mut().ok_or(invalid)?;

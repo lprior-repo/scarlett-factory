@@ -4,7 +4,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_metrics_storage::SplitWindow;
-use super::factory_work_item_split_migration::{Error, LEGACY_TABLE_SQL, reconcile_legacy_card};
+use super::factory_work_item_split_migration::{Error, OLDER_TABLE_SQL, reconcile_older_card};
 
 const PAGE_SIZE: i64 = 200;
 const LATEST_ID_SQL: &str = "SELECT id::text FROM work_items ORDER BY id DESC LIMIT 1";
@@ -40,7 +40,7 @@ const PAGE_SQL: &str = "SELECT l.id::text, l.org_id, l.factory_project_id FROM w
 
 type Candidate = (String, String, String);
 
-pub(crate) async fn complete_legacy_split(
+pub(crate) async fn complete_older_split(
     pool: &PgPool,
     window: &SplitWindow,
 ) -> Result<usize, Error> {
@@ -62,7 +62,7 @@ async fn begin_split_window(
     window: &SplitWindow,
 ) -> Result<Option<String>, sqlx::Error> {
     let mut tx = split_transaction(pool).await?;
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+    let exists: bool = sqlx::query_scalar(OLDER_TABLE_SQL)
         .fetch_one(&mut *tx)
         .await?;
     if !exists {
@@ -70,7 +70,7 @@ async fn begin_split_window(
         window.set(false);
         return Ok(None);
     }
-    lock_legacy(&mut tx).await?;
+    lock_older(&mut tx).await?;
     sqlx::query(STATE_DDL).execute(&mut *tx).await?;
     let through = if candidates(&mut tx, None, None, 1).await?.is_empty() {
         sqlx::query(RECORD_SQL).execute(&mut *tx).await?;
@@ -101,7 +101,7 @@ async fn split_transaction(pool: &PgPool) -> Result<Transaction<'_, Postgres>, s
     Ok(tx)
 }
 
-async fn lock_legacy(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+async fn lock_older(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE")
         .execute(conn)
         .await?;
@@ -133,11 +133,11 @@ async fn split_batch(
     through: &str,
 ) -> Result<Option<Batch>, Error> {
     let mut tx = split_transaction(pool).await?;
-    lock_legacy(&mut tx).await?;
+    lock_older(&mut tx).await?;
     let page = candidates(&mut tx, after, Some(through), PAGE_SIZE).await?;
     let Some((last_id, _, _)) = page.last() else {
         if !candidates(&mut tx, None, None, 1).await?.is_empty() {
-            return Err(Error::LegacyChanged);
+            return Err(Error::OlderChanged);
         }
         sqlx::query(RECORD_SQL).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -147,7 +147,7 @@ async fn split_batch(
     let mut projects = BTreeSet::new();
     let mut written = 0;
     for (id, org, project) in page {
-        if reconcile_legacy_card(&mut tx, &id, &org, &project).await? {
+        if reconcile_older_card(&mut tx, &id, &org, &project).await? {
             written += 1;
             projects.insert((org, project));
         }

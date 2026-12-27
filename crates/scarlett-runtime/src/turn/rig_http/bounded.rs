@@ -1,4 +1,4 @@
-//! Bounded transport machinery shared by the legacy RigHttp wire and the
+//! Bounded transport machinery shared by the older RigHttp wire and the
 //! native Responses once transport.
 //!
 //! Every exchange is capped before it grows: a declared content length above
@@ -29,7 +29,7 @@ use crate::turn::http_endpoint::redacted_reqwest_error;
 use crate::turn::provider::BodyStream;
 
 /// Hard ceiling on terminal payload bytes per request, any status; shared by
-/// the legacy RigHttp wire and the native Responses transport.
+/// the older RigHttp wire and the native Responses transport.
 pub(crate) const MAX_BODY_BYTES: usize = super::once::MAX_ONCE_BODY_BYTES;
 
 /// Typed outcome of one bounded RigHttp exchange.

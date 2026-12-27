@@ -14,16 +14,17 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conrelid = 'public.factory_verification_rejections'::regclass
-          AND conname = 'factory_verification_rejections_category_code_v2'
+          AND conname = 'factory_verification_rejections_category_code_v3'
     ) THEN
         ALTER TABLE public.factory_verification_rejections
             DROP CONSTRAINT IF EXISTS factory_verification_rejections_code_check,
             DROP CONSTRAINT IF EXISTS factory_verification_rejections_check,
-            ADD CONSTRAINT factory_verification_rejections_category_code_v2 CHECK (
+            DROP CONSTRAINT IF EXISTS factory_verification_rejections_category_code_v2,
+            ADD CONSTRAINT factory_verification_rejections_category_code_v3 CHECK (
                 (category = 'verification' AND code IN (
                     'invalid_manifest', 'manifest_policy', 'required_test_missing',
                     'required_test_ignored', 'required_test_failed', 'required_test_duplicate',
-                    'verification_failed', 'tests_filtered', 'tests_empty', 'tests_ignored', 'compile_only',
+                    'verification_failed', 'formatting_failed', 'tests_filtered', 'tests_empty', 'tests_ignored', 'compile_only',
                     'review_incomplete_unavailable', 'review_incomplete_timeout', 'review_incomplete_malformed',
                     'separate_policy_review', 'policy_comparison_failed'
                 ))

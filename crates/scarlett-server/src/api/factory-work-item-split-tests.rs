@@ -31,7 +31,7 @@ async fn fixture() -> TestResult<(ReplayDb, units::ProjectReads)> {
 async fn complete(storage: &units::ProjectReads) -> TestResult<Result<usize, Error>> {
     Ok(tokio::time::timeout(
         Duration::from_secs(20),
-        complete_legacy_split(&storage.pool, &storage.split_window),
+        complete_older_split(&storage.pool, &storage.split_window),
     )
     .await?)
 }
@@ -189,7 +189,7 @@ async fn final_reconciliation_rejects_new_rows_behind_the_cursor() -> TestResult
     .await?;
     assert!(matches!(
         split_batch(pool, Some(&rest.last_id), &through).await,
-        Err(Error::LegacyChanged)
+        Err(Error::OlderChanged)
     ));
     assert!(state(pool).await?.markers.is_empty());
     assert_eq!(complete(&storage).await??, 1);

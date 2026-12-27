@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -181,33 +180,5 @@ impl Future for RefreshWait {
             Some(done) => Poll::Ready(done),
             None => Poll::Pending,
         }
-    }
-}
-
-pub struct RefreshCoordinator {
-    client_id: Rc<str>,
-    client_secret: Rc<str>,
-    now_ms: i64,
-    token_fetch: Rc<dyn TokenFetch>,
-    store: Rc<dyn ConnectionStoreAsync>,
-    state: Rc<RefCell<HashMap<String, Rc<RefreshFlight>>>>,
-}
-
-impl RefreshCoordinator {
-    pub fn new(
-        client_id: &str,
-        client_secret: &str,
-        now_ms: i64,
-        token_fetch: Rc<dyn TokenFetch>,
-        store: Rc<dyn ConnectionStoreAsync>,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            client_id: Rc::from(client_id),
-            client_secret: Rc::from(client_secret),
-            now_ms,
-            token_fetch,
-            store,
-            state: Rc::default(),
-        })
     }
 }

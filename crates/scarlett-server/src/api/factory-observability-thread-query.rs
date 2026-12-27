@@ -7,7 +7,7 @@ use sqlx::{Connection, PgPool};
 
 const BODY_ISSUE: &str = "The value does not match the thread-query request contract";
 const MAX_ROWS: u64 = 100;
-const MAX_LEGACY: u64 = 1000;
+const MAX_OLDER: u64 = 1000;
 const MAX_CURSOR: usize = 8192;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
@@ -116,7 +116,7 @@ pub(super) async fn handle(
     if root.contains_key("timeRange") {
         query_rows(pool, root).await
     } else {
-        query_legacy(pool, root).await
+        query_older(pool, root).await
     }
 }
 
@@ -179,11 +179,11 @@ async fn query_rows(
     )))
 }
 
-async fn query_legacy(
+async fn query_older(
     pool: &PgPool,
     root: &Map<String, Value>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
-    let plan = match parse_legacy(root) {
+    let plan = match parse_older(root) {
         Ok(plan) => plan,
         Err(issues) => {
             return Ok(super::observability_analytics::AdmissionReply::Complete(
@@ -191,7 +191,7 @@ async fn query_legacy(
             ));
         }
     };
-    let (rows, _permit) = match execute_thread_page(pool, || build_legacy_sql(&plan)).await? {
+    let (rows, _permit) = match execute_thread_page(pool, || build_older_sql(&plan)).await? {
         ThreadPage::Rows(rows, permit) => (rows, permit),
         ThreadPage::Rejected(response, busy) => {
             return Ok(if busy {
@@ -210,7 +210,7 @@ async fn query_legacy(
         page_rows
             .last()
             .and_then(|row| row.get("threadId").and_then(Value::as_str))
-            .and_then(|thread_id| encode_legacy_cursor(&plan.binding, thread_id))
+            .and_then(|thread_id| encode_older_cursor(&plan.binding, thread_id))
     } else {
         None
     };
@@ -267,7 +267,7 @@ struct RowsPlan {
     binding: String,
 }
 
-struct LegacyPlan {
+struct OlderPlan {
     from: String,
     to: String,
     trace_predicate: Option<super::observability_trace_query::Planned>,
@@ -279,7 +279,7 @@ struct LegacyPlan {
 
 #[path = "factory-observability-thread-query-plan.rs"]
 mod plan;
-use plan::{parse_legacy, parse_rows};
+use plan::{parse_older, parse_rows};
 
 fn build_rows_sql(plan: &RowsPlan) -> (String, Vec<Value>) {
     let mut binds = vec![json!(plan.from), json!(plan.to)];
@@ -403,7 +403,7 @@ fn rows_cursor_clause(plan: &RowsPlan, idx: &mut usize) -> (String, Vec<Value>) 
     (clause, binds)
 }
 
-fn build_legacy_sql(plan: &LegacyPlan) -> (String, Vec<Value>) {
+fn build_older_sql(plan: &OlderPlan) -> (String, Vec<Value>) {
     let mut binds = vec![json!(plan.from), json!(plan.to)];
     let mut idx = 3;
     let trace_filter = plan
@@ -416,7 +416,7 @@ fn build_legacy_sql(plan: &LegacyPlan) -> (String, Vec<Value>) {
         .as_ref()
         .map(|p| compile_thread_predicate(p, "t", &mut idx, &mut binds))
         .unwrap_or_else(|| "TRUE".to_owned());
-    let (cursor_sql, cursor_binds) = legacy_cursor_clause(plan, &mut idx);
+    let (cursor_sql, cursor_binds) = older_cursor_clause(plan, &mut idx);
     binds.extend(cursor_binds);
     let limit_index = idx;
     binds.push(json!(plan.page.limit + 1));
@@ -574,7 +574,7 @@ fn row_expr(field: &str, alias: &str) -> String {
     }
 }
 
-fn legacy_cursor_clause(plan: &LegacyPlan, idx: &mut usize) -> (String, Vec<Value>) {
+fn older_cursor_clause(plan: &OlderPlan, idx: &mut usize) -> (String, Vec<Value>) {
     let Some(cursor) = &plan.cursor else {
         return (String::new(), Vec::new());
     };
@@ -652,7 +652,7 @@ fn encode_rows_cursor(binding: &str, cursor: &Cursor) -> Option<String> {
     encode_value(&value)
 }
 
-fn encode_legacy_cursor(binding: &str, thread_id: &str) -> Option<String> {
+fn encode_older_cursor(binding: &str, thread_id: &str) -> Option<String> {
     encode_value(
         &json!({"version":1,"binding":binding,"values":{"result":"threads","threadId":thread_id}}),
     )
@@ -704,7 +704,7 @@ fn decode_rows_cursor(raw: &str, binding: &str) -> Result<Cursor, bool> {
     })
 }
 
-fn decode_legacy_cursor(raw: &str, binding: &str) -> Result<String, bool> {
+fn decode_older_cursor(raw: &str, binding: &str) -> Result<String, bool> {
     let value = decode_value(raw).ok_or(false)?;
     if !has_exact_keys(&value, &["version", "binding", "values"])
         || value.get("version").and_then(Value::as_u64) != Some(1)
@@ -774,7 +774,7 @@ fn rows_binding(
     digest(&material)
 }
 
-fn legacy_binding(
+fn older_binding(
     from: &str,
     to: &str,
     traces: Option<&super::observability_trace_query::Planned>,

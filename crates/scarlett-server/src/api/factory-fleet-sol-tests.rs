@@ -82,7 +82,7 @@ fn fleet_config(root: &std::path::Path) -> TestResult<FleetConfig> {
     Ok(FleetConfig::load(&config_path)?)
 }
 
-async fn start_auto_baseline(pool: &sqlx::PgPool) -> TestResult {
+pub(super) async fn start_auto_baseline(pool: &sqlx::PgPool) -> TestResult {
     use scarlett_runtime::pg::fleet::{
         PromotionOutcome, ReserveOutcome, ReserveRequest, promote, reserve,
     };

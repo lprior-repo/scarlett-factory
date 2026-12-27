@@ -14,7 +14,7 @@ use crate::units::{self, factory_scarlett_api_agent_controller::test_support::st
 const PROJECT: &str = "74000000-0000-4000-8000-000000000001";
 const CARD: &str = "74000000-0000-4000-8000-000000000002";
 const CHILD: &str = "74000000-0000-4000-8000-000000000003";
-const LEGACY_ONLY: &str = "74000000-0000-4000-8000-000000000005";
+const OLDER_ONLY: &str = "74000000-0000-4000-8000-000000000005";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -39,7 +39,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
     )
     .await?;
     assert_eq!(
-        units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?,
+        units::complete_older_split(&pool, &units::SplitWindow::default()).await?,
         2
     );
     db.apply(
@@ -97,9 +97,9 @@ async fn mounted_delete_uses_only_normalized_cards_and_cleans_normalized_state()
     .fetch_one(&pool)
     .await?;
 
-    let mut legacy_lock = pool.begin().await?;
+    let mut older_lock = pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *legacy_lock)
+        .execute(&mut *older_lock)
         .await?;
 
     let (status, payload) = delete(&router, CARD).await?;
@@ -154,25 +154,25 @@ async fn mounted_delete_uses_only_normalized_cards_and_cleans_normalized_state()
     assert_ne!(child_changed_after, child_changed_before);
     assert_ne!(version_after, version_before);
 
-    let (status, payload) = delete(&router, LEGACY_ONLY).await?;
+    let (status, payload) = delete(&router, OLDER_ONLY).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(payload["error"], "Work item not found");
-    let legacy_tombstone: bool = sqlx::query_scalar(
+    let older_tombstone: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM factory_board_item_tombstones WHERE id = $1::uuid)",
     )
-    .bind(LEGACY_ONLY)
+    .bind(OLDER_ONLY)
     .fetch_one(&pool)
     .await?;
-    assert!(!legacy_tombstone);
+    assert!(!older_tombstone);
 
-    legacy_lock.rollback().await?;
-    let legacy_card_exists: bool = sqlx::query_scalar(
+    older_lock.rollback().await?;
+    let older_card_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM work_items WHERE org_id = 'local' AND id = $1::uuid)",
     )
-    .bind(LEGACY_ONLY)
+    .bind(OLDER_ONLY)
     .fetch_one(&pool)
     .await?;
-    assert!(legacy_card_exists);
+    assert!(older_card_exists);
     drop(db);
     Ok(())
 }

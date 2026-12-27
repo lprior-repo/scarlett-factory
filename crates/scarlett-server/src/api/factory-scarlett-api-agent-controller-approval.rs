@@ -716,7 +716,10 @@ fn invalid_resume(name: &str, data: &Value) -> Option<String> {
         "ask_user" if !resume_valid(data) => Some(resume_error_message(data)),
         "submit_plan"
             if !matches!(data["action"].as_str(), Some("approved" | "rejected"))
-                || data.get("feedback").is_some_and(|value| !value.is_string()) =>
+                || data.get("feedback").is_some_and(|value| !value.is_string())
+                || data.get("answers").is_some_and(|answers| {
+                    !scarlett_core::contracts::open_decisions::valid_answers(answers)
+                }) =>
         {
             Some(format!("Invalid answer for {name}."))
         }
@@ -900,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_run_cannot_answer_reused_call_and_legacy_answer_requires_a_unique_match() {
+    fn stale_run_cannot_answer_reused_call_and_older_answer_requires_a_unique_match() {
         let hub = ApprovalHub::default();
         hub.with_state(|state| {
             state.register_suspension_named("x", "thread", "old", "ask_user");

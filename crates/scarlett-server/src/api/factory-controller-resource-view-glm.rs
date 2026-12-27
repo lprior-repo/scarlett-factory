@@ -134,7 +134,6 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
     use super::*;
     use crate::units::observability_traces::delta_tests::{fixture, router_for};
     use axum::{
@@ -234,31 +233,5 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).expect("json response"),
         )
-    }
-
-    async fn replay(controller_id: &str, session_id: &str, origin: Option<&str>) -> (u64, Value) {
-        let uri = format!(
-            "http://127.0.0.1:4127/api/agent-controller/{controller_id}/sessions/{session_id}/resources"
-        );
-        let mut builder = Request::builder().method(Method::GET).uri(uri.as_str());
-        if let Some(origin) = origin {
-            builder = builder.header("origin", origin);
-        }
-        let request = builder.body(Body::empty()).expect("request builds");
-        let response = handle(
-            &storage(),
-            &registry(),
-            None,
-            controller_id,
-            session_id,
-            request,
-        )
-        .await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), 1_048_576)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
     }
 }

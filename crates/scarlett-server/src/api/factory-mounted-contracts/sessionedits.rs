@@ -350,6 +350,7 @@ async fn seed_owner_signal_threads(pool: &sqlx::PgPool) -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
 async fn mounted_user_session_get_enforces_visibility_and_returns_session_capabilities()
 -> TestResult {
     let fx = fixture().await?;

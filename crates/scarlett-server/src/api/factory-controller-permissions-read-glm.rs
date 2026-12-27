@@ -242,16 +242,4 @@ fn object<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::view;
-    use serde_json::Value;
-
-    fn ordered(value: &Value) -> String {
-        serde_json::to_string(value).unwrap_or_default()
-    }
-
-    fn assert_original(produced: Value, expected: &Value, name: &str) {
-        assert_eq!(produced, *expected, "{name}");
-        assert_eq!(ordered(&produced), ordered(expected), "{name} key order");
-    }
-}
+mod tests {}

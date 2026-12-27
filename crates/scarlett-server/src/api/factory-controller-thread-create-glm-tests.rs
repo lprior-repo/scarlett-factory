@@ -4,11 +4,6 @@ use axum::http::Method;
 use std::time::Duration;
 use tower::ServiceExt;
 
-fn db_url() -> String {
-    let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
-    format!("postgres://factory@127.0.0.1:{port}/scarlett_test")
-}
-
 fn json_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, "application/json".parse().expect("header"));
@@ -145,96 +140,6 @@ fn parse_body(response: Response) -> Option<Value> {
         .block_on(axum::body::to_bytes(response.into_body(), usize::MAX))
         .ok()?;
     serde_json::from_slice(&bytes).ok()
-}
-
-fn is_uuid(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
-        && bytes[14] == b'4'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| matches!(index, 8 | 13 | 18 | 23) || byte.is_ascii_hexdigit())
-}
-
-fn is_timestamp(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    (bytes.len() == 24 || bytes.len() == 20)
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes[10] == b'T'
-        && bytes[bytes.len() - 1] == b'Z'
-        && bytes[..4].iter().all(|byte| byte.is_ascii_digit())
-        && bytes[5..7].iter().all(|byte| byte.is_ascii_digit())
-        && bytes[8..10].iter().all(|byte| byte.is_ascii_digit())
-        && bytes[11..13].iter().all(|byte| byte.is_ascii_digit())
-        && bytes[13] == b':'
-        && bytes[14..16].iter().all(|byte| byte.is_ascii_digit())
-        && bytes[16] == b':'
-        && bytes[17..19].iter().all(|byte| byte.is_ascii_digit())
-}
-
-fn normalize(value: &Value) -> Value {
-    match value {
-        Value::String(text) if is_uuid(text) => Value::String("<uuid>".to_owned()),
-        Value::String(text) if is_timestamp(text) => Value::String("<t>".to_owned()),
-        Value::Array(items) => Value::Array(items.iter().map(normalize).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| (key.clone(), normalize(item)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-fn storage() -> ProjectReads {
-    storage_at(&db_url())
-}
-
-const ROWS_SQL: &str = r#"
-SELECT COALESCE(json_agg(json_build_object(
-  'id', CASE WHEN id ~ '^[0-9a-f]{8}-' THEN '<uuid>' ELSE id END,
-  'resourceId', "resourceId", 'title', title)
-  ORDER BY "resourceId", title, id), '[]'::json)
-FROM scarlett_threads WHERE id LIKE 'thread-create-glm-%'
-   OR "resourceId" IN ('local','foreign-synthetic','peer-user','thread-create-glm-self')
-"#;
-
-fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
-    pin["requests"]
-        .as_array()
-        .expect("requests")
-        .iter()
-        .find(|request| request["name"] == name)
-        .unwrap_or_else(|| panic!("pinned case {name}"))
-}
-
-fn row_key(row: &Value) -> (String, String, String) {
-    (
-        row["resourceId"].as_str().unwrap_or_default().to_owned(),
-        row["title"].as_str().unwrap_or_default().to_owned(),
-        row["id"].as_str().unwrap_or_default().to_owned(),
-    )
-}
-
-fn pinned_rows(pin: &Value) -> Vec<Value> {
-    let mut rows: Vec<Value> = pin["threads"]
-        .as_array()
-        .expect("threads")
-        .iter()
-        .map(|row| {
-            let id = row["id"].as_str().unwrap_or_default();
-            json!({
-                "id": if is_uuid(id) { "<uuid>" } else { id },
-                "resourceId": row["resourceId"].as_str().unwrap_or_default(),
-                "title": row["title"].as_str().unwrap_or_default(),
-            })
-        })
-        .collect();
-    rows.sort_by_key(row_key);
-    rows
 }
 
 #[tokio::test]

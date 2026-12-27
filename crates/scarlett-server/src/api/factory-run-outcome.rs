@@ -1,5 +1,8 @@
 use chrono::{SecondsFormat, Utc};
-use scarlett_core::contracts::factory_phase_outcomes::{pending_phase_outcome, phase_outcomes};
+use scarlett_core::contracts::factory_phase_outcomes::{
+    Outcome as PhaseChoice, pending_phase_outcome, phase_outcomes,
+};
+use scarlett_core::contracts::open_decisions::{self, SettledDecision};
 use scarlett_runtime::pg::factory_dispatch_leases::{LeaseIdentity, begin_claim_transaction};
 use scarlett_runtime::pg::factory_open_runs::{FactoryOpenRun, lock_kickoff_lease};
 use scarlett_runtime::run_start::{
@@ -194,6 +197,7 @@ pub(super) struct OutcomeTool {
     phases: Map<String, Value>,
     current: String,
     reviewed: bool,
+    reported: bool,
 }
 
 pub(super) async fn prepare(
@@ -262,6 +266,7 @@ pub(super) async fn prepare(
         phases,
         current,
         reviewed: false,
+        reported: false,
     }))
 }
 
@@ -337,12 +342,11 @@ impl OutcomeTool {
         } else {
             reason.to_owned()
         };
-        let stamp = json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
-            "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
-            "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
+        let stamp = self.outcome_stamp(&choice, &reason);
         self.card.revision = self
             .persist(storage, claim, json!({"phaseOutcome":stamp}), None)
             .await?;
+        self.reported = true;
         feed.touch(&self.card.project);
         let target = self
             .phases
@@ -353,6 +357,20 @@ impl OutcomeTool {
             json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
             "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
         )
+    }
+
+    fn outcome_stamp(&self, choice: &PhaseChoice<'_>, reason: &str) -> Value {
+        json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
+            "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
+            "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision})
+    }
+
+    fn review_outcome(&self) -> Option<PhaseChoice<'_>> {
+        phase_outcomes(&self.phases, &self.phases[&self.current], &self.current).find(|choice| {
+            self.phases.get(choice.to).is_some_and(|phase| {
+                phase["kind"] == "working" && phase["runner"]["context"] == "review"
+            })
+        })
     }
 
     pub(super) fn reviewed(&self) -> bool {
@@ -475,6 +493,7 @@ impl OutcomeTool {
         storage: &ProjectReads,
         feed: &Feed,
         claim: &OutcomeClaim,
+        settled: &[SettledDecision],
     ) -> Result<(), String> {
         if self.plan_exit() {
             let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -482,11 +501,31 @@ impl OutcomeTool {
                 "phase":self.current,"tool":"submit_plan","at":at,
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
-            let update = json!({"phaseExit":stamp,"planApprovedAt":at});
+            let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
+                .map_err(|error| error.to_string())?;
+            let update = json!({"phaseExit":stamp,"planApprovedAt":at,"openDecisions":decisions});
             self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].clone();
+            self.card.metadata["openDecisions"] = decisions;
             feed.touch(&self.card.project);
         }
+        Ok(())
+    }
+
+    pub(super) async fn keep_answers(
+        &mut self,
+        storage: &ProjectReads,
+        feed: &Feed,
+        claim: &OutcomeClaim,
+        settled: &[SettledDecision],
+    ) -> Result<(), String> {
+        let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
+            .map_err(|error| error.to_string())?;
+        self.card.revision = self
+            .persist(storage, claim, json!({"openDecisions":decisions}), None)
+            .await?;
+        self.card.metadata["openDecisions"] = decisions;
+        feed.touch(&self.card.project);
         Ok(())
     }
 
@@ -512,11 +551,19 @@ impl OutcomeTool {
         pull: &PullRequest,
         head: &str,
     ) -> Result<(), String> {
-        let update = json!({
+        let mut update = json!({
             "openPullRequestNumber": pull.number,
             "pullRequestHeadSha": head,
             "pullRequestHeadAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            "pullRequestRunId": self.run_id,
         });
+        if !self.reported
+            && !self.plan_exit()
+            && let Some(choice) = self.review_outcome()
+        {
+            let reason = format!("Opened pull request #{}.", pull.number);
+            update["phaseOutcome"] = self.outcome_stamp(&choice, &reason);
+        }
         self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
         feed.touch(&self.card.project);
         Ok(())
@@ -653,6 +700,7 @@ pub(super) async fn finish(
     else {
         return Ok(Finished::Superseded);
     };
+    let missing_verdict = verdict_state(&tool);
     let card = tool.card;
     let snapshot =
         json!({"stages":card.stages,"stageHistory":card.stage_history,"metadata":card.metadata});
@@ -679,6 +727,9 @@ pub(super) async fn finish(
     let Some(target) = tool.phases.get(pending.to) else {
         return Ok(Finished::Superseded);
     };
+    if missing_verdict && !(target["kind"] == "resting" || pending.to == "canceled") {
+        return Ok(Finished::Superseded);
+    }
     let runner = (target["kind"] == "working").then_some(&target["runner"]);
     if runner.is_some_and(|runner| !supported_runner(runner)) {
         return Ok(Finished::Superseded);
@@ -726,6 +777,26 @@ pub(super) async fn finish(
         Outcome::Replay(result) => Ok(receipt_outcome(&result)),
         _ => Ok(Finished::Superseded),
     }
+}
+
+fn verdict_state(tool: &OutcomeTool) -> bool {
+    let head = tool.card.metadata["pullRequestHeadSha"]
+        .as_str()
+        .filter(|head| !head.trim().is_empty());
+    let Some(head) = head else {
+        return false;
+    };
+    let requires_verdict = tool.phases[&tool.current]["tools"]
+        .as_array()
+        .is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| tool == "factory_record_review_verdict")
+        });
+    requires_verdict
+        && tool.card.metadata["reviewedHeadSha"]
+            .as_str()
+            .is_none_or(|reviewed| !reviewed.eq_ignore_ascii_case(head))
 }
 
 fn receipt_outcome(receipt: &Value) -> Finished {

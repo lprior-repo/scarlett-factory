@@ -36,7 +36,7 @@ pub mod workflow_execution_lease;
 pub mod workflow_full_run;
 pub mod workflow_header_writes;
 pub mod workflow_history_import;
-mod workflow_legacy_snapshot;
+mod workflow_older_snapshot;
 
 mod workflow_json;
 pub use workflow_json::WorkflowJsonError;

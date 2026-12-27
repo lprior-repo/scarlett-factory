@@ -264,7 +264,7 @@ async fn refused_plan_exit(
     };
     use scarlett_runtime::{
         run_start::{pending_start::PendingStart, session::RunBinding},
-        turn::controller_turn::AsyncToolRunner,
+        turn::controller_turn::{AsyncToolRunner, InteractiveTool},
     };
 
     const WORK: &str = "c9100000-0000-4000-8000-000000000010";
@@ -339,8 +339,20 @@ async fn refused_plan_exit(
         pool.clone(),
     );
     let feed = Arc::new(Feed::default());
+    let workspace = tempfile::tempdir()?;
+    std::fs::create_dir_all(workspace.path().join(".artifacts/plans"))?;
+    std::fs::write(
+        workspace.path().join(".artifacts/plans/rotation.md"),
+        "# Reviewed plan",
+    )?;
     let live = TurnTools {
-        interactive: interactive::InteractiveTools::new(None, None, false),
+        interactive: interactive::InteractiveTools::new(
+            Some(interactive::PlanWorkspace::Root(
+                workspace.path().to_owned(),
+            )),
+            None,
+            true,
+        ),
         policies: tool_permissions::Scoped {
             pool: pool.clone(),
             hub: Arc::new(ApprovalHub::default()),
@@ -393,10 +405,104 @@ async fn refused_plan_exit(
         .bind(PROJECT)
         .execute(pool)
         .await?;
+    sqlx::query(
+        "UPDATE factory_board_phases SET exit_tool='{\"id\":\"submit_plan\",\"autoApprove\":true}'
+         WHERE factory_project_id=$1 AND phase_key='planning'",
+    )
+    .bind(PROJECT)
+    .execute(pool)
+    .await?;
+    let submission = |impact: &str| {
+        json!({"path":".artifacts/plans/rotation.md","openDecisions":[
+            {"id":"size","kind":"unspecified","question":"Reject or stream large input?",
+                "default":"reject it","impact":impact}]})
+    };
+    let Some(InteractiveTool::Result(missing)) = tools
+        .interactive(
+            "submit_plan",
+            &json!({"path":".artifacts/plans/rotation.md"}),
+        )
+        .await
+    else {
+        return Err("a plan without its open decisions was accepted".into());
+    };
+    assert_eq!(missing["isError"], true);
+    let Some(InteractiveTool::Suspend(payload)) = tools
+        .interactive("submit_plan", &submission("consequential"))
+        .await
+    else {
+        return Err("a consequential decision did not wait for the owner".into());
+    };
+    let unknown = tools
+        .resume_interactive(
+            "submit_plan",
+            payload.clone(),
+            json!({"action":"approved","answers":{"other":"stream it"}}),
+        )
+        .await?;
+    assert_eq!(unknown["isError"], true);
+    let recorded = || {
+        sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT metadata->'openDecisions' FROM factory_board_items WHERE id=$1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(pool)
+    };
+    assert_eq!(recorded().await?, None);
+    let sent_back = tools
+        .resume_interactive(
+            "submit_plan",
+            payload.clone(),
+            json!({"action":"rejected","feedback":"shorter","answers":{"size":" "}}),
+        )
+        .await?;
+    assert_eq!(sent_back["planApproved"], false);
+    assert_eq!(recorded().await?, None);
+    let sent_back = tools
+        .resume_interactive(
+            "submit_plan",
+            payload.clone(),
+            json!({"action":"rejected","feedback":"","answers":{"size":"split it"}}),
+        )
+        .await?;
+    assert_eq!(sent_back["planApproved"], false);
+    assert_eq!(sent_back["settledDecisions"][0]["answer"], "split it");
+    let kept = recorded().await?.ok_or("the owner's answer was lost")?;
+    assert_eq!(kept[0]["answer"], "split it");
+    let exit: Option<Value> = sqlx::query_scalar(
+        "SELECT metadata->'phaseExit' FROM factory_board_items WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(exit, None);
     let accepted = tools
-        .resume_interactive("submit_plan", payload, approved)
+        .resume_interactive(
+            "submit_plan",
+            payload,
+            json!({"action":"approved","answers":{"size":"stream it"}}),
+        )
         .await?;
     assert_eq!(accepted["planApproved"], true);
+    assert_eq!(accepted["settledDecisions"][0]["answer"], "stream it");
+    let Some(InteractiveTool::Result(automatic)) = tools
+        .interactive(
+            "submit_plan",
+            &json!({"path":".artifacts/plans/rotation.md","openDecisions":[
+                {"id":"name","kind":"assumption","question":"Which helper name?",
+                    "default":"parse_input","impact":"harmless"}]}),
+        )
+        .await
+    else {
+        return Err("a harmless decision stopped the automatic approval".into());
+    };
+    assert_eq!(automatic["planApproved"], true);
+    let decisions = recorded().await?.ok_or("decisions were not recorded")?;
+    assert_eq!(decisions[0]["answer"], "stream it");
+    assert_eq!(decisions[0]["status"], "answered");
+    assert_eq!(decisions[1]["answer"], "parse_input");
+    assert_eq!(decisions[1]["status"], "defaulted");
+    assert_eq!(decisions.as_array().map(Vec::len), Some(2));
     assert!(matches!(
         factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await,
         Ok(Finished::Accepted)

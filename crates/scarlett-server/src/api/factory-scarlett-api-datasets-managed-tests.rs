@@ -141,16 +141,6 @@ fn supported_output(step_number: i64) -> Value {
     json!({"phase":"outputStep","messages":[],"systemMessages":[],"stepNumber":step_number})
 }
 
-fn tripwire_output() -> Value {
-    json!({
-        "phase":"outputStep",
-        "messages":[],
-        "systemMessages":[],
-        "finishReason":"content-filter",
-        "providerMetadata":{"fixture":{"stopDetails":{"category":"cyber"}}}
-    })
-}
-
 fn managed_body() -> Value {
     json!({
         "id":"managed",

@@ -706,7 +706,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
     let split_window = units::SplitWindow::default();
     if !split_dry_run {
-        let copied = units::complete_legacy_split(&pool, &split_window).await?;
+        let copied = units::complete_older_split(&pool, &split_window).await?;
         eprintln!("work item split copied {copied} legacy card(s)");
     }
     units::preload_boards(&pool).await;

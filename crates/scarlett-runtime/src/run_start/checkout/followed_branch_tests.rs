@@ -3,8 +3,6 @@ use super::*;
 use sqlx::postgres::PgPoolOptions;
 use std::error::Error;
 
-const REMOTE: &str = "https://github.com/owner/repository.git";
-
 struct Fixture {
     temp: TempDir,
     _server: LoopbackHttp,

@@ -308,6 +308,69 @@ async fn spec_206_run_start_and_end_are_recorded_once(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn only_model_failures_since_the_last_finished_run_count_as_failed_tries(pool: PgPool) {
+    installed(&pool).await;
+    let at = 1_797_210_000_000;
+    let end = |outcome, failure| RunEnd {
+        outcome,
+        failure,
+        model: None,
+        usage: None,
+        allowance_spent: false,
+    };
+    let weak = end(RunOutcome::Error, Some(FailureClass::ModelCapability));
+    let tries = async || {
+        failed_tries(&pool, "org", "p1", "w1", "build")
+            .await
+            .unwrap()
+    };
+    assert_eq!(tries().await, 0);
+    record_run_end(&pool, &run("r1"), at, &weak).await.unwrap();
+    record_run_end(&pool, &run("r2"), at, &weak).await.unwrap();
+    assert_eq!(tries().await, 2);
+
+    for (index, class) in FailureClass::ALL
+        .iter()
+        .filter(|class| **class != FailureClass::ModelCapability)
+        .enumerate()
+    {
+        let id = format!("other-class-{index}");
+        record_run_end(&pool, &run(&id), at, &end(RunOutcome::Error, Some(*class)))
+            .await
+            .unwrap();
+    }
+    for other in [
+        Run {
+            org_id: "org2",
+            ..run("other-org")
+        },
+        Run {
+            factory_project_id: "p2",
+            ..run("other-project")
+        },
+        Run {
+            work_item_id: "w2",
+            ..run("other-card")
+        },
+        Run {
+            role: "review",
+            ..run("other-role")
+        },
+    ] {
+        record_run_end(&pool, &other, at, &weak).await.unwrap();
+    }
+    assert_eq!(tries().await, 2);
+
+    record_run_end(&pool, &run("r3"), at, &end(RunOutcome::Complete, None))
+        .await
+        .unwrap();
+    assert_eq!(tries().await, 0);
+    record_run_end(&pool, &run("r4"), at, &weak).await.unwrap();
+    assert_eq!(tries().await, 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn spec_207_every_failure_class_fits_the_table(pool: PgPool) {
     installed(&pool).await;
     for (n, class) in FailureClass::ALL.iter().enumerate() {

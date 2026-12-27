@@ -45,6 +45,7 @@ struct RawReceipt {
     failed: Option<u64>,
     ignored: Option<u64>,
     approved: Option<bool>,
+    formatted: Option<bool>,
     toolchain: Option<String>,
     expires: Option<i64>,
     artifact_id: Option<String>,
@@ -68,6 +69,7 @@ struct Receipt {
     failed: u64,
     ignored: u64,
     approved: bool,
+    formatted: bool,
     toolchain: String,
     expires: i64,
     artifact_id: String,
@@ -94,6 +96,7 @@ impl TryFrom<RawReceipt> for Receipt {
             failed: required(raw.failed)?,
             ignored: required(raw.ignored)?,
             approved: required(raw.approved)?,
+            formatted: required(raw.formatted)?,
             toolchain: required_text(raw.toolchain)?,
             expires: required(raw.expires)?,
             artifact_id: required_text(raw.artifact_id)?,
@@ -143,6 +146,8 @@ pub(super) enum ReceiptRejection {
     Expiry,
     /// The receipt is bound to a different task identity.
     IdentityMismatch,
+    /// The verification run did not record a passing formatting check.
+    Unformatted,
     /// Signed but some other bound field (base, branch, repository, package,
     /// test evidence, toolchain, artifact) does not match exactly.
     Mismatch,
@@ -162,6 +167,7 @@ impl ReceiptRejection {
             Self::Stale => "stale",
             Self::Expiry => "expiry",
             Self::IdentityMismatch => "identity_mismatch",
+            Self::Unformatted => "formatting_failed",
             Self::Mismatch => "mismatch",
         }
     }
@@ -181,6 +187,7 @@ impl ReceiptRejection {
             Self::AuthorReviewerConflict => "Verification receipt author and reviewer must differ",
             Self::Stale => "Verification receipt is fenced by a newer generation",
             Self::Expiry => "Verification receipt is outside the accepted expiry window",
+            Self::Unformatted => "Verification receipt does not record a passing formatting check",
             Self::IdentityMismatch | Self::Mismatch => {
                 "Verification receipt does not match this publication"
             }
@@ -212,6 +219,7 @@ pub(super) fn verify_receipt(
         && receipt.failed == 0
         && receipt.ignored == 0
         && receipt.approved
+        && receipt.formatted
         && receipt.toolchain == binding.toolchain
         && receipt.artifact_id == binding.artifact_id
         && required_tests_valid(receipt.required_tests.as_ref(), receipt.passed)
@@ -250,6 +258,8 @@ fn receipt_rejection(
         ReceiptRejection::Expiry
     } else if receipt.task_id != binding.task_id {
         ReceiptRejection::IdentityMismatch
+    } else if !receipt.formatted {
+        ReceiptRejection::Unformatted
     } else {
         ReceiptRejection::Mismatch
     }
@@ -957,7 +967,6 @@ where
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 #[path = "../../../tests/pg/support/factory_schema.rs"]
 mod race_schema;
 
@@ -1439,6 +1448,7 @@ mod tests {
             "failed":0,
             "ignored":0,
             "approved":true,
+            "formatted":true,
             "toolchain":binding.toolchain,
             "expires":200,
             "artifact_id":binding.artifact_id
@@ -1551,6 +1561,7 @@ mod tests {
             "failed",
             "ignored",
             "approved",
+            "formatted",
             "toolchain",
             "expires",
             "artifact_id",
@@ -2473,7 +2484,6 @@ mod tests {
             ).execute(&pool).await?;
             let mut tx = pool.begin().await?;
             funding::ensure_schema_in(&mut tx).await?;
-            lineage::ensure_schema_in(&mut tx).await?;
             archive::ensure_schema_in(&mut tx).await?;
             tx.commit().await?;
 

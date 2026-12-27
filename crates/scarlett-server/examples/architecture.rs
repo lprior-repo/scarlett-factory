@@ -134,7 +134,7 @@ fn production_source(text: &str) -> &str {
     }
     text
 }
-fn is_legacy_input(path: &Path) -> bool {
+fn is_older_input(path: &Path) -> bool {
     let parts: Vec<_> = path
         .components()
         .filter_map(|part| part.as_os_str().to_str())
@@ -166,7 +166,7 @@ fn is_test_source(path: &Path, stem: &str, dedicated: &Regex) -> bool {
         })
 }
 
-fn is_legacy_package(name: &str) -> bool {
+fn is_older_package(name: &str) -> bool {
     name.contains("runtime") && name.contains("assets")
 }
 
@@ -255,7 +255,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
                 .and_then(toml::Value::as_str)
                 .unwrap_or(key);
             ensure!(
-                !is_legacy_input(Path::new(package_name)) && !is_legacy_package(package_name),
+                !is_older_input(Path::new(package_name)) && !is_older_package(package_name),
                 "production dependency {} uses legacy package name",
                 key
             );
@@ -282,7 +282,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
                 continue;
             };
             ensure!(
-                !is_legacy_input(Path::new(dep_path)),
+                !is_older_input(Path::new(dep_path)),
                 "production dependency {} uses legacy path {}",
                 key,
                 dep_path
@@ -296,7 +296,7 @@ fn audit(root: &Path, app: &BTreeMap<PathBuf, Table>) -> Result<()> {
             let resolved = dependency_root.join(dep_path).canonicalize()?;
             if let Ok(relative) = resolved.strip_prefix(root) {
                 ensure!(
-                    !is_legacy_input(relative),
+                    !is_older_input(relative),
                     "production dependency {} uses legacy input {}",
                     key,
                     relative.display()

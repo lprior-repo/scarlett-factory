@@ -406,9 +406,8 @@ async fn complete_once(
 
 #[cfg(test)]
 mod tests {
-    use super::super::draft::{AuthScheme, Resolved};
+
     use super::*;
-    use serde_json::Value;
 
     #[test]
     fn bad_port_follows_the_undici_block_list() {

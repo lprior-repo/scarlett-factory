@@ -523,7 +523,9 @@ async fn leased_checkout(
         .artifact_access()?;
     let patch =
         ArtifactStore::open(&lab.file("artifacts"))?.get_scoped(&candidate.artifact_id, &access)?;
-    let tree = checkout.apply_patch(std::str::from_utf8(&patch)?).await?;
+    let tree = checkout
+        .apply_patch(std::str::from_utf8(&patch)?, None)
+        .await?;
     assert_eq!(tree, candidate.tree);
     Ok((checkout, tree, pool, schema))
 }
@@ -640,10 +642,18 @@ fn forged_requests_are_rejected_without_a_receipt_and_do_not_stop_the_loop() -> 
         request
     };
     let guard = "    #[test]\n    fn guard() {\n        assert_eq!(super::add(2, 0), 2);\n    }\n";
-    let mut without_guard = lab.candidate(&fixed().replace(guard, ""))?;
+    let mut without_guard = lab.candidate(
+        &fixed()
+            .replace(guard, "")
+            .replace("mod tests {\n}", "mod tests {}"),
+    )?;
     without_guard.passed = 1;
     let unreviewed = lab.revision("refs/heads/scarlett/unreviewed")?;
     let cases = [
+        (
+            lab.candidate(&fixed().replace("a + b", "a    + b"))?,
+            RejectionCode::FormattingFailed,
+        ),
         (forged(&|r| r.tree = "d".repeat(40)), RejectionCode::Tree),
         (
             forged(&|r| r.repository = "https://example.invalid/other.git".into()),
@@ -1280,7 +1290,10 @@ fn a_candidate_that_meets_the_hidden_clauses_gets_its_receipt() -> TestResult {
 fn leaving_a_hidden_test_early_does_not_count_as_passing_it() -> TestResult {
     let lab = Lab::new()?;
     lab.hide_tests(&[("REQ-large", ADDS_LARGE)])?;
-    let source = fixed().replace("a + b", "if a > 100 { std::process::exit(0) }\n    a + b");
+    let source = fixed().replace(
+        "a + b",
+        "if a > 100 {\n        std::process::exit(0)\n    }\n    a + b",
+    );
     let answer = judge(&lab, |checkout| {
         Ok(fs::write(checkout.join("src/lib.rs"), source)?)
     })?;

@@ -140,38 +140,9 @@ async fn resumable(
 
 #[cfg(test)]
 mod tests {
-    use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage, storage_at};
+    use super::super::test_support::{registry, storage_at};
     use super::*;
-    use axum::body::to_bytes;
-    use axum::http::{Method, Request};
     use serde_json::Value;
-
-    async fn replay(controller_id: &str, session_id: &str, body: &'static str) -> (u64, Value) {
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri("/api/agent-controller/x/sessions/y/abort")
-            .header("content-type", "application/json")
-            .body(Body::from(body))
-            .expect("request builds");
-        let (parts, body) = request.into_parts();
-        let response = handle(
-            &registry(),
-            &storage(),
-            controller_id,
-            session_id,
-            body,
-            &parts.headers,
-            None,
-        )
-        .await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), BODY_LIMIT)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
-    }
 
     #[tokio::test]
     async fn abort_cancels_live_turn_for_resumable_session() {

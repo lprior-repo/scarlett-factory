@@ -502,6 +502,7 @@ mod tests {
         assert_eq!(decision_by_id(decisions, "target").unwrap().id, "target");
         assert!(decision_by_id(vec![make("other", "proposed")], "missing").is_none());
     }
+    #[test]
     fn groups_ask_for_the_statuses_they_name() {
         assert_eq!(Group::parse(None), Group::All);
         assert_eq!(Group::parse(Some("bogus")), Group::All);

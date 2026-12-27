@@ -280,6 +280,24 @@ async fn gitlab_backlog_sends_new_changed_and_unknown_heads_only() -> TestResult
 }
 
 #[tokio::test]
+async fn gitlab_backlog_marks_a_draft_ready_at_the_same_head_as_an_update() -> TestResult {
+    let lab = lab().await?;
+    lab.card(7, json!({"pullRequestHeadSha": NEW, "draft": true}))
+        .await?;
+    lab.serve(vec![merge_request(7, NEW)]);
+
+    let events = lab.poll().await?;
+    let [event] = events.as_slice() else {
+        panic!("a ready merge request needs an update event");
+    };
+    let attributes = &event.payload["object_attributes"];
+    assert_eq!(attributes["action"], "update");
+    assert_eq!(attributes["draft"], false);
+    assert!(attributes.get("oldrev").is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn gitlab_backlog_event_is_read_by_the_webhook_intake() -> TestResult {
     let lab = lab().await?;
     lab.serve(vec![merge_request(1, NEW)]);

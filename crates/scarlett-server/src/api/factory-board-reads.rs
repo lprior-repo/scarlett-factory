@@ -853,7 +853,7 @@ mod tests {
     use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
     use replay_db_rs::{ReplayDb, ToolPaths};
 
-    const R_LEGACY: &str = "a2000000-0000-4000-8000-000000000001";
+    const R_OLDER: &str = "a2000000-0000-4000-8000-000000000001";
     const R_CANONICAL: &str = "a2000000-0000-4000-8000-000000000002";
     const R_OWN: &str = "a2000000-0000-4000-8000-000000000003";
     const R_WORK: &str = "a2000000-0000-4000-8000-000000000004";
@@ -976,13 +976,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_review_placement_stays_stored_and_unretired() {
-        let body = detail(R_LEGACY, "review").await;
+    async fn older_review_placement_stays_stored_and_unretired() {
+        let body = detail(R_OLDER, "review").await;
         assert_eq!(body["board"]["source"], json!("stored"));
         assert_eq!(body["board"]["key"], json!("review"));
         assert_eq!(body["canEdit"], json!(true));
 
-        let catalog = catalog(R_LEGACY).await;
+        let catalog = catalog(R_OLDER).await;
         let boards = boards(&catalog);
         assert_eq!(boards.len(), 1);
         assert_eq!(boards[0]["id"], json!("work"));

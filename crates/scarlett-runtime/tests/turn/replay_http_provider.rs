@@ -18,14 +18,6 @@ fn idle() -> CancelFlag {
     Arc::new(AtomicBool::new(false))
 }
 
-fn expected_request(body: Value) -> Seen {
-    Seen {
-        path: "/v1/chat/completions".to_owned(),
-        authorization: format!("Bearer {API_KEY}"),
-        body,
-    }
-}
-
 #[derive(Debug, PartialEq)]
 struct Seen {
     path: String,
@@ -121,15 +113,6 @@ fn serve_once(
     )
 }
 
-fn sse_payload(chunks: &[Value]) -> String {
-    let mut out = String::new();
-    for chunk in chunks {
-        out.push_str(&format!("data: {chunk}\n\n"));
-    }
-    out.push_str("data: [DONE]\n\n");
-    out
-}
-
 #[test]
 fn joins_multi_line_data_into_one_event() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -150,32 +133,6 @@ fn joins_multi_line_data_into_one_event() -> TestResult {
     server.join().map_err(|_| "stub thread panicked")??;
     assert_eq!(received, vec![json!({"id": "a", "x": 1})]);
     Ok(())
-}
-
-fn captured_reply(request: &Value) -> Result<Reply, Box<dyn Error>> {
-    let status = request["status"]
-        .as_u64()
-        .ok_or("captured status missing")?;
-    if status == 200 {
-        let chunks = request["chunks"]
-            .as_array()
-            .ok_or("captured stream has no chunks")?;
-        return Ok(Reply::new(
-            "HTTP/1.1 200 OK",
-            "text/event-stream",
-            sse_payload(chunks),
-        ));
-    }
-    let body = request["body_text"]
-        .as_str()
-        .ok_or("captured body missing")?
-        .to_owned();
-    Ok(Reply {
-        status_line: "HTTP/1.1 503 Service Unavailable",
-        content_type: "application/json",
-        extra_headers: "retry-after: 0\r\n",
-        payload: body,
-    })
 }
 
 fn serve_stalled(

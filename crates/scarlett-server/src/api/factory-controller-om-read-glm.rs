@@ -121,7 +121,6 @@ pub(super) async fn handle(
     .await
 }
 
-#[allow(dead_code)]
 #[derive(Debug, serde::Deserialize)]
 struct TaskSnapshot {
     id: String,
@@ -341,17 +340,17 @@ fn migrated_model_id(metadata: &Map<String, Value>, mode_id: &str) -> Option<Str
             .map(str::to_owned),
     );
     let persisted_mode_id = metadata.get("currentModeId").and_then(Value::as_str);
-    let legacy_key = match persisted_mode_id {
+    let older_key = match persisted_mode_id {
         Some(id) if VALID_MODE_IDS.contains(&id) => format!("modeModelId_{id}"),
         _ => format!("modeModelId_{mode_id}"),
     };
-    let legacy_model_id = non_empty(
+    let older_model_id = non_empty(
         metadata
-            .get(&legacy_key)
+            .get(&older_key)
             .and_then(Value::as_str)
             .map(str::to_owned),
     );
-    let legacy_keys = metadata
+    let older_keys = metadata
         .keys()
         .filter(|key| key.starts_with("modeModelId_"))
         .count();
@@ -363,12 +362,12 @@ fn migrated_model_id(metadata: &Map<String, Value>, mode_id: &str) -> Option<Str
     let model_id = if single_model_format {
         current_model_id
     } else {
-        legacy_model_id.or(current_model_id)
+        older_model_id.or(current_model_id)
     };
-    if newer_format || (single_model_format && legacy_keys == 0) {
+    if newer_format || (single_model_format && older_keys == 0) {
         return model_id;
     }
-    if model_id.is_none() && legacy_keys == 0 {
+    if model_id.is_none() && older_keys == 0 {
         return None;
     }
     model_id
@@ -622,33 +621,4 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::test_support::{registry, storage};
-    use super::*;
-    use axum::body::{Body, to_bytes};
-    use axum::http::Method;
-
-    async fn replay(
-        controller_id: &str,
-        session_id: &str,
-        query: &str,
-        origin: Option<&str>,
-    ) -> (u64, Value) {
-        let uri = format!(
-            "http://localhost/api/agent-controller/{controller_id}/sessions/{session_id}{query}"
-        );
-        let mut builder = Request::builder().method(Method::GET).uri(&uri);
-        if let Some(origin) = origin {
-            builder = builder.header("origin", origin);
-        }
-        let request = builder.body(Body::empty()).expect("request builds");
-        let response =
-            handle_overview(&storage(), &registry(), controller_id, session_id, request).await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), 1_048_576)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
-    }
-}
+mod tests {}

@@ -246,6 +246,10 @@ pub(crate) fn StartWork(
                     " "
                     Link { to: Route::RuleDecisions { project_id: project_id.clone(), group: Some("proposed".to_owned()), fragment: String::new() }, "Browse proposed runs" }
                 },
+                Some(Ok(Some(decision))) if decision.status == "failed"
+                    && decision.last_error.as_deref() == Some(scarlett_core::contracts::factory_dispatch_errors::RUN_STOPPED) => rsx! {
+                    p { class: "muted", "Latest run status: stopped" }
+                },
                 Some(Ok(Some(decision))) if matches!(decision.status.as_str(), "dismissed" | "superseded") => rsx! {
                     p { class: "muted", "Latest run status: {decision.status}; this run will not execute." }
                     if let Some(reason) = decision.last_error.as_deref().or(decision.failure_code.as_deref()) { p { class: "error", "{reason}" } }

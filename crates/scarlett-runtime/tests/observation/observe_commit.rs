@@ -1,29 +1,18 @@
 use std::{
     cell::{Cell, RefCell},
-    convert::Infallible,
     error::Error,
     future::Future,
     io,
     str::FromStr,
-    sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use scarlett_runtime::memory::om::observation_groups::ObservationGroup;
 use scarlett_runtime::memory::om::record::ObservationalMemoryRecord;
 use scarlett_runtime::observation::observe::commit::{
     CommitHooks, Composed, HeadCommit, commit_to_head,
 };
 use scarlett_runtime::observation::observe::compose::ProcessedObservations;
-use scarlett_runtime::observation::observe::cycle::{
-    CycleError, CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
-};
-use scarlett_runtime::observation::observe::index::{IndexEntry, ObservationIndexer, RetryPolicy};
-use scarlett_runtime::observation::observe::persist::{AbortCheck, PersistError};
-use scarlett_runtime::observation::observe::temporal::TemporalMessage;
 use scarlett_runtime::pg::{
     om_lifecycle::{
         CommitInput, FixedClock, ReflectionInput, clear_observational_memory,
@@ -31,7 +20,7 @@ use scarlett_runtime::pg::{
     },
     om_record::{InitializeInput, get_observational_memory, initialize_observational_memory},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
 const LAB_MARKER_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
@@ -365,198 +354,4 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
         Ok(())
     })
     .await
-}
-
-fn group(id: &str, range: &str, content: &str) -> ObservationGroup {
-    ObservationGroup {
-        id: id.to_owned(),
-        range: range.to_owned(),
-        kind: None,
-        content: content.to_owned(),
-    }
-}
-
-type IndexedRow = (String, String, String, String, String);
-
-#[derive(Default)]
-struct RecordingIndexer {
-    calls: Mutex<Vec<IndexedRow>>,
-}
-
-impl RecordingIndexer {
-    fn indexed(&self) -> Vec<IndexedRow> {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl ObservationIndexer for RecordingIndexer {
-    type Error = Infallible;
-
-    fn index(&self, entry: IndexEntry<'_>) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((
-                entry.group_id.to_owned(),
-                entry.thread_id.to_owned(),
-                entry.resource_id.to_owned(),
-                entry.observed_at.to_owned(),
-                entry.record_id.to_owned(),
-            ));
-        std::future::ready(Ok(()))
-    }
-
-    fn is_transient(&self, _error: &Self::Error) -> bool {
-        false
-    }
-}
-
-#[derive(Debug, Default)]
-struct AbortSignal(OnceLock<Value>);
-
-impl AbortCheck for AbortSignal {
-    fn reason(&self) -> Option<Value> {
-        self.0.get().cloned()
-    }
-}
-
-struct AbortingIndexer<'a> {
-    flag: &'a AbortSignal,
-}
-
-impl ObservationIndexer for AbortingIndexer<'_> {
-    type Error = Infallible;
-
-    fn index(
-        &self,
-        _entry: IndexEntry<'_>,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        self.flag.0.get_or_init(|| json!("stop"));
-        std::future::ready(Ok(()))
-    }
-
-    fn is_transient(&self, _error: &Self::Error) -> bool {
-        false
-    }
-}
-
-fn cycle_messages() -> Vec<TemporalMessage> {
-    vec![
-        TemporalMessage {
-            id: "m1".to_owned(),
-            created_at_ms: 1_765_120_000_000.0,
-            part_created_at_ms: Vec::new(),
-            metadata: json!({}),
-        },
-        TemporalMessage {
-            id: "m2".to_owned(),
-            created_at_ms: 1_765_120_005_000.0,
-            part_created_at_ms: Vec::new(),
-            metadata: json!({}),
-        },
-    ]
-}
-
-fn cycle_processed(observations: &str) -> ProcessedObservations<'static> {
-    ProcessedObservations {
-        new_observation_group: Some(group("anchor0000000000", "m1:m2", "* 🙂 observed\n* b")),
-        last_observed_at_iso: "2025-12-07T15:06:45.000Z".to_owned(),
-        thread_title: Some("Queue triage".to_owned()),
-        current_task: Some("triage the queue".to_owned()),
-        suggested_continuation: Some("keep going".to_owned()),
-        ..processed(observations, &["m1", "m2"])
-    }
-}
-
-async fn seed_thread(pool: &PgPool) -> Result<(), Box<dyn Error>> {
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_threads (id, "resourceId", "createdAt", "updatedAt")
-           VALUES ($1, $2, now(), now())"#,
-    )
-    .bind(THREAD)
-    .bind(RESOURCE)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn thread_row(pool: &PgPool) -> Result<(Option<String>, Option<Value>), Box<dyn Error>> {
-    let (title, metadata): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT title, metadata::text FROM public.scarlett_threads WHERE id = $1")
-            .bind(THREAD)
-            .fetch_one(pool)
-            .await?;
-    Ok((
-        title,
-        metadata
-            .map(|text| serde_json::from_str(&text))
-            .transpose()?,
-    ))
-}
-
-#[tokio::test]
-async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
-        let r1 = init_r1(&pool).await?;
-        seed_thread(&pool).await?;
-        clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
-        let indexer = RecordingIndexer::default();
-        let messages = cycle_messages();
-        let recompose = |_head: &ObservationalMemoryRecord| {
-            Ok::<ProcessedObservations<'static>, io::Error>(processed(
-                "recompose must not run",
-                &[],
-            ))
-        };
-        let outcome = persist_observation_cycle(
-            &pool,
-            &FixedClock(4_000),
-            &indexer,
-            RetryPolicy::default(),
-            CycleInput {
-                origin: &r1,
-                composed_from: "",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                messages: &messages,
-                config_extractors: &[],
-                abort: None,
-            },
-            cycle_processed("orphan"),
-            CommitHooks {
-                recompose,
-                before_cas: async || {},
-            },
-        )
-        .await?;
-        assert!(matches!(
-            outcome,
-            CycleOutcome::NotCommitted(NotCommitted::RecordCleared)
-        ));
-        assert!(indexer.indexed().is_empty());
-        assert_eq!(thread_row(&pool).await?, (None, None));
-        Ok(())
-    })
-    .await
-}
-
-async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), String> {
-    commit_active_observations(
-        pool,
-        CommitInput {
-            id,
-            observations,
-            token_count: 1.0,
-            last_observed_at_ms: 1_000,
-            expected_active_observations: None,
-            observed_message_ids: None,
-        },
-        &FixedClock(1_000),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
 }

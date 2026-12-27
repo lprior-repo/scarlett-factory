@@ -4,13 +4,14 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use rustix::fs::{self as rustix_fs, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Semaphore, SemaphorePermit, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::fleet_pressure::own_oom_kills;
@@ -20,24 +21,146 @@ use crate::sandbox::compiler_image::{
 };
 use crate::sandbox::paths::Scope;
 use crate::sandbox::vendor::LockedSources;
-use crate::sandbox::{JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain};
+use crate::sandbox::{
+    FetchCancellation, JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain,
+};
 
-// Bound concurrent staging and processes across all runner threads in this service.
-static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
+const JOB_SLOT_LIMIT: usize = 4;
+const JOB_SLOT_POLL: Duration = Duration::from_millis(10);
+const JOB_SLOT_DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
+const JOB_SLOT_NO_SYMLINKS: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_SYMLINKS);
 
-async fn admit<'a>(
-    slots: &'a Semaphore,
-    cancel: &mut watch::Receiver<bool>,
-) -> Result<Option<SemaphorePermit<'a>>, SandboxError> {
-    if *cancel.borrow() {
-        return Ok(None);
+static JOB_SLOTS: LazyLock<Result<SlotPool, SandboxError>> =
+    LazyLock::new(|| SlotPool::open_default(JOB_SLOT_LIMIT));
+
+struct SlotPool {
+    directory: fs::File,
+    limit: usize,
+}
+
+#[derive(Debug)]
+struct SlotGuard {
+    _file: fs::File,
+    _index: usize,
+}
+
+impl SlotPool {
+    fn open_default(limit: usize) -> Result<Self, SandboxError> {
+        if limit == 0 {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot limit must be positive".into(),
+            });
+        }
+        let temp =
+            rustix_fs::open("/tmp", JOB_SLOT_DIRECTORY_FLAGS, Mode::empty()).map_err(slot_error)?;
+        let name = format!(
+            ".scarlett-sandbox-job-slots-{}",
+            rustix::process::geteuid().as_raw()
+        );
+        match rustix_fs::mkdirat(&temp, name.as_str(), Mode::from_bits_retain(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+            Err(error) => return Err(slot_error(error)),
+        }
+        let directory = rustix_fs::openat2(
+            &temp,
+            name.as_str(),
+            JOB_SLOT_DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+            Mode::empty(),
+            JOB_SLOT_NO_SYMLINKS,
+        )
+        .map_err(slot_error)?;
+        let directory = Self::verified_directory(directory)?;
+        Ok(Self { directory, limit })
     }
-    tokio::select! {
-        biased;
-        _ = cancel_watched(cancel) => Ok(None),
-        slot = slots.acquire() => slot.map(Some).map_err(|_| SandboxError::Spawn {
-            message: "sandbox admission closed".into(),
-        }),
+
+    fn open(path: &Path, limit: usize) -> Result<Self, SandboxError> {
+        if limit == 0 {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot limit must be positive".into(),
+            });
+        }
+        let directory = rustix_fs::open(
+            path,
+            JOB_SLOT_DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(slot_error)?;
+        let directory = Self::verified_directory(directory)?;
+        Ok(Self { directory, limit })
+    }
+
+    fn verified_directory(directory: rustix::fd::OwnedFd) -> Result<fs::File, SandboxError> {
+        let stat = rustix_fs::fstat(&directory).map_err(slot_error)?;
+        if stat.st_uid != rustix::process::geteuid().as_raw()
+            || stat.st_mode & 0o077 != 0
+            || FileType::from_raw_mode(stat.st_mode) != FileType::Directory
+        {
+            return Err(SandboxError::Spawn {
+                message: "sandbox slot directory is unsafe".into(),
+            });
+        }
+        Ok(fs::File::from(directory))
+    }
+
+    fn try_acquire(&self) -> Result<Option<SlotGuard>, SandboxError> {
+        for index in 0..self.limit {
+            let name = format!("slot-{index}.lock");
+            let descriptor = rustix_fs::openat2(
+                &self.directory,
+                name.as_str(),
+                OFlags::RDWR.union(OFlags::CREATE).union(OFlags::CLOEXEC),
+                Mode::from_bits_retain(0o600),
+                JOB_SLOT_NO_SYMLINKS,
+            )
+            .map_err(slot_error)?;
+            let stat = rustix_fs::fstat(&descriptor).map_err(slot_error)?;
+            if stat.st_uid != rustix::process::geteuid().as_raw()
+                || stat.st_mode & 0o077 != 0
+                || FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
+            {
+                return Err(SandboxError::Spawn {
+                    message: "sandbox slot file is unsafe".into(),
+                });
+            }
+            match rustix_fs::flock(&descriptor, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => {
+                    return Ok(Some(SlotGuard {
+                        _file: fs::File::from(descriptor),
+                        _index: index,
+                    }));
+                }
+                Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => continue,
+                Err(error) => return Err(slot_error(error)),
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn slot_error(error: rustix::io::Errno) -> SandboxError {
+    SandboxError::Spawn {
+        message: format!("sandbox slot admission failed: {error}"),
+    }
+}
+
+async fn admit_slots(
+    slots: &SlotPool,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Option<SlotGuard>, SandboxError> {
+    loop {
+        if *cancel.borrow() {
+            return Ok(None);
+        }
+        if let Some(slot) = slots.try_acquire()? {
+            return Ok(Some(slot));
+        }
+        tokio::select! {
+            biased;
+            _ = cancel_watched(cancel) => return Ok(None),
+            _ = tokio::time::sleep(JOB_SLOT_POLL) => {}
+        }
     }
 }
 
@@ -51,24 +174,24 @@ const STOP_INTERVAL: Duration = Duration::from_millis(1);
 const MONITOR_EXIT_ROUNDS: u32 = 50;
 const TASK_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
-const LEGACY_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
+const OLDER_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
 
 enum JobToolchain {
     Cached {
         store: CompilerImageStore,
         pinned: PinnedToolchain,
     },
-    Legacy(PathBuf),
+    OlderData(PathBuf),
 }
 
-fn parse_legacy_staging_selection(value: Option<&OsStr>) -> Result<bool, SandboxError> {
+fn parse_older_staging_selection(value: Option<&OsStr>) -> Result<bool, SandboxError> {
     match value {
         None => Ok(false),
         Some(value) => match value.to_str() {
             Some("0") => Ok(false),
             Some("1") => Ok(true),
             _ => Err(SandboxError::Staging {
-                message: format!("{LEGACY_TOOLCHAIN_STAGING_ENV} must be 0 or 1"),
+                message: format!("{OLDER_TOOLCHAIN_STAGING_ENV} must be 0 or 1"),
             }),
         },
     }
@@ -82,7 +205,7 @@ fn prepare_job_toolchain(
     let Some(store) = store else {
         let staged = job_root.join("toolchain");
         stage_toolchain_to(toolchain, &staged)?;
-        return Ok(JobToolchain::Legacy(staged));
+        return Ok(JobToolchain::OlderData(staged));
     };
     let pinned = store.prepare_toolchain_pinned(toolchain, |destination| {
         stage_toolchain_to(toolchain, destination)
@@ -93,11 +216,15 @@ fn prepare_job_toolchain(
 fn select_job_toolchain(
     spec: &JobSpec,
     job_root: &Path,
-    legacy_selection: Option<&OsStr>,
+    older_selection: Option<&OsStr>,
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError>,
 ) -> Result<JobToolchain, SandboxError> {
-    let legacy = parse_legacy_staging_selection(legacy_selection)?;
-    let store = if legacy { None } else { Some(image_store()?) };
+    let older_data = parse_older_staging_selection(older_selection)?;
+    let store = if older_data {
+        None
+    } else {
+        Some(image_store()?)
+    };
     prepare_job_toolchain(&spec.toolchain, job_root, store)
 }
 
@@ -141,20 +268,75 @@ pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutc
     run_with_toolchain_store(
         spec,
         cancel,
-        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
+        std::env::var_os(OLDER_TOOLCHAIN_STAGING_ENV).as_deref(),
         CompilerImageStore::from_environment,
+        None,
     )
     .await
+}
+
+pub struct SourceMutation {
+    pub file: std::path::PathBuf,
+    pub original: String,
+    pub replacement: String,
+}
+
+pub async fn run_mutated_test(
+    spec: JobSpec,
+    cancel: watch::Receiver<bool>,
+    mutation: SourceMutation,
+) -> Result<JobOutcome, SandboxError> {
+    if !matches!(
+        spec.request,
+        crate::sandbox::JobRequest::ExactCargoTest { .. }
+    ) {
+        return Err(SandboxError::Staging {
+            message: "mutation requires an exact Cargo test".into(),
+        });
+    }
+    run_with_toolchain_store(
+        spec,
+        cancel,
+        std::env::var_os(OLDER_TOOLCHAIN_STAGING_ENV).as_deref(),
+        CompilerImageStore::from_environment,
+        Some(mutation),
+    )
+    .await
+}
+
+fn apply_source_mutation(workspace: &Path, mutation: SourceMutation) -> Result<(), SandboxError> {
+    let path = workspace.join(&mutation.file);
+    let resolved = path
+        .canonicalize()
+        .map_err(|error| staging_error(&path, error))?;
+    if mutation
+        .file
+        .components()
+        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        || resolved != path
+        || !resolved.is_file()
+    {
+        return Err(SandboxError::PathEscape { path });
+    }
+    let bytes = fs::read(&resolved).map_err(|error| staging_error(&resolved, error))?;
+    if bytes != mutation.original.as_bytes() {
+        return Err(SandboxError::Staging {
+            message: "the mutation source does not match the reviewed head".into(),
+        });
+    }
+    fs::write(&resolved, mutation.replacement).map_err(|error| staging_error(&resolved, error))
 }
 
 async fn run_with_toolchain_store(
     spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
-    legacy_selection: Option<&OsStr>,
+    older_selection: Option<&OsStr>,
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError> + Send,
+    mutation: Option<SourceMutation>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
-    let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
+    let slots = JOB_SLOTS.as_ref().map_err(|error| error.clone())?;
+    let Some(_slot) = admit_slots(slots, &mut cancel).await? else {
         return Ok(cancelled_outcome(started));
     };
     let configured = Scope::new(spec.roots.clone())?;
@@ -165,6 +347,9 @@ async fn run_with_toolchain_store(
     let workspace = job.path().join("workspace");
     let source_digest =
         snapshot_workspace(configured.worktree(), &workspace, spec.staging_limit_bytes)?;
+    if let Some(mutation) = mutation {
+        apply_source_mutation(&workspace, mutation)?;
+    }
     // Drain cancel lands between phases instead of after the whole snapshot.
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
@@ -193,7 +378,13 @@ async fn run_with_toolchain_store(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    let toolchain = select_job_toolchain(&spec, job.path(), legacy_selection, image_store)?;
+    if matches!(spec.request, crate::sandbox::JobRequest::CargoFmt) {
+        let bin = toolchain_root(&spec.toolchain)?.join("bin");
+        for tool in ["cargo-fmt", "rustfmt"] {
+            ensure_file(&bin.join(tool))?;
+        }
+    }
+    let toolchain = select_job_toolchain(&spec, job.path(), older_selection, image_store)?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
@@ -217,17 +408,22 @@ async fn run_with_toolchain_store(
         Some(directory) => scope.cargo_directory(directory)?,
         None => scope.worktree().to_path_buf(),
     };
-    tokio::select! {
-        biased;
-        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
-        () = crate::sandbox::vendor_fetch::fetch_missing(&cargo_directory) => {}
+    crate::sandbox::vendor_fetch::fetch_missing(
+        &cargo_directory,
+        FetchCancellation::Watch(cancel.clone()),
+    )
+    .await;
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
     }
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
     let plan = match &toolchain {
         JobToolchain::Cached { .. } => {
             BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?
         }
-        JobToolchain::Legacy(path) => BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?,
+        JobToolchain::OlderData(path) => {
+            BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?
+        }
     };
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());
@@ -244,7 +440,7 @@ async fn run_with_toolchain_store(
                 &pinned.image_key, &spec.request, &target_dir,
             ) => cache?,
         },
-        JobToolchain::Legacy(_) => {
+        JobToolchain::OlderData(_) => {
             fs::create_dir_all(&target_dir).map_err(|error| staging_error(&target_dir, error))?;
             None
         }
@@ -275,7 +471,7 @@ async fn run_with_toolchain_store(
                 .try_clone_file()
                 .map_err(|error| staging_error(Path::new("/toolchain"), error))?,
         ),
-        JobToolchain::Legacy(_) => Stdio::null(),
+        JobToolchain::OlderData(_) => Stdio::null(),
     };
     command
         .env_clear()
@@ -671,8 +867,18 @@ fn stage_toolchain_to(toolchain: &Toolchain, staged_root: &Path) -> Result<(), S
     create_dir_all(&staged_bin)?;
     create_dir_all(&staged_lib)?;
     let mut budget = StageBudget::new(TOOLCHAIN_STAGE_LIMIT_BYTES);
-    for name in ["cargo", "rustc", "rustdoc"] {
+    let tools = [
+        ("cargo", false),
+        ("rustc", false),
+        ("rustdoc", false),
+        ("cargo-fmt", true),
+        ("rustfmt", true),
+    ];
+    for (name, optional) in tools {
         let source = bin.join(name);
+        if optional && !source.exists() {
+            continue;
+        }
         ensure_file(&source)?;
         copy_entry(
             &source,
@@ -1059,7 +1265,7 @@ fn parse_stat(process: &Path) -> Option<ProcessStat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        group_has_live_member, parse_legacy_staging_selection, select_job_toolchain,
+        group_has_live_member, parse_older_staging_selection, select_job_toolchain,
         stage_vendor_from, terminate_process_tree,
     };
     use crate::sandbox::compiler_image::{make_removable, toolchain_root};
@@ -1128,15 +1334,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_staging_selector_is_explicit_and_rejects_other_values() {
+    fn older_staging_selector_is_explicit_and_rejects_other_values() {
         use std::ffi::OsStr;
 
-        assert!(!parse_legacy_staging_selection(None).unwrap());
-        assert!(!parse_legacy_staging_selection(Some(OsStr::new("0"))).unwrap());
-        assert!(parse_legacy_staging_selection(Some(OsStr::new("1"))).unwrap());
-        assert!(parse_legacy_staging_selection(Some(OsStr::new("true"))).is_err());
-        assert!(parse_legacy_staging_selection(Some(OsStr::new(""))).is_err());
-        assert!(parse_legacy_staging_selection(Some(OsStr::new("2"))).is_err());
+        assert!(!parse_older_staging_selection(None).unwrap());
+        assert!(!parse_older_staging_selection(Some(OsStr::new("0"))).unwrap());
+        assert!(parse_older_staging_selection(Some(OsStr::new("1"))).unwrap());
+        assert!(parse_older_staging_selection(Some(OsStr::new("true"))).is_err());
+        assert!(parse_older_staging_selection(Some(OsStr::new(""))).is_err());
+        assert!(parse_older_staging_selection(Some(OsStr::new("2"))).is_err());
     }
 
     #[test]
@@ -1295,7 +1501,7 @@ mod tests {
         };
         let store = super::CompilerImageStore::new(&images)?;
         let (cancel, rx) = tokio::sync::watch::channel(false);
-        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store));
+        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store), None);
         tokio::pin!(run);
         let target = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -1378,7 +1584,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_toolchain_is_staged_into_each_private_job_directory() -> Result<(), Box<dyn Error>> {
+    fn older_toolchain_is_staged_into_each_private_job_directory() -> Result<(), Box<dyn Error>> {
         use super::JobToolchain;
         use std::os::unix::fs::PermissionsExt;
 
@@ -1454,10 +1660,10 @@ mod tests {
                 })
             },
         )?;
-        let JobToolchain::Legacy(first_path) = first else {
+        let JobToolchain::OlderData(first_path) = first else {
             return Err("legacy selector unexpectedly used the compiler image".into());
         };
-        let JobToolchain::Legacy(second_path) = second else {
+        let JobToolchain::OlderData(second_path) = second else {
             return Err("legacy selector unexpectedly used the compiler image".into());
         };
         assert_ne!(first_path, second_path);
@@ -1481,12 +1687,22 @@ mod tests {
         Ok(())
     }
 
+    /// `SlotPool` refuses a directory other users can access, and the umask decides
+    /// what `TempDir::new` grants.
+    fn private_tempdir() -> std::io::Result<TempDir> {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = TempDir::new()?;
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))?;
+        Ok(directory)
+    }
+
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
-        let slots = super::Semaphore::new(1);
-        let busy = slots.acquire().await?;
+        let directory = private_tempdir()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
+        let busy = slots.try_acquire()?.ok_or("expected a free slot")?;
         let (tx, mut rx) = tokio::sync::watch::channel(false);
-        let waiting = super::admit(&slots, &mut rx);
+        let waiting = super::admit_slots(&slots, &mut rx);
         tokio::pin!(waiting);
         tokio::select! {
             biased;
@@ -1500,7 +1716,78 @@ mod tests {
                 .is_none()
         );
         drop(busy);
-        assert!(slots.try_acquire().is_ok());
+        assert!(slots.try_acquire()?.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn job_slots_are_host_wide_and_release_after_a_process_crash()
+    -> Result<(), Box<dyn Error>> {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        const HOLDER_DIR: &str = "SCARLETT_TEST_SLOT_HOLDER_DIR";
+        const TEST_NAME: &str =
+            "sandbox::supervisor::tests::job_slots_are_host_wide_and_release_after_a_process_crash";
+        if let Some(directory) = std::env::var_os(HOLDER_DIR) {
+            let slots = super::SlotPool::open(Path::new(&directory), 1)?;
+            let _held = slots
+                .try_acquire()?
+                .ok_or("holder could not acquire its slot")?;
+            println!("slots-held");
+            std::thread::sleep(Duration::from_secs(60));
+            return Ok(());
+        }
+        let directory = private_tempdir()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
+        let initial = slots.try_acquire()?.ok_or("expected a free slot")?;
+        drop(initial);
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(HOLDER_DIR, directory.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let outcome = (|| -> Result<(bool, bool), Box<dyn Error>> {
+            let stdout = child.stdout.take().ok_or("missing child stdout")?;
+            let mut lines = BufReader::new(stdout).lines();
+            let mut saw_ready = false;
+            for line in lines.by_ref() {
+                if line?.contains("slots-held") {
+                    saw_ready = true;
+                    break;
+                }
+            }
+            let blocked = if saw_ready {
+                slots.try_acquire()?.is_none()
+            } else {
+                false
+            };
+            Ok((saw_ready, blocked))
+        })();
+        let _ = child.kill();
+        if let Err(error) = child.wait() {
+            return Err(error.into());
+        }
+        let (saw_ready, blocked) = outcome?;
+        if !saw_ready {
+            return Err("holder process did not acquire the slot".into());
+        }
+        assert!(
+            blocked,
+            "a second process acquired a slot beyond the shared limit"
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(slot) = slots.try_acquire()? {
+                drop(slot);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "slot stayed locked after the holder process crashed"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         Ok(())
     }
 
@@ -1614,12 +1901,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
     -> Result<(), Box<dyn Error>> {
-        let slots = super::Semaphore::new(1);
+        let directory = private_tempdir()?;
+        let slots = super::SlotPool::open(directory.path(), 1)?;
         let (_cancel_tx, mut cancel) = tokio::sync::watch::channel(false);
-        let occupied = super::admit(&slots, &mut cancel)
+        let occupied = super::admit_slots(&slots, &mut cancel)
             .await?
             .ok_or("sandbox unexpectedly cancelled")?;
-        let waiting = super::admit(&slots, &mut cancel);
+        let waiting = super::admit_slots(&slots, &mut cancel);
         tokio::pin!(waiting);
         tokio::select! {
             biased;
@@ -1667,7 +1955,7 @@ mod tests {
         drop(occupied);
         let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
         drop(next);
-        assert!(slots.try_acquire().is_ok());
+        assert!(slots.try_acquire()?.is_some());
         Ok(())
     }
 

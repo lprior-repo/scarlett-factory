@@ -4,7 +4,6 @@ pub mod environment;
 pub mod js;
 pub mod js_string;
 pub mod message_list;
-pub mod notice;
 pub mod phase;
 pub mod sessions;
 pub mod signal;

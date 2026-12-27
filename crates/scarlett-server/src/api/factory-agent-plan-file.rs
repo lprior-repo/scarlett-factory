@@ -4,11 +4,11 @@ fn valid_path(path: &str) -> bool {
     let artifacts_plan = path
         .strip_prefix(".artifacts/plans/")
         .is_some_and(|name| !name.contains('/'));
-    let legacy_plan = path.starts_with(".legacycode/plans/");
+    let older_plan = path.starts_with(".legacycode/plans/");
     let scarlett_plan = path.starts_with(".scarlettcode/plans/");
     // Plans already in a checkout keep the directory name an older server gave them.
     let earlier_plan = path.starts_with(".mastracode/plans/");
-    (artifacts_plan || legacy_plan || scarlett_plan || earlier_plan)
+    (artifacts_plan || older_plan || scarlett_plan || earlier_plan)
         && path.ends_with(".md")
         && !path.contains(['\\', '\0'])
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))

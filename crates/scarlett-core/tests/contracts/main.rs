@@ -2,7 +2,6 @@ mod clickhouse_observability_filter_replay;
 mod clickhouse_observability_query_replay;
 mod factory_board_run_replay;
 mod model_selection_replay;
-mod models_dev_replay;
 mod original_replay;
 mod provider_model_id_replay;
 mod provider_registry_fixtures;

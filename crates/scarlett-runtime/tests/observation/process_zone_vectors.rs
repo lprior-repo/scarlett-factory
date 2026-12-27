@@ -1,11 +1,4 @@
-use scarlett_runtime::observation::observe::observer_datetime::{
-    format_observer_date, format_observer_time, parse_zone, process_zone_from,
-};
 use scarlett_runtime::observation::observe::zone_footer::PosixZone;
-use serde_json::Value;
-use std::error::Error;
-
-type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
 fn oversized_posix_offsets_are_rejected() {

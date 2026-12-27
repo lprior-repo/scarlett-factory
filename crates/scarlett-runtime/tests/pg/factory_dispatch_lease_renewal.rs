@@ -140,27 +140,6 @@ async fn definitive_renewal_loss_cancels_effect_before_it_can_apply_stale_work()
     Ok(())
 }
 
-async fn refused_renewal_cancels_effect_and_reports_lost() -> TestResult {
-    let finished = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&finished);
-    let renew = |_expires_at: i64| async { Ok::<bool, String>(false) };
-    let effect = async move {
-        nap(70).await;
-        flag.store(true, Ordering::SeqCst);
-        Ok::<(), String>(())
-    };
-    let outcome = with_lease(LEASE_MS, renew, effect).await;
-    assert!(
-        !finished.load(Ordering::SeqCst),
-        "a definitively stale effect must be cancelled"
-    );
-    assert!(
-        matches!(outcome, Err(LeaseError::Lease(LeaseFailure::Lost))),
-        "got {outcome:?}"
-    );
-    Ok(())
-}
-
 #[tokio::test(start_paused = true)]
 async fn failed_renewal_is_reported_with_its_error() -> TestResult {
     let renew = |_expires_at: i64| async { Err::<bool, String>("db down".to_owned()) };

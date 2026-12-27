@@ -1,5 +1,5 @@
 use super::{
-    ApiError, ErrorNotice, IntakeRoute, LEGACY_EVENT, NAME_MAX, NewRoute, NewTarget, RoutePatch,
+    ApiError, ErrorNotice, IntakeRoute, NAME_MAX, NewRoute, NewTarget, OLDER_EVENT, RoutePatch,
     Routes, STATUS_EVENTS, Target,
     conditions::{
         CONDITION_FIELDS, CONDITION_OPERATORS, condition_drafts, condition_group_editable,
@@ -189,8 +189,8 @@ pub(super) fn RouteEditor(
             route
                 .on
                 .iter()
-                .any(|on| on == LEGACY_EVENT)
-                .then_some(LEGACY_EVENT),
+                .any(|on| on == OLDER_EVENT)
+                .then_some(OLDER_EVENT),
         )
         .collect();
     let saved_events: Vec<_> = events

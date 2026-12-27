@@ -7,6 +7,13 @@ This is a release-artifact checklist, not a service installer or a production
 cutover. This checklist does not establish how Scarlett is deployed. Do not
 reuse a deployed service's configuration or database to qualify this package.
 
+## Local-only deployment rule
+
+Never forward remote requests with a loopback `Host`. The loopback bind limits
+which interface accepts connections, not the identity of the peer. A tunnel,
+port forward or reverse proxy that supplies a local `Host` and no `Origin` can
+make remote requests appear local.
+
 ## Standalone Dioxus package
 
 With the locked Cargo dependencies cached and the Dioxus CLI, Wasm target

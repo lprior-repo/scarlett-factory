@@ -24,3 +24,9 @@ tasks:
   release-test-postgres-safety:
     command: 'bash scripts/release-gate.sh postgres-safety'
     options: *release
+  release-test-rescued-gate:
+    command: 'bash scripts/test-release-gate-rescued.sh'
+    options: *release
+  release-land-rescued:
+    command: 'bash scripts/land-rescued.sh'
+    options: *release

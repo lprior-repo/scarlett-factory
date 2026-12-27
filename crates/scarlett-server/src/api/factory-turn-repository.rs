@@ -554,7 +554,11 @@ impl Repository {
                 Ok(patch) => patch,
                 Err(error) => return Ok(refused(&error)),
             };
-            let tree = match self.checkout.apply_patch(patch).await {
+            let tree = match self
+                .checkout
+                .apply_patch(patch, Some(self.cancel.clone()))
+                .await
+            {
                 Ok(tree) => tree,
                 Err(PatchError::Rejected(reason)) => return Ok(refused(&reason)),
                 Err(PatchError::Failed(error)) => return Err(FactoryError::new(error)),
@@ -650,6 +654,8 @@ impl Repository {
             .publish(
                 &authorization.tree,
                 &authorization.branch,
+                package,
+                passed,
                 input.message,
                 &authorization.repository,
                 authorization.protected.as_ref(),

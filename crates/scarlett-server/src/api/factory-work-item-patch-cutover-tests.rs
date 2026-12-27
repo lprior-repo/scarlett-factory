@@ -14,7 +14,7 @@ use crate::units::{self, factory_scarlett_api_agent_controller::test_support::st
 const PROJECT: &str = "74000000-0000-4000-8000-000000000001";
 const CARD: &str = "74000000-0000-4000-8000-000000000002";
 const PARENT: &str = "74000000-0000-4000-8000-000000000003";
-const LEGACY_ONLY: &str = "74000000-0000-4000-8000-000000000005";
+const OLDER_ONLY: &str = "74000000-0000-4000-8000-000000000005";
 const FOREIGN_CARD: &str = "74000000-0000-4000-8000-000000000006";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -40,7 +40,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
     )
     .await?;
     assert_eq!(
-        units::complete_legacy_split(&pool, &units::SplitWindow::default()).await?,
+        units::complete_older_split(&pool, &units::SplitWindow::default()).await?,
         2
     );
     db.apply(
@@ -109,18 +109,13 @@ async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResu
             .fetch_one(&pool)
             .await?;
     assert_ne!(work, CARD);
-    for id in [LEGACY_ONLY, work.as_str(), FOREIGN_CARD] {
+    for id in [OLDER_ONLY, work.as_str(), FOREIGN_CARD] {
         let (status, payload) = edit(&router, id, "3:1", json!({"title":"must not write"})).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(payload["error"], "Work item not found");
     }
-    let (status, payload) = edit(
-        &router,
-        CARD,
-        "3:1",
-        json!({"parentWorkItemId":LEGACY_ONLY}),
-    )
-    .await?;
+    let (status, payload) =
+        edit(&router, CARD, "3:1", json!({"parentWorkItemId":OLDER_ONLY})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(payload["error"], "invalid_work_item_relation");
     assert_eq!(
@@ -150,30 +145,29 @@ async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResu
         &router,
         CARD,
         "3:0",
-        json!({"board":"missing","stages":["bad"],"parentWorkItemId":LEGACY_ONLY}),
+        json!({"board":"missing","stages":["bad"],"parentWorkItemId":OLDER_ONLY}),
     )
     .await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(payload["error"], "board_already_assigned");
     let copied: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE id = $1::uuid)")
-            .bind(LEGACY_ONLY)
+            .bind(OLDER_ONLY)
             .fetch_one(&pool)
             .await?;
     assert!(!copied);
     guard.rollback().await?;
-    let legacy_title: String =
+    let older_title: String =
         sqlx::query_scalar("SELECT title FROM work_items WHERE id = $1::uuid")
-            .bind(LEGACY_ONLY)
+            .bind(OLDER_ONLY)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(legacy_title, "Legacy only");
+    assert_eq!(older_title, "Legacy only");
     Ok(())
 }
 
 #[tokio::test]
-async fn ordinary_patch_projects_closed_review_without_consulting_legacy_placements() -> TestResult
-{
+async fn ordinary_patch_projects_closed_review_without_consulting_older_placements() -> TestResult {
     let (db, router, pool) = fixture().await?;
     db.apply(
         "UPDATE factory_board_items SET board = 'review', stages = '[\"done\"]',
@@ -378,25 +372,25 @@ async fn ordinary_patch_competing_errors_keep_native_precedence() -> TestResult 
     let (_db, router, pool) = fixture().await?;
     for (input, revision, status, code) in [
         (
-            json!({"board":"missing","stages":["intake"],"parentWorkItemId":LEGACY_ONLY}),
+            json!({"board":"missing","stages":["intake"],"parentWorkItemId":OLDER_ONLY}),
             "0:0",
             StatusCode::BAD_REQUEST,
             "board_not_installed",
         ),
         (
-            json!({"board":"work","stages":["nonexistent"],"parentWorkItemId":LEGACY_ONLY}),
+            json!({"board":"work","stages":["nonexistent"],"parentWorkItemId":OLDER_ONLY}),
             "0:0",
             StatusCode::BAD_REQUEST,
             "invalid_board_migration_phase",
         ),
         (
-            json!({"stages":["intake"],"parentWorkItemId":LEGACY_ONLY}),
+            json!({"stages":["intake"],"parentWorkItemId":OLDER_ONLY}),
             "3:0",
             StatusCode::CONFLICT,
             "work_item_update_conflict",
         ),
         (
-            json!({"stages":["intake"],"parentWorkItemId":LEGACY_ONLY}),
+            json!({"stages":["intake"],"parentWorkItemId":OLDER_ONLY}),
             "3:1",
             StatusCode::CONFLICT,
             "governed_transition_required",

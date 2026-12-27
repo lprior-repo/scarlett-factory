@@ -68,8 +68,48 @@
       path:
         description: Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`).
         type: string
+      openDecisions:
+        description: Every choice the request leaves open and the plan had to settle, at most 16. Pass [] when there is none. A consequential decision always waits for the owner, even where plans are approved automatically.
+        type: array
+        maxItems: 16
+        items:
+          additionalProperties: false
+          properties:
+            id:
+              description: Short unique id of letters, digits, '-' or '_'.
+              type: string
+            kind:
+              description: assumption (taken as true without evidence), unspecified (the request does not say), ambiguity (more than one reading), env_dependency (depends on the machine or a service), unverified (claimed but not checked) or conflict (two requirements cannot both hold).
+              enum:
+              - assumption
+              - unspecified
+              - ambiguity
+              - env_dependency
+              - unverified
+              - conflict
+              type: string
+            question:
+              description: The open question, answerable without reading the code. At most 500 characters.
+              type: string
+            default:
+              description: What the plan does unless the owner answers otherwise. At most 500 characters.
+              type: string
+            impact:
+              description: consequential when it changes observable behavior, a public API or a budget, or is costly to reverse; otherwise harmless.
+              enum:
+              - harmless
+              - consequential
+              type: string
+          required:
+          - id
+          - kind
+          - question
+          - default
+          - impact
+          type: object
     required:
     - path
+    - openDecisions
     type: object
   strict: false
   type: function

@@ -1,7 +1,5 @@
 use std::error::Error;
 
-use serde::Deserialize;
-
 use scarlett_runtime::{
     funding_policy::{FundedRun, FundingPolicy},
     pg::{
@@ -227,80 +225,6 @@ async fn archive_row(
     .bind(pending_id)
     .fetch_one(&mut **tx)
     .await
-}
-
-async fn replay_accepted_update(
-    pool: &PgPool,
-    identity: &AttemptIdentity,
-    event: &ThreeTraceEvent,
-    call_cost_microusd: i64,
-) -> Result<(), Box<dyn Error>> {
-    if event.action != "accepted-update"
-        || identity.work_item_generation != event.generation
-        || identity.parent.as_deref() != Some(event.pinned_parent.as_str())
-    {
-        return Err("accepted trace event does not match its persisted input lineage".into());
-    }
-    let actual = event
-        .spent_microusd
-        .ok_or("accepted event has no recorded charge")?;
-    let ticket = reserve_next_call(
-        pool,
-        identity,
-        call_cost_microusd,
-        "provider",
-        "model",
-        SCOPE,
-    )
-    .await?;
-    settle_call(pool, &ticket.ticket_id, actual).await?;
-    scarlett_runtime::pg::work_item_funding::release_retry(pool, identity).await?;
-    let completed = sqlx::query(
-        "UPDATE factory_pending_starts SET status = 'completed', lease_owner = NULL,
-                lease_expires_at = NULL, updated_at = now()
-         WHERE id = $1::uuid AND status = 'leased' AND lease_owner = $2 AND claim_generation = $3",
-    )
-    .bind(&identity.pending_start_id)
-    .bind(&identity.lease_owner)
-    .bind(identity.claim_generation)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if completed != 1 {
-        return Err("accepted trace competitor did not complete its persisted lease".into());
-    }
-    Ok(())
-}
-
-#[derive(Deserialize)]
-struct ThreeTrace {
-    input_kind: String,
-    source_log: String,
-    specification: String,
-    scenario: String,
-    variant: String,
-    generation_cap: i64,
-    work_item_budget_microusd: i64,
-    attempt_reservation_microusd: i64,
-    call_cost_microusd: i64,
-    events: Vec<ThreeTraceEvent>,
-    competitors: Vec<String>,
-}
-
-#[derive(Clone, Deserialize)]
-struct ThreeTraceEvent {
-    competitor: String,
-    action: String,
-    boundary: Option<String>,
-    generation: i64,
-    pinned_parent: String,
-    new_parent: Option<String>,
-    observed_parent: Option<String>,
-    spent_microusd: Option<i64>,
-    outcome: Option<String>,
-    successor_generation: Option<i64>,
-    successor_parent: Option<String>,
-    terminal_reason: Option<String>,
 }
 
 #[tokio::test]

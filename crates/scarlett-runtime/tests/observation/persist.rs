@@ -7,11 +7,10 @@ use std::{
 };
 
 use scarlett_runtime::observation::observe::{
-    persist::{AbortCheck, PersistInput, persist_thread, plan_thread_patch},
+    persist::{AbortCheck, PersistInput, persist_thread},
     temporal::TemporalMessage,
     thread_metadata::ExtractorSlot,
 };
-use scarlett_runtime::pg::thread_store::Thread;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
@@ -32,66 +31,6 @@ CREATE TABLE public.scarlett_threads (
 );
 "#;
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
-
-fn slots(list: &Value) -> Result<Vec<ExtractorSlot<'_>>, Box<dyn Error>> {
-    list.as_array()
-        .ok_or("extractors")?
-        .iter()
-        .map(|slot| {
-            let slug = slot["slug"].as_str().ok_or("slug")?;
-            let metadata_key_path = match &slot["metadataKeyPath"] {
-                Value::String(path) => Some(path.as_str()),
-                Value::Bool(false) => None,
-                other => return Err(format!("unexpected metadataKeyPath {other}").into()),
-            };
-            Ok(ExtractorSlot {
-                slug,
-                metadata_key_path,
-            })
-        })
-        .collect()
-}
-
-fn messages(list: &Value) -> Result<Vec<TemporalMessage>, Box<dyn Error>> {
-    list.as_array()
-        .ok_or("messages")?
-        .iter()
-        .map(|message| {
-            Ok(TemporalMessage {
-                id: message["id"].as_str().ok_or("id")?.to_owned(),
-                created_at_ms: message["createdAtMs"].as_f64().ok_or("createdAtMs")?,
-                part_created_at_ms: Vec::new(),
-                metadata: Value::Null,
-            })
-        })
-        .collect()
-}
-
-fn resolved_extractors(case: &Value) -> &Value {
-    case["processed"]
-        .get("extractors")
-        .unwrap_or(&case["extractors"])
-}
-
-fn extracted_values(case: &Value) -> Vec<(String, Value)> {
-    case["processed"]["extractedValues"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(slug, value)| (slug.clone(), value.clone()))
-        .collect()
-}
-
-fn thread_of(case: &Value) -> Thread {
-    Thread {
-        id: "thread-persist".to_owned(),
-        resource_id: "resource-persist".to_owned(),
-        title: case["thread"]["title"].as_str().map(str::to_owned),
-        metadata: case["thread"]["metadata"].clone(),
-        created_at_ms: 0,
-        updated_at_ms: 0,
-    }
-}
 
 async fn with_database<F, Fut>(body: F) -> TestResult
 where

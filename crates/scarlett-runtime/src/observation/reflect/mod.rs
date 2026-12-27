@@ -1,5 +1,4 @@
 pub mod activation;
-pub mod config;
 
 use crate::pg::om_lifecycle::OmClock;
 use sqlx::PgPool;
