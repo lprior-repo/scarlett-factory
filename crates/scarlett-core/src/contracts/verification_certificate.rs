@@ -114,7 +114,7 @@ mod tests {
 
         let mut high = clean.clone();
         high["high_count"] = json!(1);
-        let parsed: Certificate = serde_json::from_value(high).unwrap();
+        let parsed: Certificate = serde_json::from_value(high.clone()).unwrap();
         assert_eq!(parsed.outcome(), Outcome::IssuesFound);
         assert!(!parsed.is_approved());
         assert!(validate_bytes(&bytes(&high), Some(0)).is_err());
