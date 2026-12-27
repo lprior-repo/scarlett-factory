@@ -795,7 +795,7 @@ mod tests {
     fn codebase_prefers_native_resource_id_over_older_and_workspace_setting()
     -> Result<(), Box<dyn std::error::Error>> {
         const TEST_NAME: &str =
-            "codebase_prefers_native_resource_id_over_legacy_and_workspace_setting";
+            "codebase_prefers_native_resource_id_over_older_and_workspace_setting";
         if std::env::var(RESOURCE_TEST_CHILD).as_deref() != Ok(TEST_NAME) {
             return run_resource_test_child(
                 TEST_NAME,
