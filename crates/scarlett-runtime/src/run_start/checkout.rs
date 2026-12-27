@@ -1218,9 +1218,9 @@ impl Checkout {
         .await
     }
 
-    async fn require_delivery_integrity<F, Fut, K, T>(
+    async fn require_delivery_integrity<'a, F, Fut, K, T>(
         &self,
-        git: &Git,
+        git: &Git<'a>,
         tree: &str,
         receipt_branch: &str,
         package: &str,
