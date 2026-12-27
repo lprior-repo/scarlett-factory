@@ -76,7 +76,7 @@ fn Goal(goal: GoalReport) -> Element {
                 }
             }
             p { class: "muted metrics-sample",
-                "Counts cards first started since {since}. A card counts as helped if someone approved, retried, moved or edited it between its first run and its publish. Chat messages are not detected."
+                "Counts cards first started since {since}. Only a publish whose run has a recorded run end counts, whatever that end's outcome; a run with no recorded run end counts as a failure. A card counts as helped if someone approved, retried, moved or edited it between its first run and its publish. Chat messages are not detected."
             }
         }
     }
