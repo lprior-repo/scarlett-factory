@@ -545,3 +545,220 @@ async fn interrupt_result_write(
     assert_eq!(effects, (0, 0));
     Ok(audit_id)
 }
+
+const RECORDED_GITHUB_PR_FIXTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/github-pr-2622-recorded.json"
+));
+
+fn recorded_actions_checkout_reply(which: &str, sha: &str) -> Value {
+    let mut recorded: Value =
+        serde_json::from_str(RECORDED_GITHUB_PR_FIXTURE).expect("valid recorded fixture");
+    let mut reply = recorded[which].take();
+    if which == "detailReply" {
+        reply["head"]["sha"] = json!(sha);
+    } else {
+        reply[0]["head"]["sha"] = json!(sha);
+    }
+    reply
+}
+
+
+async fn recorded_actions_checkout_create(
+    State(root): State<PathBuf>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer fixture-token") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if body
+        != json!({
+            "head": "fix-workflow-run-pin-check-v2",
+            "base": "releases/v2",
+            "title": "Review changes",
+            "body": "Please review"
+        })
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let oid = git(&root, &["rev-parse", "fix-workflow-run-pin-check-v2"])
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("post-log"))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .write_all(b"post\n")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    fs::File::create_new(root.join("one-post")).map_err(|_| StatusCode::CONFLICT)?;
+    fs::write(root.join("accepted-head"), &oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if root.join("lose-response").exists() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    Ok(Json(recorded_actions_checkout_reply("detailReply", &oid)))
+}
+
+async fn recorded_actions_checkout_pulls(
+    State(root): State<PathBuf>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    if query.get("state").map(String::as_str) != Some("open")
+        || query.get("head").map(String::as_str) != Some("actions:fix-workflow-run-pin-check-v2")
+        || query.get("base").map(String::as_str) != Some("releases/v2")
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let oid = fs::read_to_string(root.join("accepted-head")).map_err(|_| StatusCode::NOT_FOUND)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("lookup-log"))
+        .and_then(|mut log| writeln!(log, "{} {}", query["head"], query["base"]))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(recorded_actions_checkout_reply("listReply", &oid)))
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    sqlx::query("UPDATE source_control_repositories SET slug='actions/checkout' WHERE id=$1::uuid")
+        .bind(REPOSITORY)
+        .execute(&native.storage.pool)
+        .await?;
+    sqlx::query("UPDATE source_control_sessions SET branch='fix-workflow-run-pin-check-v2', base_branch='releases/v2' WHERE id=$1::uuid")
+        .bind(ROW)
+        .execute(&native.storage.pool)
+        .await?;
+    native.mapping_repo_with_write(&mirror, &pin, ROW, "actions/checkout", false)?;
+    let remote = native.temp.path().join("remote.git");
+    git(
+        native.temp.path(),
+        &["init", "--bare", "--template=", "remote.git"],
+    )?;
+    fs::File::create_new(remote.join("lose-response"))?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    native.storage.github_token = Some(Arc::new(
+        crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(
+            listener.local_addr()?,
+        )?,
+    ));
+    let upstream = Router::new()
+        .route("/actions/checkout.git/info/refs", get(receive))
+        .route("/actions/checkout.git/git-receive-pack", post(receive))
+        .route("/repos/actions/checkout/pulls", post(recorded_actions_checkout_create))
+        .route("/repos/actions/checkout/pulls", get(recorded_actions_checkout_pulls))
+        .with_state(remote.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let router = native.router();
+    let post = async |op: &str, body: Value| {
+        request(
+            &router,
+            Method::POST,
+            &format!("/web/github/projects/{LINK}/{op}"),
+            Some(body),
+        )
+        .await
+    };
+    assert_eq!(
+        start(&router).await?,
+        (StatusCode::OK, json!({"started":true}))
+    );
+    let root = native.temp.path().join("sandboxes").join(PUBLIC).join("checkout");
+    fs::write(root.join("recorded.txt"), "recovery proof\n")?;
+    assert_eq!(
+        post(
+            "commit",
+            json!({"sessionId":PUBLIC,"message":"Review changes"})
+        )
+        .await?,
+        (StatusCode::OK, json!({"committed":true}))
+    );
+    let branch = "fix-workflow-run-pin-check-v2";
+    assert_eq!(
+        post("push", json!({"sessionId":PUBLIC,"branch":branch})).await?,
+        (StatusCode::OK, json!({"pushed":true,"branch":branch}))
+    );
+    assert_eq!(
+        git(&remote, &["show", &format!("{branch}:recorded.txt")])?,
+        "recovery proof"
+    );
+    let pr = json!({
+        "sessionId": PUBLIC,
+        "branch": branch,
+        "base": "releases/v2",
+        "title": "Review changes",
+        "body": "Please review"
+    });
+    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
+        .execute(&native.storage.pool)
+        .await?;
+    assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
+    assert!(remote.join("one-post").exists());
+    let saved: Option<Value> =
+        sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+            .fetch_one(&native.storage.pool)
+            .await?;
+    assert_eq!(
+        saved.ok_or("missing reconciled result")?,
+        json!({"number":2622,"url":"https://github.com/actions/checkout/pull/2622"})
+    );
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
+        .execute(&native.storage.pool)
+        .await?;
+    for _ in 0..2 {
+        assert_eq!(
+            post("pr", pr.clone()).await?,
+            (
+                StatusCode::OK,
+                json!({"url":"https://github.com/actions/checkout/pull/2622"})
+            )
+        );
+    }
+    let posts = fs::read_to_string(remote.join("post-log"))?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert_eq!(posts, 1);
+    assert_eq!(
+        fs::read_to_string(remote.join("lookup-log"))?,
+        "actions:fix-workflow-run-pin-check-v2 releases/v2\n"
+    );
+    let (result, completed): (Value, bool) = sqlx::query_as(
+        "SELECT result,completed FROM scarlett_session_pull_receipts",
+    )
+    .fetch_one(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        result,
+        json!({"number":2622,"url":"https://github.com/actions/checkout/pull/2622"})
+    );
+    assert!(completed);
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_events WHERE factory_project_id=$1 AND project_repository_id=$2 AND action LIKE 'factory.git.%' ORDER BY action",
+    )
+    .bind(PROJECT)
+    .bind(LINK)
+    .fetch_all(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        actions,
+        [
+            "factory.git.commit",
+            "factory.git.pr_opened",
+            "factory.git.push"
+        ]
+    );
+    let subscribed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND data->>'changeRequestId'='2622' AND data->>'source'='factory-pr-create'",
+    )
+    .bind(PUBLIC)
+    .bind(PROJECT)
+    .fetch_one(&native.storage.pool)
+    .await?;
+    assert_eq!(subscribed, 1);
+    server.abort();
+    Ok(())
+}
