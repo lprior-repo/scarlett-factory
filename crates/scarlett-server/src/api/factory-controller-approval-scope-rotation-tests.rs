@@ -449,6 +449,33 @@ async fn refused_plan_exit(
         .fetch_one(pool)
     };
     assert_eq!(recorded().await?, None);
+    let sent_back = tools
+        .resume_interactive(
+            "submit_plan",
+            payload.clone(),
+            json!({"action":"rejected","feedback":"shorter","answers":{"size":" "}}),
+        )
+        .await?;
+    assert_eq!(sent_back["planApproved"], false);
+    assert_eq!(recorded().await?, None);
+    let sent_back = tools
+        .resume_interactive(
+            "submit_plan",
+            payload.clone(),
+            json!({"action":"rejected","feedback":"","answers":{"size":"split it"}}),
+        )
+        .await?;
+    assert_eq!(sent_back["planApproved"], false);
+    assert_eq!(sent_back["settledDecisions"][0]["answer"], "split it");
+    let kept = recorded().await?.ok_or("the owner's answer was lost")?;
+    assert_eq!(kept[0]["answer"], "split it");
+    let exit: Option<Value> = sqlx::query_scalar(
+        "SELECT metadata->'phaseExit' FROM factory_board_items WHERE id=$1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(exit, None);
     let accepted = tools
         .resume_interactive(
             "submit_plan",
@@ -475,6 +502,7 @@ async fn refused_plan_exit(
     assert_eq!(decisions[0]["status"], "answered");
     assert_eq!(decisions[1]["answer"], "parse_input");
     assert_eq!(decisions[1]["status"], "defaulted");
+    assert_eq!(decisions.as_array().map(Vec::len), Some(2));
     assert!(matches!(
         factory_run_outcome::finish(&storage, &feed, &binding, &run_id).await,
         Ok(Finished::Accepted)

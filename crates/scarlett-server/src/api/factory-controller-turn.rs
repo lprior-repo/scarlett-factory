@@ -4160,11 +4160,16 @@ struct TurnTools {
 
 impl TurnTools {
     async fn settle_interactive(&mut self, name: &str, payload: Value, answer: Value) -> Value {
-        let approved = name == "submit_plan" && answer["action"] == "approved";
-        let settled = if approved {
-            match interactive::plan_decisions(&payload)
-                .and_then(|decisions| open_decisions::settle(decisions, answer.get("answers")))
-            {
+        let plan = name == "submit_plan";
+        let approved = plan && answer["action"] == "approved";
+        let settled = if plan {
+            match interactive::plan_decisions(&payload).and_then(|decisions| {
+                if approved {
+                    open_decisions::settle(decisions, answer.get("answers"))
+                } else {
+                    open_decisions::settle_answered(decisions, &answer["answers"])
+                }
+            }) {
                 Ok(settled) => settled,
                 Err(error) => {
                     return json!({"toolId":name,"isError":true,"content":format!(
@@ -4183,6 +4188,16 @@ impl TurnTools {
         {
             tracing::warn!(%error, "failed to save approved plan phase exit");
             return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
+        }
+        if !approved
+            && !settled.is_empty()
+            && let Some(report) = &mut self.outcome
+            && let Err(error) = report
+                .tool
+                .keep_answers(&report.storage, &report.feed, &report.claim, &settled)
+                .await
+        {
+            tracing::warn!(%error, "failed to save the owner's answers of a refused plan");
         }
         interactive::result(name, payload, answer, &settled)
     }
