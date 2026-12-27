@@ -1040,7 +1040,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
 }
 
 #[tokio::test]
-async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
+async fn mounted_legacy_and_saved_message_content_is_searchable_and_readable()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     let thread_id = "mounted-message-content-thread";
@@ -1052,7 +1052,7 @@ async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
         thread_id,
         resource_id,
         "user",
-        "older raw needle text",
+        "legacy raw needle text",
         "2025-01-01T00:00:00.000Z",
     )
     .await?;
@@ -1064,7 +1064,7 @@ async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
         foreign_thread,
         resource_id,
         "assistant",
-        "older raw needle from another thread",
+        "legacy raw needle from another thread",
         "2025-01-01T00:00:00.000Z",
     )
     .await?;
@@ -1125,7 +1125,7 @@ async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
     for (id, expected_content) in [
         (
             "mounted-message-content-legacy",
-            json!("older raw needle text"),
+            json!("legacy raw needle text"),
         ),
         (
             "mounted-message-content-string",
@@ -1146,9 +1146,9 @@ async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
 
     for (needle, id, expected_content) in [
         (
-            "older raw needle",
+            "legacy raw needle",
             "mounted-message-content-legacy",
-            "older raw needle text",
+            "legacy raw needle text",
         ),
         (
             "fresh saved string needle",

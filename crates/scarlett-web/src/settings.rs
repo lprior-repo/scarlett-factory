@@ -23,7 +23,7 @@ use sandbox_envs::SandboxEnvsBlock;
 
 const AUTH_ME: &str = "/auth/me";
 const THEME_KEY: &str = "scarlett.theme";
-const OLDER_THEME_KEY: &str = "scarlettcode.theme";
+const LEGACY_THEME_KEY: &str = "scarlettcode.theme";
 const SYSTEM_DARK_QUERY: &str = "(prefers-color-scheme: dark)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +145,7 @@ fn stored_theme() -> Theme {
     }
 
     let Some(theme) = storage
-        .get_item(OLDER_THEME_KEY)
+        .get_item(LEGACY_THEME_KEY)
         .ok()
         .flatten()
         .and_then(|value| Theme::parse(&value))
@@ -154,8 +154,8 @@ fn stored_theme() -> Theme {
     };
     match storage.set_item(THEME_KEY, theme.value()) {
         Ok(()) => {
-            if let Err(error) = storage.remove_item(OLDER_THEME_KEY) {
-                tracing::warn!("could not remove older theme preference: {error:?}");
+            if let Err(error) = storage.remove_item(LEGACY_THEME_KEY) {
+                tracing::warn!("could not remove legacy theme preference: {error:?}");
             }
         }
         Err(error) => tracing::warn!("could not migrate theme preference: {error:?}"),

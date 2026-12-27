@@ -210,16 +210,6 @@ mod workspace_running_tests {
     }
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|float| float != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 impl SessionOrgStore for LiveSession {
     type Error = HostError;
 
@@ -231,7 +221,7 @@ impl SessionOrgStore for LiveSession {
         let factory_org_unresolved = self
             .state
             .value("factoryOrgUnresolved")
-            .map(|value| js_truthy(&value));
+            .map(|value| value.as_bool() == Some(true));
         Ok(OrgState {
             factory_org_id,
             factory_org_unresolved,

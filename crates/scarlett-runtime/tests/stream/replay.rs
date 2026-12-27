@@ -5,11 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use common::{TestResult, ensure_eq, load_fixture};
-use scarlett_runtime::feed::memory_broker::MemoryBroker;
-use scarlett_runtime::feed::topic::Scope;
 use scarlett_runtime::stream::event::{ControllerEvent, StreamError, decode};
 use scarlett_runtime::stream::hub::{SessionHub, SessionOwners};
-use scarlett_runtime::stream::reconnect::{Decision, decide};
 use scarlett_runtime::stream::transcript::{PersistedMessage, RunTranscript, Terminal};
 use serde_json::{Value, json};
 
@@ -219,10 +216,4 @@ fn collector() -> (
 fn take(seen: &Seen) -> Result<Vec<ControllerEvent>, String> {
     let mut events = seen.lock().map_err(|error| error.to_string())?;
     Ok(std::mem::take(&mut *events))
-}
-
-#[test]
-fn reconnect_stops_on_terminal_status_only() -> TestResult {
-    ensure_eq("404", &decide(404), &Decision::Stop)?;
-    ensure_eq("500 retries", &decide(500), &Decision::Retry)
 }

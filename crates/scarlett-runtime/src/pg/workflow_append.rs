@@ -117,13 +117,6 @@ pub async fn append_workflow_run_entries(
     }))
 }
 
-pub(crate) async fn append_without_header_in_transaction(
-    tx: &mut Transaction<'_, Postgres>,
-    append: HeaderlessAppend<'_>,
-) -> Result<Option<AppendWrite>, WorkflowAppendError> {
-    execute_append(tx, append, None).await
-}
-
 pub(crate) async fn checkpoint_after_append(
     pool: &PgPool,
     workflow_name: &str,

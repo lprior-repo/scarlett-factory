@@ -51,24 +51,24 @@ const STOP_INTERVAL: Duration = Duration::from_millis(1);
 const MONITOR_EXIT_ROUNDS: u32 = 50;
 const TASK_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
-const OLDER_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
+const LEGACY_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
 
 enum JobToolchain {
     Cached {
         store: CompilerImageStore,
         pinned: PinnedToolchain,
     },
-    OlderData(PathBuf),
+    Legacy(PathBuf),
 }
 
-fn parse_older_staging_selection(value: Option<&OsStr>) -> Result<bool, SandboxError> {
+fn parse_legacy_staging_selection(value: Option<&OsStr>) -> Result<bool, SandboxError> {
     match value {
         None => Ok(false),
         Some(value) => match value.to_str() {
             Some("0") => Ok(false),
             Some("1") => Ok(true),
             _ => Err(SandboxError::Staging {
-                message: format!("{OLDER_TOOLCHAIN_STAGING_ENV} must be 0 or 1"),
+                message: format!("{LEGACY_TOOLCHAIN_STAGING_ENV} must be 0 or 1"),
             }),
         },
     }
@@ -82,7 +82,7 @@ fn prepare_job_toolchain(
     let Some(store) = store else {
         let staged = job_root.join("toolchain");
         stage_toolchain_to(toolchain, &staged)?;
-        return Ok(JobToolchain::OlderData(staged));
+        return Ok(JobToolchain::Legacy(staged));
     };
     let pinned = store.prepare_toolchain_pinned(toolchain, |destination| {
         stage_toolchain_to(toolchain, destination)
@@ -93,11 +93,11 @@ fn prepare_job_toolchain(
 fn select_job_toolchain(
     spec: &JobSpec,
     job_root: &Path,
-    older_selection: Option<&OsStr>,
+    legacy_selection: Option<&OsStr>,
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError>,
 ) -> Result<JobToolchain, SandboxError> {
-    let older_data = parse_older_staging_selection(older_selection)?;
-    let store = if older_data { None } else { Some(image_store()?) };
+    let legacy = parse_legacy_staging_selection(legacy_selection)?;
+    let store = if legacy { None } else { Some(image_store()?) };
     prepare_job_toolchain(&spec.toolchain, job_root, store)
 }
 
@@ -141,7 +141,7 @@ pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutc
     run_with_toolchain_store(
         spec,
         cancel,
-        std::env::var_os(OLDER_TOOLCHAIN_STAGING_ENV).as_deref(),
+        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
         CompilerImageStore::from_environment,
     )
     .await
@@ -150,7 +150,7 @@ pub async fn run(spec: JobSpec, cancel: watch::Receiver<bool>) -> Result<JobOutc
 async fn run_with_toolchain_store(
     spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
-    older_selection: Option<&OsStr>,
+    legacy_selection: Option<&OsStr>,
     image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError> + Send,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
@@ -193,7 +193,7 @@ async fn run_with_toolchain_store(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    let toolchain = select_job_toolchain(&spec, job.path(), older_selection, image_store)?;
+    let toolchain = select_job_toolchain(&spec, job.path(), legacy_selection, image_store)?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
@@ -227,7 +227,7 @@ async fn run_with_toolchain_store(
         JobToolchain::Cached { .. } => {
             BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?
         }
-        JobToolchain::OlderData(path) => BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?,
+        JobToolchain::Legacy(path) => BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?,
     };
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());
@@ -244,7 +244,7 @@ async fn run_with_toolchain_store(
                 &pinned.image_key, &spec.request, &target_dir,
             ) => cache?,
         },
-        JobToolchain::OlderData(_) => {
+        JobToolchain::Legacy(_) => {
             fs::create_dir_all(&target_dir).map_err(|error| staging_error(&target_dir, error))?;
             None
         }
@@ -275,7 +275,7 @@ async fn run_with_toolchain_store(
                 .try_clone_file()
                 .map_err(|error| staging_error(Path::new("/toolchain"), error))?,
         ),
-        JobToolchain::OlderData(_) => Stdio::null(),
+        JobToolchain::Legacy(_) => Stdio::null(),
     };
     command
         .env_clear()
@@ -1059,7 +1059,7 @@ fn parse_stat(process: &Path) -> Option<ProcessStat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        group_has_live_member, parse_older_staging_selection, select_job_toolchain,
+        group_has_live_member, parse_legacy_staging_selection, select_job_toolchain,
         stage_vendor_from, terminate_process_tree,
     };
     use crate::sandbox::compiler_image::{make_removable, toolchain_root};
@@ -1128,15 +1128,15 @@ mod tests {
     }
 
     #[test]
-    fn older_staging_selector_is_explicit_and_rejects_other_values() {
+    fn legacy_staging_selector_is_explicit_and_rejects_other_values() {
         use std::ffi::OsStr;
 
-        assert!(!parse_older_staging_selection(None).unwrap());
-        assert!(!parse_older_staging_selection(Some(OsStr::new("0"))).unwrap());
-        assert!(parse_older_staging_selection(Some(OsStr::new("1"))).unwrap());
-        assert!(parse_older_staging_selection(Some(OsStr::new("true"))).is_err());
-        assert!(parse_older_staging_selection(Some(OsStr::new(""))).is_err());
-        assert!(parse_older_staging_selection(Some(OsStr::new("2"))).is_err());
+        assert!(!parse_legacy_staging_selection(None).unwrap());
+        assert!(!parse_legacy_staging_selection(Some(OsStr::new("0"))).unwrap());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("1"))).unwrap());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("true"))).is_err());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new(""))).is_err());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("2"))).is_err());
     }
 
     #[test]
@@ -1378,7 +1378,7 @@ mod tests {
     }
 
     #[test]
-    fn older_toolchain_is_staged_into_each_private_job_directory() -> Result<(), Box<dyn Error>> {
+    fn legacy_toolchain_is_staged_into_each_private_job_directory() -> Result<(), Box<dyn Error>> {
         use super::JobToolchain;
         use std::os::unix::fs::PermissionsExt;
 
@@ -1454,11 +1454,11 @@ mod tests {
                 })
             },
         )?;
-        let JobToolchain::OlderData(first_path) = first else {
-            return Err("older selector unexpectedly used the compiler image".into());
+        let JobToolchain::Legacy(first_path) = first else {
+            return Err("legacy selector unexpectedly used the compiler image".into());
         };
-        let JobToolchain::OlderData(second_path) = second else {
-            return Err("older selector unexpectedly used the compiler image".into());
+        let JobToolchain::Legacy(second_path) = second else {
+            return Err("legacy selector unexpectedly used the compiler image".into());
         };
         assert_ne!(first_path, second_path);
         assert_eq!(fs::read(first_path.join("bin/cargo"))?, b"source cargo");

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::settings::build::build_doc;
 use crate::settings::js::{self, Obj};
-use crate::settings::migrate::{migrate_from_auth, migrate_older_varied_pack};
+use crate::settings::migrate::{migrate_from_auth, migrate_legacy_varied_pack};
 use crate::settings::model::{Settings, SettingsError};
 use crate::settings::save::{save_settings, write_file_atomically};
 
@@ -49,7 +49,7 @@ fn load_existing(path: &Path) -> Result<Settings, SettingsError> {
     };
 
     let mut changed = migrate_om_model_id(&raw, &mut settings.doc);
-    if migrate_older_varied_pack(&mut settings.doc)? {
+    if migrate_legacy_varied_pack(&mut settings.doc)? {
         changed = true;
     }
     if changed {
@@ -69,13 +69,17 @@ fn migrate_om_model_id(raw: &Value, doc: &mut Obj) -> bool {
     let Some(om_model_id) = js::field(js::field(Some(raw), "models"), "omModelId") else {
         return false;
     };
-    if !js::truthy(Some(om_model_id)) {
+    if crate::non_empty_str(om_model_id).is_none() {
         return false;
     }
     let Some(Value::Object(models)) = doc.get_mut("models") else {
         return false;
     };
-    if js::truthy(models.get("omModelOverride")) {
+    if models
+        .get("omModelOverride")
+        .and_then(crate::non_empty_str)
+        .is_some()
+    {
         return false;
     }
     models.insert("omModelOverride".to_string(), om_model_id.clone());

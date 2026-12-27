@@ -715,14 +715,14 @@ async fn session_signal_threads(
     .bind(session_id)
     .fetch_all(&mut *connection)
     .await?;
-    let older_data = sqlx::query_as::<_, (String, String)>(
+    let legacy = sqlx::query_as::<_, (String, String)>(
         "SELECT id, \"resourceId\" FROM scarlett_threads WHERE \"resourceId\" = $1",
     )
     .bind(session_id)
     .fetch_all(&mut *connection)
     .await?;
     candidates.extend(stamped);
-    candidates.extend(older_data);
+    candidates.extend(legacy);
     let mut seen = std::collections::HashSet::new();
     Ok(candidates
         .into_iter()

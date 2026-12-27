@@ -204,7 +204,7 @@ pub fn tool_outcome(part: &Value) -> Result<ToolOutcome<'_>, OmError> {
             }));
         }
         Some("result") => {
-            let is_error = invocation.get("isError").is_some_and(is_truthy);
+            let is_error = invocation.get("isError").and_then(Value::as_bool) == Some(true);
             if let Some(value) = part
                 .pointer("/providerMetadata/scarlett/modelOutput")
                 .filter(|value| !value.is_null())
@@ -275,7 +275,8 @@ fn serialize_part_for_counting(part: &Value) -> String {
     };
     let has_estimate = part
         .pointer("/providerMetadata/scarlett/tokenEstimate")
-        .is_some_and(is_truthy);
+        .and_then(Value::as_f64)
+        .is_some_and(|estimate| estimate != 0.0);
     if !has_estimate {
         return compact_json(part);
     }
@@ -426,8 +427,6 @@ fn write_js_number(number: &Number, out: &mut String) {
         }
     }
 }
-
-use scarlett_core::domain::js_text::js_truthy as is_truthy;
 
 fn is_blank(text: &str) -> bool {
     text.chars().all(|c| {

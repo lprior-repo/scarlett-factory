@@ -1,10 +1,6 @@
 mod chunk_replay;
-mod embedding_text_replay;
 mod local_bge_snapshot;
-mod observation_index_live;
-mod observation_index_replay;
 mod ort_missing_library;
 mod ort_not_a_library;
-mod pgvector_replay;
 mod remote_replay;
 mod semantic_index;

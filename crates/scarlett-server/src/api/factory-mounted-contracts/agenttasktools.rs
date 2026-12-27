@@ -217,7 +217,7 @@ async fn stored_tasks(fx: &Fixture) -> TestResult<Option<Value>> {
     .await?)
 }
 
-async fn seed_older_task(fx: &Fixture) -> TestResult<Value> {
+async fn seed_legacy_task(fx: &Fixture) -> TestResult<Value> {
     assert!(
         scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?
     );
@@ -285,7 +285,7 @@ async fn code_agent_stream_executes_task_write_and_persists_task_store() -> Test
 #[tokio::test]
 async fn code_agent_task_check_reads_existing_plain_thread_key() -> TestResult {
     let fx = fixture().await?;
-    let tasks = seed_older_task(&fx).await?;
+    let tasks = seed_legacy_task(&fx).await?;
     let (base, requests, _server) = mock_provider("task_check", "{}").await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
@@ -303,7 +303,7 @@ async fn code_agent_task_check_reads_existing_plain_thread_key() -> TestResult {
 #[tokio::test]
 async fn foreign_resource_cannot_read_or_write_task_state() -> TestResult {
     let fx = fixture().await?;
-    let tasks = seed_older_task(&fx).await?;
+    let tasks = seed_legacy_task(&fx).await?;
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
 
@@ -489,7 +489,7 @@ async fn reload_thread(router: &Router) -> TestResult<Value> {
 #[tokio::test]
 async fn read_only_memory_does_not_change_tasks_or_transcript() -> TestResult {
     let fx = fixture().await?;
-    let tasks = seed_older_task(&fx).await?;
+    let tasks = seed_legacy_task(&fx).await?;
     for path in ["generate", "stream"] {
         let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
         let router = routed(router_for(&fx).await?, base);

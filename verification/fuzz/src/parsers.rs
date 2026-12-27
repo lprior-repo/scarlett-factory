@@ -1,6 +1,6 @@
 //! Fuzz targets for parse-heavy contract code that previously had no fuzz
 //! coverage: the JS-JSON scores parser, the JS-JSON text codec, the decision
-//! query parser, the automation-run body parser, and the ISO-8601 millisecond
+//! query parser, and the ISO-8601 millisecond
 //! timestamp parser.
 //!
 //! All entry points are total: they reject oversized or invalid inputs by
@@ -8,7 +8,6 @@
 //! bug in production code, not in the harness.
 
 use scarlett_core::contracts::js_json::{parse_js_json, write_js_value};
-use scarlett_core::decisions::automation_run::parse_run_body;
 use scarlett_core::decisions::js_date::{parse_js_date, to_iso_string};
 use scarlett_core::decisions::query::{RawDecisionQuery, parse_decision_query};
 use scarlett_core::domain::scores_json;
@@ -88,23 +87,6 @@ pub fn fuzz_decision_query(data: &[u8]) {
         if let Some(cursor) = &query.before {
             assert!(!cursor.id.is_empty(), "accepted cursor must carry an id");
         }
-    }
-}
-
-/// `parse_run_body` over JSON objects. Accepted requests must carry nonempty
-/// trimmed strings for every required field.
-pub fn fuzz_run_body(data: &[u8]) {
-    if data.len() > MAX_INPUT {
-        return;
-    }
-    let Ok(value) = serde_json::from_slice::<Value>(data) else {
-        return;
-    };
-    if let Some(request) = parse_run_body(&value) {
-        assert!(!request.request_id.is_empty());
-        assert!(!request.role.is_empty());
-        assert!(!request.skill_name.is_empty());
-        assert!(request.expected_revision > 0);
     }
 }
 

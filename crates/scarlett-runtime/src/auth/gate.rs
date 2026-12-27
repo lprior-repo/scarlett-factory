@@ -320,7 +320,7 @@ pub fn callback_decision(
     idp_error: Option<&str>,
     idp_description: Option<&str>,
     outcome: CallbackOutcome,
-    older_cookies: &[String],
+    legacy_cookies: &[String],
     cross_site: bool,
 ) -> CallbackDecision {
     let state_return = state_return_to(state.unwrap_or(""));
@@ -390,7 +390,7 @@ pub fn callback_decision(
         }
         CallbackOutcome::Empty => {}
     }
-    for cookie in older_cookies {
+    for cookie in legacy_cookies {
         headers.push(("Set-Cookie".to_owned(), cookie.clone()));
     }
     CallbackDecision {

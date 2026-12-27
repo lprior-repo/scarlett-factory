@@ -1,16 +1,11 @@
 mod clickhouse_observability_filter_replay;
 mod clickhouse_observability_query_replay;
-mod dispatcher_maintenance_replay;
 mod factory_board_run_replay;
-mod gitlab_token_type_replay;
 mod model_selection_replay;
+mod models_dev_replay;
 mod original_replay;
-mod pg_observability_replay;
 mod provider_model_id_replay;
 mod provider_registry_fixtures;
-mod schema_nullable_input_replay;
-mod vector_filter_replay;
-mod vector_provider_replay;
 mod workflow_dynamic_graph_replay;
 mod workflow_journal_replay;
 mod workflow_mapping_template_replay;

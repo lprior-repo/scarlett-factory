@@ -1,5 +1,12 @@
 use crate::contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure};
 
+#[path = "factory_dispatch_policy/placement.rs"]
+mod placement;
+pub use placement::{
+    HostCandidate, HostCapacity, HostLocalityHint, HostPlacement, MAX_HOST_CANDIDATES,
+    PlacementError, PlacementRequirements, select_host,
+};
+
 pub const LEASE_MS: i64 = 30_000;
 pub const POLL_MS: i64 = 1_000;
 pub const IDLE_RECHECK_MS: i64 = 3_600_000;

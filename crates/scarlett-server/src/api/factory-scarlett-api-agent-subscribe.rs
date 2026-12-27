@@ -162,14 +162,6 @@ pub(super) fn storage_instance_id(storage: &ProjectReads) -> usize {
     std::sync::Arc::as_ptr(&storage.sessions) as usize
 }
 
-pub(super) async fn abort_run(
-    storage_instance: usize,
-    agent_id: &str,
-    run_id: &str,
-) -> Result<bool, ThreadRunError> {
-    handoff::abort_run(storage_instance, agent_id, run_id).await
-}
-
 pub(super) fn thread_is_deleting(storage: &ProjectReads, resource: &str, thread: &str) -> bool {
     let key = ThreadKey::new(storage_instance_id(storage), "code", Some(resource), thread);
     hub()

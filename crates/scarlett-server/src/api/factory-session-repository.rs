@@ -562,9 +562,12 @@ async fn resolve<'a>(
         .fetch_optional(conn)
         .await?
         .flatten();
-        if let Some(mapped) = mapped.filter(js_truthy) {
-            let slug = js_string(&mapped);
-            return Ok(match_slug(repositories, &slug, "Mapped repository"));
+        if let Some(slug) = mapped
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|slug| !slug.is_empty())
+        {
+            return Ok(match_slug(repositories, slug, "Mapped repository"));
         }
     }
     let Some(first) = repositories.clone().next() else {
@@ -588,8 +591,6 @@ fn other_provider_label(card: &Card, integration: &str) -> Option<&'static str> 
     })
     .map(|(_, _, label)| label)
 }
-
-use scarlett_core::domain::js_text::js_truthy;
 
 fn js_string(value: &Value) -> String {
     match value {

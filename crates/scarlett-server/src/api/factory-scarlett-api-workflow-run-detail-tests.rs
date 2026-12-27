@@ -362,7 +362,7 @@ async fn detail_decodes_fields_before_scope_lookup_and_projects_exact_keys() -> 
     Ok(())
 }
 
-async fn older_source(pool: &PgPool) -> TestResult {
+async fn legacy_source(pool: &PgPool) -> TestResult {
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
@@ -378,7 +378,7 @@ async fn older_source(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
-async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
+async fn seed_legacy(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
     sqlx::query(
         r#"
         INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot,
@@ -406,9 +406,9 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
 #[tokio::test]
 async fn workflow_run_counts_resolve_cross_store_rows_once_using_effective_status() -> TestResult {
     let (_db, pool, router) = mounted().await?;
-    older_source(&pool).await?;
+    legacy_source(&pool).await?;
 
-    seed_older(
+    seed_legacy(
         &pool,
         PROCESSOR,
         "counts-v1-suspended",
@@ -422,7 +422,7 @@ async fn workflow_run_counts_resolve_cross_store_rows_once_using_effective_statu
     sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running', header=jsonb_set(header, '{status}', '\"failed\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-v2-running'")
         .bind(PROCESSOR).execute(&pool).await?;
 
-    seed_older(&pool, PROCESSOR, "counts-shadow", "2026-01-01 00:00:00").await?;
+    seed_legacy(&pool, PROCESSOR, "counts-shadow", "2026-01-01 00:00:00").await?;
     sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"suspended\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-shadow'")
         .bind(PROCESSOR).execute(&pool).await?;
     checkpoint(&pool, PROCESSOR, "counts-shadow", None, None).await?;
@@ -432,7 +432,7 @@ async fn workflow_run_counts_resolve_cross_store_rows_once_using_effective_statu
     checkpoint(&pool, PROCESSOR, "counts-tie", None, None).await?;
     sqlx::query("UPDATE public.scarlett_workflow_runs SET status='failed', \"createdAt\"='2026-01-03 00:00:00' WHERE workflow_name=$1 AND run_id='counts-tie'")
         .bind(PROCESSOR).execute(&pool).await?;
-    seed_older(&pool, PROCESSOR, "counts-tie", "2026-01-03 00:00:00").await?;
+    seed_legacy(&pool, PROCESSOR, "counts-tie", "2026-01-03 00:00:00").await?;
 
     checkpoint(&pool, PROCESSOR, "counts-v2-suspended", None, None).await?;
 
@@ -474,7 +474,7 @@ async fn workflow_list_and_run_counts_work_with_read_only_connections() -> TestR
     Ok(())
 }
 
-fn expected_older(workflow: &str, run: &str) -> Value {
+fn expected_legacy(workflow: &str, run: &str) -> Value {
     json!({
         "runId":run,"workflowName":workflow,"resourceId":"legacy-owner",
         "createdAt":"2035-01-01T00:00:00.000Z","updatedAt":"2035-01-02T00:00:00.000Z",
@@ -486,7 +486,7 @@ fn expected_older(workflow: &str, run: &str) -> Value {
 #[tokio::test]
 async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> TestResult {
     let (_db, pool, router) = mounted().await?;
-    older_source(&pool).await?;
+    legacy_source(&pool).await?;
     let routes = [(BUILDER_RUNS, TEMPLATE), (GENERIC_RUNS, PROCESSOR)];
     let overlaps = [
         ("journal-wins", "2026-01-01 00:00:00.000200", true),
@@ -497,13 +497,13 @@ async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> 
         for (run, stamp, _) in overlaps {
             unshared_journal_fixture(&pool, workflow, run).await?;
             complete_fixture_run(&pool, workflow, run).await?;
-            seed_older(&pool, workflow, run, stamp).await?;
+            seed_legacy(&pool, workflow, run, stamp).await?;
             assert_eq!(
                 get(&router, &format!("{list}/{run}"), StatusCode::OK).await?,
                 expected_completed_journal(workflow, run)
             );
         }
-        seed_older(&pool, workflow, "legacy-only", "2026-01-01 00:00:00").await?;
+        seed_legacy(&pool, workflow, "legacy-only", "2026-01-01 00:00:00").await?;
         assert_eq!(
             get(
                 &router,
@@ -537,7 +537,7 @@ async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> 
             let expected = if journal_wins {
                 expected_completed_journal(workflow, run)
             } else {
-                expected_older(workflow, run)
+                expected_legacy(workflow, run)
             };
             assert_eq!(
                 get(&router, &format!("{list}/{run}"), StatusCode::OK).await?,
@@ -546,7 +546,7 @@ async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> 
         }
         assert_eq!(
             get(&router, &format!("{list}/legacy-only"), StatusCode::OK).await?,
-            expected_older(workflow, "legacy-only")
+            expected_legacy(workflow, "legacy-only")
         );
         let summary = get(&router, &format!("{list}?summary=true"), StatusCode::OK).await?;
         assert_eq!(summary["total"], 4, "{list}");
@@ -585,11 +585,11 @@ async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> 
 #[tokio::test]
 async fn startup_import_refuses_to_replace_referenced_history() -> TestResult {
     let (_db, pool, router) = mounted().await?;
-    older_source(&pool).await?;
+    legacy_source(&pool).await?;
     journal_fixture(&pool, TEMPLATE, "dependent").await?;
     complete_fixture_run(&pool, TEMPLATE, "dependent").await?;
-    seed_older(&pool, TEMPLATE, "dependent", "2026-01-01 00:00:00.000600").await?;
-    seed_older(&pool, TEMPLATE, "before-dependent", "2026-01-01 00:00:00").await?;
+    seed_legacy(&pool, TEMPLATE, "dependent", "2026-01-01 00:00:00.000600").await?;
+    seed_legacy(&pool, TEMPLATE, "before-dependent", "2026-01-01 00:00:00").await?;
     let page_size = NonZeroU32::new(2).ok_or("invalid import page size")?;
     assert!(matches!(
         import_workflow_history_v1_page(&pool, page_size).await,
@@ -625,11 +625,11 @@ async fn startup_import_refuses_to_replace_referenced_history() -> TestResult {
 }
 
 #[tokio::test]
-async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_older_match() -> TestResult {
+async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_legacy_match() -> TestResult {
     let (_db, pool, router) = mounted().await?;
-    older_source(&pool).await?;
+    legacy_source(&pool).await?;
     journal_fixture(&pool, TEMPLATE, "large").await?;
-    seed_older(&pool, TEMPLATE, "large", "2026-01-01 00:00:00.000600").await?;
+    seed_legacy(&pool, TEMPLATE, "large", "2026-01-01 00:00:00.000600").await?;
     let path = format!("{BUILDER_RUNS}/large");
     sqlx::query(r#"UPDATE public.scarlett_workflow_runs SET header=header || jsonb_build_object('x', repeat('x', 8388609)) WHERE workflow_name=$1 AND run_id='large'"#).bind(TEMPLATE).execute(&pool).await?;
     assert_eq!(

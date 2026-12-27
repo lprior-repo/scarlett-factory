@@ -1,6 +1,5 @@
 use serde_json::Value;
 
-use crate::memory::js::truthy;
 use crate::memory::org_seed::{SessionState, has_resolved_org, seed_session_org_best_effort};
 
 pub const DEFAULT_OBSERVATION_THRESHOLD: u64 = 30_000;
@@ -24,7 +23,10 @@ pub fn hydrate_session_memory_settings<S: HydrationSession, L: OrgLookup>(
     lookup: &L,
 ) -> Vec<&'static str> {
     let state = session.snapshot();
-    if truthy(state.get("factoryProjectId"))
+    if state
+        .get("factoryProjectId")
+        .and_then(crate::non_empty_str)
+        .is_some()
         && has_resolved_org(state.get("factoryOrgId").and_then(Value::as_str))
     {
         return Vec::new();
@@ -36,7 +38,12 @@ pub fn hydrate_session_memory_settings<S: HydrationSession, L: OrgLookup>(
         }
         Err(_) => {
             warnings.push(SESSION_HYDRATION_WARNING);
-            if !truthy(session.snapshot().get("factoryOrgId")) {
+            if session
+                .snapshot()
+                .get("factoryOrgId")
+                .and_then(crate::non_empty_str)
+                .is_none()
+            {
                 warnings.extend(seed_session_org_best_effort(session, None));
             }
         }

@@ -169,12 +169,12 @@ mod tests {
     }
 
     #[test]
-    fn older_array_cursor_resumes_only_automation_failed() -> Result<(), &'static str> {
-        let older_data = general_purpose::URL_SAFE_NO_PAD
+    fn legacy_array_cursor_resumes_only_automation_failed() -> Result<(), &'static str> {
+        let legacy = general_purpose::URL_SAFE_NO_PAD
             .encode(r#"["2026-01-04T10:00:00.000Z","77000000-0000-4000-8000-000000000013"]"#);
-        let cursor = parse_attention_cursor(Some(&older_data))
-            .map_err(|_| "older cursor must be valid")?
-            .ok_or("older cursor must be present")?;
+        let cursor = parse_attention_cursor(Some(&legacy))
+            .map_err(|_| "legacy cursor must be valid")?
+            .ok_or("legacy cursor must be present")?;
         assert!(cursor.contains(AttentionKind::AutomationFailed));
         assert!(!cursor.contains(AttentionKind::AutomationProposed));
         assert!(!cursor.contains(AttentionKind::AgentWaiting));

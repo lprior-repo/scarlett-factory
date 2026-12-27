@@ -183,7 +183,7 @@ async fn dropped_connection_requires_restart_to_recheck_the_source() {
 }
 
 #[tokio::test]
-async fn boot_drains_more_than_512_older_rows() {
+async fn boot_drains_more_than_512_legacy_rows() {
     let mut pages = (0..16)
         .map(|_| progress(32))
         .chain([progress(1), WorkflowHistoryImportPage::Complete]);
@@ -360,7 +360,7 @@ async fn source_rows(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires local initdb and pg_ctl for a private replay database"]
-async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
+async fn boot_preserves_live_agent_namespaces_and_imports_legacy_once()
 -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::json;
 
@@ -443,10 +443,10 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
         .execute(&pool)
         .await?;
     }
-    let older_snapshot = json!({
+    let legacy_snapshot = json!({
         "status":"success",
         "profile":{"name":"legacy-profile-exact","options":{"temperature":0.2}},
-        "value":{"result":"older result"}
+        "value":{"result":"legacy result"}
     });
     sqlx::query(
         "INSERT INTO public.scarlett_workflow_snapshot \
@@ -454,7 +454,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
          VALUES ('agentic-loop', 'legacy-terminal', $1, now(), now()), \
                 ('native-agent-stream-custom', 'legacy-looking-name', $1, now(), now())",
     )
-    .bind(&older_snapshot)
+    .bind(&legacy_snapshot)
     .execute(&pool)
     .await?;
     sqlx::query(
@@ -473,7 +473,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
         "remaining source rows are live agent snapshots"
     );
     assert_eq!(source_rows(&pool).await?, before);
-    let (older_source, older_native, archived): (bool, bool, i64) = sqlx::query_as(
+    let (legacy_source, legacy_native, archived): (bool, bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
                         WHERE workflow_name = 'agentic-loop' AND run_id = 'legacy-terminal'), \
                 EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
@@ -485,7 +485,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!((older_source, older_native, archived), (false, true, 2));
+    assert_eq!((legacy_source, legacy_native, archived), (false, true, 2));
     let custom_imported: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
          WHERE workflow_name = 'native-agent-stream-custom' \
@@ -495,7 +495,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     .await?;
     assert!(
         custom_imported,
-        "an unregistered native-looking name is older history"
+        "an unregistered native-looking name is legacy history"
     );
     let archived_snapshot: String = sqlx::query_scalar(
         "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \
@@ -505,7 +505,7 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     .await?;
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&archived_snapshot)?,
-        older_snapshot
+        legacy_snapshot
     );
     pool.close().await;
 

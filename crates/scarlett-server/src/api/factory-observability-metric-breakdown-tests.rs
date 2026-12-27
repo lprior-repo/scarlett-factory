@@ -345,7 +345,7 @@ async fn value_grouping_renders_js_number_strings_and_nulls_for_non_numeric_payl
 }
 
 #[tokio::test]
-async fn execution_source_grouping_falls_back_to_the_older_source_key() -> TestResult<()> {
+async fn execution_source_grouping_falls_back_to_the_legacy_source_key() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router();
@@ -353,9 +353,9 @@ async fn execution_source_grouping_falls_back_to_the_older_source_key() -> TestR
     let mut modern = metric(2.0, time);
     modern["executionSource"] = json!("offline");
     f.event("exec-modern", time, modern).await?;
-    let mut older_data = metric(3.0, time);
-    older_data["source"] = json!("offline");
-    f.event("exec-legacy", time, older_data).await?;
+    let mut legacy = metric(3.0, time);
+    legacy["source"] = json!("offline");
+    f.event("exec-legacy", time, legacy).await?;
     let result = breakdown(
         &router,
         json!({"name":["latency"],"groupBy":["executionSource"],"aggregation":"sum"}),

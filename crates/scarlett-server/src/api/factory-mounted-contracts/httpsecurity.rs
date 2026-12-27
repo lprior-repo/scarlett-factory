@@ -48,23 +48,6 @@ async fn sso_callback_never_redirects_to_another_site() -> TestResult {
 }
 
 #[tokio::test]
-async fn agent_card_urls_never_use_an_untrusted_host() -> TestResult {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let request = Request::builder()
-        .uri("/api/.well-known/code-agent/agent-card.json")
-        .header(header::HOST, "attacker.example")
-        .header("x-forwarded-host", "forwarded.example")
-        .body(Body::empty())?;
-    let response = router.oneshot(request).await?;
-    let body = to_bytes(response.into_body(), 65_536).await?;
-    let text = std::str::from_utf8(&body)?;
-    assert!(!text.contains("attacker.example"), "{text}");
-    assert!(!text.contains("forwarded.example"), "{text}");
-    Ok(())
-}
-
-#[tokio::test]
 async fn responses_carry_security_headers_and_docs_open_in_a_browser() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx)

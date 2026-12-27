@@ -416,7 +416,7 @@ pub async fn take_over(
     }
 }
 
-pub async fn import_older(
+pub async fn import_legacy(
     pool: &PgPool,
     thread_id: &str,
     runs: &[FactoryOpenRun],

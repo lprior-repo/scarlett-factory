@@ -20,10 +20,6 @@ pub struct ObserverLineContext {
     pub previous_time: Option<String>,
 }
 
-fn truthy(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !text.is_empty())
-}
-
 fn part_line(
     title: &str,
     body: &str,
@@ -31,7 +27,7 @@ fn part_line(
     previous_time: Option<&str>,
     always_show_time: bool,
 ) -> String {
-    let label = match truthy(time) {
+    let label = match crate::non_empty(time) {
         Some(time) if always_show_time || Some(time) != previous_time => format!("({time})"),
         _ => String::new(),
     };
@@ -51,7 +47,7 @@ pub fn format_observer_lines(
     let mut previous_time = context.previous_time.clone();
     let mut entries: Vec<String> = Vec::with_capacity(lines.len());
     for line in lines {
-        if let Some(date) = truthy(line.date)
+        if let Some(date) = crate::non_empty(line.date)
             && previous_date.as_deref() != Some(date)
         {
             entries.push(format!("{date}:"));
@@ -65,7 +61,7 @@ pub fn format_observer_lines(
             previous_time.as_deref(),
             line.always_show_time,
         ));
-        if let Some(time) = truthy(line.time) {
+        if let Some(time) = crate::non_empty(line.time) {
             previous_time = Some(time.to_owned());
         }
     }

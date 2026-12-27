@@ -15,7 +15,7 @@ const SUBSCRIPTION_COLUMNS: [&str; 9] = [
     "updated_at",
 ];
 
-const COPY_OLDER_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
+const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
 
 const READINESS_SQL: &str = "\
 SELECT \
@@ -189,7 +189,7 @@ pub async fn schema_ready(pool: &PgPool) -> Result<bool, sqlx::Error> {
         return Ok(true);
     }
     let done: bool = sqlx::query(MIGRATION_MARKER_SQL)
-        .bind(COPY_OLDER_BINDINGS_MIGRATION)
+        .bind(COPY_LEGACY_BINDINGS_MIGRATION)
         .fetch_one(pool)
         .await?
         .try_get("done")?;

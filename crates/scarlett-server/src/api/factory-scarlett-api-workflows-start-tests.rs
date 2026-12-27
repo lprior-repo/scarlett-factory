@@ -288,7 +288,7 @@ async fn get(router: &Router, path: &str) -> TestResult<Value> {
 }
 
 async fn assert_v2_only(pool: &PgPool, workflow: &str, run: &str) -> TestResult {
-    let older_data: i64 = sqlx::query_scalar(
+    let legacy: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow)
@@ -302,7 +302,7 @@ async fn assert_v2_only(pool: &PgPool, workflow: &str, run: &str) -> TestResult 
     .bind(run)
     .fetch_one(pool)
     .await?;
-    assert_eq!(older_data, 0, "workflow run must not create a V1 snapshot");
+    assert_eq!(legacy, 0, "workflow run must not create a V1 snapshot");
     assert_eq!(journal, 1, "workflow run must have one V2 journal row");
     Ok(())
 }
@@ -333,7 +333,7 @@ async fn assert_v2_row_count(
     run: &str,
     expected: i64,
 ) -> TestResult {
-    let older_data: i64 = sqlx::query_scalar(
+    let legacy: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow)
@@ -347,13 +347,13 @@ async fn assert_v2_row_count(
     .bind(run)
     .fetch_one(pool)
     .await?;
-    assert_eq!(older_data, 0, "workflow start must not create a V1 snapshot");
+    assert_eq!(legacy, 0, "workflow start must not create a V1 snapshot");
     assert_eq!(journal, expected);
     Ok(())
 }
 
 async fn assert_no_workflow_run(pool: &PgPool, workflow: &str, run: &str) -> TestResult {
-    let older_data: i64 = sqlx::query_scalar(
+    let legacy: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow)
@@ -367,7 +367,7 @@ async fn assert_no_workflow_run(pool: &PgPool, workflow: &str, run: &str) -> Tes
     .bind(run)
     .fetch_one(pool)
     .await?;
-    assert_eq!(older_data, 0);
+    assert_eq!(legacy, 0);
     assert_eq!(journal, 0);
     Ok(())
 }

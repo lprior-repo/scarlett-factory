@@ -133,7 +133,7 @@ pub(super) fn date_millis(value: &str) -> Option<i64> {
         .filter(|time| time.unsigned_abs() <= DATE_LIMIT_MS as u64)
 }
 
-// V8's older year-first comma form also comes from Date([year, month, day]).
+// V8's legacy year-first comma form also comes from Date([year, month, day]).
 // Handle unambiguous four-digit years here; shorter years use different rules.
 fn parse_comma_date(value: &str) -> Option<i64> {
     let mut fields = value
@@ -144,8 +144,8 @@ fn parse_comma_date(value: &str) -> Option<i64> {
         return None;
     }
     let year: i32 = year.parse().ok()?;
-    let month = older_date_field(fields.next()?)?;
-    let day = older_date_field(fields.next()?)?;
+    let month = legacy_date_field(fields.next()?)?;
+    let day = legacy_date_field(fields.next()?)?;
     if year < 1000 || !(1..=31).contains(&day) {
         return None;
     }
@@ -155,7 +155,7 @@ fn parse_comma_date(value: &str) -> Option<i64> {
         .map(|date| date.and_utc().timestamp_millis())
 }
 
-fn older_date_field(field: &str) -> Option<u32> {
+fn legacy_date_field(field: &str) -> Option<u32> {
     ((1..=2).contains(&field.len()) && field.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| field.parse().ok())
         .flatten()
@@ -324,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn older_comma_dates_use_unambiguous_year_month_day_and_roll_over() {
+    fn legacy_comma_dates_use_unambiguous_year_month_day_and_roll_over() {
         assert_eq!(date_millis("2026,2,10"), Some(1_770_681_600_000));
         assert_eq!(date_millis("2026, 02,30"), Some(1_772_409_600_000));
         assert_eq!(date_millis("2026,13,1"), None);

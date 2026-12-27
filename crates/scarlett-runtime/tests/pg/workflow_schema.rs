@@ -18,7 +18,7 @@ fn unique_schema(label: &str) -> Result<String, Box<dyn Error>> {
     ))
 }
 
-async fn create_older_tables(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
+async fn create_legacy_tables(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(&format!(
         "CREATE SCHEMA \"{schema}\"; CREATE TABLE \"{schema}\".scarlett_workflow_snapshot (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, snapshot TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, \"updatedAt\" TIMESTAMP NOT NULL, UNIQUE(workflow_name, run_id)); CREATE TABLE \"{schema}\".scarlett_workflow_runs (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, \"resourceId\" TEXT, \"threadId\" TEXT, status TEXT NOT NULL, header JSONB NOT NULL, \"lastSeq\" INTEGER NOT NULL, \"startStateSeq\" INTEGER NOT NULL, \"stateShared\" BOOLEAN NOT NULL, \"runToken\" TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(), \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(workflow_name, run_id)); CREATE TABLE \"{schema}\".scarlett_workflow_run_entries (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, step_id TEXT, payload JSONB, PRIMARY KEY(workflow_name, run_id, seq))"
     ))
@@ -34,19 +34,19 @@ async fn create_older_tables(pool: &PgPool, schema: &str) -> Result<(), sqlx::Er
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
-async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result<(), Box<dyn Error>>
+async fn initializes_fresh_schema_and_additively_upgrades_legacy_rows() -> Result<(), Box<dyn Error>>
 {
     let pool = support::pool().await?;
     let fresh = unique_schema("fresh")?;
-    let older_data = unique_schema("legacy")?;
+    let legacy = unique_schema("legacy")?;
     let (first, second) = tokio::join!(
         initialize_workflow_schema_in(&pool, &fresh),
         initialize_workflow_schema_in(&pool, &fresh)
     );
     first?;
     second?;
-    create_older_tables(&pool, &older_data).await?;
-    initialize_workflow_schema_in(&pool, &older_data).await?;
+    create_legacy_tables(&pool, &legacy).await?;
+    initialize_workflow_schema_in(&pool, &legacy).await?;
 
     let fresh_snapshot_type: String = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'scarlett_workflow_snapshot' AND column_name = 'snapshot'",
@@ -86,24 +86,24 @@ async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result
             .any(|definition| definition.contains("jsonb_path_query_first"))
     );
 
-    let older_snapshot_type: String = sqlx::query_scalar(
+    let legacy_snapshot_type: String = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'scarlett_workflow_snapshot' AND column_name = 'snapshot'",
     )
-    .bind(&older_data)
+    .bind(&legacy)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(older_snapshot_type, "text");
-    let older_value: String = sqlx::query_scalar(
-        &format!("SELECT snapshot FROM \"{older_data}\".scarlett_workflow_snapshot WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
+    assert_eq!(legacy_snapshot_type, "text");
+    let legacy_value: String = sqlx::query_scalar(
+        &format!("SELECT snapshot FROM \"{legacy}\".scarlett_workflow_snapshot WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
     )
     .fetch_one(&pool)
     .await?;
     assert_eq!(
-        older_value,
+        legacy_value,
         r#"{"status":"suspended","agentId":"legacy-agent","owner":"legacy-owner"}"#
     );
-    let older_running: bool = sqlx::query_scalar(&format!(
-        "SELECT (snapshot::jsonb)->>'status' = 'running' FROM \"{older_data}\".scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND (snapshot::jsonb)->>'agentId'=$3 AND (snapshot::jsonb)->>'owner'=$4"
+    let legacy_running: bool = sqlx::query_scalar(&format!(
+        "SELECT (snapshot::jsonb)->>'status' = 'running' FROM \"{legacy}\".scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND (snapshot::jsonb)->>'agentId'=$3 AND (snapshot::jsonb)->>'owner'=$4"
     ))
     .bind("legacy-flow")
     .bind("legacy-run")
@@ -111,26 +111,26 @@ async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result
     .bind("legacy-owner")
     .fetch_one(&pool)
     .await?;
-    assert!(!older_running);
-    let keeps_older_dates: bool = sqlx::query_scalar(&format!(
-        "SELECT \"createdAtZ\" IS NULL AND \"updatedAtZ\" IS NULL FROM \"{older_data}\".scarlett_workflow_snapshot WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"
+    assert!(!legacy_running);
+    let keeps_legacy_dates: bool = sqlx::query_scalar(&format!(
+        "SELECT \"createdAtZ\" IS NULL AND \"updatedAtZ\" IS NULL FROM \"{legacy}\".scarlett_workflow_snapshot WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"
     )).fetch_one(&pool).await?;
-    assert!(keeps_older_dates);
+    assert!(keeps_legacy_dates);
     let resource_id_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'scarlett_workflow_snapshot' AND column_name = 'resourceId')",
     )
-    .bind(&older_data)
+    .bind(&legacy)
     .fetch_one(&pool)
     .await?;
     assert!(resource_id_exists);
     let run_state: (i32, i32, i32) = sqlx::query_as(
-        &format!("SELECT \"stateSeq\", \"statePatchCount\", \"statePatchBytes\" FROM \"{older_data}\".scarlett_workflow_runs WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
+        &format!("SELECT \"stateSeq\", \"statePatchCount\", \"statePatchBytes\" FROM \"{legacy}\".scarlett_workflow_runs WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
     )
     .fetch_one(&pool)
     .await?;
     assert_eq!(run_state, (0, 0, 0));
     let entry: (i32, serde_json::Value) = sqlx::query_as(
-        &format!("SELECT seq, payload FROM \"{older_data}\".scarlett_workflow_run_entries WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
+        &format!("SELECT seq, payload FROM \"{legacy}\".scarlett_workflow_run_entries WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"),
     )
     .fetch_one(&pool)
     .await?;
@@ -138,7 +138,7 @@ async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result
     sqlx::query(&format!("DROP SCHEMA \"{fresh}\" CASCADE"))
         .execute(&pool)
         .await?;
-    sqlx::query(&format!("DROP SCHEMA \"{older_data}\" CASCADE"))
+    sqlx::query(&format!("DROP SCHEMA \"{legacy}\" CASCADE"))
         .execute(&pool)
         .await?;
     Ok(())
@@ -167,7 +167,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
         .execute(&pool)
         .await?;
 
-    // Simulate the older database: the index over the whole payload column.
+    // Simulate the legacy database: the index over the whole payload column.
     sqlx::raw_sql(&format!(
         "CREATE TABLE \"{s}\".scarlett_workflow_run_entries (\
              workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, \
@@ -183,7 +183,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     let wrong = state_base_index_def(&pool, &schema).await?;
     assert!(
         wrong.as_deref().is_some_and(|d| d.contains("(payload)")),
-        "expected older whole-payload index, got {wrong:?}"
+        "expected legacy whole-payload index, got {wrong:?}"
     );
 
     initialize_workflow_schema_in(&pool, &schema).await?;
@@ -198,7 +198,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     );
     assert!(
         !repaired.contains("(payload)"),
-        "older definition kept: {repaired}"
+        "legacy definition kept: {repaired}"
     );
 
     let oid: i64 = sqlx::query_scalar(
@@ -253,7 +253,7 @@ async fn state_base_index_is_repaired_and_stable_across_boots() -> Result<(), Bo
     .execute(&pool)
     .await?;
 
-    // A fresh schema (never had the older index) gets the right definition.
+    // A fresh schema (never had the legacy index) gets the right definition.
     let fresh_schema = unique_schema("idxfresh");
     let fresh_schema = fresh_schema?;
     initialize_workflow_schema_in(&pool, &fresh_schema).await?;

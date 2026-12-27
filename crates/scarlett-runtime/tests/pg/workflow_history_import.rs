@@ -22,7 +22,7 @@ use sqlx::PgPool;
 #[path = "support/mod.rs"]
 mod support;
 
-const OLDER_SCHEMA: &str = r#"
+const LEGACY_SCHEMA: &str = r#"
 CREATE SCHEMA legacy;
 CREATE TABLE legacy.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
@@ -37,11 +37,11 @@ CREATE TABLE legacy.scarlett_workflow_snapshot (
 
 async fn setup(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     initialize_public_workflow_schema(pool).await?;
-    sqlx::raw_sql(OLDER_SCHEMA).execute(pool).await?;
+    sqlx::raw_sql(LEGACY_SCHEMA).execute(pool).await?;
     Ok(())
 }
 
-async fn insert_older(
+async fn insert_legacy(
     pool: &PgPool,
     workflow: &str,
     run: &str,
@@ -62,7 +62,7 @@ async fn insert_older(
     Ok(())
 }
 
-async fn insert_public_older(
+async fn insert_public_legacy(
     pool: &PgPool,
     workflow: &str,
     run: &str,
@@ -119,7 +119,7 @@ async fn run_expired_owner_lock_order_case(
     run_id: &'static str,
     checkpoint_writer: bool,
 ) -> Result<(), Box<dyn Error>> {
-    insert_older(
+    insert_legacy(
         pool,
         workflow,
         run_id,
@@ -127,7 +127,7 @@ async fn run_expired_owner_lock_order_case(
         "2024-01-01 00:00:00",
     )
     .await
-    .map_err(|error| std::io::Error::other(format!("insert test older snapshot: {error}")))?;
+    .map_err(|error| std::io::Error::other(format!("insert test legacy snapshot: {error}")))?;
     let expired = claim_run_ownership(pool, run_id, "expired-writer", 0, false, None)
         .await
         .map_err(|error| std::io::Error::other(format!("claim expired owner: {error}")))?;
@@ -244,7 +244,7 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
                 "__state": {"counter": 2}
             }
         });
-        insert_older(
+        insert_legacy(
             &pool,
             "legacy-flow",
             "legacy-run",
@@ -372,7 +372,7 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
         for workflow in ["native-wins", "legacy-wins"] {
-            insert_older(
+            insert_legacy(
                 &pool,
                 workflow,
                 "run",
@@ -466,7 +466,7 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
-        insert_public_older(
+        insert_public_legacy(
             &pool,
             "legacy-winner",
             "run",
@@ -474,7 +474,7 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
             "2024-01-01 00:00:00",
         )
         .await?;
-        insert_public_older(
+        insert_public_legacy(
             &pool,
             "native-winner",
             "run",
@@ -517,14 +517,14 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
             .fetch_one(&pool)
             .await?;
         assert_eq!(remaining, 0);
-        let older_archive: Value = sqlx::query_scalar(
+        let legacy_archive: Value = sqlx::query_scalar(
             "SELECT displaced_native FROM public.scarlett_workflow_v1_retired \
              WHERE source_schema = 'public' AND workflow_name = 'legacy-winner' AND run_id = 'run'",
         )
         .fetch_one(&pool)
         .await?;
-        assert_eq!(older_archive["run"]["runToken"], "native-old-token");
-        assert_eq!(older_archive["entries"][0]["step_id"], "native-step");
+        assert_eq!(legacy_archive["run"]["runToken"], "native-old-token");
+        assert_eq!(legacy_archive["entries"][0]["step_id"], "native-step");
         let native_loser: String = sqlx::query_scalar(
             "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \
              WHERE source_schema = 'public' AND workflow_name = 'native-winner' AND run_id = 'run'",
@@ -556,7 +556,7 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
-        insert_public_older(&pool, "active", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
+        insert_public_legacy(&pool, "active", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
         claim_run_ownership(&pool, "run", "active-page-owner", 60_000, false, None).await?;
         assert!(matches!(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
@@ -573,7 +573,7 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             .execute(&pool)
             .await?;
 
-        insert_public_older(&pool, "nonterminal-v1", "run", json!({"status":"running"}), "2024-01-01 00:00:00").await?;
+        insert_public_legacy(&pool, "nonterminal-v1", "run", json!({"status":"running"}), "2024-01-01 00:00:00").await?;
         assert!(matches!(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
             Err(WorkflowHistoryImportError::NonTerminalStatus { .. })
@@ -589,8 +589,8 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
         sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot DROP CONSTRAINT public_scarlett_workflow_snapshot_workflow_name_run_id_key")
             .execute(&pool)
             .await?;
-        insert_public_older(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
-        insert_public_older(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-02 00:00:00").await?;
+        insert_public_legacy(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
+        insert_public_legacy(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-02 00:00:00").await?;
         assert!(matches!(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
             Err(WorkflowHistoryImportError::AmbiguousRunKey { .. })
@@ -628,7 +628,7 @@ async fn expired_owner_fenced_writers_follow_import_lock_order() -> Result<(), B
 async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
-        insert_older(
+        insert_legacy(
             &pool,
             "active",
             "active-run",
@@ -636,7 +636,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
             "2024-01-01 00:00:00",
         )
         .await?;
-        insert_older(
+        insert_legacy(
             &pool,
             "shared",
             "shared-run",
@@ -644,7 +644,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
             "2024-01-01 00:00:00",
         )
         .await?;
-        insert_older(
+        insert_legacy(
             &pool,
             "expired",
             "expired-run",
@@ -677,7 +677,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         )
         .execute(&pool)
         .await?;
-        insert_older(
+        insert_legacy(
             &pool,
             "shared-base",
             "shared-base-run",
@@ -723,11 +723,11 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         .await?;
         assert_eq!(
             import_workflow_history_v1(&pool, "legacy", "shared", "shared-run").await?,
-            WorkflowHistoryImportOutcome::OlderWinnerBlockedBySharedState,
+            WorkflowHistoryImportOutcome::LegacyWinnerBlockedBySharedState,
         );
         assert_eq!(
             import_workflow_history_v1(&pool, "legacy", "shared-base", "shared-base-run").await?,
-            WorkflowHistoryImportOutcome::OlderWinnerBlockedBySharedState,
+            WorkflowHistoryImportOutcome::LegacyWinnerBlockedBySharedState,
         );
         let unchanged: (Value, String) = sqlx::query_as(
             "SELECT header, \"runToken\" FROM public.scarlett_workflow_runs \
@@ -736,12 +736,12 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         .fetch_one(&pool)
         .await?;
         assert_eq!(unchanged, (json!({}), "shared-native".to_owned()));
-        let older_run_count: i64 = sqlx::query_scalar(
+        let legacy_run_count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'active'",
         )
         .fetch_one(&pool)
         .await?;
-        assert_eq!(older_run_count, 0);
+        assert_eq!(legacy_run_count, 0);
         assert_eq!(
             import_workflow_history_v1(&pool, "legacy", "expired", "expired-run").await?,
             WorkflowHistoryImportOutcome::Imported { entries: 0 },

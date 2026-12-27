@@ -97,6 +97,9 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
+#[path = "factory-credential-writer.rs"]
+#[allow(dead_code)]
+mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 pub(crate) mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -253,8 +256,6 @@ pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]
 mod factory_observability_trace_aggregate;
-#[path = "factory-scarlett-api-a2a.rs"]
-mod factory_scarlett_api_a2a;
 #[path = "factory-scarlett-api-gate.rs"]
 mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]
@@ -394,12 +395,15 @@ mod factory_scarlett_api_workspaces;
 #[path = "factory-scarlett-model-dispatch.rs"]
 mod factory_scarlett_model_dispatch;
 #[path = "factory-scarlett-task-ids.rs"]
+#[allow(dead_code)]
 mod factory_scarlett_task_ids;
 #[path = "factory-scarlett-task-list.rs"]
+#[allow(dead_code)]
 mod factory_scarlett_task_list;
 #[path = "factory-scarlett-task-state.rs"]
 mod factory_scarlett_task_state;
 #[path = "factory-scarlett-task-store.rs"]
+#[allow(dead_code)]
 mod factory_scarlett_task_store;
 #[path = "factory-scarlett-task-tools.rs"]
 mod factory_scarlett_task_tools;
@@ -618,7 +622,7 @@ mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
 pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
-pub(crate) use factory_work_item_split_pass::complete_older_split;
+pub(crate) use factory_work_item_split_pass::complete_legacy_split;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-transition.rs"]
@@ -778,7 +782,7 @@ pub struct ProjectReads {
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "only tests observe the older copy window")
+        expect(dead_code, reason = "only tests observe the legacy copy window")
     )]
     pub(crate) split_window: SplitWindow,
 }
@@ -938,6 +942,7 @@ pub(crate) mod original {
 
     #[derive(Clone)]
     pub enum Original {
+        #[allow(dead_code)]
         Comparison(Infallible),
         Disabled,
     }

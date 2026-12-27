@@ -5,7 +5,7 @@ use crate::linear::queries::{
     COMMENT_CREATE, ISSUE_DETAIL, ISSUE_FIELDS, PAGE_INFO, PROJECTS, TEAMS, UPDATE_ISSUE_STATE,
     VIEWER,
 };
-use crate::linear::transport::{LinearHttp, run, truthy};
+use crate::linear::transport::{LinearHttp, run};
 
 pub const ACTIVE_ISSUE_STATE_TYPES: [&str; 4] = ["triage", "backlog", "unstarted", "started"];
 
@@ -155,7 +155,7 @@ impl Client<'_> {
             Err(error) if error.is_root_not_found("issue") => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(issue) = data.get("issue").filter(|v| truthy(v)) else {
+        let Some(issue) = data.get("issue").filter(|v| v.is_object()) else {
             return Ok(None);
         };
         let mut mapped = to_issue(issue)?;
@@ -174,8 +174,8 @@ impl Client<'_> {
             json!({ "input": { "issueId": issue_id, "body": body } }),
         )?;
         let result = child(&data, "commentCreate").map_err(|_| LinearError::DidNotAcceptComment)?;
-        match result.get("comment").filter(|c| truthy(c)) {
-            Some(comment) if truthy(&pick_one(result, "success")) => to_comment(comment),
+        match result.get("comment").filter(|c| c.is_object()) {
+            Some(comment) if pick_one(result, "success") == true => to_comment(comment),
             _ => Err(LinearError::DidNotAcceptComment),
         }
     }
@@ -187,7 +187,7 @@ impl Client<'_> {
         )?;
         let accepted = data
             .get("issueUpdate")
-            .is_some_and(|update| truthy(&pick_one(update, "success")));
+            .is_some_and(|update| pick_one(update, "success") == true);
         if accepted {
             Ok(())
         } else {
@@ -204,7 +204,7 @@ struct PageInfo {
 impl PageInfo {
     fn of(page_info: &Value) -> Self {
         Self {
-            has_next: page_info.get("hasNextPage").is_some_and(truthy),
+            has_next: page_info.get("hasNextPage").and_then(Value::as_bool) == Some(true),
             end: page_info
                 .get("endCursor")
                 .and_then(Value::as_str)

@@ -444,7 +444,7 @@ async fn multipart_score_uses_last_field_and_decodes_json_filters() -> TestResul
 }
 
 #[tokio::test]
-async fn timestamp_coercion_accepts_older_date_and_rejects_submillisecond_midnight()
+async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midnight()
 -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
@@ -452,8 +452,8 @@ async fn timestamp_coercion_accepts_older_date_and_rejects_submillisecond_midnig
         .await?;
     f.event("score", "matching", "2026-02-10T00:00:00Z", score(2.0))
         .await?;
-    let older_data = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":[2026,2,"10 GMT"]}}});
-    assert_eq!(aggregate(&router, older_data).await?, json!({"value":2}));
+    let legacy = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":[2026,2,"10 GMT"]}}});
+    assert_eq!(aggregate(&router, legacy).await?, json!({"value":2}));
 
     let invalid = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":"2026-02-10T24:00:00.0001Z"}}});
     let (status, result) = send(&router, Body::from(invalid.to_string()), None).await?;
@@ -466,20 +466,20 @@ async fn timestamp_coercion_accepts_older_date_and_rejects_submillisecond_midnig
 }
 
 #[tokio::test]
-async fn score_timestamp_domain_and_older_source_match_storage() -> TestResult<()> {
+async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    let older_data = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
-    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", older_data(2))
+    let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
+    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
         .await?;
     f.event(
         "score",
         "within-ms",
         "2026-02-10T00:00:00.123999Z",
-        older_data(5),
+        legacy(5),
     )
     .await?;
-    let mut conflicting = older_data(11);
+    let mut conflicting = legacy(11);
     conflicting["executionSource"] = json!("manual");
     f.event(
         "score",

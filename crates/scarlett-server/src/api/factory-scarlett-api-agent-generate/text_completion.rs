@@ -342,8 +342,8 @@ pub(super) fn stream_payload(
         "headers":ctx.provider_headers,
         "messages":assistant_messages
     });
-    let older_data = terminal.is_none() && !matches!(provider, AgentProvider::Chat(_));
-    if older_data {
+    let legacy = terminal.is_none() && !matches!(provider, AgentProvider::Chat(_));
+    if legacy {
         response_data["modelVersion"] = json!("v2");
         response_data["modelProvider"] = json!(model_provider);
     }
@@ -364,7 +364,7 @@ pub(super) fn stream_payload(
     if let Some(reason) = terminal {
         step_result["reason"] = json!(stream_finish_reason(provider, reason));
         step_result["rawReason"] = json!(reason);
-    } else if !older_data {
+    } else if !legacy {
         step_result["reason"] = json!("other");
     }
     if provider == AgentProvider::Chat(ChatProvider::OpenRouter) {
@@ -396,7 +396,7 @@ pub(super) fn stream_payload(
         } else {
             metadata["providerMetadata"] = value;
         }
-    } else if older_data {
+    } else if legacy {
         metadata["modelVersion"] = json!("v2");
         metadata["modelProvider"] = json!(model_provider);
     }

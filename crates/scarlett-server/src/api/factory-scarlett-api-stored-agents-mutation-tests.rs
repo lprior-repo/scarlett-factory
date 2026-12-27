@@ -272,30 +272,30 @@ async fn replayed_activation_and_patch_preserve_updated_at() -> Result<(), TestE
     sqlx::query(r#"UPDATE scarlett_agents SET metadata=NULL,"updatedAt"=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE id='subject'"#)
         .execute(&app.pool)
         .await?;
-    let older_before = snapshot(&app.pool, "subject").await?;
+    let legacy_before = snapshot(&app.pool, "subject").await?;
     assert_eq!(
-        older_before.0.as_ref().map(|agent| &agent["metadata"]),
+        legacy_before.0.as_ref().map(|agent| &agent["metadata"]),
         Some(&Value::Null)
     );
-    let older_timestamp = timestamp(&older_before.0).ok_or("missing older timestamp")?;
-    let (status, older_patch) = app
+    let legacy_timestamp = timestamp(&legacy_before.0).ok_or("missing legacy timestamp")?;
+    let (status, legacy_patch) = app
         .send(
             Method::PATCH,
             AGENT,
             Some(json!({"instructions":"initial instructions"})),
         )
         .await?;
-    assert_eq!(status, StatusCode::OK, "{older_patch}");
-    let older_after = snapshot(&app.pool, "subject").await?;
+    assert_eq!(status, StatusCode::OK, "{legacy_patch}");
+    let legacy_after = snapshot(&app.pool, "subject").await?;
     assert_eq!(
-        timestamp(&older_after.0).as_deref(),
-        Some(older_timestamp.as_str())
+        timestamp(&legacy_after.0).as_deref(),
+        Some(legacy_timestamp.as_str())
     );
     assert_eq!(
-        older_after.0.as_ref().map(|agent| &agent["metadata"]),
+        legacy_after.0.as_ref().map(|agent| &agent["metadata"]),
         Some(&Value::Null)
     );
-    assert_eq!(older_after.1, older_before.1);
+    assert_eq!(legacy_after.1, legacy_before.1);
 
     let patch = json!({
         "instructions":"changed once",
@@ -933,29 +933,29 @@ async fn assert_create_and_patch_rollback(
 }
 
 #[tokio::test]
-async fn restore_accepts_valid_older_and_fresh_snapshots() -> Result<(), TestError> {
+async fn restore_accepts_valid_legacy_and_fresh_snapshots() -> Result<(), TestError> {
     let app = Mounted::start().await?;
-    let older_data = app.seed_agent().await?;
-    let older_snapshot = sqlx::query_scalar::<_, Value>(
+    let legacy = app.seed_agent().await?;
+    let legacy_snapshot = sqlx::query_scalar::<_, Value>(
         r#"SELECT to_jsonb(v) FROM scarlett_agent_versions v WHERE id=$1"#,
     )
-    .bind(&older_data)
+    .bind(&legacy)
     .fetch_one(&app.pool)
     .await?;
-    assert_eq!(older_snapshot["description"], Value::Null);
-    let restore = format!("{AGENTS}/subject/versions/{older_data}/restore");
-    let (status, restored_older) = app.send(Method::POST, &restore, None).await?;
-    assert_eq!(status, StatusCode::OK, "{restored_older}");
+    assert_eq!(legacy_snapshot["description"], Value::Null);
+    let restore = format!("{AGENTS}/subject/versions/{legacy}/restore");
+    let (status, restored_legacy) = app.send(Method::POST, &restore, None).await?;
+    assert_eq!(status, StatusCode::OK, "{restored_legacy}");
     assert_eq!(
-        restored_older["model"],
+        restored_legacy["model"],
         json!({"provider":"openai","name":"gpt-4o-mini"})
     );
-    assert_eq!(restored_older["instructions"], "initial instructions");
-    assert_eq!(restored_older["changeMessage"], "Restored from version 1");
-    let (_, older_versions) = snapshot(&app.pool, "subject").await?;
-    assert_eq!(older_versions.len(), 2);
-    assert_eq!(older_versions[1]["model"], older_snapshot["model"]);
-    assert_eq!(older_versions[1]["instructions"], "initial instructions");
+    assert_eq!(restored_legacy["instructions"], "initial instructions");
+    assert_eq!(restored_legacy["changeMessage"], "Restored from version 1");
+    let (_, legacy_versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(legacy_versions.len(), 2);
+    assert_eq!(legacy_versions[1]["model"], legacy_snapshot["model"]);
+    assert_eq!(legacy_versions[1]["instructions"], "initial instructions");
 
     let fresh = json!({
         "id":"fresh-restore",

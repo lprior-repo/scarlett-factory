@@ -344,7 +344,7 @@ async fn targeted_run_rechecks_experiment_pin_even_if_the_same_item_is_visible()
 }
 
 #[tokio::test]
-async fn targeted_run_older_null_pin_uses_only_the_live_revision() -> TestResult {
+async fn targeted_run_legacy_null_pin_uses_only_the_live_revision() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;
     let first = json!({"phase":"outputStep","messages":[],"stepNumber":1});

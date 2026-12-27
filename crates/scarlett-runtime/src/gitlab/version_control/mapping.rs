@@ -11,20 +11,10 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|float| float != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 pub fn display_name(user: Option<&Value>) -> Value {
     if let Some(username) = user
         .and_then(|user| user.get("username"))
-        .filter(|username| truthy(username))
+        .filter(|username| crate::non_empty_str(username).is_some())
     {
         return username.clone();
     }
@@ -97,7 +87,11 @@ fn copy_optional(target: &mut Map<String, Value>, key: &str, value: Option<Value
 pub fn to_pull_request(merge_request: &Value) -> Value {
     let mut out = Map::new();
     let state = merge_request.get("state").and_then(Value::as_str);
-    let merged = state == Some("merged") || merge_request.get("merged_at").is_some_and(truthy);
+    let merged = state == Some("merged")
+        || merge_request
+            .get("merged_at")
+            .and_then(crate::non_empty_str)
+            .is_some();
     out.insert(
         "id".into(),
         Value::String(js_string(merge_request.get("iid"))),

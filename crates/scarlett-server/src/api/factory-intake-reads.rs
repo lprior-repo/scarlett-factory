@@ -144,7 +144,7 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
         let Some(selection) = config.get(*integration) else {
             continue;
         };
-        if !js_truthy(selection.get("enabled")) {
+        if selection.get("enabled").and_then(Value::as_bool) != Some(true) {
             continue;
         }
         let Some(source_ids) = selection.get("sourceIds").and_then(Value::as_array) else {
@@ -257,16 +257,6 @@ fn write_js_value_to_string(value: &Value) -> String {
     let mut out = String::new();
     write_js_value(value, &mut out);
     out
-}
-
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
-    }
 }
 
 fn decode_cursor_query(query: &str) -> Result<BTreeMap<String, String>, ListedError> {

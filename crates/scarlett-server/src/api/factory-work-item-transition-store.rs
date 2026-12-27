@@ -1977,7 +1977,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn older_goal_and_subscription_block_only_a_move_that_starts_a_run()
+    async fn legacy_goal_and_subscription_block_only_a_move_that_starts_a_run()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_phase_goal").await? else {
             return Ok(());

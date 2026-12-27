@@ -5,7 +5,7 @@
 //! never made, and the terminal payload is read through a chunk-bounded
 //! fold for every status, success and failure alike.
 //!
-//! Isolation from the older path: rig-core's `HttpClientExt::send` cannot
+//! Isolation from the legacy path: rig-core's `HttpClientExt::send` cannot
 //! express a body size cap or a per-request read deadline, so both RigHttp
 //! transports drive the same reqwest crate directly (via the `rig_reqwest`
 //! re-export; one reqwest 0.13.5 instance resolves the lockfile):

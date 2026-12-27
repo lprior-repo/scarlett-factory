@@ -629,7 +629,7 @@ async fn retired_review_preview_uses_pull_request_card_and_rejects_explicit_crea
     let created = post(
         &router,
         &format!("/web/factory/projects/{project}/work-items"),
-        json!({"title":"Retained older review", "board":"review"}),
+        json!({"title":"Retained legacy review", "board":"review"}),
     )
     .await?;
     assert_eq!(created.status(), StatusCode::UNPROCESSABLE_ENTITY);

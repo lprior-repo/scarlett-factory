@@ -541,7 +541,7 @@ async fn mounted_metric_discovery_rejects_missing_and_repeated_params_in_schema_
             ],
         ),
         // The landing mount routes metric discovery straight to read_metric and
-        // dropped the older both-issues precheck, so a lone missing labelKey
+        // dropped the legacy both-issues precheck, so a lone missing labelKey
         // reports only labelKey, exactly as candidate validate_metric does.
         (
             VALUES_PATH,

@@ -2,7 +2,6 @@
 
 pub mod admission;
 pub mod board_engine;
-pub mod board_workflow;
 pub mod catalog;
 pub mod contracts;
 pub mod daily;

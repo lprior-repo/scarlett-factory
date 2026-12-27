@@ -286,7 +286,7 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
 }
 
 #[tokio::test]
-async fn merged_pull_request_delivery_tolerates_older_plaintext_and_deduplicates_replay()
+async fn merged_pull_request_delivery_tolerates_legacy_plaintext_and_deduplicates_replay()
 -> TestResult {
     let fx = fixture().await?;
     let router = github_router(&fx).await?;
@@ -364,12 +364,12 @@ async fn merged_pull_request_delivery_tolerates_older_plaintext_and_deduplicates
         assert_eq!(subscription_status, "merged", "attempt {attempt}: {reply}");
         assert_eq!(reply["ignored"], true, "attempt {attempt}: {reply}");
     }
-    let older_data: String = sqlx::query_scalar(
+    let legacy: String = sqlx::query_scalar(
         "SELECT content FROM scarlett_messages WHERE id='7b700000-0000-4000-8000-000000000001'",
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(older_data, "older assistant plaintext");
+    assert_eq!(legacy, "legacy assistant plaintext");
     let announcements: Vec<String> = sqlx::query_scalar(
         r#"SELECT content FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"='local' AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$2"#,
     )

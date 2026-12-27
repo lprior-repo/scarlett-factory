@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::auth::credentials::{credential_label, get_auth_provider_id};
 use crate::turn::FactoryError;
 use crate::turn::ports::{CredentialAuthority, CredentialScope, CredentialStore};
-use crate::turn::provider_ids::normalize_older_provider_id;
+use crate::turn::provider_ids::normalize_legacy_provider_id;
 use crate::turn::request::RequestContext;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub fn run_credential(
         return Ok(None);
     };
     let sdk_provider_root = provider.split_once('.').map_or(provider, |(root, _)| root);
-    let auth_provider = normalize_older_provider_id(sdk_provider_root);
+    let auth_provider = normalize_legacy_provider_id(sdk_provider_root);
     let Some(credential) = store.get(get_auth_provider_id(auth_provider))? else {
         return Ok(None);
     };

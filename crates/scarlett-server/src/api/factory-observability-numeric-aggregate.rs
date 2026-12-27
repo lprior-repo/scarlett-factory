@@ -230,7 +230,7 @@ pub(super) enum PeriodSource {
 }
 
 impl PeriodSource {
-    pub(super) fn truthy(&self) -> bool {
+    pub(super) fn is_present(&self) -> bool {
         match self {
             Self::Body(_) => true,
             Self::QueryStr(text) => !text.is_empty(),

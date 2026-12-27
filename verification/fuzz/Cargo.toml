@@ -46,7 +46,6 @@ bench = false
 name = "offline_smoke"
 path = "examples/offline_smoke.rs"
 
-
 [[bin]]
 name = "scores_json"
 path = "fuzz_targets/scores_json.rs"
@@ -64,13 +63,6 @@ bench = false
 [[bin]]
 name = "decision_query"
 path = "fuzz_targets/decision_query.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "run_body"
-path = "fuzz_targets/run_body.rs"
 test = false
 doc = false
 bench = false

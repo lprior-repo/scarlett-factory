@@ -89,7 +89,7 @@ pub async fn lookup_gitlab_intake(
         .read_work_item(&connection_id, &link.project_id, kind, item.iid)
         .await
     {
-        Ok(work_item) => work_item.filter(js_truthy),
+        Ok(work_item) => work_item.filter(Value::is_object),
         Err(_) => None,
     };
     let Some(work_item) = work_item else {
@@ -210,7 +210,7 @@ fn external_source_value(merge_request: bool, source_key: &str, url: Option<&Val
         }),
     );
     source.insert("externalId".to_owned(), json!(source_key));
-    if let Some(url) = url.filter(|value| js_truthy(value)) {
+    if let Some(url) = url.filter(|value| crate::non_empty_str(value).is_some()) {
         source.insert("url".to_owned(), url.clone());
     }
     Value::Object(source)
@@ -258,7 +258,7 @@ async fn shared_metadata(
     let author = work_item
         .get("author")
         .and_then(|author| author.get("username"))
-        .filter(|value| js_truthy(value));
+        .filter(|value| crate::non_empty_str(value).is_some());
     let trusted = match author {
         Some(name) => {
             let level = match ports
@@ -367,7 +367,7 @@ fn usernames(users: Option<&Value>) -> Result<Vec<Value>, Failure> {
             Value::Null => Err(Failure(NULL_ELEMENT_READ.to_owned())),
             _ => Ok(user
                 .get("username")
-                .filter(|value| js_truthy(value))
+                .filter(|value| crate::non_empty_str(value).is_some())
                 .cloned()),
         })
         .collect::<Result<Vec<_>, _>>()
@@ -381,18 +381,6 @@ fn non_null(value: Option<&Value>) -> Option<&Value> {
 fn path_get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
     path.iter()
         .try_fold(value, |current, key| current.get(*key))
-}
-
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number
-            .as_f64()
-            .is_some_and(|number| number != 0.0 && !number.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 fn identifier_number(value: f64) -> String {

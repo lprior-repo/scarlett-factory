@@ -1,5 +1,5 @@
 use scarlett_runtime::github::intake_lookup::{Failure, GitHubIntakePorts, Read};
-use scarlett_runtime::github::js::{js_number_string, js_to_string, js_truthy};
+use scarlett_runtime::github::js::{js_number_string, js_to_string};
 use scarlett_runtime::github::rest::{encode_path_segment, split_repo_full_name};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -122,11 +122,7 @@ impl GitHubIntakePorts for GithubIntake<'_> {
 }
 
 fn issue_state(issue: IssueBody) -> Option<Value> {
-    if issue
-        .pull_request
-        .as_ref()
-        .is_some_and(|pull| js_truthy(Some(pull)))
-    {
+    if issue.pull_request.as_ref().is_some_and(Value::is_object) {
         return None;
     }
     let mut state = json!({

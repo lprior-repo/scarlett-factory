@@ -162,12 +162,12 @@ async fn voice_startup_migration_is_idempotent_and_preserves_saved_settings() ->
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(quota_tables, (true, true));
-    let older_slot: (bool, bool) = sqlx::query_as(
+    let legacy_slot: (bool, bool) = sqlx::query_as(
         "SELECT reservation_id IS NULL, reserved_until IS NULL FROM voice_live_mint_quota_slots WHERE org_id = 'legacy' AND user_id = 'user' AND slot = 0",
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(older_slot, (true, true));
+    assert_eq!(legacy_slot, (true, true));
     Ok(())
 }
 

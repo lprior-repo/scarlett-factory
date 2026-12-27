@@ -168,13 +168,13 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
         "\u{feff}bom-tag\u{feff}",
         "\u{0085}nel-tag\u{0085}"
     ]);
-    let older_tags = json!({"legacy":"shape"});
+    let legacy_tags = json!({"legacy":"shape"});
     insert_root_with_stored_tags(
         &fx.pool,
         "svg1n03-trace-a",
         "svg1n03-span-a",
         "svg1n03-resource",
-        older_tags.clone(),
+        legacy_tags.clone(),
         json!({"fixture":"legacy-known-data"}),
     )
     .await?;
@@ -249,7 +249,7 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
     assert_eq!(
         stored_tags,
         vec![
-            ("svg1n03-span-a".to_owned(), older_tags),
+            ("svg1n03-span-a".to_owned(), legacy_tags),
             ("svg1n03-span-array".to_owned(), array_tags),
         ],
         "GET projections canonicalize tags without rewriting stored JSON"

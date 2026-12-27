@@ -327,7 +327,7 @@ enum End {
 enum Completion {
     Responses(Value),
     Messages { response: Value, text: String },
-    OlderMessages,
+    LegacyMessages,
 }
 
 impl Completion {
@@ -338,7 +338,7 @@ impl Completion {
                 text: output_text(response).unwrap_or_default(),
             },
             Self::Messages { response, text } => StreamOutcome::Reply { response, text },
-            Self::OlderMessages => StreamOutcome::NoReply,
+            Self::LegacyMessages => StreamOutcome::NoReply,
         }
     }
 
@@ -353,7 +353,7 @@ impl Completion {
             Self::Messages { response, text } => {
                 projection.finish(out, response, &text, memory, false)
             }
-            Self::OlderMessages => projection.finish(out, json!({}), "", memory, false),
+            Self::LegacyMessages => projection.finish(out, json!({}), "", memory, false),
         }
     }
 }
@@ -569,7 +569,7 @@ struct Relay {
     decoder: ProviderDecoder,
     framer: SseFramer,
     projection: Projection,
-    older_anthropic_json: bool,
+    legacy_anthropic_json: bool,
     retry: Option<Retry>,
     memory: Option<StreamTurn>,
     subscription: Option<ThreadRunGuard>,
@@ -666,8 +666,8 @@ impl Relay {
         } else {
             match self.upstream.next().await {
                 Some(Ok(bytes)) => self.feed(&bytes, &mut out),
-                None if self.older_anthropic_json => {
-                    ControlFlow::Break(End::Complete(Completion::OlderMessages))
+                None if self.legacy_anthropic_json => {
+                    ControlFlow::Break(End::Complete(Completion::LegacyMessages))
                 }
                 None => match &mut self.decoder {
                     ProviderDecoder::Chat(state) => state.finish(),
@@ -814,7 +814,7 @@ impl Relay {
         self.projection.ctx.provider_headers = provider_headers(&reply.headers);
         self.framer = SseFramer::new();
         self.decoder = ProviderDecoder::new(self.projection.provider);
-        self.older_anthropic_json = matches!(
+        self.legacy_anthropic_json = matches!(
             self.projection.provider,
             AgentProvider::Native(WireKind::Anthropic)
         ) && is_json(&reply.headers);
@@ -881,7 +881,7 @@ impl Relay {
     }
 
     fn feed(&mut self, bytes: &[u8], out: &mut String) -> Progress {
-        if self.older_anthropic_json {
+        if self.legacy_anthropic_json {
             return ControlFlow::Continue(());
         }
         self.framer.push(bytes).try_for_each(|frame| match frame {
@@ -938,7 +938,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         None => (HeaderMap::new(), Box::pin(stream::empty())),
     };
     let provider_headers = provider_headers(&headers);
-    let older_anthropic_json =
+    let legacy_anthropic_json =
         matches!(provider, AgentProvider::Native(WireKind::Anthropic)) && is_json(&headers);
     let decoder = ProviderDecoder::new(provider);
     Relay {
@@ -972,7 +972,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
                 .as_ref()
                 .and_then(|(_, wire)| tasks::Turn::new(wire, memory.as_ref())),
         },
-        older_anthropic_json,
+        legacy_anthropic_json,
         retry: retry.map(|(http, wire)| Retry {
             http,
             wire,

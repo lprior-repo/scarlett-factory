@@ -56,11 +56,11 @@ pub(super) fn plan_gitlab_identity_reconciliation<'a>(
     decoded: &'a HashMap<&'a str, Option<DecodedSourceReference>>,
 ) -> ReconciliationPlan<'a> {
     let canonical_by_project = canonical_projects(canonical_source_ids, decoded);
-    let older_ids = selected_source_ids
+    let legacy_ids = selected_source_ids
         .iter()
         .copied()
         .chain(subscriptions.iter().map(|binding| binding.source_id));
-    let migrations = older_ids
+    let migrations = legacy_ids
         .fold(
             (HashSet::new(), Vec::new()),
             |(mut seen, mut result), source_id| {
@@ -231,7 +231,7 @@ fn subscription_writes<'a>(
                     let has_target = subscriptions
                         .iter()
                         .any(|row| row.source_id == migration.to);
-                    let older_data = migrations
+                    let legacy = migrations
                         .iter()
                         .filter(|candidate| candidate.to == migration.to)
                         .filter(|candidate| {
@@ -241,7 +241,7 @@ fn subscription_writes<'a>(
                         })
                         .collect::<Vec<_>>();
                     if !has_target {
-                        if let Some((first, duplicates)) = older_data.split_first() {
+                        if let Some((first, duplicates)) = legacy.split_first() {
                             writes.push(SubscriptionWrite {
                                 source_id: first.from,
                                 action: SubscriptionAction::RenameTo(migration.to),
@@ -252,7 +252,7 @@ fn subscription_writes<'a>(
                             }));
                         }
                     } else {
-                        writes.extend(older_data.iter().map(|entry| SubscriptionWrite {
+                        writes.extend(legacy.iter().map(|entry| SubscriptionWrite {
                             source_id: entry.from,
                             action: SubscriptionAction::Delete,
                         }));
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn rename_and_duplicate_older_rows_are_explicit_writes() {
+    fn rename_and_duplicate_legacy_rows_are_explicit_writes() {
         let config = json!({});
         let subscriptions = [
             Subscription {
@@ -432,7 +432,7 @@ mod tests {
         assert!(plan.config_rewrite.is_none());
     }
     #[test]
-    fn existing_canonical_subscription_deletes_older_rows() {
+    fn existing_canonical_subscription_deletes_legacy_rows() {
         let config = json!({});
         let subscriptions = [
             Subscription {

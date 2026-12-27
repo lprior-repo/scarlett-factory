@@ -70,6 +70,7 @@ impl Feed {
         );
     }
 
+    #[allow(dead_code)]
     pub(super) fn announce_move(&self, project: &str, move_answer: Value) {
         self.publish(
             project,

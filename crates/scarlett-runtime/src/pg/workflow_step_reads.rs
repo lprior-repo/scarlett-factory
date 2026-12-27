@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use scarlett_core::contracts::workflow_journal::WorkflowRunEntry;
 use scarlett_core::contracts::workflow_steps::{WorkflowStepsError, latest_step_results};
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
+use sqlx::{PgPool, Row, types::Json};
 use thiserror::Error;
 
 #[path = "workflow_suspended_reads.rs"]
@@ -119,24 +119,6 @@ pub async fn load_workflow_run_step(
         Value::Object(project_step_entries(&row)?),
     );
     Ok(Some(Value::Object(header)))
-}
-
-pub(crate) async fn load_steps_in_transaction(
-    tx: &mut Transaction<'_, Postgres>,
-    workflow_name: &str,
-    run_id: &str,
-    step_ids: &[&str],
-) -> Result<Map<String, Value>, WorkflowStepReadError> {
-    let row = sqlx::query(&format!(
-        "SELECT {STEP_ENTRIES} AS entries FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
-    ))
-    .bind(workflow_name)
-    .bind(run_id)
-    .bind(step_ids)
-    .bind(None::<i32>)
-    .fetch_one(&mut **tx)
-    .await?;
-    project_step_entries(&row)
 }
 
 fn project_step_entries(

@@ -13,7 +13,7 @@ use sqlx::{Connection, PgPool, Row};
 
 /// The pinned writer promotes `source` to `executionSource` at write time;
 /// equality and count_distinct must project through the same expression so a
-/// older row carrying only `source` counts under the same predicate that
+/// legacy row carrying only `source` counts under the same predicate that
 /// filters it.
 pub(super) const EXECUTION_SOURCE_PROJECTION: &str =
     "COALESCE(payload->>'executionSource', payload->>'source')";
@@ -399,7 +399,7 @@ async fn fetch(
     let previous_window = request
         .compare_period
         .as_ref()
-        .filter(|period| period.truthy())
+        .filter(|period| period.is_present())
         .and_then(|period| {
             let common = match signal {
                 Signal::Metric => request

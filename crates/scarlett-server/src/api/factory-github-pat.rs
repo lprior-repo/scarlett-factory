@@ -180,7 +180,11 @@ async fn update(
     let mut stored = load(&mut tx, storage, org).await?;
     if let Some(value) = token {
         stored.insert(field.to_owned(), Value::String(value.to_owned()));
-    } else if stored.get(field).is_some_and(is_truthy) {
+    } else if stored
+        .get(field)
+        .and_then(Value::as_str)
+        .is_some_and(|stored| !stored.is_empty())
+    {
         stored.remove(field);
     } else {
         return Ok(stored);
@@ -216,16 +220,6 @@ fn auth_failure(error: RequestAuthError, headers: &HeaderMap) -> Response {
             }),
             headers,
         ),
-    }
-}
-
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 

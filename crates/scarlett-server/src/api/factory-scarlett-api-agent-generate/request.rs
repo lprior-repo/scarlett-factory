@@ -4,7 +4,7 @@ use super::{AgentProvider, STABLE_UUID, ToolPolicy};
 use rig_core::catalog::Catalog;
 use rig_core::completion::CacheRetention;
 use rig_core::wire::Mode;
-use scarlett_core::contracts::provider_registry::js::{js_string, truthy};
+use scarlett_core::contracts::provider_registry::js::js_string;
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::rig_boundary::{
@@ -190,7 +190,7 @@ impl<'a> Turn<'a> {
     fn visible_parts(&self) -> impl Iterator<Item = &Part<'a>> {
         self.parts
             .iter()
-            .filter(|p| !matches!(p, Part::File(file) if file.older_data && file.data.is_empty()))
+            .filter(|p| !matches!(p, Part::File(file) if file.legacy && file.data.is_empty()))
     }
 
     pub(super) fn retries_attachment(&self) -> bool {
@@ -579,7 +579,7 @@ pub(super) fn apply_cache(
                         .get("cacheControl")
                         .filter(|v| !v.is_null())
                         .or_else(|| provider.get("cache_control"));
-                    let Some(cache) = cache.filter(|v| truthy(Some(v))) else {
+                    let Some(cache) = cache.filter(|v| v.is_object()) else {
                         continue;
                     };
                     count += 1;
@@ -622,7 +622,7 @@ pub(super) fn instructions<'a>(
 ) -> Result<Vec<Instruction<'a>>, String> {
     let source = input
         .get("instructions")
-        .filter(|v| truthy(Some(v)))
+        .filter(|v| !v.is_null() && v.as_str() != Some(""))
         .unwrap_or(&agent["instructions"]);
     let mut kept: Vec<Instruction<'a>> = Vec::new();
     for item in messages(source).iter().flat_map(messages) {
@@ -630,7 +630,7 @@ pub(super) fn instructions<'a>(
             Value::Null => return Err("Cannot read properties of null (reading 'content')".into()),
             Value::String(text) => Cow::Borrowed(text.as_str()),
             Value::Object(_) => instruction_text(item)?,
-            _ if !truthy(Some(item)) => continue,
+            Value::Bool(false) => continue,
             _ => {
                 return Err(format!(
                     "Cannot use 'in' operator to search for 'content' in {}",
@@ -675,15 +675,16 @@ fn instruction_text(message: &Value) -> Result<Cow<'_, str>, String> {
         Value::Array(parts) => Cow::Owned(
             parts
                 .iter()
-                .filter(|part| part["type"] == "text" && truthy(part.get("text")))
-                .map(|part| js_string(&part["text"]))
+                .filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str())
+                .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
         Value::Object(_) if content["format"] == 2 => {
             Cow::Borrowed(content["content"].as_str().unwrap_or_default())
         }
-        Value::Number(_) | Value::Bool(true) if truthy(Some(content)) => {
+        Value::Number(_) | Value::Bool(true) => {
             return Err(format!(
                 "Cannot use 'in' operator to search for 'format' in {}",
                 js_string(content)
@@ -1098,7 +1099,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
                 if file.external() && turn.role == "user" {
                     unavailable.push(&file.data);
                 }
-                if !file.older_data {
+                if !file.legacy {
                     attachments.push(json!({"contentType":file.mime,"url":file.data}));
                 }
                 file.message_part(json!({"createdAt":created_at,"mimeType":file.mime}))
@@ -1110,7 +1111,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
         && !turn
             .parts
             .iter()
-            .any(|p| matches!(p, Part::File(file) if file.older_data))
+            .any(|p| matches!(p, Part::File(file) if file.legacy))
     {
         content["content"] = json!(turn.text());
     }

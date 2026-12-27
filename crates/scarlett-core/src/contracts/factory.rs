@@ -2,7 +2,7 @@ pub fn feed_topic(org_id: &str, project_id: &str) -> String {
     format!("factory.feed.{org_id}.{project_id}")
 }
 
-pub fn older_github_work_item_branch(branch: &str) -> Option<&str> {
+pub fn legacy_github_work_item_branch(branch: &str) -> Option<&str> {
     let (prefix, suffix) = branch.rsplit_once('-')?;
     let digits = prefix
         .strip_prefix("factory/issue-")

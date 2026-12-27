@@ -236,9 +236,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_org_clears_a_truthy_unresolved_marker() {
+    fn resolved_org_clears_the_unresolved_marker() {
         let registry = test_registry();
-        let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!("yes"))]);
+        let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!(true))]);
         let session = registry
             .create_session(SessionSpec {
                 initial_state,
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn falsy_unresolved_marker_is_left_alone() {
+    fn a_marker_that_is_not_true_is_left_alone() {
         let registry = test_registry();
         let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!(0))]);
         let session = registry

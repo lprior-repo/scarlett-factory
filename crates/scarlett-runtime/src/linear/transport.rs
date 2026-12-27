@@ -92,18 +92,8 @@ pub fn run(
         });
     }
     match body.get_mut("data").map(Value::take) {
-        Some(data) if truthy(&data) => Ok(data),
+        Some(data) if data.is_object() => Ok(data),
         _ => Err(LinearError::NoData),
-    }
-}
-
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 

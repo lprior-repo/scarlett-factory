@@ -509,7 +509,7 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
     sqlx::query(r#"UPDATE public.scarlett_ai_spans SET attributes = '{"model":"legacy-model","provider":"legacy-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-1'"#).execute(&pool).await?;
     sqlx::query(r#"UPDATE public.scarlett_ai_spans SET model = 'typed-model', provider = 'typed-provider', attributes = '{"model":"shadow-model","provider":"shadow-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-2'"#).execute(&pool).await?;
     sqlx::query(r#"UPDATE public.scarlett_ai_spans SET attributes = '{"model":42,"provider":false}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-3'"#).execute(&pool).await?;
-    for (path, older_data, typed) in [
+    for (path, legacy, typed) in [
         ("model", "legacy-model", "typed-model"),
         ("provider", "legacy-provider", "typed-provider"),
     ] {
@@ -522,7 +522,7 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             payload,
-            json!({"values":[{"value":older_data,"count":1},{"value":typed,"count":1}],"valuesTruncated":false})
+            json!({"values":[{"value":legacy,"count":1},{"value":typed,"count":1}],"valuesTruncated":false})
         );
     }
     let (status, payload) = post(&router, VALUES, json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "spans", "path": "metadata.model"})).await?;

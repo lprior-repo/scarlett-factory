@@ -176,7 +176,7 @@ fn input_message(turn: &Turn<'_>) -> Value {
         .iter()
         .filter_map(|part| match part {
             Part::Text(text) => Some(json!({"type": "text", "text": text})),
-            Part::File(file) if file.older_data && file.data.is_empty() => None,
+            Part::File(file) if file.legacy && file.data.is_empty() => None,
             Part::File(file) => Some(file.message_part(json!({"mimeType": file.mime}))),
         })
         .collect();

@@ -31,7 +31,7 @@ pub fn is_safe_branch_name(value: &str) -> bool {
         && !value.ends_with(".lock")
 }
 
-pub fn older_github_work_item_branch(branch: &str) -> Option<String> {
+pub fn legacy_github_work_item_branch(branch: &str) -> Option<String> {
     let rest = branch.strip_prefix("factory/")?;
     let kind_len = if rest.starts_with("issue-") {
         "issue-".len()

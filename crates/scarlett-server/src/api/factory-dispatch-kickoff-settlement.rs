@@ -41,7 +41,7 @@ pub(in crate::units) enum Error {
 pub(super) enum Recovery {
     Start,
     Complete(String),
-    OlderComplete,
+    LegacyComplete,
     Settled,
 }
 
@@ -401,7 +401,7 @@ impl Attempt<'_> {
             Some(RunOutcome::Complete) if native => {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
-            Some(RunOutcome::Complete) => Ok(Recovery::OlderComplete),
+            Some(RunOutcome::Complete) => Ok(Recovery::LegacyComplete),
             Some(RunOutcome::Interrupted) => {
                 self.acknowledge_run_failure(tx, attempt, now, true, message)
                     .await

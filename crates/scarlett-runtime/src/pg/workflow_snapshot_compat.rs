@@ -1,8 +1,6 @@
-use serde_json::Value;
-use sqlx::{Postgres, Transaction};
 use thiserror::Error;
 
-use crate::pg::workflow_full_run::{WorkflowFullRunError, load_materialized_snapshot};
+use crate::pg::workflow_full_run::WorkflowFullRunError;
 
 #[path = "workflow_snapshot_compat_detail.rs"]
 mod detail;
@@ -19,12 +17,4 @@ pub enum WorkflowSnapshotCompatError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     FullRun(#[from] WorkflowFullRunError),
-}
-
-pub(crate) async fn load_v2_snapshot_in_transaction(
-    tx: &mut Transaction<'_, Postgres>,
-    workflow_name: &str,
-    run_id: &str,
-) -> Result<Option<Value>, WorkflowSnapshotCompatError> {
-    Ok(load_materialized_snapshot(tx, workflow_name, run_id, None).await?)
 }

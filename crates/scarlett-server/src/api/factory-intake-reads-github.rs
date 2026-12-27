@@ -111,7 +111,9 @@ pub(super) async fn list_items(
                     items.extend(
                         issues
                             .iter()
-                            .filter(|issue| !super::js_truthy(issue.get("pull_request")))
+                            .filter(|issue| {
+                                !issue.get("pull_request").is_some_and(Value::is_object)
+                            })
                             .map(|issue| issue_item(source_id, external_id.clone(), &slug, issue)),
                     );
                 }
@@ -119,7 +121,7 @@ pub(super) async fn list_items(
                     items.extend(
                         pulls
                             .iter()
-                            .filter(|pull| !super::js_truthy(pull.get("draft")))
+                            .filter(|pull| pull.get("draft").and_then(Value::as_bool) != Some(true))
                             .map(|pull| pull_item(source_id, external_id.clone(), &slug, pull)),
                     );
                 }

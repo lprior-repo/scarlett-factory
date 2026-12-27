@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use scarlett_core::board_engine::factory_contract::{work_item_branch, work_item_branch_source};
-use scarlett_core::contracts::factory::older_github_work_item_branch;
+use scarlett_core::contracts::factory::legacy_github_work_item_branch;
 use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use scarlett_runtime::pg::factory_dispatch_leases::{DeferredDecisionRow, begin_claim_transaction};
 use serde_json::{Map, Value, json};
@@ -378,7 +378,7 @@ async fn invoke_skill(
         role != "review"
             || s.branch
                 .as_deref()
-                .is_some_and(|b| b == branch || Some(b) == older_github_work_item_branch(&branch))
+                .is_some_and(|b| b == branch || Some(b) == legacy_github_work_item_branch(&branch))
     });
     let (session_id, session, expected_binding) = if let Some(source) = source {
         (
@@ -443,8 +443,8 @@ async fn invoke_skill(
         Started::Prepared(_) => Ok(()),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
         Started::Superseded => Err(AttemptError::Superseded),
-        Started::OlderConflict => Err(AttemptError::plain(
-            factory_manual_run_start::OLDER_CONFLICT_MESSAGE,
+        Started::LegacyConflict => Err(AttemptError::plain(
+            factory_manual_run_start::LEGACY_CONFLICT_MESSAGE,
         )),
     }
 }
@@ -513,7 +513,7 @@ async fn create_session(
     .bind(&row.factory_project_id)
     .bind(&link)
     .bind(branch)
-    .bind(older_github_work_item_branch(branch))
+    .bind(legacy_github_work_item_branch(branch))
     .fetch_one(pool)
     .await
     .map_err(storage_error)?;

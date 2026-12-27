@@ -624,7 +624,7 @@ async fn percentile_count_cap_is_a_resource_failure_after_valid_schema() -> Test
 }
 
 #[tokio::test]
-async fn older_source_rows_match_through_the_coalesced_projection() -> TestResult<()> {
+async fn legacy_source_rows_match_through_the_coalesced_projection() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     f.event(

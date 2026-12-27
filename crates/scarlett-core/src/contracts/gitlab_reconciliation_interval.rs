@@ -8,7 +8,7 @@ pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     }
 }
 
-pub fn gitlab_reconciliation_interval(primary: Option<&str>, older_data: Option<&str>) -> Option<u64> {
+pub fn gitlab_reconciliation_interval(primary: Option<&str>, legacy: Option<&str>) -> Option<u64> {
     let selected = match primary {
         Some(value)
             if !value
@@ -17,7 +17,7 @@ pub fn gitlab_reconciliation_interval(primary: Option<&str>, older_data: Option<
         {
             Some(value)
         }
-        _ => older_data,
+        _ => legacy,
     };
     optional_positive_integer(selected)
 }
@@ -75,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_nonblank_value_wins_and_blank_primary_uses_older() {
+    fn primary_nonblank_value_wins_and_blank_primary_uses_legacy() {
         assert_eq!(
             gitlab_reconciliation_interval(Some("  "), Some("17")),
             Some(17)

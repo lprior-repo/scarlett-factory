@@ -416,8 +416,8 @@ struct StoredDates {
     legacy_suspended_at: PgTimestamp,
 }
 
-fn task_date(mirror: PgTimestamp, older_data: PgTimestamp) -> WireDate {
-    let date = mirror.or(older_data).map(i64::from_be_bytes)?;
+fn task_date(mirror: PgTimestamp, legacy: PgTimestamp) -> WireDate {
+    let date = mirror.or(legacy).map(i64::from_be_bytes)?;
     if matches!(date, i64::MIN | i64::MAX) {
         return Some(None);
     }
@@ -426,7 +426,7 @@ fn task_date(mirror: PgTimestamp, older_data: PgTimestamp) -> WireDate {
     let instant = if mirror.is_some() {
         Some(wall_ms)
     } else {
-        older_local_instant(wall_ms)
+        legacy_local_instant(wall_ms)
     };
     Some(
         instant
@@ -435,7 +435,7 @@ fn task_date(mirror: PgTimestamp, older_data: PgTimestamp) -> WireDate {
     )
 }
 
-fn older_local_instant(wall_ms: i64) -> Option<i64> {
+fn legacy_local_instant(wall_ms: i64) -> Option<i64> {
     const CHRONO_SAFE_MS: i64 = 8_200_000_000_000_000;
     const YEAR_2400_MS: i64 = 13_569_465_600_000;
     const GREGORIAN_CYCLE_MS: i64 = 146_097 * 86_400_000;

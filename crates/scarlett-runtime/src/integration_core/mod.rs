@@ -1,6 +1,5 @@
 use std::fmt;
 
-pub mod channel_announcements;
 pub mod member_access;
 pub mod pull_request_contract;
 pub mod pull_request_head;

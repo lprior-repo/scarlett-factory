@@ -1,18 +1,17 @@
 use std::{cell::Cell, error::Error, io};
 
-use scarlett_runtime::memory::{
-    js::truthy,
-    knowledge_scope::{
-        SessionScopes, SessionState as ScopeSession, encode_scope_id, resolve_session_scopes,
-    },
-    memory_settings::{
-        DEFAULT_OBSERVATION_THRESHOLD, DEFAULT_REFLECTION_THRESHOLD, HydrationSession, OrgLookup,
-        hydrate_session_memory_settings,
-    },
-    org_seed::{
-        SessionState, has_resolved_org, read_request_context_org_id, seed_session_org_best_effort,
-    },
-};
+use scarlett_runtime::memory::embedder::EmbedderInput;
+use scarlett_runtime::memory::embedder::RouterBuilder;
+use scarlett_runtime::memory::embedder::resolve_factory_embedder;
+use scarlett_runtime::memory::memory_settings::DEFAULT_OBSERVATION_THRESHOLD;
+use scarlett_runtime::memory::memory_settings::DEFAULT_REFLECTION_THRESHOLD;
+use scarlett_runtime::memory::memory_settings::HydrationSession;
+use scarlett_runtime::memory::memory_settings::OrgLookup;
+use scarlett_runtime::memory::memory_settings::hydrate_session_memory_settings;
+use scarlett_runtime::memory::org_seed::SessionState;
+use scarlett_runtime::memory::org_seed::has_resolved_org;
+use scarlett_runtime::memory::org_seed::read_request_context_org_id;
+use scarlett_runtime::memory::org_seed::seed_session_org_best_effort;
 use serde_json::{Map, Value, json};
 
 const CAPTURE: &str = include_str!("fixtures/session_memory_capture.jsonl");
@@ -180,20 +179,6 @@ fn read_request_context_org_id_matches_original() -> TestResult {
 }
 
 #[test]
-fn encode_scope_id_matches_original() -> TestResult {
-    let rows = rows("encodeKnowledgeScopeId")?;
-    assert_eq!(rows.len(), 8);
-    for row in rows {
-        let id = args(&row)?
-            .first()
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        assert_eq!(json!(encode_scope_id(id)), row["ok"], "{row}");
-    }
-    Ok(())
-}
-
-#[test]
 fn seed_session_org_matches_original() -> TestResult {
     let rows = rows("seedSessionOrg")?;
     assert_eq!(rows.len(), 16);
@@ -239,46 +224,73 @@ fn hydrate_session_memory_settings_matches_original() -> TestResult {
     Ok(())
 }
 
-fn scope_state(context: Option<&Value>) -> ScopeSession {
-    let Some(Value::Object(map)) = context else {
-        return ScopeSession::default();
-    };
-    ScopeSession {
-        factory_project_id: map
-            .get("factoryProjectId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        factory_org_id: map
-            .get("factoryOrgId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        factory_org_unresolved: map.get("factoryOrgUnresolved") == Some(&Value::Bool(true)),
+struct CapturedRouter;
+
+impl RouterBuilder for CapturedRouter {
+    type Model = Value;
+    type Error = String;
+
+    fn build(&self, router: &str) -> Result<Value, String> {
+        match router {
+            "openai/x" => {
+                Err("API key not found for provider openai. Set OPENAI_API_KEY".to_owned())
+            }
+            "nope" | "" => Err(format!(
+                "Invalid model string format: \"{router}\". Expected format: \"provider/model\""
+            )),
+            other => Ok(json!({"router": other})),
+        }
     }
 }
 
 #[test]
-fn resolve_session_scopes_matches_original() -> TestResult {
-    let rows = rows("resolveKnowledgeSessionScopes")?;
-    assert_eq!(rows.len(), 21);
+fn resolve_factory_embedder_matches_original() -> TestResult {
+    let rows = rows("resolveFactoryEmbedder")?;
+    assert_eq!(rows.len(), 8);
     for row in rows {
-        let args = args(&row)?;
-        let state = scope_state(args.first());
-        let host: Vec<String> = args
-            .get(1)
-            .and_then(Value::as_array)
-            .map(|host| {
-                host.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let got = match resolve_session_scopes(&state, &host) {
-            SessionScopes::Resolved(scopes) => json!({"resolved": true, "scopes": scopes}),
-            SessionScopes::Unresolved { reason } => json!({"resolved": false, "reason": reason}),
+        let config = args(&row)?.first().unwrap_or(&Value::Null);
+        let embedder = match config.get("embedder") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(placeholder)) if placeholder == "<object>" => {
+                Some(EmbedderInput::Instance(json!({"instance": "<object>"})))
+            }
+            Some(Value::String(router)) => Some(EmbedderInput::Router(router.clone())),
+            Some(instance) => Some(EmbedderInput::Instance(instance.clone())),
         };
-        assert_eq!(got, row["ok"], "{row}");
+        let vector_present = config
+            .get("vector")
+            .is_some_and(|vector| vector.is_object() || vector.as_bool() == Some(true));
+        let got = resolve_factory_embedder(embedder, vector_present, &CapturedRouter);
+        let ok = &row["ok"];
+        if ok.get("$undefined").is_some() {
+            assert_eq!(got, Ok(None), "{row}");
+        } else if let Some(thrown) = ok.get("thrown").and_then(Value::as_str) {
+            let Err(error) = got else {
+                return Err(io::Error::other(format!("expected a refusal for {row}")).into());
+            };
+            assert_eq!(error.to_string(), thrown, "{row}");
+        } else if let Some(value) = ok.get("value") {
+            assert_eq!(got, Ok(Some(value.clone())), "{row}");
+        } else if ok.get("same_ref").is_some() {
+            assert_eq!(got, Ok(Some(json!({"instance": "<object>"}))), "{row}");
+        } else {
+            return Err(io::Error::other(format!("unrecognised fixture outcome {row}")).into());
+        }
     }
     Ok(())
 }
 
-struct CapturedRouter;
+#[test]
+fn router_embedder_builds_a_model() {
+    let got = resolve_factory_embedder(
+        Some(EmbedderInput::Router(
+            "openai/text-embedding-3-small".to_owned(),
+        )),
+        true,
+        &CapturedRouter,
+    );
+    assert_eq!(
+        got,
+        Ok(Some(json!({"router": "openai/text-embedding-3-small"})))
+    );
+}

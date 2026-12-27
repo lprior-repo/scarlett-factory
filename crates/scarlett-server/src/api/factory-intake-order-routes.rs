@@ -511,7 +511,7 @@ mod mounted_reroute {
     }
 
     #[tokio::test]
-    async fn mounted_native_reroute_moves_older_seed_card_after_startup_split()
+    async fn mounted_native_reroute_moves_legacy_seed_card_after_startup_split()
     -> Result<(), Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage =
@@ -522,7 +522,7 @@ mod mounted_reroute {
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         sqlx::raw_sql(include_str!(
-            "../../tests/fixtures/factory-intake-order-older-seed.sql"
+            "../../tests/fixtures/factory-intake-order-legacy-seed.sql"
         ))
         .execute(&pool)
         .await?;
@@ -534,7 +534,7 @@ mod mounted_reroute {
         .execute(&pool)
         .await?;
         assert_eq!(
-            crate::units::complete_older_split(&pool, &storage.split_window).await?,
+            crate::units::complete_legacy_split(&pool, &storage.split_window).await?,
             1
         );
         let runtime =
@@ -587,14 +587,14 @@ mod mounted_reroute {
         assert_eq!(moved.0.as_deref(), Some("review"));
         assert_eq!(moved.1, 2);
         assert_eq!(moved.2.0, ["intake"]);
-        let older_data: (Option<String>, i32, sqlx::types::Json<Vec<String>>) =
+        let legacy: (Option<String>, i32, sqlx::types::Json<Vec<String>>) =
             sqlx::query_as("SELECT board, revision, stages FROM work_items WHERE id = $1::uuid")
                 .bind(ITEM)
                 .fetch_one(&pool)
                 .await?;
-        assert_eq!(older_data.0.as_deref(), Some("work"));
-        assert_eq!(older_data.1, 1);
-        assert_eq!(older_data.2.0, ["intake"]);
+        assert_eq!(legacy.0.as_deref(), Some("work"));
+        assert_eq!(legacy.1, 1);
+        assert_eq!(legacy.2.0, ["intake"]);
 
         let applied_again = request_reroute(&app, Method::POST).await?;
         assert_eq!(applied_again, json!({"moved":0,"skipped":0}));

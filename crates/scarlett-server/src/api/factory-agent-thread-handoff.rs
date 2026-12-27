@@ -421,40 +421,6 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
     }
 }
 
-pub(super) async fn abort_run(
-    storage_instance: usize,
-    agent_id: &str,
-    run_id: &str,
-) -> Result<bool, ThreadRunError> {
-    let active = {
-        let channels = hub()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut found = None;
-        for (key, channel) in channels.iter() {
-            if key.storage_instance != storage_instance || key.agent_id != agent_id {
-                continue;
-            }
-            let Some(active) = channel
-                .active_run
-                .as_ref()
-                .filter(|active| active.run_id == run_id)
-            else {
-                continue;
-            };
-            if found.is_some() {
-                return Err(ThreadRunError::AmbiguousRunTarget);
-            }
-            found = Some((active.cancel.clone(), active.acknowledged.clone()));
-        }
-        found
-    };
-    if active.is_none() {
-        return Err(ThreadRunError::NoActiveRun);
-    }
-    abort_active(active).await
-}
-
 pub(super) async fn abort_thread(
     storage_instance: usize,
     agent_id: &str,

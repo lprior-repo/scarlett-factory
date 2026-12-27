@@ -40,7 +40,6 @@ mod observer_provider;
 mod text_completion;
 pub(super) use memory::notification;
 pub(super) use stored::visible;
-pub(super) use task_wire::task_name;
 
 pub(super) fn empty_container(value: &Value) -> bool {
     value.as_object().is_some_and(|fields| fields.is_empty())

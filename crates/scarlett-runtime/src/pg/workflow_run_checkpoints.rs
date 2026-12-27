@@ -74,7 +74,7 @@ fn base_ref<'a>(
     let Some(base) = state.is_none().then_some(state_base).flatten() else {
         return Ok(None);
     };
-    if !is_truthy(base) {
+    if base.is_null() {
         return Ok(None);
     }
     let workflow_name = base
@@ -97,8 +97,6 @@ fn base_ref<'a>(
         draft: base.get("draft").and_then(Value::as_bool) == Some(true),
     }))
 }
-
-use scarlett_core::domain::js_text::js_truthy as is_truthy;
 
 async fn lock_base(
     tx: &mut Transaction<'_, Postgres>,

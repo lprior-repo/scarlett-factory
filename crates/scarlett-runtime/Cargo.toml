@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-async-trait = "0.1.92"
 axum = { version = "0.8", default-features = false }
 base64 = "0.22"
 blake3 = "1"
@@ -30,7 +29,6 @@ indexmap = "2"
 log = "0.4"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }
-percent-encoding = "2"
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
 rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
@@ -71,7 +69,6 @@ sqlx = { version = "0.8", default-features = false, features = ["chrono", "json"
 strum = "0.28"
 tempfile = "3"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
-tokio-postgres = "0.7"
 tower = { version = "0.5", features = ["util"] }
 url = "2"
 

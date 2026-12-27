@@ -900,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_run_cannot_answer_reused_call_and_older_answer_requires_a_unique_match() {
+    fn stale_run_cannot_answer_reused_call_and_legacy_answer_requires_a_unique_match() {
         let hub = ApprovalHub::default();
         hub.with_state(|state| {
             state.register_suspension_named("x", "thread", "old", "ask_user");

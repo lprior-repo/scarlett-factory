@@ -14,20 +14,24 @@ use rig_memory::{CompactionSettings, find_cut_point};
 use serde_json::{Value, json};
 
 use super::{
-    AsyncTurn, ControllerRoundError, EMPTY_REPLY_NOTICE, RequestBudget, StepFailure,
-    estimated_request_tokens, reject_refused_completion,
+    AsyncTurn, ControllerRoundError, EMPTY_REPLY_NOTICE, REQUEST_BYTES_PER_ESTIMATED_TOKEN,
+    RequestBudget, StepFailure, estimated_request_tokens, reject_refused_completion,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{AsyncChatReply, parse_chunk, usage_report};
 use crate::turn::thread_history::{evaluate_context_budget, serialized_size, wire_message_to_rig};
 
-/// Context size that starts a compaction on a model with a larger window.
+/// Context size that starts a compaction on a model with a larger window. The size is the larger of
+/// the provider's count and the byte estimate, because the router refuses requests by their bytes.
 const TRIGGER_TOKENS: u64 = 100_000;
+/// No request is sent above this byte estimate. The router refuses at about 126,000.
+const REQUEST_LIMIT_TOKENS: usize = 120_000;
 /// Window assumed for a model the catalog does not know.
 const UNKNOWN_WINDOW_TOKENS: u64 = 128_000;
 const SUMMARY_BYTES_LIMIT: usize = 64 * 1024;
 const CLEARED_TOOL_RESULT: &str =
     "[Old tool output cleared to save context. Call the tool again if you need it.]";
+const DROPPED_HISTORY: &str = "[The earlier conversation was dropped to save context. Inspect the current state of the files before continuing.]";
 const SUMMARY_REQUEST: &str = "The conversation is about to be compacted. Do not call any tool. Reply only with a checkpoint another model can continue from: the user's request and constraints, decisions made, files read and changed with what matters in each, commands run and their results, current errors, and the exact next steps. Be concise and state only what appears above.";
 
 #[derive(Default)]
@@ -59,9 +63,30 @@ impl AsyncTurn<'_, '_, '_> {
         remaining: &mut RequestBudget,
     ) -> Result<(), ControllerRoundError> {
         let settings = self.compaction.settings;
+        let tools_bytes =
+            serialized_size(&self.config.tools).map_err(ControllerRoundError::Direct)?;
+        let limit = REQUEST_LIMIT_TOKENS * REQUEST_BYTES_PER_ESTIMATED_TOKEN;
+        let chat_limit = limit.saturating_sub(tools_bytes);
         let window = self
             .compaction
             .window(&self.config.provider, &self.config.model);
+        let trigger = window.saturating_sub(settings.reserve_tokens);
+        let keep = settings.keep_recent_tokens.min(trigger / 4);
+        let (mut chat_bytes, cleared) =
+            clear_until_fits(chat, chat_limit).map_err(ControllerRoundError::Direct)?;
+        let cut = if chat_bytes > chat_limit {
+            cut_point(chat, keep)
+        } else {
+            1
+        };
+        if cut > 1 {
+            replace_history(chat, cut, DROPPED_HISTORY.to_owned());
+            chat_bytes = serialized_size(chat).map_err(ControllerRoundError::Direct)?;
+        }
+        if cleared > 0 || cut > 1 {
+            self.usage_anchor = None;
+            tracing::info!(cleared, dropped = cut - 1, model = %self.config.model, "oldest context removed to fit the request limit");
+        }
         let report = evaluate_context_budget(
             chat,
             &self.config.tools,
@@ -69,13 +94,14 @@ impl AsyncTurn<'_, '_, '_> {
             settings,
             self.usage_anchor,
         );
-        if !report.should_compact {
+        let estimated_tokens = report
+            .estimated_tokens
+            .max(estimated_request_tokens(chat_bytes.saturating_add(tools_bytes)) as u64);
+        if !settings.should_compact(estimated_tokens, window) {
             return Ok(());
         }
-        let trigger = window.saturating_sub(settings.reserve_tokens);
-        let keep = settings.keep_recent_tokens.min(trigger / 4);
         let (stale, freed) = stale_tool_results(chat, keep);
-        let clearing_is_enough = report.estimated_tokens.saturating_sub(freed) <= trigger / 4 * 3;
+        let clearing_is_enough = estimated_tokens.saturating_sub(freed) <= trigger / 4 * 3;
         let summarized = !clearing_is_enough
             && !self.compaction.summary_failed
             && self.summarize(chat, request, remaining, keep).await?;
@@ -90,7 +116,7 @@ impl AsyncTurn<'_, '_, '_> {
         }
         self.usage_anchor = None;
         tracing::info!(
-            tokens_before = report.estimated_tokens,
+            tokens_before = estimated_tokens,
             trigger,
             summarized,
             model = %self.config.model,
@@ -111,13 +137,7 @@ impl AsyncTurn<'_, '_, '_> {
         if remaining.remaining_rounds < 2 {
             return Ok(false);
         }
-        let history: Vec<Arc<Message>> = chat
-            .iter()
-            .skip(1)
-            .map(|message| Arc::new(wire_message_to_rig(message)))
-            .collect();
-        // Index into `chat`, whose first message is the system prompt.
-        let cut = find_cut_point(&history, (0, history.len()), keep, false) + 1;
+        let cut = cut_point(chat, keep);
         let replaced: u64 = chat.iter().take(cut).skip(1).map(wire_tokens).sum();
         let window = self
             .compaction
@@ -137,14 +157,10 @@ impl AsyncTurn<'_, '_, '_> {
             self.compaction.summary_failed = true;
             return Ok(false);
         };
-        let mut content = format!(
+        let content = format!(
             "The earlier conversation was compacted into this summary:\n\n<summary>\n{summary}\n</summary>"
         );
-        if let Some(latest) = latest_request(chat, cut) {
-            content.push_str("\n\nLatest request, verbatim:\n");
-            content.push_str(latest);
-        }
-        chat.splice(1..cut, [json!({"role":"user","content":content})]);
+        replace_history(chat, cut, content);
         Ok(true)
     }
 
@@ -215,6 +231,46 @@ fn wire_tokens(message: &Value) -> u64 {
         .map(str::len)
         .sum();
     (content + arguments) as u64 / 4
+}
+
+/// Where the newest `keep` tokens start in `chat`, whose first message is the system prompt.
+fn cut_point(chat: &[Value], keep: u64) -> usize {
+    let history: Vec<Arc<Message>> = chat
+        .iter()
+        .skip(1)
+        .map(|message| Arc::new(wire_message_to_rig(message)))
+        .collect();
+    find_cut_point(&history, (0, history.len()), keep, false) + 1
+}
+
+/// Replaces the messages between the system prompt and `cut` with `content`, followed by the
+/// user's request when it was among them.
+fn replace_history(chat: &mut Vec<Value>, cut: usize, mut content: String) {
+    if let Some(latest) = latest_request(chat, cut) {
+        content.push_str("\n\nLatest request, verbatim:\n");
+        content.push_str(latest);
+    }
+    chat.splice(1..cut, [json!({"role":"user","content":content})]);
+}
+
+/// Clears tool results, oldest first and unread ones last, until `chat` serializes to at most
+/// `limit` bytes. Returns the final size and how many results it cleared.
+fn clear_until_fits(chat: &mut [Value], limit: usize) -> Result<(usize, usize), FactoryError> {
+    let mut bytes = serialized_size(&chat)?;
+    let placeholder = serialized_size(&CLEARED_TOOL_RESULT)?;
+    let mut cleared = 0;
+    for message in chat.iter_mut().filter(|message| message["role"] == "tool") {
+        if bytes <= limit {
+            break;
+        }
+        let content = serialized_size(&message["content"])?;
+        if content > placeholder {
+            message["content"] = Value::from(CLEARED_TOOL_RESULT);
+            bytes -= content - placeholder;
+            cleared += 1;
+        }
+    }
+    Ok((bytes, cleared))
 }
 
 /// The tool results older than the newest `keep` tokens, and the tokens clearing them frees. The

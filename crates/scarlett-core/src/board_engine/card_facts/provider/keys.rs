@@ -3,8 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::board_engine::board_events::{js_number, js_string};
-use crate::board_engine::card_facts::{field, present, string_value, truthy};
+use crate::board_engine::board_events::js_number;
+use crate::board_engine::card_facts::{field, present, string_value};
 
 #[expect(
     clippy::expect_used,
@@ -40,9 +40,7 @@ fn groups(pattern: &Regex, text: &str) -> Option<Vec<String>> {
 }
 
 fn url_text(source: &Value) -> Option<String> {
-    field(source, "url")
-        .filter(|url| truthy(url))
-        .map(js_string)
+    string_value(field(source, "url"))
 }
 
 fn number_text(value: Option<&Value>) -> Option<String> {
@@ -60,7 +58,7 @@ pub(super) fn first_string(facts: &Value, names: &[&str]) -> Option<String> {
 }
 
 pub(super) fn key_group(pattern: &Regex, key: Option<&Value>) -> Option<String> {
-    let text = js_string(key.filter(|key| truthy(key))?);
+    let text = string_value(key)?;
     groups(pattern, &text)?.into_iter().next()
 }
 

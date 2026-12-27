@@ -3,7 +3,7 @@ use std::{fmt, ops::Bound, slice};
 use serde_json::{Map, Value};
 
 use super::Identifier;
-use crate::contracts::{js_whitespace, vector_filter::ObjectFields};
+use crate::contracts::{js_json::ordered_entries, js_whitespace};
 
 const COMMON: [&str; 22] = [
     "traceId",
@@ -226,7 +226,8 @@ impl<'a> Builder<'a> {
             return;
         };
         let col = Column(self.alias, field);
-        for (index, (name, text)) in ObjectFields::new(values)
+        for (index, (name, text)) in ordered_entries(values)
+            .into_iter()
             .filter_map(|(name, value)| value.as_str().map(|text| (name, text)))
             .enumerate()
         {
@@ -235,7 +236,7 @@ impl<'a> Builder<'a> {
             self.result.conditions.push(format!(
                 "{col}[{{{key_param}:String}}] = {{{val_param}:String}}"
             ));
-            self.result.params.insert(key_param, name.into());
+            self.result.params.insert(key_param, name.as_str().into());
             self.result.params.insert(val_param, text.into());
         }
     }
@@ -309,7 +310,7 @@ pub fn signal_filters(
 
 enum Children<'a> {
     List(std::iter::Enumerate<slice::Iter<'a, Value>>),
-    Map(ObjectFields<'a>),
+    Map(std::vec::IntoIter<(&'a String, &'a Value)>),
 }
 
 impl<'a> Children<'a> {
@@ -322,7 +323,7 @@ impl<'a> Children<'a> {
                 let param = format!("score_meta_v_k_{next}");
                 *next += 1;
                 let part = format!("{{{param}:String}}");
-                out.params.insert(param, key.into());
+                out.params.insert(param, key.as_str().into());
                 (part, value)
             }),
         }
@@ -373,7 +374,7 @@ fn score_value<'a>(
                 "JSONType({src}, {path}) = 'Object' AND JSONLength({src}, {path}) = {}",
                 values.len()
             ));
-            return Some(Children::Map(ObjectFields::new(values)));
+            return Some(Children::Map(ordered_entries(values).into_iter()));
         }
     };
     let param = format!("score_meta_v_{next}");
@@ -393,11 +394,11 @@ fn score_metadata(out: &mut FilterResult, column: Column<'_>, fields: &Map<Strin
     let mut path = String::new();
     let mut stack = Vec::new();
     let mut next = 0;
-    for (index, (key, value)) in ObjectFields::new(fields).enumerate() {
+    for (index, (key, value)) in ordered_entries(fields).into_iter().enumerate() {
         let param = format!("score_meta_k_{index}");
         path.clear();
         path.push_str(&format!("{{{param}:String}}"));
-        out.params.insert(param, key.into());
+        out.params.insert(param, key.as_str().into());
         if let Some(children) = score_value(out, &src, &path, value, &mut next) {
             stack.push((path.len(), children));
         }

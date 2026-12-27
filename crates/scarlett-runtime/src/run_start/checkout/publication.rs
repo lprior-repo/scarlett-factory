@@ -957,6 +957,7 @@ where
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 #[path = "../../../tests/pg/support/factory_schema.rs"]
 mod race_schema;
 

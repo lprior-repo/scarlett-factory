@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn pinned_toolchain_uses_open_fd_instead_of_cache_path() -> Result<(), Box<dyn Error>> {
-        let (_older, scope, worktree, temp) = build_with(JobRequest::CargoCheck {
+        let (_legacy, scope, worktree, temp) = build_with(JobRequest::CargoCheck {
             package: "tiny".into(),
         })?;
         let spec = JobSpec {

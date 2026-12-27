@@ -286,7 +286,7 @@ async fn local_post_persists_and_readback_all_selectors() -> Result<(), Box<dyn 
 }
 
 #[tokio::test]
-async fn foreign_and_older_rows_are_invisible_and_collisions_do_not_mutate()
+async fn foreign_and_legacy_rows_are_invisible_and_collisions_do_not_mutate()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -365,14 +365,14 @@ async fn foreign_and_older_rows_are_invisible_and_collisions_do_not_mutate()
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], json!("Score ID unavailable"));
-    let older_data: (Option<String>, f64, String) = sqlx::query_as(
+    let legacy: (Option<String>, f64, String) = sqlx::query_as(
         r#"SELECT "userId",score,"runId" FROM scarlett_scorers WHERE "id"='legacy-id'"#,
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(older_data.0, None);
-    assert_eq!(older_data.1, 20.0);
-    assert_eq!(older_data.2, "run-legacy");
+    assert_eq!(legacy.0, None);
+    assert_eq!(legacy.1, 20.0);
+    assert_eq!(legacy.2, "run-legacy");
     Ok(())
 }
 

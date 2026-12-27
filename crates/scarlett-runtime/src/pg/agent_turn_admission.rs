@@ -817,7 +817,7 @@ async fn settle_effect_started(
 
 /// Terminal replay compares state, detail, and fingerprint. Detail equality
 /// goes through PostgreSQL jsonb so key order and number form are normalized
-/// by the database, not by Rust serialization. A missing older fingerprint
+/// by the database, not by Rust serialization. A missing legacy fingerprint
 /// never matches: an old terminal row is a historical status, not proof of an
 /// identical paired settlement.
 async fn match_terminal_receipt(

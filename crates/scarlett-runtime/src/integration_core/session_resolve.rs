@@ -1,4 +1,3 @@
-use crate::memory::js::truthy;
 use crate::memory::org_seed::{ORG_SEED_WARNING, SessionState, has_resolved_org, seed_session_org};
 use serde_json::{Map, Value};
 
@@ -219,10 +218,14 @@ fn refresh_org<S: ControllerSession>(
                 seed(session, None, warn);
             }
         }
-    } else if truthy(state.get("factoryOrgUnresolved")) {
+    } else if state.get("factoryOrgUnresolved").and_then(Value::as_bool) == Some(true) {
         let org_id = org_id.map(str::to_owned);
         seed(session, org_id.as_deref(), warn);
-    } else if !truthy(state.get("factoryProjectId")) {
+    } else if state
+        .get("factoryProjectId")
+        .and_then(crate::non_empty_str)
+        .is_none()
+    {
         let looked_up = match sessions {
             Some(lookup) => lookup.get_by_session_id(session_id),
             None => Ok(None),

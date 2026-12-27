@@ -18,7 +18,7 @@ use crate::{
 mod retest;
 
 const NAME_MAX: usize = 120;
-const OLDER_EVENT: &str = "work_item.created";
+const LEGACY_EVENT: &str = "work_item.created";
 pub(super) const STATUS_EVENTS: [&str; 11] = [
     "work_item.opened",
     "work_item.reopened",
@@ -145,7 +145,7 @@ struct BoardOrderBody<'a> {
 fn takes_event(route: &IntakeRoute, event: &str) -> bool {
     route.on.iter().any(|on| on == event)
         || (matches!(event, "work_item.opened" | "pull_request.opened")
-            && route.on.iter().any(|on| on == OLDER_EVENT))
+            && route.on.iter().any(|on| on == LEGACY_EVENT))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

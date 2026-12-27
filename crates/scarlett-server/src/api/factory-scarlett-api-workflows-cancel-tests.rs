@@ -282,7 +282,7 @@ async fn cancel_missing_run_returns_run_not_found() -> Result<(), Box<dyn Error>
 }
 
 #[tokio::test]
-async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error>> {
+async fn cancel_legacy_run_requires_explicit_import() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     let run_id = "unimported-cancel";
@@ -301,10 +301,10 @@ async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Workflow run not found"}));
     assert_eq!(run_count(&pool, WORKFLOW).await?, 0);
-    let older_status: String = sqlx::query_scalar(
+    let legacy_status: String = sqlx::query_scalar(
         "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
     ).bind(WORKFLOW).bind(run_id).fetch_one(&pool).await?;
-    assert_eq!(older_status, "suspended");
+    assert_eq!(legacy_status, "suspended");
 
     assert_eq!(
         import_workflow_history_v1_page(&pool, NonZeroU32::MIN).await?,

@@ -13,7 +13,7 @@ use super::factory_run_start_session::{self, CreateSession};
 use super::factory_scarlett_api_agent_generate::queue_reserved;
 use super::factory_session_repository::RunCard;
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_patch_store::{older_review_in_use, normalize_split_older_review};
+use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::insert_split_card;
 
 const LOCAL: &str = "local";
@@ -174,19 +174,19 @@ pub(super) enum Started {
     Prepared(Value),
     Refused(String),
     Superseded,
-    OlderConflict,
+    LegacyConflict,
 }
 
 pub(super) const SUPERSEDED_MESSAGE: &str =
     "Factory run binding was superseded before preparation.";
 
-pub(super) const OLDER_CONFLICT_MESSAGE: &str =
+pub(super) const LEGACY_CONFLICT_MESSAGE: &str =
     "This run-start key predates durable receipts and cannot be replayed safely.";
 
 enum Rejection {
     Refused(String),
     Superseded,
-    OlderConflict,
+    LegacyConflict,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -265,7 +265,7 @@ pub(super) async fn start(
             Ok(_) => {}
             Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
             Err(Rejection::Superseded) => return Ok(Started::Superseded),
-            Err(Rejection::OlderConflict) => return Ok(Started::OlderConflict),
+            Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
         }
     }
 
@@ -340,7 +340,7 @@ pub(super) async fn start(
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
-        Err(Rejection::OlderConflict) => return Ok(Started::OlderConflict),
+        Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
     };
     if !prepared.replayed {
         feed.touch(request.project);
@@ -582,31 +582,18 @@ async fn source_card_id(
 }
 
 fn external_source_key(source: Option<&Value>) -> Option<String> {
-    if !js_truthy(source) {
-        return None;
-    }
-    let field = |key: &str| source.and_then(|value| value.get(key));
-    let workspace = if js_truthy(field("workspaceId")) {
-        format!("{}:", js_string(field("workspaceId")))
-    } else {
-        String::new()
-    };
+    let source = source?.as_object()?;
+    let field = |key: &str| source.get(key);
+    let workspace = field("workspaceId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map_or_else(String::new, |id| format!("{id}:"));
     Some(format!(
         "{}:{}:{workspace}{}",
         js_string(field("integrationId")),
         js_string(field("type")),
         js_string(field("externalId")),
     ))
-}
-
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
 }
 
 fn js_string(value: Option<&Value>) -> String {
@@ -713,7 +700,7 @@ async fn pending_start_replay(
         return Ok(Ok(None));
     };
     if fingerprint.is_some() && (prior_fingerprint.is_none() || prior_response.is_none()) {
-        return Ok(Err(Rejection::OlderConflict));
+        return Ok(Err(Rejection::LegacyConflict));
     }
     if prior_message.as_deref() != request.message
         || request
@@ -951,7 +938,7 @@ async fn update_sessions(
         .bind(&card.id)
         .fetch_one(&mut *tx)
         .await?;
-        older_review_in_use(tx, LOCAL, &project).await?
+        legacy_review_in_use(tx, LOCAL, &project).await?
     } else {
         false
     };
@@ -961,7 +948,7 @@ async fn update_sessions(
         "stage_history": card.stage_history,
     });
     let normalized =
-        normalize_split_older_review(&mut placement, review_in_use, card.primary_type.as_deref())
+        normalize_split_legacy_review(&mut placement, review_in_use, card.primary_type.as_deref())
             || placement["board"] != json!(card.board);
     sqlx::query_scalar(
         "UPDATE factory_board_items SET sessions = $3, revision = revision + 1, updated_at = $4, \

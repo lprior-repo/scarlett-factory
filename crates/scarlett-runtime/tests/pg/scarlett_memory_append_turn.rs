@@ -29,10 +29,10 @@ async fn append_turn_preserves_history_and_rejects_stale_writes()
         )
         .execute(&pool)
         .await?;
-        let older_messages = list_messages(&pool, "one", "local", 0, 10, Order::Asc).await?;
-        assert_eq!(older_messages.len(), 1);
-        let older_data = older_messages[0].clone();
-        assert_eq!(older_data["content"], "old plain text");
+        let legacy_messages = list_messages(&pool, "one", "local", 0, 10, Order::Asc).await?;
+        assert_eq!(legacy_messages.len(), 1);
+        let legacy = legacy_messages[0].clone();
+        assert_eq!(legacy["content"], "old plain text");
         let unobserved =
             scarlett_runtime::pg::scarlett_memory::unobserved_messages(&pool, "one", "local")
                 .await?;
@@ -45,7 +45,7 @@ async fn append_turn_preserves_history_and_rejects_stale_writes()
             content: r#"{"text":"repaired"}"#,
             created_at: None,
         };
-        append_turn(&pool, &[repaired], Some(&older_data)).await?;
+        append_turn(&pool, &[repaired], Some(&legacy)).await?;
         let repaired_messages = list_messages(&pool, "one", "local", 0, 10, Order::Asc).await?;
         assert_eq!(repaired_messages.len(), 1);
         assert_eq!(repaired_messages[0]["content"], json!({"text":"repaired"}));

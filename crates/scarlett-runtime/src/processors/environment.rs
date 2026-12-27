@@ -77,7 +77,7 @@ impl SessionEnvironments {
             return;
         };
         entry.state.shift_remove("note");
-        if let Some(note) = note.filter(|value| js::truthy(Some(value))) {
+        if let Some(note) = note.filter(|value| crate::non_empty_str(value).is_some()) {
             entry.state.insert("note".to_owned(), note);
         }
     }
@@ -178,7 +178,7 @@ fn render_contents(
             "\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
         );
     }
-    if js::truthy(state.get("note")) {
+    if state.get("note").and_then(crate::non_empty_str).is_some() {
         contents.push('\n');
         contents.push_str(&escape_text(js::string_arg(state.get("note"))?));
     }
@@ -199,7 +199,11 @@ fn render_repository(index: usize, repo: &Map<String, Value>) -> Result<String, 
         escape_text(js::string_arg(repo.get("defaultBranch"))?),
         js::to_string(repo.get("setupStatus"))?,
     );
-    if js::truthy(repo.get("changeRequestUrl")) {
+    if repo
+        .get("changeRequestUrl")
+        .and_then(crate::non_empty_str)
+        .is_some()
+    {
         line.push_str(&format!(
             ", change request {}",
             escape_text(js::string_arg(repo.get("changeRequestUrl"))?)

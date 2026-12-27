@@ -18,36 +18,36 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         // Prepare a real in-flight turn and retain its effect permission. The
         // predecessor version can settle the turn, but has no fingerprint
         // column to bind that terminal receipt to its transcript.
-        let older_admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 0})).await?;
+        let legacy_admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 0})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-legacy", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
             return Err(io::Error::other(format!("expected Claimed, got {claimed:?}")).into());
         };
-        let older_permission = begin_effect(
+        let legacy_permission = begin_effect(
             &pool,
             RESOURCE,
             THREAD,
-            &older_admitted.admission_id,
+            &legacy_admitted.admission_id,
             1,
             "owner-legacy",
             600_000,
         )
         .await?;
-        let older_detail = json!({"status": "legacy"});
-        let older_user = NewMessage {
+        let legacy_detail = json!({"status": "legacy"});
+        let legacy_user = NewMessage {
             id: "msg-up-legacy-user",
             thread_id: THREAD,
             resource_id: RESOURCE,
             role: "user",
-            content: v2_text_body("older prompt"),
+            content: v2_text_body("legacy prompt"),
             created_at: Some("2026-12-16T10:00:00.000Z"),
         };
-        let older_assistant = NewMessage {
+        let legacy_assistant = NewMessage {
             id: "msg-up-legacy-assistant",
             thread_id: THREAD,
             resource_id: RESOURCE,
             role: "assistant",
-            content: v2_text_body("older answer"),
+            content: v2_text_body("legacy answer"),
             created_at: Some("2026-12-16T10:00:01.000Z"),
         };
 
@@ -72,8 +72,8 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
                  FROM tick
                 WHERE admission_id=$1 AND state='effect_started'"#,
         )
-        .bind(&older_admitted.admission_id)
-        .bind(&older_detail)
+        .bind(&legacy_admitted.admission_id)
+        .bind(&legacy_detail)
         .execute(&mut *predecessor_tx)
         .await?;
         assert_eq!(
@@ -83,18 +83,18 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         );
         scarlett_runtime::pg::scarlett_memory::append_turn_in(
             &mut predecessor_tx,
-            &[older_user, older_assistant],
+            &[legacy_user, legacy_assistant],
             None,
         )
         .await?;
         predecessor_tx.commit().await?;
 
-        // The older receipt stays readable through the redacted surface.
-        let older_data = read_admission(&pool, RESOURCE, THREAD, &older_admitted.admission_id)
+        // The legacy receipt stays readable through the redacted surface.
+        let legacy = read_admission(&pool, RESOURCE, THREAD, &legacy_admitted.admission_id)
             .await?
-            .ok_or_else(|| io::Error::other("older admission vanished"))?;
-        assert_eq!(older_data.state, AdmissionState::Completed);
-        assert_eq!(older_data.outcome_detail, Some(older_detail.clone()));
+            .ok_or_else(|| io::Error::other("legacy admission vanished"))?;
+        assert_eq!(legacy.state, AdmissionState::Completed);
+        assert_eq!(legacy.outcome_detail, Some(legacy_detail.clone()));
 
         // The populated upgrade contract assumes a quiesced queue: only
         // terminal receipts may exist when the installer re-runs.
@@ -131,38 +131,38 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         sqlx::query(&format!("ALTER DATABASE \"{db_name}\" RESET statement_timeout"))
             .execute(&pool)
             .await?;
-        let older_after: Option<Vec<u8>> =
+        let legacy_after: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT settlement_fingerprint FROM scarlett_agent_turn_admissions WHERE admission_id=$1")
-                .bind(&older_admitted.admission_id)
+                .bind(&legacy_admitted.admission_id)
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(
-            older_after,
+            legacy_after,
             None,
-            "older terminal receipts keep a NULL fingerprint and never match a replayed digest"
+            "legacy terminal receipts keep a NULL fingerprint and never match a replayed digest"
         );
 
         // A retry with the original live permission and exact settlement must
-        // still conflict: an older terminal row has no transcript fingerprint
+        // still conflict: a legacy terminal row has no transcript fingerprint
         // proving that this pair is the one it previously committed.
-        let older_replay = settle_admission_turn(
+        let legacy_replay = settle_admission_turn(
             &pool,
             RESOURCE,
             THREAD,
-            &older_permission,
+            &legacy_permission,
             &Settlement::Completed {
-                detail: older_detail.clone(),
-                user: older_user,
-                assistant: older_assistant,
+                detail: legacy_detail.clone(),
+                user: legacy_user,
+                assistant: legacy_assistant,
             },
         )
         .await;
         assert!(
             matches!(
-                older_replay,
+                legacy_replay,
                 Err(QueueAdmissionError::ConflictingSettlement)
             ),
-            "an identical-looking retry cannot be proven against a predecessor receipt, got {older_replay:?}"
+            "an identical-looking retry cannot be proven against a predecessor receipt, got {legacy_replay:?}"
         );
         let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
             &pool,
@@ -176,20 +176,20 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         assert_eq!(messages.len(), 2, "the rejected retry must append no rows");
         assert_eq!(messages[0]["id"], json!("msg-up-legacy-user"));
         assert_eq!(messages[0]["role"], json!("user"));
-        assert_eq!(messages[0]["content"]["content"], json!("older prompt"));
+        assert_eq!(messages[0]["content"]["content"], json!("legacy prompt"));
         assert_eq!(messages[1]["id"], json!("msg-up-legacy-assistant"));
         assert_eq!(messages[1]["role"], json!("assistant"));
-        assert_eq!(messages[1]["content"]["content"], json!("older answer"));
-        let older_after_replay = read_admission(
+        assert_eq!(messages[1]["content"]["content"], json!("legacy answer"));
+        let legacy_after_replay = read_admission(
             &pool,
             RESOURCE,
             THREAD,
-            &older_admitted.admission_id,
+            &legacy_admitted.admission_id,
         )
         .await?
-            .ok_or_else(|| io::Error::other("older admission vanished after replay"))?;
-        assert_eq!(older_after_replay.state, AdmissionState::Completed);
-        assert_eq!(older_after_replay.outcome_detail, Some(older_detail));
+            .ok_or_else(|| io::Error::other("legacy admission vanished after replay"))?;
+        assert_eq!(legacy_after_replay.state, AdmissionState::Completed);
+        assert_eq!(legacy_after_replay.outcome_detail, Some(legacy_detail));
 
         // A fresh settlement on the same thread records its 32-byte digest.
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
@@ -245,7 +245,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         let bad_digest = sqlx::query(
             "UPDATE scarlett_agent_turn_admissions SET settlement_fingerprint=$2 WHERE admission_id=$1",
         )
-        .bind(&older_admitted.admission_id)
+        .bind(&legacy_admitted.admission_id)
         .bind(vec![7u8; 31])
         .execute(&pool)
         .await;

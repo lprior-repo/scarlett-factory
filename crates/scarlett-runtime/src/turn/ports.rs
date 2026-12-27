@@ -74,16 +74,6 @@ pub struct HydrationReport {
     pub warnings: Vec<FactoryError>,
 }
 
-pub fn is_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
-
 pub trait SourceControl {
     fn get_by_session_id(&self, session_id: &str) -> Result<Option<SourceSession>, FactoryError>;
 }

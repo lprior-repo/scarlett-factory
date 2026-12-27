@@ -264,7 +264,7 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
 }
 
 #[tokio::test]
-async fn older_feedback_gets_project_canonical_timestamp_and_review_status_without_mutation()
+async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_without_mutation()
 -> Result<(), Box<dyn std::error::Error>> {
     let fx = fixture().await?;
     for (id, review_status, timestamp) in [
@@ -449,7 +449,7 @@ async fn mounted_review_mutation_changes_the_scoped_feedback_consumer_query()
 }
 
 #[tokio::test]
-async fn feedback_get_review_status_filter_uses_normalized_older_status()
+async fn feedback_get_review_status_filter_uses_normalized_legacy_status()
 -> Result<(), Box<dyn std::error::Error>> {
     let fx = fixture().await?;
     for (id, review_status) in [

@@ -54,7 +54,7 @@
 {"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true},null],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[]}}
 {"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true,"factoryOrgId":"x"}," "],"ok":{"state":{"factoryOrgUnresolved":true,"factoryOrgId":"x"},"sets":[]}}
 {"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":false},null],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
-{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":"yes"},"org9"],"ok":{"state":{"factoryOrgUnresolved":false,"factoryOrgId":"org9"},"sets":[{"factoryOrgId":"org9","factoryOrgUnresolved":false}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true},"org9"],"ok":{"state":{"factoryOrgUnresolved":false,"factoryOrgId":"org9"},"sets":[{"factoryOrgId":"org9","factoryOrgUnresolved":false}]}}
 {"fn":"seedSessionOrg","args":[{"factoryOrgId":"org1","factoryOrgUnresolved":true},"org1"],"ok":{"state":{"factoryOrgId":"org1","factoryOrgUnresolved":false},"sets":[{"factoryOrgUnresolved":false}]}}
 {"fn":"seedSessionOrg","args":[{},"org1","setThrows"],"ok":{"state":{},"sets":[],"warned":["[Factory org seed] Unable to record the session organization."]}}
 {"fn":"seedSessionOrg","args":["state.get undefined"],"ok":{"no_throw":true}}

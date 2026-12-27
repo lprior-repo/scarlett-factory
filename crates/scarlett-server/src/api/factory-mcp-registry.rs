@@ -76,7 +76,7 @@ impl Hosted {
     pub(in crate::units) fn no_sse(&self, headers: &HeaderMap) -> Response {
         native_json(
             StatusCode::NOT_FOUND,
-            json!({"error":"Older SSE transport is unavailable for MCP v2 servers"}),
+            json!({"error":"Legacy SSE transport is unavailable for MCP v2 servers"}),
             headers,
         )
     }

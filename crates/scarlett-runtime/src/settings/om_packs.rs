@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::settings::js::{Obj, string_value, truthy};
+use crate::settings::js::{Obj, string_value};
 
 const FALLBACK_OM_MODEL_ID: &str = "google/gemini-3.5-flash";
 
@@ -167,12 +167,15 @@ pub fn get_available_om_packs(access: &Obj) -> Vec<OmPackChoice> {
         .iter()
         .filter_map(|pack| {
             let provider_access = access.get(pack.provider_id);
-            truthy(provider_access).then(|| OmPackChoice {
-                id: pack.id,
-                name: pack.name,
-                description: pack.description(provider_access),
-                model_id: pack.model_id.to_owned(),
-            })
+            provider_access
+                .and_then(crate::non_empty_str)
+                .is_some()
+                .then(|| OmPackChoice {
+                    id: pack.id,
+                    name: pack.name,
+                    description: pack.description(provider_access),
+                    model_id: pack.model_id.to_owned(),
+                })
         })
         .collect();
     packs.push(OmPackChoice {

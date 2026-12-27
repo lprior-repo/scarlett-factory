@@ -23,7 +23,7 @@ fn parse(body: &Value) -> Result<super::Plan, Rejection> {
 }
 
 #[test]
-fn binding_treats_the_explicit_older_source_as_the_default() {
+fn binding_treats_the_explicit_legacy_source_as_the_default() {
     let mut body = valid_body();
     let first = parse(&body).expect("valid");
     body.as_object_mut().expect("object").remove("rootSource");

@@ -27,7 +27,7 @@ const WORK_PHASES: &[(&str, &str)] = &[
 #[derive(Debug)]
 pub(super) enum MetricsStorageError {
     Sql(sqlx::Error),
-    OlderReviewPlacement { id: String },
+    LegacyReviewPlacement { id: String },
     MissingWorkItem { id: String },
     MalformedRow { id: String, field: &'static str },
     UnparsableTimestamp { id: String, field: &'static str },
@@ -40,7 +40,7 @@ impl std::fmt::Display for MetricsStorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sql(error) => write!(f, "{error}"),
-            Self::OlderReviewPlacement { id } => write!(f, "older review placement for {id}"),
+            Self::LegacyReviewPlacement { id } => write!(f, "legacy review placement for {id}"),
             Self::MissingWorkItem { id } => write!(f, "no work item for card {id}"),
             Self::MalformedRow { id, field } => write!(f, "malformed card {id} field {field}"),
             Self::UnparsableTimestamp { id, field } => {
@@ -161,7 +161,7 @@ pub(super) async fn load_overview_inputs(
         if board.as_deref() == Some("review")
             || (board.is_none() && primary.is_some_and(|s| s.source_type == "pull-request"))
         {
-            return Err(MetricsStorageError::OlderReviewPlacement { id });
+            return Err(MetricsStorageError::LegacyReviewPlacement { id });
         }
         let board_key = board.as_deref().unwrap_or(WORK_BOARD_KEY);
         let board_index = boards

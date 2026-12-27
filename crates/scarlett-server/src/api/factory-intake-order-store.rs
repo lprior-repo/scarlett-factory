@@ -5,8 +5,8 @@ use serde_json::Value;
 use sqlx::{PgPool, Row, postgres::PgRow};
 use std::{collections::HashSet, sync::LazyLock};
 
-const OLDER_ARRIVAL: &str = "work_item.created";
-const DEFAULT_ARRIVAL_EVENTS: [&str; 1] = [OLDER_ARRIVAL];
+const LEGACY_ARRIVAL: &str = "work_item.created";
+const DEFAULT_ARRIVAL_EVENTS: [&str; 1] = [LEGACY_ARRIVAL];
 
 pub(super) struct StoredOrder {
     pub(super) board_keys: Vec<String>,
@@ -142,7 +142,7 @@ async fn route_rows(
         let when: Option<Value> = row.try_get("when_condition")?;
         let when = when
             .filter(|condition| !condition.is_null())
-            .map(normalize_older_rule_group)
+            .map(normalize_legacy_rule_group)
             .transpose()?;
         Ok(Route {
             position: row.try_get("position")?,
@@ -159,7 +159,7 @@ async fn route_rows(
     Ok(routes)
 }
 
-fn normalize_older_rule_group(mut group: Value) -> Result<Value, sqlx::Error> {
+fn normalize_legacy_rule_group(mut group: Value) -> Result<Value, sqlx::Error> {
     let members = group
         .as_object_mut()
         .and_then(|object| object.get_mut("conditions"))
@@ -173,7 +173,7 @@ fn normalize_older_rule_group(mut group: Value) -> Result<Value, sqlx::Error> {
         }
         if member.get("conditions").is_some() {
             let nested = std::mem::replace(member, Value::Null);
-            *member = normalize_older_rule_group(nested)?;
+            *member = normalize_legacy_rule_group(nested)?;
         } else if member.get("field").and_then(Value::as_str) == Some("author.trusted")
             && let Some(object) = member.as_object_mut()
         {
@@ -193,7 +193,7 @@ pub(super) fn arrival_kinds(events: &[impl AsRef<str>], moves_only: bool) -> (bo
     let mut pull_requests = false;
     for event in events {
         match event.as_ref() {
-            OLDER_ARRIVAL => return (true, true),
+            LEGACY_ARRIVAL => return (true, true),
             "work_item.opened" => issues = true,
             "pull_request.opened" if !moves_only => pull_requests = true,
             _ => {}
@@ -537,9 +537,9 @@ mod tests {
     }
 
     #[test]
-    fn older_rule_field_is_normalized_recursively_without_touching_storage() {
+    fn legacy_rule_field_is_normalized_recursively_without_touching_storage() {
         let old = serde_json::json!({"operator":"AND","conditions":[{"operator":"OR","conditions":[{"field":"author.trusted","operator":"equals","value":true}]}]});
-        let normalized = normalize_older_rule_group(old.clone()).expect("valid stored rule group");
+        let normalized = normalize_legacy_rule_group(old.clone()).expect("valid stored rule group");
         assert_eq!(
             normalized["conditions"][0]["conditions"][0]["field"],
             "item.trusted"

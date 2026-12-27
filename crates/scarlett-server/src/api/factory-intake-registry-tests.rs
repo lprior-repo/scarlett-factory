@@ -53,7 +53,7 @@ async fn place(pool: &PgPool, board: &str, stages: Value) -> TestResult {
     Ok(())
 }
 
-async fn leave_older_placement(pool: &PgPool, board: &str, stages: Value) -> TestResult {
+async fn leave_legacy_placement(pool: &PgPool, board: &str, stages: Value) -> TestResult {
     sqlx::query(
         "CREATE TABLE work_items (id uuid PRIMARY KEY, org_id text, factory_project_id text, \
                                   board text, stages jsonb, updated_at timestamptz)",
@@ -80,12 +80,12 @@ fn board_keys(boards: &[RegisteredBoard]) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn fresh_project_seeds_native_work_without_a_older_table() -> TestResult {
+async fn fresh_project_seeds_native_work_without_a_legacy_table() -> TestResult {
     let (_db, pool) = project().await?;
-    let older_table: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
+    let legacy_table: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
         .fetch_one(&pool)
         .await?;
-    assert!(!older_table);
+    assert!(!legacy_table);
     assert!(!work_definition_ready(&pool, ORG, PROJECT).await?);
 
     seed_new_project(&pool, ORG, PROJECT).await?;
@@ -122,10 +122,10 @@ async fn fresh_project_seeds_native_work_without_a_older_table() -> TestResult {
 }
 
 #[tokio::test]
-async fn native_review_placements_keep_review_visible_but_stale_older_rows_do_not() -> TestResult {
+async fn native_review_placements_keep_review_visible_but_stale_legacy_rows_do_not() -> TestResult {
     let (_db, pool) = project().await?;
     place(&pool, "review", json!(["done", "canceled"])).await?;
-    leave_older_placement(&pool, "review", json!(["review"])).await?;
+    leave_legacy_placement(&pool, "review", json!(["review"])).await?;
     let mut connection = pool.acquire().await?;
     assert!(!keeps_review_placements(&mut connection, ORG, PROJECT).await?);
 
@@ -190,7 +190,7 @@ async fn native_occupancy_protects_custom_phases_during_lazy_migration() -> Test
         .execute(&pool)
         .await?;
     place(&pool, "review", json!(["verify"])).await?;
-    leave_older_placement(&pool, "billing", json!(["verify"])).await?;
+    leave_legacy_placement(&pool, "billing", json!(["verify"])).await?;
 
     let snapshot = registry_snapshot(&pool, ORG, PROJECT).await?;
     assert!(snapshot.prepared);

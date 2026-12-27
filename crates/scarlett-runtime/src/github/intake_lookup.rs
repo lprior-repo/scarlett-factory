@@ -6,7 +6,7 @@ use scarlett_core::board_engine::card_facts::card_rule_facts;
 use serde_json::{Map, Value, json};
 
 use crate::github::js::{
-    js_number_of, js_to_string, js_trim, js_truthy, json_number, number_to_string, string_to_number,
+    js_number_of, js_to_string, js_trim, json_number, number_to_string, string_to_number,
 };
 
 const SOURCE_CONTROL_MISSING: &str = "Cannot read properties of undefined (reading 'connections')";
@@ -92,7 +92,7 @@ pub async fn lookup_github_intake(
     } else {
         None
     };
-    let as_pull_request = if js_truthy(issue.as_ref()) {
+    let as_pull_request = if issue.as_ref().is_some_and(Value::is_object) {
         None
     } else {
         ports.fetch_pull_request_state(&read).await?
@@ -101,7 +101,7 @@ pub async fn lookup_github_intake(
         Some(value) if !value.is_null() => (Some(value), false),
         _ => (as_pull_request, true),
     };
-    let Some(work_item) = work_item.filter(|value| js_truthy(Some(value))) else {
+    let Some(work_item) = work_item.filter(Value::is_object) else {
         return Ok(Some(json!({ "status": "not_found" })));
     };
     found(
@@ -216,9 +216,7 @@ async fn found(
     resolved: &Found<'_>,
 ) -> Result<Value, Failure> {
     let work_item = resolved.work_item;
-    let author = work_item
-        .get("author")
-        .filter(|value| js_truthy(Some(value)));
+    let author = work_item.get("author").filter(|value| value.is_object());
     let trusted = match author {
         Some(login) => ports
             .collaborator_permission(resolved.installation_id, resolved.repository, login)
@@ -272,10 +270,13 @@ fn metadata(
         "githubIssueNumber"
     };
     metadata.insert(number_key.to_owned(), json_number(item.number));
-    if let Some(created_at) = work_item.get("createdAt").filter(|v| js_truthy(Some(v))) {
+    if let Some(created_at) = work_item
+        .get("createdAt")
+        .filter(|v| crate::non_empty_str(v).is_some())
+    {
         metadata.insert("sourceCreatedAt".to_owned(), created_at.clone());
     }
-    if let Some(author) = work_item.get("author").filter(|v| js_truthy(Some(v))) {
+    if let Some(author) = work_item.get("author").filter(|v| v.is_object()) {
         metadata.insert("author".to_owned(), author.clone());
     }
     if let Some(state) = work_item.get("state") {
@@ -337,7 +338,7 @@ fn external_source(pull_request: bool, source_key: &str, url: Option<&Value>) ->
     source.insert("integrationId".to_owned(), json!("github"));
     source.insert("type".to_owned(), json!(kind));
     source.insert("externalId".to_owned(), json!(source_key));
-    if let Some(url) = url.filter(|url| js_truthy(Some(url))) {
+    if let Some(url) = url.filter(|url| crate::non_empty_str(url).is_some()) {
         source.insert("url".to_owned(), url.clone());
     }
     Value::Object(source)

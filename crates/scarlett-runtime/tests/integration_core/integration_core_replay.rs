@@ -2,9 +2,6 @@ use std::cell::RefCell;
 use std::error::Error;
 
 use scarlett_runtime::integration_core::Failure;
-use scarlett_runtime::integration_core::channel_announcements::{
-    ChannelRender, ChannelSink, Milestone, announce_pull_request, merged_message,
-};
 use scarlett_runtime::integration_core::pull_request_head::{
     HeadInput, UpdateError, WorkItemCard, WorkItemStore, WorkItemUpdate, record_pull_request_head,
 };
@@ -140,114 +137,6 @@ fn subscription_run_context_matches_fixtures() -> TestResult {
             json!({ "lookup": lookup_ran, "user": user_json(user.as_ref()) }),
             *expected,
             "subscription_run_context row {input}"
-        );
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-struct RecordingChannel {
-    thread: String,
-    posts: RefCell<Vec<String>>,
-    reactions: RefCell<Vec<Value>>,
-}
-
-struct RecordingRender<'a> {
-    channel: &'a RecordingChannel,
-}
-
-impl ChannelRender for RecordingRender<'_> {
-    fn thread_id(&self) -> &str {
-        &self.channel.thread
-    }
-
-    fn post(&self, markdown: &str) -> Result<(), Failure> {
-        self.channel.posts.borrow_mut().push(markdown.to_owned());
-        Ok(())
-    }
-
-    fn add_reaction(&self, thread_id: &str, message_ts: &str, emoji: &str) -> Result<(), Failure> {
-        self.channel.reactions.borrow_mut().push(json!({
-            "thread": thread_id,
-            "ts": message_ts,
-            "emoji": emoji,
-        }));
-        Ok(())
-    }
-}
-
-struct FakeSink<'a> {
-    channel: &'a RecordingChannel,
-    has_render: bool,
-}
-
-impl ChannelSink for FakeSink<'_> {
-    fn build_render_context_for_thread(
-        &self,
-        _thread_id: &str,
-    ) -> Result<Option<Box<dyn ChannelRender + '_>>, Failure> {
-        if self.has_render {
-            Ok(Some(Box::new(RecordingRender {
-                channel: self.channel,
-            })))
-        } else {
-            Ok(None)
-        }
-    }
-}
-
-#[test]
-fn announce_pull_request_matches_fixtures() -> TestResult {
-    for row in rows() {
-        let row = row?;
-        if str_field(&row, "fn")? != "announce_pull_request" {
-            continue;
-        }
-        let input = &row["input"];
-        let thread_id = str_field(input, "thread_id")?;
-        let milestone = match str_field(input, "milestone")? {
-            "merged" => Milestone::Merged,
-            "opened" => Milestone::Opened,
-            other => return Err(format!("unknown milestone {other}").into()),
-        };
-        let url = str_field(input, "url")?;
-        let random = input["random"].as_f64().ok_or("missing random")?;
-        let channel = RecordingChannel {
-            thread: thread_id.to_owned(),
-            ..RecordingChannel::default()
-        };
-        let channels_present = input["channels"].as_str() == Some("present");
-        let render_present = input["render"].as_str() == Some("present");
-        let sink = FakeSink {
-            channel: &channel,
-            has_render: render_present,
-        };
-        let sink_ref: Option<&dyn ChannelSink> = if channels_present { Some(&sink) } else { None };
-        announce_pull_request(sink_ref, thread_id, milestone, url, random)?;
-        let expected = &row["expected"];
-        let actual = json!({
-            "posts": *channel.posts.borrow(),
-            "reactions": *channel.reactions.borrow(),
-        });
-        assert_eq!(actual, *expected, "announce_pull_request row {input}");
-    }
-    Ok(())
-}
-
-#[test]
-fn merged_message_matches_fixtures() -> TestResult {
-    for row in rows() {
-        let row = row?;
-        if str_field(&row, "fn")? != "merged_message" {
-            continue;
-        }
-        let input = &row["input"];
-        let index = input["index"].as_u64().ok_or("missing index")? as usize;
-        let url = str_field(input, "url")?;
-        assert_eq!(
-            Value::String(merged_message(index, url)),
-            row["expected"],
-            "merged_message row {input}"
         );
     }
     Ok(())

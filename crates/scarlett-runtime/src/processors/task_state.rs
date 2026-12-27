@@ -1,4 +1,4 @@
-use crate::processors::js::{TypeError, truthy};
+use crate::processors::js::TypeError;
 use crate::processors::task_diff::diff_tasks;
 use crate::processors::task_ops::{
     DeltaOp, cache_key, effective_prior_tasks, parse_delta_ops, snapshot_tasks,
@@ -73,7 +73,10 @@ pub fn compute_signal(input: &TaskSignalInput<'_>) -> Result<Option<TaskSignal>,
     if current.is_empty() && prior.is_empty() {
         return Ok(None);
     }
-    let has_base = truthy(input.last_snapshot) && input.context_has_snapshot;
+    let has_base = input
+        .last_snapshot
+        .is_some_and(|snapshot| !snapshot.is_null())
+        && input.context_has_snapshot;
     let ops = diff_tasks(&prior, &current, shared)?;
     if ops.is_empty() && has_base {
         return Ok(None);

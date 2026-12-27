@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn older_summary_without_measured_field_is_still_accepted() {
+    fn legacy_summary_without_measured_field_is_still_accepted() {
         let stdout = "test result: ok. 3 passed; 0 failed; 0 ignored; 0 filtered out;\n";
         assert_eq!(passed_tests(stdout), Some(3));
     }

@@ -281,7 +281,7 @@ mod tests {
             )))
             .execute(&pool)
             .await
-            .expect("seed duplicate older owner rows");
+            .expect("seed duplicate legacy owner rows");
         }
         assert!(
             ensure_schema(&pool).await.is_err(),
@@ -303,7 +303,7 @@ mod tests {
         .bind("00000000-0000-0000-0000-000000000001")
         .fetch_one(&pool)
         .await
-        .expect("read older credential after startup migration");
+        .expect("read legacy credential after startup migration");
         assert_eq!(preserved_id, "00000000-0000-0000-0000-000000000001");
         assert_eq!(
             preserved_data.0,

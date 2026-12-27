@@ -332,14 +332,14 @@ async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResul
 }
 
 #[tokio::test]
-async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_older_toolkit_id()
+async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_legacy_toolkit_id()
 -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0] =
-        json!({"id":"legacy-sample","name":"Older sample"});
+        json!({"id":"legacy-sample","name":"Legacy sample"});
     registry["toolProviders"]["sample-tools"]["tools"]["data"][0] =
-        json!({"id":"legacy-echo","name":"Older echo"});
+        json!({"id":"legacy-echo","name":"Legacy echo"});
     registry["toolProviders"]["sample-tools"]["capabilities"] = json!({
         "multipleConnectionsPerToolkit": false,
         "batchConnectionStatus": false,
@@ -367,7 +367,7 @@ async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_norm
     assert_eq!(status, StatusCode::OK, "{toolkits}");
     assert_eq!(
         toolkits["data"],
-        json!([{"slug":"legacy-sample","name":"Older sample"}])
+        json!([{"slug":"legacy-sample","name":"Legacy sample"}])
     );
 
     let (status, tools) = get(
@@ -378,7 +378,7 @@ async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_norm
     assert_eq!(status, StatusCode::OK, "{tools}");
     assert_eq!(
         tools["data"],
-        json!([{"slug":"legacy-echo","name":"Older echo"}])
+        json!([{"slug":"legacy-echo","name":"Legacy echo"}])
     );
     Ok(())
 }
