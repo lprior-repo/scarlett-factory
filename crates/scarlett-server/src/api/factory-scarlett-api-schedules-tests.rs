@@ -585,7 +585,7 @@ async fn invalid_processor_and_unknown_workflow_fail_distinguishably_without_fak
 }
 
 #[tokio::test]
-async fn legacy_agent_manual_runs_are_rejected_without_persisting_triggers()
+async fn older_agent_manual_runs_are_rejected_without_persisting_triggers()
 -> Result<(), Box<dyn std::error::Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;

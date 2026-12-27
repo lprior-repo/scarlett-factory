@@ -164,14 +164,14 @@ pub fn anthropic_content(body: &Value) -> String {
 }
 
 pub fn anthropic_output_cap(model_id: &str) -> u64 {
-    static LEGACY: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+    static OLDER_DATA: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))").ok()
     });
     anthropic_max_output_tokens(model_id).unwrap_or_else(|| {
         if model_id.contains("claude-")
-            && !LEGACY
+            && !OLDER_DATA
                 .as_ref()
-                .is_some_and(|legacy| legacy.is_match(model_id))
+                .is_some_and(|older_data| older_data.is_match(model_id))
         {
             128_000
         } else {

@@ -730,7 +730,7 @@ mod tests {
     fn run_resource_test_child(
         test_name: &str,
         scarlett_resource_id: Option<&str>,
-        legacy_resource_id: Option<&str>,
+        older_resource_id: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let test = format!("units::factory_workspace_fs::tests::{test_name}");
         let home = tempfile::tempdir()?;
@@ -745,7 +745,7 @@ mod tests {
         if let Some(value) = scarlett_resource_id {
             command.env("SCARLETT_RESOURCE_ID", value);
         }
-        if let Some(value) = legacy_resource_id {
+        if let Some(value) = older_resource_id {
             command.env("SCARLETT_LEGACY_RESOURCE_ID", value);
         }
         let output = command.output()?;
@@ -792,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn codebase_prefers_native_resource_id_over_legacy_and_workspace_setting()
+    fn codebase_prefers_native_resource_id_over_older_and_workspace_setting()
     -> Result<(), Box<dyn std::error::Error>> {
         const TEST_NAME: &str =
             "codebase_prefers_native_resource_id_over_legacy_and_workspace_setting";

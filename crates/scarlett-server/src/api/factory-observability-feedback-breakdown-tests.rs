@@ -409,11 +409,11 @@ async fn string_values_are_excluded_and_review_user_source_filters_apply() -> Te
     pending["feedbackSource"] = json!("survey");
     pending["feedbackUserId"] = json!("u1");
     f.event("feedback", "pending", time, pending).await?;
-    let mut legacy_source = feedback(json!(100.0));
-    legacy_source["reviewStatus"] = json!("reviewed");
-    legacy_source["source"] = json!("manual");
-    legacy_source["feedbackUserId"] = json!("u1");
-    f.event("feedback", "legacy-source", time, legacy_source)
+    let mut older_source = feedback(json!(100.0));
+    older_source["reviewStatus"] = json!("reviewed");
+    older_source["source"] = json!("manual");
+    older_source["feedbackUserId"] = json!("u1");
+    f.event("feedback", "legacy-source", time, older_source)
         .await?;
     let mut other_user = feedback(json!(100.0));
     other_user["reviewStatus"] = json!("reviewed");
@@ -444,7 +444,7 @@ async fn string_values_are_excluded_and_review_user_source_filters_apply() -> Te
 }
 
 #[tokio::test]
-async fn feedback_source_identity_coalesces_legacy_source_and_filter_falls_back() -> TestResult<()>
+async fn feedback_source_identity_coalesces_older_source_and_filter_falls_back() -> TestResult<()>
 {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
@@ -452,8 +452,8 @@ async fn feedback_source_identity_coalesces_legacy_source_and_filter_falls_back(
     let time = "2026-02-10T12:00:00Z";
     let direct = json!({"feedbackType":"rating", "feedbackSource":"survey", "source":"survey", "value":3.0, "tags":["release","review"], "metadata":{"k":"v"}});
     f.event("feedback", "direct", time, direct).await?;
-    let legacy = json!({"feedbackType":"rating", "source":"survey", "value":7.0, "tags":["release","review"], "metadata":{"k":"v"}});
-    f.event("feedback", "legacy", time, legacy).await?;
+    let older_data = json!({"feedbackType":"rating", "source":"survey", "value":7.0, "tags":["release","review"], "metadata":{"k":"v"}});
+    f.event("feedback", "legacy", time, older_data).await?;
 
     let result = breakdown(
         &router,

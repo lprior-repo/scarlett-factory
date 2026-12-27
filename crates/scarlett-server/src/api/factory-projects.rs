@@ -9,8 +9,8 @@ use sqlx::{PgPool, QueryBuilder};
 
 use super::factory_project_patch::{NewProject, ProjectPatch};
 
-pub(super) const LEGACY_MODEL_PACK_ID: &str = "default";
-const LEGACY_MODEL_PACK_NAME: &str = "Default";
+pub(super) const OLDER_MODEL_PACK_ID: &str = "default";
+const OLDER_MODEL_PACK_NAME: &str = "Default";
 pub(super) const DEFAULT_THINKING_LEVEL: &str = "medium";
 pub(super) const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
@@ -322,7 +322,7 @@ pub(super) fn replace_default_model(
         .as_array_mut()
         .ok_or_else(|| sqlx::Error::Protocol("stored model packs are not an array".to_owned()))?;
     let Some(pack) = find_model_pack(packs.iter_mut(), set.default_id.as_str()) else {
-        *set = legacy_pack_set(Some(model_id), thinking_level);
+        *set = older_pack_set(Some(model_id), thinking_level);
         return Ok(());
     };
     let models = pack
@@ -514,19 +514,19 @@ pub(super) fn pack_set(
             packs,
             default_id: default_pack_id.map_or(Value::Null, Value::String),
         },
-        None => legacy_pack_set(default_model_id.as_deref(), column_level),
+        None => older_pack_set(default_model_id.as_deref(), column_level),
     }
 }
 
-pub(super) fn legacy_pack_set(model_id: Option<&str>, thinking_level: &str) -> PackSet {
+pub(super) fn older_pack_set(model_id: Option<&str>, thinking_level: &str) -> PackSet {
     match model_id.filter(|id| !id.is_empty()) {
         Some(model_id) => PackSet {
             packs: json!([{
-                "id": LEGACY_MODEL_PACK_ID,
-                "name": LEGACY_MODEL_PACK_NAME,
+                "id": OLDER_MODEL_PACK_ID,
+                "name": OLDER_MODEL_PACK_NAME,
                 "models": [{ "modelId": model_id, "thinkingLevel": thinking_level }],
             }]),
-            default_id: json!(LEGACY_MODEL_PACK_ID),
+            default_id: json!(OLDER_MODEL_PACK_ID),
         },
         None => PackSet::empty(),
     }

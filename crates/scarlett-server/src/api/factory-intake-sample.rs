@@ -840,7 +840,7 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn intake_sample_ignores_locked_legacy_table()
+    async fn intake_sample_ignores_locked_older_table()
     -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;

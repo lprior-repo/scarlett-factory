@@ -427,7 +427,7 @@ mod card_session_tests {
     use super::*;
 
     #[test]
-    fn card_sessions_decode_native_slots_and_skip_legacy_entries() {
+    fn card_sessions_decode_native_slots_and_skip_older_entries() {
         let card: Card = serde_json::from_value(serde_json::json!({
             "id": "board-card",
             "title": "Card",

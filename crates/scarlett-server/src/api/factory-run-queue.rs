@@ -26,18 +26,18 @@ const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id 
         s.created_at, s.id LIMIT 1) source ON true \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
     ORDER BY b.created_at ASC, b.id ASC";
-const LEGACY_CARDS_POSSIBLE: &str = "SELECT to_regclass('work_items') IS NOT NULL AND EXISTS ( \
+const OLDER_CARDS_POSSIBLE: &str = "SELECT to_regclass('work_items') IS NOT NULL AND EXISTS ( \
     SELECT 1 FROM unnest($1::text[]) missing(id) \
     WHERE NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = missing.id) \
     AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = missing.id))";
-const LEGACY_CARDS: &str = "SELECT l.id::text, l.board, l.stages, l.title, \
+const OLDER_CARDS: &str = "SELECT l.id::text, l.board, l.stages, l.title, \
     coalesce(l.external_source, 'null'::jsonb) AS external_source, coalesce(l.metadata, 'null'::jsonb) AS metadata \
     FROM work_items l \
     WHERE l.org_id = $1 AND l.factory_project_id = $2 AND l.id::text = ANY($3) \
     AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = l.id) \
     AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = l.id) \
     ORDER BY l.created_at ASC, l.id ASC";
-const LEGACY_REVIEW_OPEN: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items r \
+const OLDER_REVIEW_OPEN: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items r \
     WHERE r.org_id = $1 AND r.factory_project_id = $2 \
     AND r.board = 'review' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.stages::jsonb) s(stage) \
         WHERE stage NOT IN ('done', 'canceled')))";
@@ -165,7 +165,7 @@ impl Card {
 }
 
 #[derive(sqlx::FromRow)]
-struct LegacyCard {
+struct OlderCard {
     id: String,
     board: Option<String>,
     stages: Value,
@@ -174,10 +174,10 @@ struct LegacyCard {
     metadata: Value,
 }
 
-impl LegacyCard {
-    /// Projects a legacy-only card with the same wire shape as `Card::projection`: the split
+impl OlderCard {
+    /// Projects an older-only card with the same wire shape as `Card::projection`: the split
     /// migration never copied it (source conflict) or the backfill has not reached it, so the
-    /// legacy row is the only authority. Source key derivation matches the split migration's
+    /// older row is the only authority. Source key derivation matches the split migration's
     /// `source_row`, so the value matches what a successful copy would have stored.
     fn projection(self, review_open: bool) -> Value {
         let source = super::factory_work_item_split_migration::source_row(
@@ -370,24 +370,24 @@ pub(super) async fn read(
             cards.insert(id, card);
         }
         if missing
-            && sqlx::query_scalar::<_, bool>(LEGACY_CARDS_POSSIBLE)
+            && sqlx::query_scalar::<_, bool>(OLDER_CARDS_POSSIBLE)
                 .bind(&ids)
                 .fetch_one(&mut *tx)
                 .await?
         {
-            let legacy_rows = sqlx::query_as::<_, LegacyCard>(LEGACY_CARDS)
+            let older_rows = sqlx::query_as::<_, OlderCard>(OLDER_CARDS)
                 .bind(org)
                 .bind(project)
                 .bind(&ids)
                 .fetch_all(&mut *tx)
                 .await?;
-            if !legacy_rows.is_empty() {
-                let review_open = sqlx::query_scalar::<_, bool>(LEGACY_REVIEW_OPEN)
+            if !older_rows.is_empty() {
+                let review_open = sqlx::query_scalar::<_, bool>(OLDER_REVIEW_OPEN)
                     .bind(org)
                     .bind(project)
                     .fetch_one(&mut *tx)
                     .await?;
-                for row in legacy_rows {
+                for row in older_rows {
                     let id = row.id.clone();
                     cards.insert(id, row.projection(review_open));
                 }
@@ -413,7 +413,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn mounted_queue_projects_legacy_only_cards_beside_normalized_and_tombstoned()
+    async fn mounted_queue_projects_older_only_cards_beside_normalized_and_tombstoned()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(
             queued[1]["workItem"],
             json!({"id":"73000000-0000-4000-8000-0000000000b1","key":"#42",
-            "title":"Legacy review conflict card","board":"work","phase":"pr-review"})
+            "title":"Older review conflict card","board":"work","phase":"pr-review"})
         );
         assert_eq!(
             queued[2]["decisionId"],
@@ -600,13 +600,13 @@ mod tests {
         sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
             .execute(&mut *guard)
             .await?;
-        let legacy_lock_held: bool = sqlx::query_scalar(
+        let older_lock_held: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() \
              AND relation = 'work_items'::regclass AND mode = 'AccessExclusiveLock' AND granted)",
         )
         .fetch_one(&mut *guard)
         .await?;
-        assert!(legacy_lock_held);
+        assert!(older_lock_held);
 
         let (status, missing) = tokio::time::timeout(
             Duration::from_secs(5),
@@ -890,13 +890,13 @@ mod tests {
         abandoned.lease_expires_at = None;
         let mut live = decision("live", "leased", now);
         live.lease_expires_at = Some(minute_later);
-        let mut legacy_cause = decision("legacy-cause", "pending", now);
-        legacy_cause.causal_chain = Some(json!("[]"));
+        let mut older_cause = decision("legacy-cause", "pending", now);
+        older_cause.causal_chain = Some(json!("[]"));
         let rows = [
             expired,
             abandoned,
             live,
-            legacy_cause,
+            older_cause,
             decision("due", "pending", now),
             decision("future", "retry", minute_later),
         ];

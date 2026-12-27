@@ -25,7 +25,7 @@
 //! object-shape issues) and compare the raw timestamp column against the exact
 //! bound with the pinned operators (`>=`/`>` start, `<=`/`<` end), matching the
 //! landed score aggregate rather than the numeric aggregate's half-open
-//! millisecond shift. Legacy `source` values project through COALESCE for both
+//! millisecond shift. Older `source` values project through COALESCE for both
 //! executionSource and scoreSource comparisons, matching the pinned writer
 //! promotion and the landed numeric aggregate projection. The 4096-percentile and
 //! 100k-point bounds are native resource guards surfaced as deterministic 503

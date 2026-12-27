@@ -2,7 +2,7 @@
 //!
 //! Covers the full `TerminalOutcome` surface: authoritative completion,
 //! tool use, every known failure variant, every indeterminate variant,
-//! legacy fallback artifacts, document order, id/role/status gates,
+//! older fallback artifacts, document order, id/role/status gates,
 //! contradiction precedence, Display redaction bounds, and the serde_json
 //! default depth guard.
 
@@ -319,11 +319,11 @@ fn classify_whitespace_and_raw_string_parts() {
 }
 
 #[test]
-fn classify_legacy_fallback_artifacts() {
+fn classify_older_fallback_artifacts() {
     // Exact synthetic shape from responses_stream::finish.
     assert_eq!(
         classify_terminal(&once(200, json!({"output": []}))),
-        TerminalOutcome::Indeterminate(Indeterminate::LegacyFallbackSynthetic)
+        TerminalOutcome::Indeterminate(Indeterminate::OlderFallbackSynthetic)
     );
     // Near-shape with extra keys classifies on its own signals.
     let body = json!({"output": [], "status": "completed", "id": "resp_1"});
@@ -341,7 +341,7 @@ fn classify_legacy_fallback_artifacts() {
     // non-success path too.
     assert_eq!(
         classify_terminal(&once(500, json!("raw provider body that did not parse"))),
-        TerminalOutcome::Indeterminate(Indeterminate::LegacyFallbackBody)
+        TerminalOutcome::Indeterminate(Indeterminate::OlderFallbackBody)
     );
 }
 
@@ -1003,7 +1003,7 @@ fn gateway_status_without_error_does_not_prove_a_provider_failure() {
 }
 
 #[test]
-fn scan_part_accepts_legacy_untyped_text_refusal_and_raw_strings() {
+fn scan_part_accepts_older_untyped_text_refusal_and_raw_strings() {
     let body = completed_body(json!([{
         "type": "message",
         "role": "assistant",

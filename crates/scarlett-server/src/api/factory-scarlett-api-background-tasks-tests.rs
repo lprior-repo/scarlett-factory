@@ -806,7 +806,7 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
             "undeclared response field {field}"
         );
     }
-    let legacy = get(&router, "/api/background-tasks/failed", StatusCode::OK).await?;
+    let older_data = get(&router, "/api/background-tasks/failed", StatusCode::OK).await?;
     let local_instant = Local
         .with_ymd_and_hms(2400, 1, 15, 12, 0, 0)
         .earliest()
@@ -814,13 +814,13 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
         .with_timezone(&Utc)
         .to_rfc3339_opts(SecondsFormat::Millis, true)
         .replacen("2400", "+270000", 1);
-    assert_eq!(legacy["startedAt"], local_instant);
-    assert_eq!(legacy["completedAt"], "1969-12-31T23:59:59.999Z");
-    assert_eq!(legacy.get("createdAt"), Some(&Value::Null));
-    assert!(legacy.get("suspendedAt").is_none());
+    assert_eq!(older_data["startedAt"], local_instant);
+    assert_eq!(older_data["completedAt"], "1969-12-31T23:59:59.999Z");
+    assert_eq!(older_data.get("createdAt"), Some(&Value::Null));
+    assert!(older_data.get("suspendedAt").is_none());
     for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
         assert!(
-            legacy.get(field).is_none(),
+            older_data.get(field).is_none(),
             "undeclared response field {field}"
         );
     }
@@ -830,7 +830,7 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
         StatusCode::OK,
     )
     .await?;
-    assert_eq!(page, json!({"tasks":[legacy, mirror],"total":2}));
+    assert_eq!(page, json!({"tasks":[older_data, mirror],"total":2}));
     Ok(())
 }
 

@@ -111,7 +111,7 @@ async fn thread_rows_use_full_history_context_and_survive_keyset_pages() -> Test
 }
 
 #[tokio::test]
-async fn legacy_thread_identity_query_keeps_scope_and_cursor_conflicts() -> TestResult<()> {
+async fn older_thread_identity_query_keeps_scope_and_cursor_conflicts() -> TestResult<()> {
     let fx = fixture().await?;
     let app = router_for(&fx).await?;
     seed(&fx, json!([

@@ -176,7 +176,7 @@ async fn coalesced_gitlab_events_retain_each_delivery_identity()
 }
 
 #[tokio::test]
-async fn populated_legacy_gitlab_receipts_backfill_once() -> Result<(), Box<dyn std::error::Error>>
+async fn populated_older_gitlab_receipts_backfill_once() -> Result<(), Box<dyn std::error::Error>>
 {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());

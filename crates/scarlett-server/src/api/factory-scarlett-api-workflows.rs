@@ -616,7 +616,7 @@ pub(super) async fn handle(
             .flat_map(|all| all.keys())
             .cloned()
             .collect::<Vec<_>>();
-        // Startup imports legacy snapshots, so use the same journal as run list and detail.
+        // Startup imports older snapshots, so use the same journal as run list and detail.
         let rows = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut tx = storage
                 .pool

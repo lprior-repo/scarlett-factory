@@ -246,26 +246,26 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
         "synthetic/explorer"
     );
 
-    let legacy_session = format!("{session_id}-legacy");
-    let legacy_thread = format!("{thread_id}-legacy");
-    let (status, legacy_created) = send(
+    let older_session = format!("{session_id}-legacy");
+    let older_data_thread = format!("{thread_id}-legacy");
+    let (status, older_created) = send(
         &router,
         Method::POST,
         "/api/agent-controller/code/sessions",
-        Some(json!({"sessionId":legacy_session,"resourceId":"local","threadId":legacy_thread})),
+        Some(json!({"sessionId":older_session,"resourceId":"local","threadId":older_data_thread})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{legacy_created}");
+    assert_eq!(status, StatusCode::OK, "{older_created}");
     sqlx::query(
         "UPDATE scarlett_threads SET metadata = '[\"legacy-array-value\"]'::jsonb WHERE id = $1 AND \"resourceId\" = 'local'",
     )
-    .bind(&legacy_thread)
+    .bind(&older_data_thread)
     .execute(&fx.pool)
     .await?;
     let (status, normalized) = send(
         &router,
         Method::PUT,
-        &format!("/api/agent-controller/code/sessions/{legacy_session}/state"),
+        &format!("/api/agent-controller/code/sessions/{older_session}/state"),
         Some(json!({"state":{"notifications":"bell"}})),
     )
     .await?;
@@ -273,7 +273,7 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     let normalized_metadata: Value = sqlx::query_scalar(
         "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = 'local'",
     )
-    .bind(legacy_thread)
+    .bind(older_data_thread)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(normalized_metadata, json!({"notifications":"bell"}));

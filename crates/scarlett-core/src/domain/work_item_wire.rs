@@ -34,8 +34,8 @@ const SHARED_PROVIDER_KEYS: [&str; 16] = [
 pub enum CardWireError {
     #[error("the card has no work item row")]
     MissingWorkItem,
-    #[error("the card sits on a legacy Review placement, which this path does not serve")]
-    LegacyReviewPlacement,
+    #[error("the card sits on an older Review placement, which this path does not serve")]
+    OlderReviewPlacement,
     #[error("field `{0}` is missing or has an unsupported shape")]
     Shape(&'static str),
     #[error("timestamp `{0}` is not in the supported ISO range")]
@@ -76,7 +76,7 @@ fn wire_card(
         && (board_kind == Some("review")
             || (board_kind.is_none() && primary_type == Some("pull-request")))
     {
-        return Err(CardWireError::LegacyReviewPlacement);
+        return Err(CardWireError::OlderReviewPlacement);
     }
 
     let external = match primary {

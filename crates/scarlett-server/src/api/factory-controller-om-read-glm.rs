@@ -121,7 +121,6 @@ pub(super) async fn handle(
     .await
 }
 
-#[allow(dead_code)]
 #[derive(Debug, serde::Deserialize)]
 struct TaskSnapshot {
     id: String,
@@ -341,17 +340,17 @@ fn migrated_model_id(metadata: &Map<String, Value>, mode_id: &str) -> Option<Str
             .map(str::to_owned),
     );
     let persisted_mode_id = metadata.get("currentModeId").and_then(Value::as_str);
-    let legacy_key = match persisted_mode_id {
+    let older_key = match persisted_mode_id {
         Some(id) if VALID_MODE_IDS.contains(&id) => format!("modeModelId_{id}"),
         _ => format!("modeModelId_{mode_id}"),
     };
-    let legacy_model_id = non_empty(
+    let older_model_id = non_empty(
         metadata
-            .get(&legacy_key)
+            .get(&older_key)
             .and_then(Value::as_str)
             .map(str::to_owned),
     );
-    let legacy_keys = metadata
+    let older_keys = metadata
         .keys()
         .filter(|key| key.starts_with("modeModelId_"))
         .count();
@@ -363,12 +362,12 @@ fn migrated_model_id(metadata: &Map<String, Value>, mode_id: &str) -> Option<Str
     let model_id = if single_model_format {
         current_model_id
     } else {
-        legacy_model_id.or(current_model_id)
+        older_model_id.or(current_model_id)
     };
-    if newer_format || (single_model_format && legacy_keys == 0) {
+    if newer_format || (single_model_format && older_keys == 0) {
         return model_id;
     }
-    if model_id.is_none() && legacy_keys == 0 {
+    if model_id.is_none() && older_keys == 0 {
         return None;
     }
     model_id

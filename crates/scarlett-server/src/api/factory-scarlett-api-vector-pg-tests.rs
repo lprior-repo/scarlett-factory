@@ -346,7 +346,7 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     .await?;
     assert_eq!(
         json_body(response, StatusCode::NOT_FOUND).await?,
-        json!({"error":"Vector index \"embeddings\" does not exist in this store; legacy relations are not adopted"})
+        json!({"error":"Vector index \"embeddings\" does not exist in this store; older relations are not adopted"})
     );
     post(
         &router,
@@ -416,13 +416,13 @@ async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>>
     let mut config = vector_config();
     config.schema = "legacy_vectors".into();
     let Err(error) = VectorPgStore::open(pool.clone(), config).await else {
-        panic!("an existing legacy schema was admitted");
+        panic!("an existing older schema was admitted");
     };
     assert_eq!(error.status, 409);
     assert!(
         error
             .message
-            .contains("Legacy schema adoption and migration are not supported")
+            .contains("Older schema adoption and migration are not supported")
     );
 
     let router = mounted(&db, &pool, Some(vector_config())).await?;
@@ -440,12 +440,12 @@ async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>>
     assert!(
         describe(&router, "old_vectors", StatusCode::NOT_FOUND).await?["error"]
             .as_str()
-            .is_some_and(|message| message.contains("legacy relations are not adopted"))
+            .is_some_and(|message| message.contains("older relations are not adopted"))
     );
     assert!(
         describe(&router, "stray", StatusCode::CONFLICT).await?["error"]
             .as_str()
-            .is_some_and(|message| message.contains("Legacy index adoption"))
+            .is_some_and(|message| message.contains("Older index adoption"))
     );
     post(
         &router,
@@ -461,7 +461,7 @@ async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>>
     )
     .fetch_one(&pool)
     .await?;
-    assert!(!modified, "legacy relations must remain untouched");
+    assert!(!modified, "older relations must remain untouched");
     Ok(())
 }
 
@@ -601,7 +601,7 @@ async fn delete_respects_namespace_boundaries_and_store_ownership() -> Result<()
     assert!(
         squatter["error"]
             .as_str()
-            .is_some_and(|message| message.contains("Legacy index adoption"))
+            .is_some_and(|message| message.contains("Older index adoption"))
     );
     let sentinel: String = sqlx::query_scalar("SELECT vector_id FROM owned_vectors.squatter")
         .fetch_one(&pool)
@@ -832,7 +832,7 @@ async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric(
         json!({"success":true})
     );
     assert_eq!(describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
-               Some(format!("Vector index {dot:?} does not exist in this store; legacy relations are not adopted").as_str()));
+               Some(format!("Vector index {dot:?} does not exist in this store; older relations are not adopted").as_str()));
     post(
         &router,
         "create-index",
@@ -973,7 +973,7 @@ async fn missing_extension_is_not_installed_by_vector_startup() -> Result<(), Bo
 }
 
 #[tokio::test]
-async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> {
+async fn unconfigured_store_keeps_older_shapes() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(false).await?;
     let response = request(&router, Method::GET, "/api/vectors", None).await?;
     assert_eq!(
@@ -1298,7 +1298,7 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
     .await?;
     assert_eq!(
         json_body(response, StatusCode::NOT_FOUND).await?,
-        json!({"error":"Vector index \"missing\" does not exist in this store; legacy relations are not adopted"})
+        json!({"error":"Vector index \"missing\" does not exist in this store; older relations are not adopted"})
     );
 
     let response = request(

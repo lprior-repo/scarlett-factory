@@ -190,7 +190,7 @@ impl<'a> Turn<'a> {
     fn visible_parts(&self) -> impl Iterator<Item = &Part<'a>> {
         self.parts
             .iter()
-            .filter(|p| !matches!(p, Part::File(file) if file.legacy && file.data.is_empty()))
+            .filter(|p| !matches!(p, Part::File(file) if file.older_data && file.data.is_empty()))
     }
 
     pub(super) fn retries_attachment(&self) -> bool {
@@ -1099,7 +1099,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
                 if file.external() && turn.role == "user" {
                     unavailable.push(&file.data);
                 }
-                if !file.legacy {
+                if !file.older_data {
                     attachments.push(json!({"contentType":file.mime,"url":file.data}));
                 }
                 file.message_part(json!({"createdAt":created_at,"mimeType":file.mime}))
@@ -1111,7 +1111,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
         && !turn
             .parts
             .iter()
-            .any(|p| matches!(p, Part::File(file) if file.legacy))
+            .any(|p| matches!(p, Part::File(file) if file.older_data))
     {
         content["content"] = json!(turn.text());
     }

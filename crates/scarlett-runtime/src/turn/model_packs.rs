@@ -1,8 +1,8 @@
 use serde_json::{Map, Value, json};
 
 pub const FACTORY_MODEL_SELECTION_SETTING: &str = "factoryModelSelection";
-pub const LEGACY_MODEL_PACK_ID: &str = "default";
-pub const LEGACY_MODEL_PACK_NAME: &str = "Default";
+pub const OLDER_MODEL_PACK_ID: &str = "default";
+pub const OLDER_MODEL_PACK_NAME: &str = "Default";
 pub const DEFAULT_THINKING_LEVEL: &str = "medium";
 const MODEL_ID_MAX_UTF16: usize = 256;
 
@@ -150,18 +150,18 @@ pub fn resolve_model_selection<'a>(
     }
 }
 
-pub fn legacy_model_pack_set(model_id: Option<&str>, thinking_level: Option<&str>) -> ModelPackSet {
+pub fn older_model_pack_set(model_id: Option<&str>, thinking_level: Option<&str>) -> ModelPackSet {
     match model_id {
         Some(model_id) if !model_id.is_empty() => ModelPackSet {
             model_packs: vec![ModelPack {
-                id: LEGACY_MODEL_PACK_ID.into(),
-                name: LEGACY_MODEL_PACK_NAME.into(),
+                id: OLDER_MODEL_PACK_ID.into(),
+                name: OLDER_MODEL_PACK_NAME.into(),
                 models: vec![PackModel {
                     model_id: model_id.into(),
                     thinking_level: thinking_level.map(str::to_owned),
                 }],
             }],
-            default_model_pack_id: Some(LEGACY_MODEL_PACK_ID.into()),
+            default_model_pack_id: Some(OLDER_MODEL_PACK_ID.into()),
         },
         _ => ModelPackSet::empty(),
     }
@@ -173,7 +173,7 @@ pub fn with_default_model(
     new_pack_thinking_level: Option<&str>,
 ) -> ModelPackSet {
     let Some(pack) = default_model_pack(set) else {
-        return legacy_model_pack_set(Some(model_id), new_pack_thinking_level);
+        return older_model_pack_set(Some(model_id), new_pack_thinking_level);
     };
     let first = pack.models.first();
     let first_level = first

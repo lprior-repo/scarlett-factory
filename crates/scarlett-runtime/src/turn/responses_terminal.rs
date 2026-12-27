@@ -15,7 +15,7 @@
 //!    terminal successes for this endpoint (`202` means accepted/queued):
 //!    `Indeterminate::SuccessUnconfirmed`. `3xx` receipts are
 //!    `Indeterminate::Redirect` (the bounded transport never follows).
-//! 2. The body parses as a JSON object and is not a legacy fallback
+//! 2. The body parses as a JSON object and is not an older fallback
 //!    artifact (below). Nesting depth is bounded by serde_json's own
 //!    default guard (128 levels; `de.rs` `remaining_depth`, no
 //!    `unbounded_depth` feature in this graph): over-deep bodies fail the
@@ -41,14 +41,14 @@
 //! Priority within a scan, in document order: first structural defect >
 //! refusal > calls > empty text > completed.
 //!
-//! # Legacy fallback artifacts
+//! # Older fallback artifacts
 //!
 //! - `reply_source.rs` falls back to `Value::String(from_utf8_lossy)` for
 //!   non-2xx bodies that do not parse: a string body is
-//!   `Indeterminate::LegacyFallbackBody`.
+//!   `Indeterminate::OlderFallbackBody`.
 //! - `responses_stream.rs::finish` synthesizes exactly `{"output": []}`
 //!   when no `response.completed` event arrives: that exact single-key
-//!   shape is `Indeterminate::LegacyFallbackSynthetic`. Near-shapes
+//!   shape is `Indeterminate::OlderFallbackSynthetic`. Near-shapes
 //!   (extra keys) are classified on their own signals.
 //!
 //! # Known terminal failure versus indeterminate receipt
@@ -69,7 +69,7 @@
 //!   `text_of` (refusal inclusion), `Kind` (:154).
 //! - serde_json 1.0.157 `src/de.rs`: default `remaining_depth: 128`.
 //! - `rust/factory-turn/src/reply_source.rs`, `responses_stream.rs`:
-//!   legacy fallback sites. `responses_wire.rs`: ordered output-text
+//!   older fallback sites. `responses_wire.rs`: ordered output-text
 //!   precedent.
 
 use std::fmt::{self, Display, Formatter};
@@ -258,11 +258,11 @@ pub enum Indeterminate {
     PayloadUnparseable,
     /// The body parsed but is not a JSON object.
     PayloadNotObject,
-    /// The body is the legacy lossy-string fallback (`reply_source.rs`).
-    LegacyFallbackBody,
-    /// The body is the legacy synthetic `{"output": []}` exact shape
+    /// The body is the older lossy-string fallback (`reply_source.rs`).
+    OlderFallbackBody,
+    /// The body is the older synthetic `{"output": []}` exact shape
     /// (`responses_stream.rs::finish`).
-    LegacyFallbackSynthetic,
+    OlderFallbackSynthetic,
     /// No explicit string `status` field: the strict contract requires
     /// one. Lenient status-absent-means-stop does not apply.
     MissingStatus,
@@ -308,8 +308,8 @@ impl Display for Indeterminate {
         match self {
             Self::PayloadUnparseable => formatter.write_str("payload unparseable"),
             Self::PayloadNotObject => formatter.write_str("payload is not an object"),
-            Self::LegacyFallbackBody => formatter.write_str("legacy fallback string body"),
-            Self::LegacyFallbackSynthetic => formatter.write_str("legacy synthetic empty output"),
+            Self::OlderFallbackBody => formatter.write_str("older fallback string body"),
+            Self::OlderFallbackSynthetic => formatter.write_str("older synthetic empty output"),
             Self::MissingStatus => formatter.write_str("no explicit body status"),
             Self::MalformedStatus => formatter.write_str("body status is not a string"),
             Self::MissingResponseId => formatter.write_str("no non-empty response id"),
@@ -452,7 +452,7 @@ fn classify_non_success(response: &OnceResponse) -> TerminalOutcome {
             return TerminalOutcome::Indeterminate(Indeterminate::NonSuccessUnparseable { status });
         }
     };
-    // Legacy fallback artifacts and non-object bodies are recognized on
+    // Older fallback artifacts and non-object bodies are recognized on
     // every path, not only the success path.
     if let Some(defect) = body_defect(&body) {
         return TerminalOutcome::Indeterminate(defect);
@@ -468,13 +468,13 @@ fn classify_non_success(response: &OnceResponse) -> TerminalOutcome {
     TerminalOutcome::Indeterminate(Indeterminate::NonSuccessUnstructured { status })
 }
 
-/// Legacy fallback artifacts and non-object bodies, checked before any
+/// Older fallback artifacts and non-object bodies, checked before any
 /// semantic signal is read. The synthetic shape is exact: a single `output`
 /// key holding an empty array. Near-shapes with extra keys classify on
 /// their own signals.
 fn body_defect(body: &Value) -> Option<Indeterminate> {
     if body.is_string() {
-        return Some(Indeterminate::LegacyFallbackBody);
+        return Some(Indeterminate::OlderFallbackBody);
     }
     if !body.is_object() {
         return Some(Indeterminate::PayloadNotObject);
@@ -487,7 +487,7 @@ fn body_defect(body: &Value) -> Option<Indeterminate> {
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
     {
-        return Some(Indeterminate::LegacyFallbackSynthetic);
+        return Some(Indeterminate::OlderFallbackSynthetic);
     }
     None
 }

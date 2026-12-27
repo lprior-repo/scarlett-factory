@@ -2,7 +2,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use super::factory_projects::{
-    LEGACY_MODEL_PACK_ID, PackSet, column_thinking_level, legacy_pack_set,
+    OLDER_MODEL_PACK_ID, PackSet, column_thinking_level, older_pack_set,
 };
 
 macro_rules! select_defaults {
@@ -41,10 +41,10 @@ impl Defaults {
             packs: row
                 .model_packs
                 .filter(|packs| !packs.is_null())
-                .unwrap_or_else(|| legacy_pack_set(Some(&row.model_id), level).packs),
+                .unwrap_or_else(|| older_pack_set(Some(&row.model_id), level).packs),
             default_id: Value::String(
                 row.default_model_pack_id
-                    .unwrap_or_else(|| LEGACY_MODEL_PACK_ID.into()),
+                    .unwrap_or_else(|| OLDER_MODEL_PACK_ID.into()),
             ),
         };
         Self {

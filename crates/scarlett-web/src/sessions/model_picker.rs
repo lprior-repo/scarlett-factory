@@ -815,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn absent_chat_support_keeps_legacy_catalog_choices_selectable() {
+    fn absent_chat_support_keeps_older_catalog_choices_selectable() {
         let mut payload = catalog_json(json!([
             {"id": "fast", "name": "Fast", "models": [{"modelId": OPUS}]},
         ]));

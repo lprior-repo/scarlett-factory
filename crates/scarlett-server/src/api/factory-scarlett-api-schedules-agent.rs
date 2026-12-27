@@ -86,7 +86,7 @@ pub(super) fn accessible(row: &ScheduleRow, caller: Option<&RequestAuth>) -> boo
     !is_native(row) || caller.is_some_and(|caller| owned_by(&row.target.0, caller))
 }
 
-pub(super) fn legacy_failure(target: &Value) -> &'static str {
+pub(super) fn older_failure(target: &Value) -> &'static str {
     let threaded = target["threadId"].as_str().is_some_and(|id| !id.is_empty());
     if threaded && target["resourceId"].as_str().is_none_or(str::is_empty) {
         "resourceId required when threadId is set"

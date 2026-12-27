@@ -450,7 +450,7 @@ async fn kickoff_settlement_rejects_stale_pending_lease_and_changed_run_owner() 
 }
 
 #[tokio::test]
-async fn kickoff_settlement_preserves_legacy_rows_and_preserves_existing_audit() -> TestResult {
+async fn kickoff_settlement_preserves_older_rows_and_preserves_existing_audit() -> TestResult {
     let mut fixture = Fixture::start().await?;
     sqlx::query(
         "UPDATE factory_open_runs SET end_reason='complete', ended_at=$2 WHERE kickoff_id=$1",
@@ -512,7 +512,7 @@ async fn kickoff_settlement_preserves_legacy_rows_and_preserves_existing_audit()
 }
 
 #[tokio::test]
-async fn kickoff_settlement_leaves_unknown_legacy_end_untouched() -> TestResult {
+async fn kickoff_settlement_leaves_unknown_older_end_untouched() -> TestResult {
     let mut fixture = Fixture::start().await?;
     sqlx::query(
         "UPDATE factory_open_runs SET end_reason='aborted', ended_at=$2 WHERE kickoff_id=$1",
@@ -907,7 +907,7 @@ async fn kickoff_settlement_leaves_matching_ownerless_completion_unchanged() -> 
     let current_owner = fixture.claim(2).await?;
     assert_eq!(
         fixture.recover(&current_owner).await?,
-        Recovery::LegacyComplete
+        Recovery::OlderComplete
     );
     assert_eq!(
         fixture.stored().await?,
@@ -1126,7 +1126,7 @@ async fn kickoff_settlement_rejects_run_end_from_a_different_native_owner_genera
     .execute(&fixture.pool)
     .await?;
 
-    assert_eq!(fixture.recover(OWNER).await?, Recovery::LegacyComplete);
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::OlderComplete);
     assert_eq!(
         fixture.stored().await?,
         (

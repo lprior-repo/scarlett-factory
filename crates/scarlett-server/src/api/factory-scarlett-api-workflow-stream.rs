@@ -48,16 +48,16 @@ fn step_result(id: &str, call_id: &str, record: &Value, named: bool) -> Value {
     Value::Object(payload)
 }
 
-fn step_start_payload(id: &str, call_id: &str, record: &Value, legacy: bool) -> Value {
+fn step_start_payload(id: &str, call_id: &str, record: &Value, older_data: bool) -> Value {
     let mut payload = Map::new();
-    if !legacy {
+    if !older_data {
         payload.insert("stepName".to_owned(), json!(id));
     }
     payload.insert("id".to_owned(), json!(id));
     payload.insert("stepCallId".to_owned(), json!(call_id));
     payload.insert("startedAt".to_owned(), record["startedAt"].clone());
     payload.insert("status".to_owned(), json!("running"));
-    if legacy {
+    if older_data {
         payload.insert("request".to_owned(), json!({}));
     }
     Value::Object(payload)
@@ -148,17 +148,17 @@ fn replay_events(
     workflow_id: &str,
     run_id: &str,
     run: &Value,
-    legacy: bool,
+    older_data: bool,
     start_index: usize,
 ) -> Vec<String> {
-    let mut events = vec![if legacy {
-        legacy_start(run_id)
+    let mut events = vec![if older_data {
+        older_start(run_id)
     } else {
         workflow_start(workflow_id, run_id)
     }];
     for (index, (id, record)) in executed_steps(run).enumerate() {
-        if legacy {
-            events.extend(legacy_step_events(workflow_id, run_id, id, record, index));
+        if older_data {
+            events.extend(older_step_events(workflow_id, run_id, id, record, index));
         } else if index >= start_index {
             let [start, result] = workflow_step_events(workflow_id, run_id, id, record, index);
             events.push(start);
@@ -169,8 +169,8 @@ fn replay_events(
         run["status"].as_str(),
         Some("pending" | "running" | "suspended")
     ) {
-        events.push(if legacy {
-            legacy_finish(run_id)
+        events.push(if older_data {
+            older_finish(run_id)
         } else {
             workflow_finish(run_id, run)
         });
@@ -178,11 +178,11 @@ fn replay_events(
     events
 }
 
-pub(super) fn legacy_start(run_id: &str) -> String {
+pub(super) fn older_start(run_id: &str) -> String {
     json!({"type": "start", "payload": {"runId": run_id}}).to_string()
 }
 
-pub(super) fn legacy_step_events(
+pub(super) fn older_step_events(
     workflow_id: &str,
     run_id: &str,
     id: &str,
@@ -209,7 +209,7 @@ pub(super) fn legacy_step_events(
     ]
 }
 
-pub(super) fn legacy_finish(run_id: &str) -> String {
+pub(super) fn older_finish(run_id: &str) -> String {
     json!({"type": "finish", "payload": {"runId": run_id}}).to_string()
 }
 
@@ -220,8 +220,8 @@ pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     response
 }
 
-pub(super) fn events(workflow_id: &str, run_id: &str, run: &Value, legacy: bool) -> Vec<String> {
-    replay_events(workflow_id, run_id, run, legacy, 0)
+pub(super) fn events(workflow_id: &str, run_id: &str, run: &Value, older_data: bool) -> Vec<String> {
+    replay_events(workflow_id, run_id, run, older_data, 0)
 }
 
 pub(super) fn respond_suffix(
@@ -239,9 +239,9 @@ pub(super) fn respond_run(
     workflow_id: &str,
     run_id: &str,
     run: &Value,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
 ) -> Response {
-    let events = events(workflow_id, run_id, run, legacy);
+    let events = events(workflow_id, run_id, run, older_data);
     respond(Body::from(frame(&events)), headers)
 }

@@ -87,8 +87,8 @@ impl Fixture {
         Ok(())
     }
 
-    // Legacy instruction arrays can still be read but no longer pass create validation.
-    async fn seed_legacy_instructions(&self, mut agent: Value) -> TestResult {
+    // Older instruction arrays can still be read but no longer pass create validation.
+    async fn seed_older_instructions(&self, mut agent: Value) -> TestResult {
         let instructions = agent["instructions"].take();
         agent["instructions"] = json!(CONFIGURED_INSTRUCTIONS);
         let (status, body) = self.send(Method::POST, AGENTS, None, Some(agent)).await?;
@@ -1186,7 +1186,7 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
     let mut agent = config(PROMPT_AGENT);
     agent["instructions"] = json!([
         {"type":"text","content":"Literal {{city}}"},
-        "Legacy prose",
+        "Older prose",
         {"type":"prompt_block_ref","id":" published-block ","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"not_exists"}]}},
         {"type":"prompt_block_ref","id":"published-block","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"exists"}]}},
         {"type":"prompt_block_ref","id":"  "},
@@ -1194,7 +1194,7 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
         {"type":"prompt_block","content":"Spoofed identity.","rules":{"operator":"AND","conditions":[{"field":"scarlett__resourceId","operator":"exists"}]}},
         {"type":"text","content":"Last"}
     ]);
-    fixture.seed_legacy_instructions(agent).await?;
+    fixture.seed_older_instructions(agent).await?;
     let mut context = json!({"city":"Montréal","count":5,"person":{"name":"Ada"},"enabled":false,
         "tags":[],"scarlett__resourceId":"not-a-trusted-scope"});
     let (status, response) = fixture
@@ -1243,20 +1243,20 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
 }
 
 async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
-    let (status, legacy) = fixture
+    let (status, older_data) = fixture
         .send(
             Method::POST,
             BLOCKS,
             None,
             Some(json!({
-                "id":"legacy-unscoped","name":"Legacy block","content":"No trustworthy ownership"
+                "id":"legacy-unscoped","name":"Older block","content":"No trustworthy ownership"
             })),
         )
         .await?;
-    assert_eq!(status, StatusCode::OK, "{legacy}");
-    let version = legacy["resolvedVersionId"]
+    assert_eq!(status, StatusCode::OK, "{older_data}");
+    let version = older_data["resolvedVersionId"]
         .as_str()
-        .ok_or("no legacy prompt version")?;
+        .ok_or("no older prompt version")?;
     let activate = format!("{BLOCKS}/legacy-unscoped/versions/{version}/activate");
     assert_eq!(
         fixture
@@ -1361,7 +1361,7 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
     }
     let mut agent = config("prompt-over-budget");
     agent["instructions"] = json!([{"type":"prompt_block","content":"Never sent","rules":deep}]);
-    fixture.seed_legacy_instructions(agent).await?;
+    fixture.seed_older_instructions(agent).await?;
     let mut agent = config("prompt-over-output");
     agent["instructions"] = json!([{"type":"prompt_block","content":"{{word}}".repeat(12)}]);
     fixture.seed(agent).await?;
