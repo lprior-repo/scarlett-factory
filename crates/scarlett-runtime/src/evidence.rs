@@ -1,4 +1,4 @@
-use std::{io, str::FromStr, time::Duration};
+use std::{io, time::Duration};
 
 use sqlx::PgPool;
 
@@ -66,7 +66,10 @@ pub async fn publish_verification_evidence(
         .generator(ActionIdentity::absent())
         .tests(ActionIdentity::immutable(passed.to_string()))
         .policy(ActionIdentity::immutable("scarlett-cargo-v1"))
-        .external("evidence", ActionIdentity::immutable(evidence_digest.clone()))
+        .external(
+            "evidence",
+            ActionIdentity::immutable(evidence_digest.clone()),
+        )
         .map_err(|_| EvidenceFlightError::InvalidActionInputs)?
         .external("candidate_tree", ActionIdentity::immutable(tree))
         .map_err(|_| EvidenceFlightError::InvalidActionInputs)?;
@@ -222,11 +225,10 @@ mod tests {
                 evidence,
             )
             .await?;
-            let rows = sqlx::query(
-                "SELECT generation, artifact_digest FROM scarlett_action_flights",
-            )
-            .fetch_all(&pool)
-            .await?;
+            let rows =
+                sqlx::query("SELECT generation, artifact_digest FROM scarlett_action_flights")
+                    .fetch_all(&pool)
+                    .await?;
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].try_get::<i64, _>("generation")?, 1);
             let tree_digest = rows[0].try_get::<String, _>("artifact_digest")?;
