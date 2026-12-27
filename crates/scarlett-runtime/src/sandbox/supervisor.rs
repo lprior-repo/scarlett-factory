@@ -42,6 +42,7 @@ struct SlotPool {
     limit: usize,
 }
 
+#[derive(Debug)]
 struct SlotGuard {
     _file: fs::File,
     _index: usize,
@@ -1725,7 +1726,7 @@ mod tests {
         }
         let directory = TempDir::new()?;
         let slots = super::SlotPool::open(directory.path(), 1)?;
-        assert!(slots.try_acquire()?.is_some_and(drop));
+        assert!(slots.try_acquire()?.is_some());
         let mut child = Command::new(std::env::current_exe()?)
             .args(["--exact", HOLDER_NAME, "--nocapture"])
             .env(HOLDER_DIR, directory.path())
