@@ -272,8 +272,23 @@ def check_digest(record, key, path):
         fail(f"model_checks: {path} {key} differs from the shipped file")
 
 
+def check_historical_module(record, label):
+    revision = record.get("module_revision")
+    if revision is None:
+        check_digest(record, "module_sha256", record["module"])
+    elif not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision):
+        fail(f"model_checks: historical {label} module_revision must be a full Git commit ID")
+    else:
+        historical_module = subprocess.run(
+            ["git", "-C", repo, "show", f"{revision}:verification/scarlett-v4/{record['module']}"],
+            capture_output=True,
+        )
+        if historical_module.returncode or hashlib.sha256(historical_module.stdout).hexdigest() != record["module_sha256"]:
+            fail(f"model_checks: {record['module']} module_sha256 differs from revision {revision}")
+
+
 mc = catalog["model_checks"]
-check_digest(mc, "module_sha256", mc["module"])
+check_historical_module(mc, "lifecycle")
 for run in mc["runs"]:
     check_digest(run, "configuration_sha256", run["configuration"])
     check_digest(run, "log_sha256", run["log"])
@@ -354,18 +369,7 @@ if "not shipped" not in mutation.get("mutant_note", ""):
     fail("model_checks: historical mutant digest must say that the mutant source is not shipped")
 
 http = mc["http"]
-http_revision = http.get("module_revision")
-if http_revision is None:
-    check_digest(http, "module_sha256", http["module"])
-elif not isinstance(http_revision, str) or not re.fullmatch(r"[a-f0-9]{40}", http_revision):
-    fail("model_checks: historical HTTP module_revision must be a full Git commit ID")
-else:
-    historical_module = subprocess.run(
-        ["git", "-C", repo, "show", f"{http_revision}:verification/scarlett-v4/{http['module']}"],
-        capture_output=True,
-    )
-    if historical_module.returncode or hashlib.sha256(historical_module.stdout).hexdigest() != http["module_sha256"]:
-        fail(f"model_checks: {http['module']} module_sha256 differs from revision {http_revision}")
+check_historical_module(http, "HTTP")
 check_digest(http, "results_sha256", http["results"])
 check_digest(http, "asbuilt_results_sha256", http["asbuilt_results"])
 families = load_yaml_unique(f"{bundle}/http/families.yaml")["families"]
