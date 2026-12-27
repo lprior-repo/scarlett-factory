@@ -282,3 +282,81 @@ async fn protected_policy_edit_requires_independent_review_before_seal() -> Test
         .await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn delivery_integrity_rejects_changed_artifact_after_prior_verification() -> TestResult {
+    let mut fixture = Fixture::new().await?;
+    let valid = fixture.receipt_for(Change::Ordinary)?;
+    fixture.authorize(&valid, &fixture.key).await??;
+    let tree = fixture.checkout.applied_tree().ok_or("candidate tree")?;
+    let git = Git::new(fixture.root.path(), &fixture.checkout.roots.worktree)?;
+    let mut active = || async { true };
+    let key_path = fixture.root.path().join("trusted.pub");
+    let verified = fixture
+        .checkout
+        .require_delivery_integrity(
+            &git,
+            &tree,
+            BRANCH,
+            "fixture",
+            1,
+            &mut active,
+            || Some(key_path.clone()),
+            || Some(TOOLCHAIN.into()),
+        )
+        .await;
+    assert!(verified.is_ok(), "{verified:?}");
+    fs::write(
+        fixture.checkout.roots.worktree.join("value.txt"),
+        b"changed after verification\n",
+    )?;
+    git.local(&["add", "--all"])?;
+    let changed = fixture
+        .checkout
+        .require_delivery_integrity(
+            &git,
+            &tree,
+            BRANCH,
+            "fixture",
+            1,
+            &mut active,
+            || Some(key_path.clone()),
+            || Some(TOOLCHAIN.into()),
+        )
+        .await;
+    assert!(
+        matches!(&changed, Err(publication::PublishError::InvalidRequest(message)) if message.contains("staged tree changed before delivery")),
+        "{changed:?}"
+    );
+    git.local(&["read-tree", &tree])?;
+    let receipts = fixture
+        .checkout
+        .receipt_root
+        .as_ref()
+        .ok_or("receipt directory")?;
+    fs::remove_file(receipts.join(format!("{tree}.sig")))?;
+    let receipt_removed = fixture
+        .checkout
+        .require_delivery_integrity(
+            &git,
+            &tree,
+            BRANCH,
+            "fixture",
+            1,
+            &mut active,
+            || Some(key_path),
+            || Some(TOOLCHAIN.into()),
+        )
+        .await;
+    assert!(
+        matches!(&receipt_removed, Err(publication::PublishError::InvalidRequest(message)) if message.contains("delivery receipt rejected")),
+        "{receipt_removed:?}"
+    );
+    let remote_git = Git::new(fixture.root.path(), &fixture.remote)?;
+    assert_eq!(
+        remote_git.local(&["rev-parse", &format!("refs/heads/{BRANCH}")])?,
+        fixture.base
+    );
+    Ok(())
+}

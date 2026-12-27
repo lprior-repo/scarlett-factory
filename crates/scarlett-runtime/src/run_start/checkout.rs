@@ -1218,6 +1218,44 @@ impl Checkout {
         .await
     }
 
+    async fn require_delivery_integrity<F, Fut, K, T>(
+        &self,
+        git: &Git,
+        tree: &str,
+        receipt_branch: &str,
+        package: &str,
+        passed: u64,
+        active: &mut F,
+        key: K,
+        toolchain_policy: T,
+    ) -> Result<(), publication::PublishError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = bool>,
+        K: FnOnce() -> Option<PathBuf>,
+        T: FnOnce() -> Option<String>,
+    {
+        let staged = publication::run_bounded(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &["write-tree"],
+            active,
+        )
+        .await?;
+        if staged.trim() != tree {
+            return Err(publication::PublishError::InvalidRequest(
+                "staged tree changed before delivery".into(),
+            ));
+        }
+        self.require_receipt_with(tree, receipt_branch, package, passed, key, toolchain_policy)
+            .await
+            .map_err(|error| {
+                publication::PublishError::InvalidRequest(format!(
+                    "delivery receipt rejected: {error}"
+                ))
+            })
+    }
+
     fn publishable_parent(
         &self,
         refs: &str,
@@ -1240,6 +1278,8 @@ impl Checkout {
         &self,
         tree: &str,
         branch: &str,
+        package: &str,
+        passed: u64,
         message: &str,
         authorized_repository: &str,
         authorization: Option<&ProtectedIntegrationAuthorization>,
@@ -1376,6 +1416,20 @@ impl Checkout {
                 self.record_protected_effect_commit(&effect_id, &commit)
                     .await?;
             }
+            self.require_delivery_integrity(
+                &git,
+                tree,
+                &authorization.candidate_branch,
+                package,
+                passed,
+                &mut active,
+                || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+                || self.toolchain_version(),
+            )
+            .await?;
+            if !active().await {
+                return Err(publication::PublishError::InactiveBinding);
+            }
             publication::deliver_protected_effect(
                 git.command(remote)
                     .map_err(publication::PublishError::GitStart)?,
@@ -1422,6 +1476,17 @@ impl Checkout {
             .await?;
             (String::new(), commit.trim().to_owned())
         };
+        self.require_delivery_integrity(
+            &git,
+            tree,
+            branch,
+            package,
+            passed,
+            &mut active,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || self.toolchain_version(),
+        )
+        .await?;
         if !active().await {
             return Err(publication::PublishError::InactiveBinding);
         }
