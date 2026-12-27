@@ -193,6 +193,7 @@ pub(super) async fn insert_receipt(
             phase,
             input.initial,
             &identity,
+            false,
             scarlett_runtime::agents::phase_runner::WorkItemFacts {
                 title: required_text(input.arrival, "title")?.to_owned(),
                 source: required_text(input.arrival, "source")?.to_owned(),

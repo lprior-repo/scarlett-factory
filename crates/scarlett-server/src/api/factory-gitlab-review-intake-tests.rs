@@ -94,6 +94,7 @@ async fn reviews(lab: &Mounted) -> TestResult<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT status FROM factory_deferred_decisions
          WHERE factory_project_id=$1 AND work_item_id IS NOT NULL AND decision->>'type'='invokeSkill'
+           AND decision->>'role'='review' AND decision->>'skillName'='factory-review'
          ORDER BY created_at, id",
     )
     .bind(&lab.project)
@@ -104,7 +105,8 @@ async fn reviews(lab: &Mounted) -> TestResult<Vec<String>> {
 async fn settle_reviews(lab: &Mounted) -> TestResult {
     sqlx::query(
         "UPDATE factory_deferred_decisions SET status='succeeded', completed_at=now()
-         WHERE factory_project_id=$1 AND decision->>'type'='invokeSkill'",
+        WHERE factory_project_id=$1 AND decision->>'type'='invokeSkill'
+           AND decision->>'role'='review' AND decision->>'skillName'='factory-review'",
     )
     .bind(&lab.project)
     .execute(&lab.pool)
@@ -179,19 +181,86 @@ async fn a_draft_waits_for_a_person_until_a_push_after_it_is_ready() -> TestResu
     .await?;
     assert_eq!(reviews(&lab).await?, ["succeeded", "proposed"]);
 
-    settle_reviews(&lab).await?;
     deliver(
         &lab,
         Push {
             action: "update",
-            head: THIRD,
+            head: SECOND,
             minute: 10,
             ..OPENED
         },
     )
     .await?;
     assert_eq!(card(&lab).await?.1["draft"], false);
+    assert_eq!(reviews(&lab).await?, ["succeeded", "pending"]);
+
+    settle_reviews(&lab).await?;
+    deliver(
+        &lab,
+        Push {
+            action: "update",
+            head: THIRD,
+            minute: 15,
+            ..OPENED
+        },
+    )
+    .await?;
     assert_eq!(reviews(&lab).await?, ["succeeded", "succeeded", "pending"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ready_draft_promotes_only_its_automatic_review_proposal() -> TestResult {
+    let lab = lab(true).await?;
+    deliver(
+        &lab,
+        Push {
+            draft: true,
+            ..OPENED
+        },
+    )
+    .await?;
+    let (card_id, evaluation_id): (String, String) = sqlx::query_as(
+        "SELECT work_item_id, evaluation_id FROM factory_deferred_decisions
+         WHERE factory_project_id=$1 AND decision->>'type'='invokeSkill' LIMIT 1",
+    )
+    .bind(&lab.project)
+    .fetch_one(&lab.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,
+            work_item_id,idempotency_key,causal_chain,decision,status,attempts,
+            delivery_generation,failure_occurrence,available_at,created_at,updated_at)
+         VALUES (gen_random_uuid(),'local',$1,$2,$3,'unrelated-plan','[]'::jsonb,$4,
+            'proposed',0,0,0,now(),now(),now())",
+    )
+    .bind(&lab.project)
+    .bind(&evaluation_id)
+    .bind(&card_id)
+    .bind(json!({"type":"invokeSkill","idempotencyKey":"unrelated-plan",
+        "role":"review","skillName":"factory-other","arguments":"unrelated"}))
+    .execute(&lab.pool)
+    .await?;
+
+    deliver(
+        &lab,
+        Push {
+            action: "update",
+            head: FIRST,
+            minute: 5,
+            ..OPENED
+        },
+    )
+    .await?;
+    assert_eq!(reviews(&lab).await?, ["pending"]);
+    let unrelated: String = sqlx::query_scalar(
+        "SELECT status FROM factory_deferred_decisions
+         WHERE factory_project_id=$1 AND idempotency_key='unrelated-plan'",
+    )
+    .bind(&lab.project)
+    .fetch_one(&lab.pool)
+    .await?;
+    assert_eq!(unrelated, "proposed");
     Ok(())
 }
 

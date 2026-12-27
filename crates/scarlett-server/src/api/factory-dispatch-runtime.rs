@@ -697,6 +697,12 @@ impl Effects {
         let (meter, result) = match turn_result {
             Ok(result) => result,
             Err(FleetPrepareError::Kickoff(error)) => return settlement_failure(attempt.record, error),
+            Err(FleetPrepareError::Setup(_)) if prompt.2.load(std::sync::atomic::Ordering::Acquire) => {
+                return match attempt.stop_before_provider(pool, SystemClock::now_ms(), &run.work_item_id).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
+            }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::BuildRepositoryRequired(reason))) => {
                 return refuse_build_repository(attempt, pool, &reason).await;
             }
