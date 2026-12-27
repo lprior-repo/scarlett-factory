@@ -82,7 +82,7 @@ impl Fixture {
         };
         fixture
             .attempt(OWNER)
-            .open(&fixture.pool, &fixture.run(), STARTED)
+            .open(&fixture.pool, &fixture.run(), STARTED, None)
             .await?;
         Ok(fixture)
     }
@@ -295,7 +295,7 @@ async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked()
     run.owner_id = Some(owner.clone());
     let result = fixture
         .attempt(&owner)
-        .open(&fixture.pool, &run, STARTED)
+        .open(&fixture.pool, &run, STARTED, None)
         .await;
     let opened: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_open_runs WHERE kickoff_id = $1)")
@@ -733,6 +733,7 @@ async fn start_work(
                 started_at: Some(STARTED),
             },
             STARTED,
+            None,
         )
         .await?;
     Ok((record, binding, run_id))
@@ -1065,8 +1066,20 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
     run.owner_id = Some(fifth_owner.clone());
     fixture
         .attempt(&fifth_owner)
-        .open(&fixture.pool, &run, STARTED)
+        .open(
+            &fixture.pool,
+            &run,
+            STARTED,
+            Some(scarlett_runtime::fleet_config::RouteTier::Escalated),
+        )
         .await?;
+    let tier: Option<String> = sqlx::query_scalar(
+        "SELECT detail->>'tier' FROM scarlett.event WHERE kind = 'run_start' AND run_id = $1",
+    )
+    .bind(&fifth)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(tier.as_deref(), Some("escalated"));
     fixture
         .attempt(&fifth_owner)
         .stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error))
@@ -1575,6 +1588,7 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
                 started_at: Some(STARTED),
             },
             STARTED,
+            None,
         )
         .await?;
     assert!(!card_movable(&pool).await?);

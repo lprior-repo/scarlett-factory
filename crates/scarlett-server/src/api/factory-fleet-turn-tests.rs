@@ -178,14 +178,17 @@ async fn configured_factory_role_and_pressure_denials_do_not_issue_provider_requ
     let fixture = fixture().await?;
     let provider = crate::units::FleetLoopback::start(false).await?;
 
-    let wrong_role = fixture
-        .runtime
-        .fleet_preflight(&run("Work"), &pressure(PressureStatus::Ready, 4_000, 4_000));
+    let wrong_role = fixture.runtime.fleet_preflight(
+        &run("Work"),
+        &pressure(PressureStatus::Ready, 4_000, 4_000),
+        0,
+    );
     assert!(matches!(wrong_role, Err(FleetPreflightError::MissingRoute)));
 
     let below_budget = fixture.runtime.fleet_preflight(
         &run(ROLE),
         &pressure(PressureStatus::Ready, ROUTE_MEMORY - 1, ROUTE_DISK),
+        0,
     );
     assert!(matches!(
         below_budget,
@@ -195,6 +198,7 @@ async fn configured_factory_role_and_pressure_denials_do_not_issue_provider_requ
     let below_disk = fixture.runtime.fleet_preflight(
         &run(ROLE),
         &pressure(PressureStatus::Ready, 4_000, ROUTE_DISK - 1),
+        0,
     );
     assert!(matches!(
         below_disk,
@@ -208,6 +212,7 @@ async fn configured_factory_role_and_pressure_denials_do_not_issue_provider_requ
             4_000,
             4_000,
         ),
+        0,
     );
     assert!(matches!(
         unavailable,
@@ -221,7 +226,8 @@ async fn configured_factory_role_and_pressure_denials_do_not_issue_provider_requ
             .runtime
             .fleet_preflight(
                 &different_project,
-                &pressure(PressureStatus::Ready, 4_000, 4_000)
+                &pressure(PressureStatus::Ready, 4_000, 4_000),
+                0
             )?
             .is_none()
     );
@@ -705,7 +711,7 @@ async fn configured_factory_role_selects_trusted_route_over_conflicting_session_
     let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);
     let plan = fixture
         .runtime
-        .fleet_preflight(&run(ROLE), &pressure)?
+        .fleet_preflight(&run(ROLE), &pressure, 0)?
         .ok_or("configured route did not produce a plan")?;
 
     assert_eq!(plan.route_identity().provider(), ROUTE_PROVIDER);
@@ -834,12 +840,93 @@ async fn fleet_admission_uses_exact_factory_role_and_releases_retryable_reservat
 }
 
 #[tokio::test]
+async fn a_card_moves_to_the_stronger_model_after_three_failed_tries() -> TestResult {
+    use scarlett_core::failure::FailureClass;
+    use scarlett_runtime::events::{Run, RunEnd, RunOutcome, record_run_end};
+    use scarlett_runtime::fleet_config::RouteTier;
+
+    let mut fixture = fixture().await?;
+    let path = fixture._workspace.path().join("fleet.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    config["policy"]["globalCap"] = json!(24);
+    config["policy"]["solLowAutoRatio"] = json!(20);
+    config["lanes"][0]["routes"][0]["escalation"] = json!({
+        "afterFailures": 3,
+        "reason": "cheap tries stop helping",
+        "removeWhen": "fewer than 1 in 50 cards escalate",
+        "route": {
+            "provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "low",
+            "resources": {"builds": 1, "gpuSlots": 0, "memoryBytes": ROUTE_MEMORY, "diskBytes": ROUTE_DISK}
+        }
+    });
+    std::fs::write(&path, serde_json::to_vec(&config)?)?;
+    let config = FleetConfig::load(&path)?;
+    let pool = fixture.runtime.pool.clone();
+    let current = fleet::policy(&pool, "public").await?;
+    fleet::set_policy(
+        &pool,
+        "public",
+        current.generation,
+        config.policy(),
+        "fixture",
+        "room for a stronger model",
+    )
+    .await?;
+    fixture.runtime.fleet_config = Some(Arc::new(config));
+    scarlett_runtime::events::ensure_schema(&pool).await?;
+    sol_gateway_tests::start_auto_baseline(&pool).await?;
+
+    let card = run(ROLE);
+    for (failed, tier, model) in [
+        (0, RouteTier::Base, "auto"),
+        (1, RouteTier::Base, "auto"),
+        (2, RouteTier::Base, "auto"),
+        (3, RouteTier::Escalated, "gpt-6.2-sol"),
+    ] {
+        if failed > 0 {
+            let id = format!("failed-try-{failed}");
+            let failed_run = Run {
+                run_id: &id,
+                org_id: &card.org_id,
+                factory_project_id: &card.factory_project_id,
+                work_item_id: &card.work_item_id,
+                role: &card.role,
+                attempt: failed,
+            };
+            let end = RunEnd {
+                outcome: RunOutcome::Error,
+                failure: Some(FailureClass::ModelCapability),
+                model: None,
+                usage: None,
+                allowance_spent: false,
+            };
+            record_run_end(&pool, &failed_run, 1_797_210_000_000, &end).await?;
+        }
+        let admission = fixture
+            .runtime
+            .reserve_fleet_turn(&card, &format!("kickoff-{failed}"), &card.work_item_id)
+            .await?;
+        let super::super::FleetAdmission::Reserved { plan, turn } = admission else {
+            return Err(format!("try after {failed} failures was not admitted").into());
+        };
+        assert_eq!(plan.tier(), tier);
+        assert_eq!(turn.reservation().model, model);
+        release_reserved_turn(&pool, "public", turn).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn full_fleet_defers_admission_until_the_holder_releases() -> TestResult {
     let fixture = fixture().await?;
     let pool = &fixture.runtime.pool;
     let plan = fixture
         .runtime
-        .fleet_preflight(&run(ROLE), &pressure(PressureStatus::Ready, 4_000, 4_000))?
+        .fleet_preflight(
+            &run(ROLE),
+            &pressure(PressureStatus::Ready, 4_000, 4_000),
+            0,
+        )?
         .ok_or("missing plan")?;
     let mut request = reserve_request(&plan, "fixture-holder", "fixture-holder-work");
     request.resources.gpu_slots = 4;
@@ -911,7 +998,7 @@ async fn abandoned_turn_stops_renewing_while_provider_drains() -> TestResult {
     let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);
     let plan = fixture
         .runtime
-        .fleet_preflight(&run(ROLE), &pressure)?
+        .fleet_preflight(&run(ROLE), &pressure, 0)?
         .ok_or("missing plan")?;
     let pool = &fixture.runtime.pool;
     let id = "controller-abandoned";
@@ -969,7 +1056,7 @@ async fn preparation_runs_after_reservation_and_before_provider_with_terminal_cl
     let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);
     let plan = fixture
         .runtime
-        .fleet_preflight(&run(ROLE), &pressure)?
+        .fleet_preflight(&run(ROLE), &pressure, 0)?
         .ok_or("configured route did not produce a plan")?;
     let request = reserve_request(&plan, "controller-success", "controller-logical-work");
     let reserved = match reserve_turn(&fixture.runtime.pool, "public", request).await? {
@@ -1075,7 +1162,7 @@ async fn kickoff_failure_is_terminal_and_promotion_rejection_never_opens_run() -
     let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);
     let plan = fixture
         .runtime
-        .fleet_preflight(&run(ROLE), &pressure)?
+        .fleet_preflight(&run(ROLE), &pressure, 0)?
         .ok_or("configured route did not produce a plan")?;
 
     let kickoff_request = reserve_request(

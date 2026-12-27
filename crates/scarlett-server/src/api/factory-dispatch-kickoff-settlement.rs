@@ -3,6 +3,7 @@ use scarlett_core::contracts::factory_dispatch_errors::{
 };
 use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
+use scarlett_runtime::fleet_config::RouteTier;
 use scarlett_runtime::pg::factory_dispatch_leases::{
     LeaseIdentity, PendingClaimUpdate, begin_claim_transaction, update_pending_claim,
 };
@@ -103,6 +104,7 @@ impl Attempt<'_> {
         pool: &PgPool,
         run: &FactoryOpenRun,
         now: i64,
+        tier: Option<RouteTier>,
     ) -> Result<(), Error> {
         if run.owner_id.as_deref() != Some(self.owner)
             || run.org_id != self.record.org_id
@@ -136,6 +138,7 @@ impl Attempt<'_> {
             &mut tx,
             &event_run(run, self.record.attempts),
             now,
+            tier,
         )
         .await?;
         scarlett_runtime::events::record_run_history(&mut tx, run, now, None).await?;

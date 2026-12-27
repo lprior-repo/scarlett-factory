@@ -597,6 +597,7 @@ impl Effects {
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
             FleetAdmission::Reserved { plan, turn } => {
+                let tier = plan.tier();
                 let pool = pool.clone();
                 let record = record.clone();
                 let owner = attempt.owner.to_owned();
@@ -611,7 +612,7 @@ impl Effects {
                             owner: &owner,
                         };
                         attempt
-                            .open(&pool, &run, SystemClock::now_ms())
+                            .open(&pool, &run, SystemClock::now_ms(), Some(tier))
                             .await
                             .map_err(FleetPrepareError::Kickoff)?;
                         opened.notify_one();
@@ -633,7 +634,7 @@ impl Effects {
                 (FleetAdmission::Reserved { plan, turn }, kickoff)
             }
             FleetAdmission::Unconfigured => {
-                if let Err(error) = attempt.open(pool, &run, now).await {
+                if let Err(error) = attempt.open(pool, &run, now, None).await {
                     return settlement_failure(attempt.record, error);
                 }
                 opened.notify_one();
