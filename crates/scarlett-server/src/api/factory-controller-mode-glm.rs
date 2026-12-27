@@ -169,14 +169,6 @@ fn storage_failure(headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
-    use axum::{
-        body::Body,
-        extract::State,
-        http::{Method, Request},
-    };
 
-    use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
-    use serde_json::Value;
 }

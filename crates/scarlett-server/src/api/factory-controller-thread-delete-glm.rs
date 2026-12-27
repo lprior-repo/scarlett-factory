@@ -280,15 +280,5 @@ fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::storage;
-    use super::*;
 
-    use axum::{
-        body::Body,
-        extract::{Extension, State},
-        http::{Method, Request, header},
-    };
-    use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
-    use serde_json::Value;
-    use std::sync::Arc;
 }

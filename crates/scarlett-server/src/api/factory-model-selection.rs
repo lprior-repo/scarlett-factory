@@ -1,10 +1,6 @@
-use scarlett_core::contracts::model_selection::{
-    StoredModelSelection, parse_stored_model_selection, resolve_model_selection,
-};
+use scarlett_core::contracts::model_selection::{StoredModelSelection, parse_stored_model_selection};
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
-    use serde_json::Value;
 
     use super::parse_stored_model_selection;
 

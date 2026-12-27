@@ -1,13 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use scarlett_runtime::github::js::json_number;
-use scarlett_runtime::github::session_subscriptions::{
-    Connection, Console, Controller, GithubProvider, Installation, ProjectRepository, PullRequest,
-    PullRequestView, Repository, SessionInfo, SessionRepositoryUpsert, SessionRequest, SessionRow,
-    SourceControlStorage, SubscriptionPorts, SubscriptionSource,
-    subscribe_current_session_to_pull_request, unsubscribe_current_session_from_pull_request,
-};
 use scarlett_runtime::github::subscriptions::{
     SubscribeInput, Subscription, SubscriptionStore, unsubscribe_from_pull_request,
 };

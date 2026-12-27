@@ -321,7 +321,6 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
 #[cfg(test)]
 mod tests {
     use super::{is_deployment_provider, parse_key, path_provider, query_scope};
-    use serde_json::Value;
 
     #[test]
     fn key_is_trimmed_and_unknown_scope_falls_back_to_user() {

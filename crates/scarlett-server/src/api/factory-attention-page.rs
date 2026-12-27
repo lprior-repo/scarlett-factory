@@ -85,14 +85,10 @@ fn next_position<'a, T>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::factory_attention_cursor::{
-        DATE_LIMIT_MS, InvalidAttentionCursor, parse_attention_cursor,
-    };
+    use super::super::factory_attention_cursor::{DATE_LIMIT_MS, parse_attention_cursor};
     use super::super::factory_decision_query::decode_base64url;
     use super::*;
     use base64::{Engine, engine::general_purpose};
-    use serde_json::Value;
-    use serde_json::json;
 
     #[test]
     fn encoder_writes_null_for_active_kinds_and_iso_for_positions()

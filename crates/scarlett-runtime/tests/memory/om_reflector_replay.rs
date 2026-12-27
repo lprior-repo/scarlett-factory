@@ -1,7 +1,5 @@
-use std::{error::Error, io};
 
-use scarlett_runtime::memory::om::reflector::{ExtractorSet, compression_guidance};
-use serde_json::Value;
+use scarlett_runtime::memory::om::reflector::{compression_guidance};
 
 #[test]
 fn compression_guidance_levels_match_original() {

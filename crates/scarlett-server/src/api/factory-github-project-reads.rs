@@ -347,11 +347,8 @@ fn without_body(mut response: Response) -> Response {
 mod tests {
     use super::*;
 
-    use axum::{Json, Router, body, response::IntoResponse};
 
-    use std::error::Error;
 
-    use tower::ServiceExt;
 
     #[test]
     fn route_mapping_uses_project_repository_uuid_and_rejects_bad_numbers() {

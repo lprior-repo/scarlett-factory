@@ -134,7 +134,6 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
     use super::*;
     use crate::units::observability_traces::delta_tests::{fixture, router_for};
     use axum::{

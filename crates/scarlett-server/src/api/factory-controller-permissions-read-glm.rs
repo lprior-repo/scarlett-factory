@@ -244,5 +244,4 @@ fn object<'a>(
 #[cfg(test)]
 mod tests {
 
-    use serde_json::Value;
 }

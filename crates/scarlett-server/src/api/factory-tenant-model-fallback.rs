@@ -95,5 +95,4 @@ pub fn default_candidate<'a>(
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
 }

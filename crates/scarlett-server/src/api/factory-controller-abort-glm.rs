@@ -140,11 +140,8 @@ async fn resumable(
 
 #[cfg(test)]
 mod tests {
-    use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage, storage_at};
+    use super::super::test_support::{registry, storage_at};
     use super::*;
-    use axum::body::to_bytes;
-    use axum::http::{Method, Request};
     use serde_json::Value;
 
     #[tokio::test]

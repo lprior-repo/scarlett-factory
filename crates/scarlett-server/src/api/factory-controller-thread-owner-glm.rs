@@ -138,11 +138,9 @@ async fn transfer(
 mod tests {
     use std::time::Duration;
 
-    use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage, storage_at};
+    use super::super::test_support::{registry, storage_at};
     use super::*;
-    use axum::body::to_bytes;
-    use axum::http::{HeaderMap, Method, Request};
+    use axum::http::{HeaderMap};
     use replay_db_rs::{ReplayDb, ToolPaths};
 
     #[tokio::test]

@@ -622,8 +622,4 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{registry, storage};
-    use super::*;
-    use axum::body::{Body, to_bytes};
-    use axum::http::Method;
 }
