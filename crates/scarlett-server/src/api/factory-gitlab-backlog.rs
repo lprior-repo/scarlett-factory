@@ -69,7 +69,9 @@ fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitL
         attributes.insert(key.into(), mr[key].clone());
     }
     attributes.insert("action".into(), json!("open"));
-    let draft = mr["draft"].as_bool().unwrap_or(mr["work_in_progress"] == true);
+    let draft = mr["draft"]
+        .as_bool()
+        .unwrap_or(mr["work_in_progress"] == true);
     attributes.insert("draft".into(), json!(draft));
     attributes.insert("url".into(), mr["web_url"].clone());
     attributes.insert("author_id".into(), mr["author"]["id"].clone());
@@ -222,7 +224,8 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Par
                 .iter()
                 .filter(|(card, _, _)| *card == key)
                 .map(|(_, head, draft)| {
-                    head.clone().map(|head| (head, draft.as_deref() == Some("true")))
+                    head.clone()
+                        .map(|head| (head, draft.as_deref() == Some("true")))
                 })
                 .collect();
             against_cards(event, &cards)

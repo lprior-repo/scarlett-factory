@@ -1155,15 +1155,18 @@ pub(super) fn phase_decisions(
         ingress_id: ingress.into(),
         item,
     };
-    json!(phase_run_decision(
-        &board,
-        stage,
-        &rule,
-        EntryFlags {
-            reenter,
-            ..Default::default()
-        },
-    ).as_slice())
+    json!(
+        phase_run_decision(
+            &board,
+            stage,
+            &rule,
+            EntryFlags {
+                reenter,
+                ..Default::default()
+            },
+        )
+        .as_slice()
+    )
 }
 
 fn local_facts(title: &str) -> WorkItemFacts {

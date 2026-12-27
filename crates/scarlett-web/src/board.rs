@@ -337,21 +337,27 @@ fn reenter_target(board_id: &str, board: &api::Board, stages: &[String]) -> Opti
     if board_id == "review" && board.source == api::BoardSource::Builtin {
         return None;
     }
-    let [stage] = stages else { return None; };
-    board.phases.iter().find(|phase| {
-        phase.key == *stage
-            && phase.kind == api::PhaseKind::Working
-            && phase.runner.as_ref().is_some_and(|runner| {
-                runner
-                    .context
-                    .as_deref()
-                    .is_some_and(|context| matches!(context, "work" | "review"))
-                    && runner
-                        .skill
+    let [stage] = stages else {
+        return None;
+    };
+    board
+        .phases
+        .iter()
+        .find(|phase| {
+            phase.key == *stage
+                && phase.kind == api::PhaseKind::Working
+                && phase.runner.as_ref().is_some_and(|runner| {
+                    runner
+                        .context
                         .as_deref()
-                        .is_some_and(|skill| !skill.trim().is_empty())
-            })
-    }).cloned()
+                        .is_some_and(|context| matches!(context, "work" | "review"))
+                        && runner
+                            .skill
+                            .as_deref()
+                            .is_some_and(|skill| !skill.trim().is_empty())
+                })
+        })
+        .cloned()
 }
 
 fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<api::Phase> {
@@ -950,7 +956,13 @@ mod tests {
         };
         let runnable = json!({ "context": "review", "skill": "factory-review" });
         for (board_id, source, kind, runner, expected) in [
-            ("work", "builtin", "working", runnable.clone(), Some("review")),
+            (
+                "work",
+                "builtin",
+                "working",
+                runnable.clone(),
+                Some("review"),
+            ),
             ("work", "stored", "resting", runnable.clone(), None),
             ("work", "stored", "working", json!(null), None),
             (
@@ -984,7 +996,11 @@ mod tests {
                 "{board_id} {source} {kind} {runner}"
             );
         }
-        let board = board("stored", "working", json!({ "context": "review", "skill": "factory-review" }));
+        let board = board(
+            "stored",
+            "working",
+            json!({ "context": "review", "skill": "factory-review" }),
+        );
         assert!(super::reenter_target("work", &board, &[]).is_none());
         assert!(
             super::reenter_target("work", &board, &["review".to_owned(), "done".to_owned()])

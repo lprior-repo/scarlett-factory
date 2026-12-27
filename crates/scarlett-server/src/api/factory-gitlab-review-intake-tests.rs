@@ -237,8 +237,10 @@ async fn a_ready_draft_promotes_only_its_automatic_review_proposal() -> TestResu
     .bind(&lab.project)
     .bind(&evaluation_id)
     .bind(&card_id)
-    .bind(json!({"type":"invokeSkill","idempotencyKey":"unrelated-plan",
-        "role":"review","skillName":"factory-other","arguments":"unrelated"}))
+    .bind(
+        json!({"type":"invokeSkill","idempotencyKey":"unrelated-plan",
+        "role":"review","skillName":"factory-other","arguments":"unrelated"}),
+    )
     .execute(&lab.pool)
     .await?;
 
