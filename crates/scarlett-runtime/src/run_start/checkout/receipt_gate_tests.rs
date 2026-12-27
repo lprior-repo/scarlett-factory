@@ -31,14 +31,16 @@ impl Fixture {
         ));
         assert_ne!(options.get_port(), 5432);
         let pool = PgPool::connect_with(options).await?;
-        static DDL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _guard = DDL_LOCK.lock().await;
+        let mut tx = pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett_verification_rejections_schema', 0))")
+            .execute(&mut *tx)
+            .await?;
         sqlx::raw_sql(include_str!(
             "../../../../../migrations/verification-rejections.sql"
         ))
-        .execute(&pool)
+        .execute(&mut *tx)
         .await?;
-        drop(_guard);
+        tx.commit().await?;
         let root = tempfile::tempdir()?;
         let seed = root.path().join("seed");
         let remote = root.path().join("remote.git");
