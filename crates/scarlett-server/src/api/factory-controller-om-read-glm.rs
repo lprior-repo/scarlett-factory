@@ -621,5 +621,4 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-}
+mod tests {}

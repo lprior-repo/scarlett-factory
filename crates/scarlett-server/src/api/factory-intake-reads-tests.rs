@@ -1,4 +1,3 @@
-
 use super::{decode_cursor, decode_cursor_query, github};
 
 fn base64url(text: &str) -> String {

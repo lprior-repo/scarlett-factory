@@ -1,5 +1,4 @@
-
-use scarlett_runtime::memory::om::reflector::{compression_guidance};
+use scarlett_runtime::memory::om::reflector::compression_guidance;
 
 #[test]
 fn compression_guidance_levels_match_original() {

@@ -126,5 +126,4 @@ fn storage_error(error: impl std::fmt::Display, headers: &HeaderMap) -> Response
 }
 
 #[cfg(test)]
-mod tests {
-}
+mod tests {}

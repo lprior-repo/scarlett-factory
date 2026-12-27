@@ -156,7 +156,7 @@ mod tests {
 
     use super::*;
     use crate::units::factory_scarlett_api_agent_controller::BODY_LIMIT;
-    use axum::{body::{to_bytes}};
+    use axum::body::to_bytes;
 
     #[tokio::test]
     async fn mounted_model_selection_replays_owner_scoped_custom_model_without_fallback()

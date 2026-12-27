@@ -347,9 +347,6 @@ fn without_body(mut response: Response) -> Response {
 mod tests {
     use super::*;
 
-
-
-
     #[test]
     fn route_mapping_uses_project_repository_uuid_and_rejects_bad_numbers() {
         assert_eq!(

@@ -1,4 +1,6 @@
-use scarlett_core::contracts::model_selection::{StoredModelSelection, parse_stored_model_selection};
+use scarlett_core::contracts::model_selection::{
+    StoredModelSelection, parse_stored_model_selection,
+};
 #[cfg(test)]
 mod tests {
 

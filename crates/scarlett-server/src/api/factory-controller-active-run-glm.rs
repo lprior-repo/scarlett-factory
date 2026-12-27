@@ -26,5 +26,4 @@ fn route_not_found(headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-}
+mod tests {}

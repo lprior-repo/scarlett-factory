@@ -140,7 +140,7 @@ mod tests {
 
     use super::super::test_support::{registry, storage_at};
     use super::*;
-    use axum::http::{HeaderMap};
+    use axum::http::HeaderMap;
     use replay_db_rs::{ReplayDb, ToolPaths};
 
     #[tokio::test]

@@ -168,7 +168,4 @@ fn storage_failure(headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-
-
-}
+mod tests {}

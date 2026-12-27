@@ -279,6 +279,4 @@ fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-
-}
+mod tests {}
