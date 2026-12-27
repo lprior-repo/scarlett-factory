@@ -1961,7 +1961,7 @@ Method references from the earlier Rust reviews included the async Rust reviewer
 
 ## Every HTTP operation
 
-**Appendix C · Operation contracts.** One entry per cleaned contract operation, 563 in all (562 live OpenAPI operations and one retired operation), grouped by path area. Each entry states what the operation must do. The model properties are the ScarlettHTTP invariants that check it, and the families are the model configurations that include it. A gap is a place where the handler at 42db5275 differs from the contract. The same data is in [Endpoint-contract.yaml](Endpoint-contract.yaml).
+**Appendix C · Operation contracts.** One entry per cleaned contract operation, 563 in all (562 live OpenAPI operations and 1 retired operation excluded from OpenAPI), grouped by path area. Each entry states what the operation must do. The model properties are the ScarlettHTTP invariants that check it, and the families are the model configurations that include it. A gap is a place where the handler at 42db5275 differs from the contract. The same data is in [Endpoint-contract.yaml](Endpoint-contract.yaml).
 
 Gate `local` means the router admits only a loopback Host with a loopback or absent Origin. Gate `public` means no caller check. Handler scope is the additional check inside the handler. Availability `config_required` means the handler refuses until a setting exists.
 
@@ -1973,14 +1973,14 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 | `/api/a2a` | 1 | 0 |
 | `/api/agent-builder` | 10 | 0 |
 | `/api/agent-controller` | 36 | 0 |
-| `/api/agents` | 32 | 11 |
+| `/api/agents` | 32 | 0 |
 | `/api/auth` | 10 | 0 |
 | `/api/background-tasks` | 4 | 0 |
 | `/api/channels` | 5 | 0 |
-| `/api/datasets` | 29 | 29 |
-| `/api/editor` | 10 | 1 |
+| `/api/datasets` | 29 | 0 |
+| `/api/editor` | 10 | 0 |
 | `/api/embedders` | 1 | 0 |
-| `/api/experiments` | 4 | 4 |
+| `/api/experiments` | 4 | 0 |
 | `/api/logs` | 3 | 0 |
 | `/api/mcp` | 23 | 0 |
 | `/api/memory` | 18 | 0 |
@@ -1990,14 +1990,14 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 | `/api/processors` | 3 | 0 |
 | `/api/schedules` | 9 | 0 |
 | `/api/scores` | 6 | 0 |
-| `/api/stored` | 71 | 64 |
+| `/api/stored` | 71 | 0 |
 | `/api/system` | 2 | 0 |
 | `/api/tool-providers` | 13 | 0 |
 | `/api/tools` | 3 | 0 |
 | `/api/v1` | 7 | 0 |
 | `/api/vector` | 6 | 0 |
 | `/api/vectors` | 1 | 0 |
-| `/api/workflows` | 16 | 4 |
+| `/api/workflows` | 16 | 0 |
 | `/api/workspaces` | 14 | 0 |
 | `/auth` | 3 | 0 |
 | `/browser` | 1 | 0 |
@@ -2008,14 +2008,14 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 | `/web/artifacts` | 1 | 0 |
 | `/web/channel-accounts` | 1 | 0 |
 | `/web/codebase` | 1 | 0 |
-| `/web/config` | 23 | 19 |
-| `/web/factory/projects` | 73 | 5 |
+| `/web/config` | 23 | 1 |
+| `/web/factory/projects` | 73 | 1 |
 | `/web/factory/skills` | 1 | 0 |
 | `/web/factory/work-items` | 2 | 0 |
 | `/web/fs` | 1 | 0 |
-| `/web/github` | 12 | 3 |
-| `/web/gitlab` | 7 | 2 |
-| `/web/intake` | 9 | 4 |
+| `/web/github` | 12 | 0 |
+| `/web/gitlab` | 7 | 1 |
+| `/web/intake` | 9 | 0 |
 | `/web/jira` | 1 | 0 |
 | `/web/linear` | 1 | 0 |
 | `/web/source-control` | 4 | 0 |
@@ -2023,7 +2023,7 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 | `/web/telemetry` | 1 | 0 |
 | `/web/user-sessions` | 8 | 0 |
 | `/web/verification` | 2 | 0 |
-| `/web/voice` | 4 | 4 |
+| `/web/voice` | 4 | 0 |
 | `/web/workspace` | 6 | 0 |
 
 ### `/.well-known`
@@ -2559,7 +2559,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Response lists code-defined agents merged with stored editor agents; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agents.rs:777`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agents.rs#L777) (high confidence) · Loopback-only gate; no identity required.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/agents/providers`
 
@@ -2580,7 +2579,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Response returns agent details with tools and model settings; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1315`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agents.rs#L1315) (high confidence) · status or versionId query selects the stored config version.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/agents/{agentId}/browser/close`
 
@@ -2651,7 +2649,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Selected model for the agent is set; Repeating the same selection leaves the same state
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-agent-model-selection.rs:143`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-agent-model-selection.rs#L143) (high confidence) · Selection is held in process memory; the handler does not write the database on this path.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/agents/{agentId}/model/reset`
 
@@ -2662,7 +2659,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** In-memory model selection for the agent is cleared; Agent reverts to its configured model
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-agent-model-selection.rs:143`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-agent-model-selection.rs#L143) (high confidence) · Clears the selection overlay only.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/agents/{agentId}/models/reorder`
 
@@ -2673,7 +2669,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Model list follows the requested order; Repeating the same order leaves the same state
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-agent-model-selection.rs:143`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-agent-model-selection.rs#L143) (high confidence) · Resource changed from agent to model: the operation reorders the agent's model list. Dynamic lists return 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/agents/{agentId}/models/{modelConfigId}`
 
@@ -2684,7 +2679,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Model configuration reflects the submitted enabled, maxRetries or model values; Repeating the same update leaves the same state
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 15
 - **Handler** [`crates/scarlett-server/src/api/factory-agent-model-selection.rs:143`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-agent-model-selection.rs#L143) (high confidence) · Dynamic model lists return 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/agents/{agentId}/network`
 
@@ -2715,7 +2709,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Response returns the markdown plan file; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1538`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agents.rs#L1538) (high confidence) · Resource changed from plans_file to plan: one file per call.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/agents/{agentId}/recover`
 
@@ -2746,7 +2739,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Skill details are returned; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 16
 - **Handler** [`crates/scarlett-server/src/api/factory-agent-skill-read.rs:11`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-agent-skill-read.rs#L11) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/agents/{agentId}/stream`
 
@@ -2837,7 +2829,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Tool returns its result; Side effects depend on the tool
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 19
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1412`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agents.rs#L1412) (medium confidence) · Effect set covers the workflow and browser tools; unknown native tools return 501.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/agents/{agentId}/voice/listen`
 
@@ -2848,7 +2839,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the transcribed text from the provider; No Scarlett state is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HExternalAtMostOnce, HExternalResolves in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:61`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs#L61) (high confidence) · Mutates is true because it makes a provider call.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/agents/{agentId}/voice/listener`
 
@@ -2859,7 +2849,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns enabled true when a model selection resolves; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 14, 15, 16, 17, 18, 19, 20
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:34`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs#L34) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/agents/{agentId}/voice/speak`
 
@@ -3088,7 +3077,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns one page of datasets with pagination; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:183`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L183) (high confidence) · Loopback-only gate applies to every datasets route.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/datasets`
 
@@ -3099,7 +3087,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** New dataset row at version 0; Returns the stored dataset
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:492`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L492) (high confidence) · An optional client id is used as the primary key, so a duplicate id fails with 500.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/cluster-failures`
 
@@ -3110,7 +3097,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns AI-generated failure clusters; Nothing is stored
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:398`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs#L398) (medium confidence) · Clustering is a model call only; the handler takes no database pool.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/datasets/{datasetId}`
 
@@ -3121,7 +3107,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Dataset row removed with its items, versions and results; Experiments are kept with their dataset link cleared
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:528`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L528) (high confidence) · A scoped miss returns 200 success instead of 404.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}`
 
@@ -3132,7 +3117,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the dataset record; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:209`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L209) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/datasets/{datasetId}`
 
@@ -3143,7 +3127,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Name, description or metadata is updated; updatedAt is set to now
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:516`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L516) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/compare`
 
@@ -3154,7 +3137,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns a comparison of the named experiments; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:5`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs#L5) (medium confidence) · Scope is tenant because the handler resolves the caller organization.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/experiments`
 
@@ -3165,7 +3147,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns a page of experiments for the dataset; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:711`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L711) (medium confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/experiments`
 
@@ -3176,7 +3157,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Experiment row is created in running status; Run jobs are enqueued for a managed workflow target
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans, HNaturalKeyUnique in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:67`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L67) (high confidence) · Targets other than the managed workflow return 501 when start is requested.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/datasets/{datasetId}/experiments/{experimentId}`
 
@@ -3187,7 +3167,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Experiment row removed with its results; Its scoring jobs are discarded
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:840`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L840) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/experiments/{experimentId}`
 
@@ -3198,7 +3177,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the experiment record; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:632`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L632) (medium confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/datasets/{datasetId}/experiments/{experimentId}`
 
@@ -3209,7 +3187,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Name, description or metadata is updated; Returns the updated experiment
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:782`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L782) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/experiments/{experimentId}/finalize`
 
@@ -3220,7 +3197,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Status is completed with succeeded, failed and skipped counts; Returns the finalized experiment
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 27, 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:1153`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L1153) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/experiments/{experimentId}/items/{itemId}/run`
 
@@ -3231,7 +3207,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Result is stored for the item and attempt; Scores are returned from the scoring job
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 27
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-targeted-run.rs:17`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-targeted-run.rs#L17) (high confidence) · Returns 501 for unsupported scoring and 503 when the scoring runtime is unavailable.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/experiments/{experimentId}/results`
 
@@ -3242,7 +3217,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns a page of experiment results; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:582`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L582) (medium confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/experiments/{experimentId}/results`
 
@@ -3253,7 +3227,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Result is written for the item and attempt; Returns the stored result
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:941`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L941) (high confidence) · Experiments with a target reject submitted results with 400.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PATCH /api/datasets/{datasetId}/experiments/{experimentId}/results/{resultId}`
 
@@ -3264,7 +3237,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Review status, tags or comment is updated; Returns the reviewed result
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 28
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:1198`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L1198) (high confidence) · A missing result returns 500, not 404.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/generate-items`
 
@@ -3275,7 +3247,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns generated items; Nothing is stored
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes in families 27, 28, 29, 30, 31, 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:284`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs#L284) (medium confidence) · Generated items are returned to the caller and not written to the dataset.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/items`
 
@@ -3286,7 +3257,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns a page of items at the requested version; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:227`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L227) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/items`
 
@@ -3297,7 +3267,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** New item version is recorded; Dataset version is incremented
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs:142`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs#L142) (high confidence) · An externalId reused with a different payload returns 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/datasets/{datasetId}/items/batch`
 
@@ -3308,7 +3277,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Listed items are tombstoned at a new dataset version; Returns deletedCount
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 29
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1117`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L1117) (medium confidence) · An empty itemIds list returns 200 with deletedCount 0.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/datasets/{datasetId}/items/batch`
 
@@ -3319,7 +3287,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Items are written as new versions in one transaction; Returns the written items and count
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 29
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs:211`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs#L211) (high confidence) · An empty items array returns 200 with no writes.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/datasets/{datasetId}/items/{itemId}`
 
@@ -3330,7 +3297,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Item is tombstoned at a new dataset version; Earlier versions remain in history
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:697`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L697) (high confidence) · Soft delete: the item is tombstoned, not removed.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/items/{itemId}`
 
@@ -3341,7 +3307,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the latest live version of the item; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:689`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L689) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/datasets/{datasetId}/items/{itemId}`
 
@@ -3352,7 +3317,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new item version is written with the patch applied; Dataset version is incremented
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:820`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L820) (high confidence) · Each call writes a new version, so repeats are not no-ops.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/items/{itemId}/history`
 
@@ -3363,7 +3327,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the version history of the item; No state change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 30
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1081`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L1081) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/datasets/{datasetId}/items/{itemId}/purge`
 
@@ -3374,7 +3337,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Item input, ground truth and tool mocks are nulled and marked __purged; Linked experiment results are scrubbed and pending scorer jobs removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 30, 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:981`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L981) (high confidence) · The item row is kept; only its data is scrubbed.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/items/{itemId}/versions/{datasetVersion}`
 
@@ -3385,7 +3347,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the item as stored at that version; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 31
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1096`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L1096) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/datasets/{datasetId}/versions`
 
@@ -3396,7 +3357,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns one page of versions with pagination; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 32
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1058`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets.rs#L1058) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 ### `/api/editor`
 
@@ -3439,7 +3399,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A draft stored skill with files and skills.sh origin metadata is created; Returns storedSkillId, name and filesWritten
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 34, 35
 - **Handler** [`crates/scarlett-server/src/api/factory-editor-skill-import.rs:5`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-editor-skill-import.rs#L5) (high confidence) · Resource changed from registry to stored_skill because the handler inserts a legacy_skills row; a duplicate id returns 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/editor/builder/registries/{registryId}/popular`
 
@@ -3524,7 +3483,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** returns one page of experiments ordered by createdAt descending; returns pagination total page perPage and hasMore
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 38
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:711`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L711) (high confidence) · Gate in factory-legacy-api-gate.rs makes every /api route local-only (401 otherwise); pagination check is in factory-legacy-api-datasets.rs:160.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/experiments/review-summary`
 
@@ -3535,7 +3493,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** returns counts of total needsReview reviewed and complete per experimentId
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 37
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:660`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L660) (high confidence) · Aggregate SQL over legacy_experiment_results is inline in the experiments dispatcher, which handles the route.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/experiments/{experimentId}`
 
@@ -3546,7 +3503,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** experiment row and its results are removed in one transaction; scorer jobs for the experiment are discarded with their scorer rows
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 38
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:840`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L840) (high confidence) · The description says traces, spans and trace-linked scores are deleted, but delete_experiment never touches trace tables.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/experiments/{experimentId}`
 
@@ -3557,7 +3513,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** returns the experiment JSON including datasetId which may be null
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 38
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:660`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs#L660) (high confidence) · Single-experiment lookup is an inline branch of the experiments dispatcher and ignores dataset association.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 ### `/api/logs`
 
@@ -4748,7 +4703,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns published agents whose author is the local user; Response has a fixed page of 100 with hasMore false
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:321`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L321) (high confidence) · Page, perPage and other query params are ignored by the handler.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/agents`
 
@@ -4759,7 +4713,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Draft agent row and its initial version are stored; Agent is published unless autoPublish is false
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs:292`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs#L292) (high confidence) · A duplicate id returns 409 rather than upserting.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/agents/preview-instructions`
 
@@ -4770,7 +4723,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the concatenated resolved instruction string; No stored rows are written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:970`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L970) (high confidence) · Reclassified from proposed create: the POST only resolves blocks and returns text.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/stored/agents/{agentId}/versions`
 
@@ -4851,7 +4803,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Agent row is removed; Its versions and favorite rows are removed in the same transaction
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs:468`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs#L468) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/agents/{storedAgentId}`
 
@@ -4862,7 +4813,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the agent resolved to the draft or published version; Nothing is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L1153) (high confidence) · Handled inline in the router function; the status query selects draft or published.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/agents/{storedAgentId}`
 
@@ -4873,7 +4823,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Metadata is merged into the agent row; A new version is stored only when a config field changed, and it is published if autoPublish is true
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs:339`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs#L339) (high confidence) · A repeat with the same config adds no version.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/agents/{storedAgentId}/change-request`
 
@@ -4884,7 +4833,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A change request is opened at the source provider; Local storage is not mutated
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:826`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L826) (high confidence) · Without the source provider settings it returns 400; the provider call is in factory-legacy-api-stored-agents-editor.rs:74.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/agents/{storedAgentId}/dependents`
 
@@ -4895,7 +4843,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns caller-readable agents that reference the target as a sub-agent; hiddenCount is always 0
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 95
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:472`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L472) (high confidence) · The handler hard-codes hiddenCount to 0, although the route description mentions aggregated hidden references.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/agents/{storedAgentId}/export`
 
@@ -4906,7 +4853,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns deterministic JSON with a file name and content; Storage is not written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 95, 96, 97
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:619`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L619) (high confidence) · Reclassified from proposed action: the POST computes an export with no state change.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/stored/agents/{storedAgentId}/favorite`
 
@@ -4917,7 +4863,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** The local user's favorite row is removed; favoriteCount is recomputed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 96
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:910`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L910) (high confidence) · Repeat calls return the same state.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /api/stored/agents/{storedAgentId}/favorite`
 
@@ -4928,7 +4873,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** The local user's favorite row exists; favoriteCount is recomputed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 96
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:910`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs#L910) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/mcp-clients`
 
@@ -4939,7 +4883,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns a page of clients filtered by status, default published; Author filter applies only when authorId is supplied
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:97`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L97) (high confidence) · Without an authorId filter, clients from every author are listed.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/mcp-clients`
 
@@ -4950,7 +4893,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Draft client row and its initial version are stored; authorId is taken from the body
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:165`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L165) (high confidence) · A duplicate id returns 409; creation does not publish.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/mcp-clients/{mcpClientId}/versions`
 
@@ -4961,7 +4903,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the client's version rows; Nothing is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:394`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L394) (high confidence) · An unknown client id returns an empty list rather than 404.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/mcp-clients/{mcpClientId}/versions`
 
@@ -4972,7 +4913,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A snapshot of the client config is appended as a new version; activeVersionId is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:466`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L466) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/mcp-clients/{mcpClientId}/versions/compare`
 
@@ -4983,7 +4923,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns field-level diffs between the two version rows; Nothing is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:366`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L366) (high confidence) · Reclassified from proposed action: the branch only reads version rows.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/stored/mcp-clients/{mcpClientId}/versions/{versionId}`
 
@@ -4994,7 +4933,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Version row is removed; Client row is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:528`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L528) (high confidence) · The route makes no author check on the client.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/mcp-clients/{mcpClientId}/versions/{versionId}`
 
@@ -5005,7 +4943,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the version with description and change fields; Nothing is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:625`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L625) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/activate`
 
@@ -5016,7 +4953,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** activeVersionId points to the version; Client status is published
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:568`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L568) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/restore`
 
@@ -5027,7 +4963,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new version holds the restored name, description and servers; Active version pointer is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:358`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L358) (high confidence) · Restore appends a version and does not activate it.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/mcp-clients/{storedMCPClientId}`
 
@@ -5038,7 +4973,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** MCP client row is removed; All of its versions are removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:327`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L327) (high confidence) · Versions are deleted before the client row without a transaction, so a failure between them leaves a partial delete.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/mcp-clients/{storedMCPClientId}`
 
@@ -5049,7 +4983,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the resolved client for the requested status
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:631`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L631) (high confidence) · Default status is published.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/mcp-clients/{storedMCPClientId}`
 
@@ -5060,7 +4993,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Row author and metadata are updated; A version is appended only when name, description or servers change
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 98
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-mcp.rs:260`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-mcp.rs#L260) (high confidence) · Metadata and authorId update the row alone and create no version.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/prompt-blocks`
 
@@ -5071,7 +5003,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns one page of prompt blocks; Rows are filtered by the request resource scope when one is set
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:427`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L427) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/prompt-blocks`
 
@@ -5082,7 +5013,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Prompt block row is created as draft; An initial version is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:520`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L520) (high confidence) · Id derives from the name when not given; a duplicate id returns 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/prompt-blocks/{promptBlockId}/versions`
 
@@ -5093,7 +5023,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns every version, newest first; Page and perPage query parameters are ignored
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · The response reports page 0 with hasMore false whatever the count.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/prompt-blocks/{promptBlockId}/versions`
 
@@ -5104,7 +5033,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new version is appended from the current config; changeMessage is stored when given
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Snapshots the active or latest version, so unsaved draft edits are not included.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/prompt-blocks/{promptBlockId}/versions/compare`
 
@@ -5115,7 +5043,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns field diffs and both version snapshots
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Compare is read-only despite the proposed action kind; query validation runs before the parent lookup.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}`
 
@@ -5126,7 +5053,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Version row is removed; Parent and other versions are unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Deleting the active version returns 400; a concurrent change during delete returns 409.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}`
 
@@ -5137,7 +5063,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the version config
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Also accepts the @latest selector.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/activate`
 
@@ -5148,7 +5073,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Parent points activeVersionId at the version; Parent status is published
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Activation also sets the parent status to published.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/restore`
 
@@ -5159,7 +5083,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new version holds the restored config; Active version pointer is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Restore appends a version and does not activate it.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/prompt-blocks/{storedPromptBlockId}`
 
@@ -5170,7 +5093,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Prompt block row is removed; All its versions are removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:792`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L792) (high confidence) · Parent and version deletes run in one transaction.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/prompt-blocks/{storedPromptBlockId}`
 
@@ -5181,7 +5103,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the resolved block for the requested status
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:293`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L293) (high confidence) · Default status is published.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/prompt-blocks/{storedPromptBlockId}`
 
@@ -5192,7 +5113,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Row author and metadata are updated; A version is appended when a config field changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 99
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:649`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L649) (high confidence) · Changed config fields create an auto-saved version.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/scorers`
 
@@ -5203,7 +5123,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns one page of scorers; Defaults to published scorers when no status is given
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:427`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L427) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/scorers`
 
@@ -5214,7 +5133,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Scorer row is created as draft under the caller organization; An initial version is written
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:520`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L520) (high confidence) · Creating a scorer requires resolved request auth and returns 401 without it.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/scorers/{scorerId}/versions`
 
@@ -5225,7 +5143,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns every version, newest first; Page and perPage query parameters are ignored
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · The response reports page 0 with hasMore false whatever the count.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/scorers/{scorerId}/versions`
 
@@ -5236,7 +5153,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new version is appended from the current config; changeMessage is stored when given
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Snapshots the active or latest version, so unsaved draft edits are not included.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/scorers/{scorerId}/versions/compare`
 
@@ -5247,7 +5163,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns field diffs and both version snapshots
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Compare is read-only despite the proposed action kind; query validation runs before the parent lookup.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /api/stored/scorers/{scorerId}/versions/{versionId}`
 
@@ -5258,7 +5173,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Version row is removed; Parent and other versions are unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Deleting the active version returns 400.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/scorers/{scorerId}/versions/{versionId}`
 
@@ -5269,7 +5183,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the version config
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Also accepts the @latest selector.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/scorers/{scorerId}/versions/{versionId}/activate`
 
@@ -5280,7 +5193,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Parent points activeVersionId at the version; Parent status is published
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Activation also sets the parent status to published.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/scorers/{scorerId}/versions/{versionId}/restore`
 
@@ -5291,7 +5203,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A new version holds the restored config; Active version pointer is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs#L2) (high confidence) · Restore appends a version and does not activate it.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/scorers/{storedScorerId}`
 
@@ -5302,7 +5213,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Scorer row is removed; All its versions are removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:792`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L792) (high confidence) · Parent and version deletes run in one transaction.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/scorers/{storedScorerId}`
 
@@ -5313,7 +5223,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the scorer resolved for the requested status; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L888) (high confidence) · Default status is published; the local-request gate runs before the lookup.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/scorers/{storedScorerId}`
 
@@ -5324,7 +5233,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Author and metadata fields are updated on the scorer row; A new version is recorded only when a scorer config field changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 100
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:649`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs#L649) (high confidence) · Repeating the same body records no new version.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/skills`
 
@@ -5335,7 +5243,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns skills matching the filters with favorite state; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:83`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L83) (high confidence) · Same table as skill; proposed resource name kept.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/skills`
 
@@ -5346,7 +5253,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Skill row and its first version are stored; Returns the resolved skill
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:151`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L151) (high confidence) · A duplicate id returns 409 instead of updating; same table as skill, proposed resource name kept.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/skills/{storedSkillId}`
 
@@ -5357,7 +5263,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Skill row is removed; Its versions and favorite rows are removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:357`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L357) (high confidence) · A repeat call after success returns 404.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/skills/{storedSkillId}`
 
@@ -5368,7 +5273,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the skill with its active version fields; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:820`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L820) (high confidence) · Visibility is author equal to local, no author, or public.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/skills/{storedSkillId}`
 
@@ -5379,7 +5283,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Changed skill fields are saved as a new version; Unchanged fields record no new version
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:253`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L253) (high confidence) · Metadata patches are merged into the current metadata.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/skills/{storedSkillId}/favorite`
 
@@ -5390,7 +5293,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** The caller's favorite row for the skill is removed; Skill favoriteCount is recomputed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:820`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L820) (high confidence) · The caller is always the local user.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /api/stored/skills/{storedSkillId}/favorite`
 
@@ -5401,7 +5303,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** The caller's favorite row for the skill exists; Skill favoriteCount is recomputed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:820`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L820) (high confidence) · Insert uses ON CONFLICT DO NOTHING, so repeats are no-ops.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /api/stored/skills/{storedSkillId}/publish`
 
@@ -5412,7 +5313,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Directory snapshot is stored as content-addressed blobs; Skill is marked published with its latest version
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 101
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-skills.rs:566`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-skills.rs#L566) (high confidence) · Reads the skill directory from the server filesystem; a new version is kept only when content changed.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/workflows`
 
@@ -5423,7 +5323,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns definitions with the requested status, default active; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 102
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:281`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs#L281) (high confidence) · Same table as workflow; proposed resource name kept.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/workflows`
 
@@ -5434,7 +5333,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Definition and its dependencies are saved in one transaction; Same id updates the stored definition in place
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 102
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workflow-write.rs:15`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workflow-write.rs#L15) (high confidence) · Persists only; the description's live registration does not appear in this handler, and an empty graph returns 500.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/workflows/{dynamicWorkflowId}`
 
@@ -5445,7 +5343,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Stored definition row is removed; Repeat calls succeed with the same result
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 102
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:268`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs#L268) (high confidence) · Deletes the stored row only; no live unregister appears in this handler, and a missing id still returns 200.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/workflows/{dynamicWorkflowId}`
 
@@ -5456,7 +5353,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the stored definition without timestamp helper fields; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 102
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:281`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs#L281) (high confidence) · Read path is inline in the workflows dispatcher.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/stored/workspaces`
 
@@ -5467,7 +5363,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns workspace configurations matching the filters; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 103
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workspaces.rs:82`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workspaces.rs#L82) (high confidence) · Same table as workspace; proposed resource name kept.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/stored/workspaces`
 
@@ -5478,7 +5373,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Workspace row and its first version are stored; Returns the resolved workspace
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 103
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workspaces.rs:164`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workspaces.rs#L164) (high confidence) · A duplicate id returns 409 instead of updating; same table as workspace, proposed resource name kept.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /api/stored/workspaces/{storedWorkspaceId}`
 
@@ -5489,7 +5383,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Workspace row is removed; Its version rows are removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 103
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workspaces.rs:353`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workspaces.rs#L353) (high confidence) · A repeat call after success returns 404.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/stored/workspaces/{storedWorkspaceId}`
 
@@ -5500,7 +5393,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the workspace resolved with its active version config; Stored data is unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 103
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workspaces.rs:402`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workspaces.rs#L402) (high confidence) · Read path is inline in the workspaces dispatcher.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /api/stored/workspaces/{storedWorkspaceId}`
 
@@ -5511,7 +5403,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Changed config fields are saved as a new version; Metadata is updated on the workspace row
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 103
 - **Handler** [`crates/scarlett-server/src/api/factory-stored-workspaces.rs:252`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-stored-workspaces.rs#L252) (high confidence) · A version is recorded only when a field changed.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 ### `/api/system`
 
@@ -5856,7 +5747,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns all workflow definitions, or partial views when partial=true; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 118
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:501`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows.rs#L501) (high confidence) · Gate is loopback host and local origin only; no caller identity is checked.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/workflows/events`
 
@@ -5877,7 +5767,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns running and suspended counts for every workflow id, zero when none; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 117
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:501`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows.rs#L501) (high confidence) · Returns 503 when the count query exceeds the read budget.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /api/workflows/{workflowId}`
 
@@ -5888,7 +5777,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the workflow definition; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 118
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:501`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows.rs#L501) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /api/workflows/{workflowId}/create-run`
 
@@ -5949,7 +5837,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Run row is removed; Response confirms deletion
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 118
 - **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:501`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows.rs#L501) (high confidence) · Returns 409 when another run depends on the shared state; that state is retained.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /api/workflows/{workflowId}/runs/{runId}`
 
@@ -6090,7 +5977,7 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Effect** mutates · idempotency idempotent · effects file_write, cascade_delete · errors 400, 401, 403, 404, 409, 500, 503
 - **Requires** Workspace is registered and writable by the caller; skillName is a valid name and the skill directory exists
 - **Ensures** Skill directory and its reference files are removed; Response reports skillName and removedPath
-- **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 120
+- **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 119, 120, 121, 122, 123, 124
 - **Handler** [`crates/scarlett-server/src/api/factory-workspace-skill-install.rs:48`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-workspace-skill-install.rs#L48) (high confidence) · Deletes .agents/skills/<name> recursively; no registry call.
 
 #### `GET /api/workspaces/{workspaceId}/skills-sh/search`
@@ -6296,24 +6183,22 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 #### `GET /web/config/custom-providers`
 
 - **Operation** `get_web_config_custom_providers` · list of `config_custom_provider` · node `/web/config/custom-providers/{}` under `/`
-- **Access** gate public · handler scope admin · availability config_required
+- **Access** gate local · handler scope admin · availability config_required
 - **Effect** read-only · idempotency safe · effects none · errors 401, 500, 503
 - **Requires** Request has a local host and local origin; Custom provider storage is ready
 - **Ensures** Returns providers from user and org scopes; API keys and secret header values are not returned
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HUnavailableHasNoEffect, HReadsPure in families 129
 - **Handler** [`crates/scarlett-server/src/api/factory-catalog-routes.rs:224`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-catalog-routes.rs#L224) (high confidence) · First-call readiness setup is excluded from effects.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read on a public route. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `POST /web/config/custom-providers`
 
 - **Operation** `post_web_config_custom_providers` · create of `config_custom_provider` · node `/web/config/custom-providers/{}` under `/`
-- **Access** gate public → local · handler scope admin · availability config_required
+- **Access** gate local · handler scope admin · availability config_required
 - **Effect** mutates · idempotency natural_key · effects store_create, store_update, external_http · errors 400, 401, 404, 409, 413, 422, 500, 503
 - **Requires** Local request with a valid name and endpoint URL; previousId, when given, exists in the chosen scope; Name is not reserved for a built-in provider
 - **Ensures** Provider is saved in the chosen scope; Connection is verified first when check is true
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans, HNaturalKeyUnique, HExternalAtMostOnce, HExternalResolves in families 129
 - **Handler** [`crates/scarlett-server/src/api/factory-custom-providers.rs:166`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-custom-providers.rs#L166) (high confidence) · A repeated create with the same name conflicts with 409 instead of changing state.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
 
 #### `POST /web/config/custom-providers/check`
 
@@ -6344,19 +6229,16 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the stored default model or null fields; A legacy single model is shown as a default pack
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HUnavailableHasNoEffect, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-model-preferences.rs:352`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-model-preferences.rs#L352) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read on a public route. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PUT /web/config/default-model`
 
 - **Operation** `put_web_config_default_model` · update of `config_default_model` · node `/` under `/`
-- **Access** gate public → local · handler scope admin · availability config_required
+- **Access** gate local · handler scope admin · availability config_required
 - **Effect** mutates · idempotency idempotent · effects store_update · errors 400, 401, 413, 500, 503
 - **Requires** Local request with local origin; modelId is a valid model identifier
 - **Ensures** Personal default model is set to the normalized modelId; Default pack selection is updated
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-model-preferences.rs:360`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-model-preferences.rs#L360) (high confidence) · Repeating applies the same model.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/config/features`
 
@@ -6371,14 +6253,12 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 #### `PUT /web/config/model-packs`
 
 - **Operation** `put_web_config_model_packs` · update of `config_model_pack` · node `/` under `/`
-- **Access** gate public → local · handler scope admin · availability config_required
+- **Access** gate local · handler scope admin · availability config_required
 - **Effect** mutates · idempotency idempotent · effects store_update, store_delete · errors 400, 401, 413, 500, 503
 - **Requires** Local request with local origin; Pack IDs and names are unique, case-insensitive; Default pack has a model, or the list is empty with a null default
 - **Ensures** Stored pack set equals the request; An empty list deletes the stored defaults row
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-model-preferences.rs:409`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-model-preferences.rs#L409) (high confidence) · Replay replaces the full set again.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/config/models`
 
@@ -6389,7 +6269,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the model list for the resolved credential scope
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HUnavailableHasNoEffect, HReadsPure in families 130
 - **Handler** [`crates/scarlett-server/src/api/factory-models-route.rs:34`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-models-route.rs#L34) (high confidence) · Session policy overrides scope, which overrides factoryId.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read on a public route. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /web/config/om`
 
@@ -6400,7 +6279,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns effective observer and reflector settings; Provider availability is resolved at request time
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HUnavailableHasNoEffect, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-om-observe-attachments.rs:128`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-om-observe-attachments.rs#L128) (high confidence)
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PUT /web/config/om/observe-attachments`
 
@@ -6411,7 +6289,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Attachment observation is set in the resolved scope; auto restores automatic selection
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-om-observe-attachments.rs:163`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-om-observe-attachments.rs#L163) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /web/config/om/thresholds`
 
@@ -6422,7 +6299,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Token thresholds are stored after rounding; Omitted thresholds keep their values
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-om-observe-attachments.rs:179`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-om-observe-attachments.rs#L179) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /web/config/om/{role}/model`
 
@@ -6433,7 +6309,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Role override is set to modelId; auto clears the role override
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 131
 - **Handler** [`crates/scarlett-server/src/api/factory-om-observe-attachments.rs:195`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-om-observe-attachments.rs#L195) (high confidence)
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/config/providers`
 
@@ -6444,7 +6319,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Lists provider availability; Local callers also get orgKeyAdmin and tenant projection
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HUnavailableHasNoEffect, HReadsPure in families 132, 133
 - **Handler** [`crates/scarlett-server/src/api/factory-provider-listing.rs:24`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-provider-listing.rs#L24) (high confidence) · Nonlocal reads omit tenant data.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read on a public route. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `DELETE /web/config/providers/{provider}/key`
 
@@ -6455,7 +6329,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Credential row in the selected scope is removed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans in families 132
 - **Handler** [`crates/scarlett-server/src/api/factory-web-provider-key.rs:28`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-provider-key.rs#L28) (high confidence) · Listing after the delete can fail with 500.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /web/config/providers/{provider}/key`
 
@@ -6466,7 +6339,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Key is encrypted and stored in the selected scope; An existing scoped credential is replaced
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 132
 - **Handler** [`crates/scarlett-server/src/api/factory-web-provider-key.rs:28`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-provider-key.rs#L28) (high confidence) · Only scope org selects shared storage.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /web/config/providers/{provider}/oauth`
 
@@ -6477,7 +6349,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Mapped provider credential is removed in the selected scope; No remote revocation is attempted
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans in families 133
 - **Handler** [`crates/scarlett-server/src/api/factory-oauth-routes.rs:614`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-oauth-routes.rs#L614) (high confidence) · Missing rows are harmless.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 - **Gap** Deletes a resource while dependent records (pending OAuth flows) survive. Cancel them in the same transaction or reject the delete (IMP-013).
 
 #### `POST /web/config/providers/{provider}/oauth/complete`
@@ -6489,7 +6360,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Credentials are stored at the session's original scope; Session is deleted on success
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 133
 - **Handler** [`crates/scarlett-server/src/api/factory-oauth-routes.rs:310`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-oauth-routes.rs#L310) (high confidence) · A replay after success returns 404.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /web/config/providers/{provider}/oauth/poll`
 
@@ -6500,7 +6370,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Pending state and next poll time are stored; Completed or failed sessions are deleted
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 133
 - **Handler** [`crates/scarlett-server/src/api/factory-oauth-routes.rs:460`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-oauth-routes.rs#L460) (high confidence) · Both terminal states delete the session.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `DELETE /web/config/providers/{provider}/oauth/session/{sessionId}`
 
@@ -6511,7 +6380,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** No owned pending session for this provider remains; Unowned or missing sessions are left unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans in families 133
 - **Handler** [`crates/scarlett-server/src/api/factory-oauth-routes.rs:277`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-oauth-routes.rs#L277) (high confidence) · A mismatch or replay is a successful no-op.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /web/config/providers/{provider}/oauth/start`
 
@@ -6522,7 +6390,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A pending login session is stored; Response carries sessionId and expiresAt in epoch milliseconds
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 133
 - **Handler** [`crates/scarlett-server/src/api/factory-oauth-routes.rs:171`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-oauth-routes.rs#L171) (high confidence) · Replays create new sessions.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `PUT /web/config/session-model`
 
@@ -6533,7 +6400,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Running session uses the selected model; Selection is persisted on the session
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-model-preferences.rs:162`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-model-preferences.rs#L162) (high confidence) · A replay resolves policy and session state again.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/config/versions`
 
@@ -6926,7 +6792,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Saved rule and target problems are returned; Stored rules are unchanged
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 139
 - **Handler** [`crates/scarlett-server/src/api/factory-intake-route-edit.rs:31`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-intake-route-edit.rs#L31) (high confidence) · Shared registry lookup may write the board version marker on first use.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PATCH /web/factory/projects/{id}/intake-routes/{routeId}`
 
@@ -7112,35 +6977,32 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 #### `POST /web/factory/projects/{id}/skills`
 
 - **Operation** `post_web_factory_projects_id_skills` · create of `skill` · node `/web/factory/projects/{}/skills/{}` under `/web/factory/projects/{}`
-- **Access** gate public → local · handler scope project · availability always
+- **Access** gate local · handler scope project · availability always
 - **Effect** mutates · idempotency natural_key · effects store_create, audit_write · errors 400, 404, 409, 413, 500
 - **Requires** Project exists; Skill name is not used by an original or project skill; Markdown and frontmatter validate against the name
 - **Ensures** Project skill row stored; Creation is audited
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans, HNaturalKeyUnique in families 148
 - **Handler** [`crates/scarlett-server/src/api/factory-skill-write-routes.rs:89`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-skill-write-routes.rs#L89) (high confidence) · A name that matches an original skill also returns 409.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
 
 #### `DELETE /web/factory/projects/{id}/skills/{name}`
 
 - **Operation** `delete_web_factory_projects_id_skills_name` · delete of `skill` · node `/web/factory/projects/{}/skills/{}` under `/web/factory/projects/{}`
-- **Access** gate public → local · handler scope project · availability always
+- **Access** gate local · handler scope project · availability always
 - **Effect** mutates · idempotency idempotent · effects store_delete, audit_write · errors 404, 500
 - **Requires** Project exists; A project copy or override of the skill exists
 - **Ensures** Project copy or override removed; Original skill restored when one exists; Removal is audited
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HNoOrphans in families 148
 - **Handler** [`crates/scarlett-server/src/api/factory-skill-write-routes.rs:71`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-skill-write-routes.rs#L71) (high confidence) · A repeat on a project-created skill returns 404; a repeat on an override returns the original.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
 
 #### `PUT /web/factory/projects/{id}/skills/{name}`
 
 - **Operation** `put_web_factory_projects_id_skills_name` · update of `skill` · node `/web/factory/projects/{}/skills/{}` under `/web/factory/projects/{}`
-- **Access** gate public → local · handler scope project · availability always
+- **Access** gate local · handler scope project · availability always
 - **Effect** mutates · idempotency idempotent · effects store_update, audit_write · errors 400, 404, 413, 500
 - **Requires** Project exists; Skill name is valid and an original or project copy exists; Markdown validates against the path name
 - **Ensures** Project copy or override replaces the stored content; Edit stamp refreshed; Update is audited
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 148
 - **Handler** [`crates/scarlett-server/src/api/factory-skill-write-routes.rs:71`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-skill-write-routes.rs#L71) (high confidence) · Repeated saves can refresh the edit stamp.
-- **Gap** Mutates through a public route that skips the local-caller and origin check. Put it behind the gate (IMP-011).
 
 #### `GET /web/factory/projects/{id}/source-control-catalog`
 
@@ -7389,7 +7251,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** GitHub pull request exists from the branch into the base at the session HEAD; PR receipt keyed by org, user, link, session, slug, branch, base and HEAD is completed; Subscription for the pull request is recorded
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HExternalAtMostOnce, HExternalResolves in families 159, 160
 - **Handler** [`crates/scarlett-server/src/api/factory-github-project-git.rs:89`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-github-project-git.rs#L89) (high confidence) · Retries reconcile through the stored receipt or an existing-PR lookup instead of opening a second PR.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/github/projects/{id}/prs/{number}`
 
@@ -7430,7 +7291,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Source control installation table and index exist; Response lists local installations with sandbox diagnostics
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-status-voice.rs:21`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-status-voice.rs#L21) (high confidence) · Each call runs CREATE TABLE and CREATE INDEX IF NOT EXISTS; resource corrected from github_statu.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read on a public route. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /web/github/subscriptions`
 
@@ -7451,7 +7311,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Supported deliveries are classified and recorded as work item, deferred decision or feed updates; Unsupported or ignored events are acknowledged with 202
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HRequestIdOnce in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-webhooks.rs:120`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-webhooks.rs#L120) (medium confidence) · Delivery id is the dedup key; returns 501 when the event must be handed to a route that is not native.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 ### `/web/gitlab`
 
@@ -7474,7 +7333,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Response lists projects keyed by canonical source id with default branch main; Legacy source bindings are migrated with an audit record when needed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-gitlab-projects.rs:22`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-gitlab-projects.rs#L22) (high confidence) · A GET that migrates bindings and can return 409 with conflict pairs, so it is an action rather than a list.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /web/gitlab/projects/registration`
 
@@ -7525,7 +7383,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Supported events are dispatched into intake and subscription records; Unsupported events are acknowledged with 202 and ignored true
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HRequestIdOnce in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-webhooks.rs:587`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-webhooks.rs#L587) (medium confidence) · Delivery identity is the first nonblank Webhook-Id, Idempotency-Key or event UUID header, then a digest; 501 when routing to a non-native handler.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 - **Gap** Replays a repeated request key only while the earlier effect is still active; afterwards the same key takes effect again. Keep the key's result durably (IMP-015).
 
 ### `/web/intake`
@@ -7549,7 +7406,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns initialized source bindings for the local organization; No binding is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 166
 - **Handler** [`crates/scarlett-server/src/api/factory-intake-catalog.rs:8`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-intake-catalog.rs#L8) (high confidence) · First use may run the one-time idempotent intake schema bootstrap via ensure_intake_ready.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PUT /web/intake/bindings`
 
@@ -7570,7 +7426,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns the intake config with disabled defaults for uncontrolled integrations; No config is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-intake-catalog.rs:8`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-intake-catalog.rs#L8) (high confidence) · Kind changed from list to read because the response is one config object; first use may run the one-time bootstrap.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PUT /web/intake/config`
 
@@ -7591,7 +7446,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns enabled-selection items with source IDs and a nextCursor; Provider failures come back alongside partial results; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 167
 - **Handler** [`crates/scarlett-server/src/api/factory-intake-reads.rs:120`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-intake-reads.rs#L120) (high confidence) · Provider reads run under a 15 second budget; a failed provider is reported in the body with status 200.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `GET /web/intake/label-routes`
 
@@ -7622,7 +7476,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Returns sources from registered integrations with a failures array; No state is changed
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 169
 - **Handler** [`crates/scarlett-server/src/api/factory-intake-reads.rs:80`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-intake-reads.rs#L80) (high confidence) · Per-integration provider failures are listed in the body with status 200.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 ### `/web/jira`
 
@@ -7829,7 +7682,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** A short-lived realtime token is returned, or batch mode is returned; Successful live mints consume quota
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HNoOrphans, HExternalAtMostOnce, HExternalResolves in families 172
 - **Handler** [`crates/scarlett-server/src/api/factory-web-voice.rs:689`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-voice.rs#L689) (high confidence) · Factory scope applies only when the project uses factory model scope.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `GET /web/voice/settings`
 
@@ -7840,7 +7692,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Current voice selection and effective model are returned
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-web-voice.rs:450`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-voice.rs#L450) (high confidence) · Runs an idempotent CREATE TABLE IF NOT EXISTS bootstrap on each call; it is not business state.
-- **Gap** Runs schema DDL (CREATE TABLE or INDEX IF NOT EXISTS) while serving a read. Move it to startup migrations so the read is pure (IMP-012).
 
 #### `PUT /web/voice/settings`
 
@@ -7851,7 +7702,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Saved speech selection is upserted or deleted; Timestamp is refreshed on upsert
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-web-voice.rs:450`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-voice.rs#L450) (high confidence) · A null provider clears the saved selection; a repeated clear is a no-op.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 #### `POST /web/voice/transcribe`
 
@@ -7862,7 +7712,6 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Ensures** Transcribed text, provider and model are returned; Shared quota is consumed for the attempt
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated, HUnavailableHasNoEffect, HExternalAtMostOnce, HExternalResolves in families 1
 - **Handler** [`crates/scarlett-server/src/api/factory-web-voice.rs:623`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-web-voice.rs#L623) (high confidence) · Retrying can repeat provider work and cost.
-- **Gap** Runs schema DDL while serving the request. Move it to startup migrations (IMP-012).
 
 ### `/web/workspace`
 
@@ -10844,25 +10693,25 @@ Ops == <<
   [id |-> "post_api_agent_controller_controllerId_sessions_sessionId_tool_approval", method |-> "POST", path |-> "/api/agent-controller/{controllerId}/sessions/{sessionId}/tool-approval", node |-> "/api/agent-controller/{}/sessions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_api_agent_controller_controllerId_sessions_sessionId_tool_suspension", method |-> "POST", path |-> "/api/agent-controller/{controllerId}/sessions/{sessionId}/tool-suspension", node |-> "/api/agent-controller/{}/sessions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_agent_controller_controllerId_workspace", method |-> "GET", path |-> "/api/agent-controller/{controllerId}/workspace", node |-> "/api/agent-controller/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_agents", method |-> "GET", path |-> "/api/agents", node |-> "/api/agents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_agents", method |-> "GET", path |-> "/api/agents", node |-> "/api/agents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_agents_providers", method |-> "GET", path |-> "/api/agents/providers", node |-> "/api/agents/providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_agents_agentId", method |-> "GET", path |-> "/api/agents/{agentId}", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_agents_agentId", method |-> "GET", path |-> "/api/agents/{agentId}", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_browser_close", method |-> "POST", path |-> "/api/agents/{agentId}/browser/close", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_agents_agentId_browser_session", method |-> "GET", path |-> "/api/agents/{agentId}/browser/session", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_browser_stream_ticket", method |-> "POST", path |-> "/api/agents/{agentId}/browser/stream-ticket", node |-> "/api/agents/{}/browser/stream-ticket/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_agents_agentId_clone", method |-> "POST", path |-> "/api/agents/{agentId}/clone", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "post_api_agents_agentId_generate", method |-> "POST", path |-> "/api/agents/{agentId}/generate", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_agents_agentId_instructions_enhance", method |-> "POST", path |-> "/api/agents/{agentId}/instructions/enhance", node |-> "/api/agents/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
-  [id |-> "post_api_agents_agentId_model", method |-> "POST", path |-> "/api/agents/{agentId}/model", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_agents_agentId_model_reset", method |-> "POST", path |-> "/api/agents/{agentId}/model/reset", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_agents_agentId_models_reorder", method |-> "POST", path |-> "/api/agents/{agentId}/models/reorder", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_agents_agentId_models_modelConfigId", method |-> "POST", path |-> "/api/agents/{agentId}/models/{modelConfigId}", node |-> "/api/agents/{}/models/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_agents_agentId_model", method |-> "POST", path |-> "/api/agents/{agentId}/model", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_agents_agentId_model_reset", method |-> "POST", path |-> "/api/agents/{agentId}/model/reset", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_agents_agentId_models_reorder", method |-> "POST", path |-> "/api/agents/{agentId}/models/reorder", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_agents_agentId_models_modelConfigId", method |-> "POST", path |-> "/api/agents/{agentId}/models/{modelConfigId}", node |-> "/api/agents/{}/models/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_api_agents_agentId_network", method |-> "POST", path |-> "/api/agents/{agentId}/network", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_agents_agentId_observe", method |-> "POST", path |-> "/api/agents/{agentId}/observe", node |-> "/api/agents/{}", kind |-> "stream", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_agents_agentId_plans_file", method |-> "GET", path |-> "/api/agents/{agentId}/plans/file", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_agents_agentId_plans_file", method |-> "GET", path |-> "/api/agents/{agentId}/plans/file", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_recover", method |-> "POST", path |-> "/api/agents/{agentId}/recover", node |-> "/api/agents/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_signals", method |-> "POST", path |-> "/api/agents/{agentId}/signals", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
-  [id |-> "get_api_agents_agentId_skills_skillName", method |-> "GET", path |-> "/api/agents/{agentId}/skills/{skillName}", node |-> "/api/agents/{}/skills/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_agents_agentId_skills_skillName", method |-> "GET", path |-> "/api/agents/{agentId}/skills/{skillName}", node |-> "/api/agents/{}/skills/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_stream", method |-> "POST", path |-> "/api/agents/{agentId}/stream", node |-> "/api/agents/{}", kind |-> "stream", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_agents_agentId_stream_ui", method |-> "POST", path |-> "/api/agents/{agentId}/stream/ui", node |-> "/api/agents/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_agents_agentId_suspended_runs", method |-> "GET", path |-> "/api/agents/{agentId}/suspended-runs", node |-> "/api/agents/{}/suspended-runs/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -10871,9 +10720,9 @@ Ops == <<
   [id |-> "patch_api_agents_agentId_threads_threadId_objective", method |-> "PATCH", path |-> "/api/agents/{agentId}/threads/{threadId}/objective", node |-> "/api/agents/{}/threads/{}/objective", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "put_api_agents_agentId_threads_threadId_objective", method |-> "PUT", path |-> "/api/agents/{agentId}/threads/{threadId}/objective", node |-> "/api/agents/{}/threads/{}/objective", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_api_agents_agentId_tools_toolId", method |-> "GET", path |-> "/api/agents/{agentId}/tools/{toolId}", node |-> "/api/agents/{}/tools/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_api_agents_agentId_tools_toolId_execute", method |-> "POST", path |-> "/api/agents/{agentId}/tools/{toolId}/execute", node |-> "/api/agents/{}/tools/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "post_api_agents_agentId_voice_listen", method |-> "POST", path |-> "/api/agents/{agentId}/voice/listen", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_agents_agentId_voice_listener", method |-> "GET", path |-> "/api/agents/{agentId}/voice/listener", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "post_api_agents_agentId_tools_toolId_execute", method |-> "POST", path |-> "/api/agents/{agentId}/tools/{toolId}/execute", node |-> "/api/agents/{}/tools/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "post_api_agents_agentId_voice_listen", method |-> "POST", path |-> "/api/agents/{agentId}/voice/listen", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_agents_agentId_voice_listener", method |-> "GET", path |-> "/api/agents/{agentId}/voice/listener", node |-> "/api/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_agents_agentId_voice_speak", method |-> "POST", path |-> "/api/agents/{agentId}/voice/speak", node |-> "/api/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_api_agents_agentId_voice_speakers", method |-> "GET", path |-> "/api/agents/{agentId}/voice/speakers", node |-> "/api/agents/{}/voice/speakers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_auth_capabilities", method |-> "GET", path |-> "/api/auth/capabilities", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -10895,39 +10744,39 @@ Ops == <<
   [id |-> "get_api_channels_platform_installations", method |-> "GET", path |-> "/api/channels/{platform}/installations", node |-> "/api/channels/{}/installations/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_channels_platform_agentId_disconnect", method |-> "POST", path |-> "/api/channels/{platform}/{agentId}/disconnect", node |-> "/api/channels/{}/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_channels_platform_agentId_reconcile", method |-> "POST", path |-> "/api/channels/{platform}/{agentId}/reconcile", node |-> "/api/channels/{}/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_datasets", method |-> "GET", path |-> "/api/datasets", node |-> "/api/datasets/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_datasets", method |-> "POST", path |-> "/api/datasets", node |-> "/api/datasets/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "post_api_datasets_cluster_failures", method |-> "POST", path |-> "/api/datasets/cluster-failures", node |-> "/", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_datasets_datasetId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_datasets_datasetId", method |-> "GET", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_datasets_datasetId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_datasets_datasetId_compare", method |-> "POST", path |-> "/api/datasets/{datasetId}/compare", node |-> "/api/datasets/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_datasets_datasetId_experiments", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments", node |-> "/api/datasets/{}/experiments/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_datasets_datasetId_experiments", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments", node |-> "/api/datasets/{}/experiments/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_datasets_datasetId_experiments_experimentId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_datasets_datasetId_experiments_experimentId", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_datasets_datasetId_experiments_experimentId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_datasets_datasetId_experiments_experimentId_finalize", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/finalize", node |-> "/api/datasets/{}/experiments/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_datasets_datasetId_experiments_experimentId_items_itemId_run", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/items/{itemId}/run", node |-> "/api/datasets/{}/experiments/{}/items/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "get_api_datasets_datasetId_experiments_experimentId_results", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_datasets_datasetId_experiments_experimentId_results", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "patch_api_datasets_datasetId_experiments_experimentId_results_resultId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results/{resultId}", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_datasets_datasetId_generate_items", method |-> "POST", path |-> "/api/datasets/{datasetId}/generate-items", node |-> "/api/datasets/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_datasets_datasetId_items", method |-> "GET", path |-> "/api/datasets/{datasetId}/items", node |-> "/api/datasets/{}/items/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_datasets_datasetId_items", method |-> "POST", path |-> "/api/datasets/{datasetId}/items", node |-> "/api/datasets/{}/items/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_datasets_datasetId_items_batch", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/batch", node |-> "/api/datasets/{}/items/batch", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_datasets_datasetId_items_batch", method |-> "POST", path |-> "/api/datasets/{datasetId}/items/batch", node |-> "/api/datasets/{}/items/batch", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_datasets_datasetId_items_itemId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_datasets_datasetId_items_itemId", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_datasets_datasetId_items_itemId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_datasets_datasetId_items_itemId_history", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}/history", node |-> "/api/datasets/{}/items/{}/history/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_datasets_datasetId_items_itemId_purge", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/{itemId}/purge", node |-> "/api/datasets/{}/items/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> TRUE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_datasets_datasetId_items_itemId_versions_datasetVersion", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}/versions/{datasetVersion}", node |-> "/api/datasets/{}/items/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_datasets_datasetId_versions", method |-> "GET", path |-> "/api/datasets/{datasetId}/versions", node |-> "/api/datasets/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_datasets", method |-> "GET", path |-> "/api/datasets", node |-> "/api/datasets/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_datasets", method |-> "POST", path |-> "/api/datasets", node |-> "/api/datasets/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "post_api_datasets_cluster_failures", method |-> "POST", path |-> "/api/datasets/cluster-failures", node |-> "/", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_datasets_datasetId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_datasets_datasetId", method |-> "GET", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_datasets_datasetId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}", node |-> "/api/datasets/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_datasets_datasetId_compare", method |-> "POST", path |-> "/api/datasets/{datasetId}/compare", node |-> "/api/datasets/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_datasets_datasetId_experiments", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments", node |-> "/api/datasets/{}/experiments/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_datasets_datasetId_experiments", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments", node |-> "/api/datasets/{}/experiments/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_datasets_datasetId_experiments_experimentId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_datasets_datasetId_experiments_experimentId", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_datasets_datasetId_experiments_experimentId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}", node |-> "/api/datasets/{}/experiments/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_datasets_datasetId_experiments_experimentId_finalize", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/finalize", node |-> "/api/datasets/{}/experiments/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_datasets_datasetId_experiments_experimentId_items_itemId_run", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/items/{itemId}/run", node |-> "/api/datasets/{}/experiments/{}/items/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "get_api_datasets_datasetId_experiments_experimentId_results", method |-> "GET", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_datasets_datasetId_experiments_experimentId_results", method |-> "POST", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "patch_api_datasets_datasetId_experiments_experimentId_results_resultId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/experiments/{experimentId}/results/{resultId}", node |-> "/api/datasets/{}/experiments/{}/results/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_datasets_datasetId_generate_items", method |-> "POST", path |-> "/api/datasets/{datasetId}/generate-items", node |-> "/api/datasets/{}", kind |-> "action", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_datasets_datasetId_items", method |-> "GET", path |-> "/api/datasets/{datasetId}/items", node |-> "/api/datasets/{}/items/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_datasets_datasetId_items", method |-> "POST", path |-> "/api/datasets/{datasetId}/items", node |-> "/api/datasets/{}/items/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_datasets_datasetId_items_batch", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/batch", node |-> "/api/datasets/{}/items/batch", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_datasets_datasetId_items_batch", method |-> "POST", path |-> "/api/datasets/{datasetId}/items/batch", node |-> "/api/datasets/{}/items/batch", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_datasets_datasetId_items_itemId", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_datasets_datasetId_items_itemId", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_datasets_datasetId_items_itemId", method |-> "PATCH", path |-> "/api/datasets/{datasetId}/items/{itemId}", node |-> "/api/datasets/{}/items/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_datasets_datasetId_items_itemId_history", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}/history", node |-> "/api/datasets/{}/items/{}/history/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_datasets_datasetId_items_itemId_purge", method |-> "DELETE", path |-> "/api/datasets/{datasetId}/items/{itemId}/purge", node |-> "/api/datasets/{}/items/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> TRUE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_datasets_datasetId_items_itemId_versions_datasetVersion", method |-> "GET", path |-> "/api/datasets/{datasetId}/items/{itemId}/versions/{datasetVersion}", node |-> "/api/datasets/{}/items/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_datasets_datasetId_versions", method |-> "GET", path |-> "/api/datasets/{datasetId}/versions", node |-> "/api/datasets/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_editor_builder_infrastructure", method |-> "GET", path |-> "/api/editor/builder/infrastructure", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_editor_builder_models_available", method |-> "GET", path |-> "/api/editor/builder/models/available", node |-> "/api/editor/builder/models/available/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_editor_builder_registries", method |-> "GET", path |-> "/api/editor/builder/registries", node |-> "/api/editor/builder/registries/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_api_editor_builder_registries_registryId_install", method |-> "POST", path |-> "/api/editor/builder/registries/{registryId}/install", node |-> "/api/editor/builder/registries/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
+  [id |-> "post_api_editor_builder_registries_registryId_install", method |-> "POST", path |-> "/api/editor/builder/registries/{registryId}/install", node |-> "/api/editor/builder/registries/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_api_editor_builder_registries_registryId_popular", method |-> "GET", path |-> "/api/editor/builder/registries/{registryId}/popular", node |-> "/api/editor/builder/registries/{}/popular/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_editor_builder_registries_registryId_preview", method |-> "GET", path |-> "/api/editor/builder/registries/{registryId}/preview", node |-> "/api/editor/builder/registries/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_editor_builder_registries_registryId_search", method |-> "GET", path |-> "/api/editor/builder/registries/{registryId}/search", node |-> "/api/editor/builder/registries/{}/search/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -10935,10 +10784,10 @@ Ops == <<
   [id |-> "get_api_editor_workflow_builder_settings", method |-> "GET", path |-> "/api/editor/workflow-builder/settings", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_editor_workflow_builder_stream", method |-> "POST", path |-> "/api/editor/workflow-builder/stream", node |-> "/", kind |-> "stream", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_api_embedders", method |-> "GET", path |-> "/api/embedders", node |-> "/api/embedders/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_experiments", method |-> "GET", path |-> "/api/experiments", node |-> "/api/experiments/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_experiments_review_summary", method |-> "GET", path |-> "/api/experiments/review-summary", node |-> "/api/experiments/review-summary/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_experiments_experimentId", method |-> "DELETE", path |-> "/api/experiments/{experimentId}", node |-> "/api/experiments/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_experiments_experimentId", method |-> "GET", path |-> "/api/experiments/{experimentId}", node |-> "/api/experiments/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_experiments", method |-> "GET", path |-> "/api/experiments", node |-> "/api/experiments/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_experiments_review_summary", method |-> "GET", path |-> "/api/experiments/review-summary", node |-> "/api/experiments/review-summary/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_experiments_experimentId", method |-> "DELETE", path |-> "/api/experiments/{experimentId}", node |-> "/api/experiments/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_experiments_experimentId", method |-> "GET", path |-> "/api/experiments/{experimentId}", node |-> "/api/experiments/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_logs", method |-> "GET", path |-> "/api/logs", node |-> "/api/logs/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "feature_flag", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_logs_transports", method |-> "GET", path |-> "/api/logs/transports", node |-> "/api/logs/transports/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "feature_flag", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_logs_runId", method |-> "GET", path |-> "/api/logs/{runId}", node |-> "/api/logs/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "feature_flag", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11055,9 +10904,9 @@ Ops == <<
   [id |-> "get_api_scores_scorer_scorerId", method |-> "GET", path |-> "/api/scores/scorer/{scorerId}", node |-> "/api/scores/scorer/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_scores_scorers", method |-> "GET", path |-> "/api/scores/scorers", node |-> "/api/scores/scorers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_scores_scorers_scorerId", method |-> "GET", path |-> "/api/scores/scorers/{scorerId}", node |-> "/api/scores/scorers/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_stored_agents", method |-> "GET", path |-> "/api/stored/agents", node |-> "/api/stored/agents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_agents", method |-> "POST", path |-> "/api/stored/agents", node |-> "/api/stored/agents/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "post_api_stored_agents_preview_instructions", method |-> "POST", path |-> "/api/stored/agents/preview-instructions", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_stored_agents", method |-> "GET", path |-> "/api/stored/agents", node |-> "/api/stored/agents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_agents", method |-> "POST", path |-> "/api/stored/agents", node |-> "/api/stored/agents/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "post_api_stored_agents_preview_instructions", method |-> "POST", path |-> "/api/stored/agents/preview-instructions", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_stored_agents_agentId_versions", method |-> "GET", path |-> "/api/stored/agents/{agentId}/versions", node |-> "/api/stored/agents/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_stored_agents_agentId_versions", method |-> "POST", path |-> "/api/stored/agents/{agentId}/versions", node |-> "/api/stored/agents/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_api_stored_agents_agentId_versions_compare", method |-> "GET", path |-> "/api/stored/agents/{agentId}/versions/compare", node |-> "/api/stored/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11065,67 +10914,67 @@ Ops == <<
   [id |-> "get_api_stored_agents_agentId_versions_versionId", method |-> "GET", path |-> "/api/stored/agents/{agentId}/versions/{versionId}", node |-> "/api/stored/agents/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_stored_agents_agentId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/agents/{agentId}/versions/{versionId}/activate", node |-> "/api/stored/agents/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_api_stored_agents_agentId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/agents/{agentId}/versions/{versionId}/restore", node |-> "/api/stored/agents/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
-  [id |-> "delete_api_stored_agents_storedAgentId", method |-> "DELETE", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_agents_storedAgentId", method |-> "GET", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_agents_storedAgentId", method |-> "PATCH", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_stored_agents_storedAgentId_change_request", method |-> "POST", path |-> "/api/stored/agents/{storedAgentId}/change-request", node |-> "/api/stored/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_stored_agents_storedAgentId_dependents", method |-> "GET", path |-> "/api/stored/agents/{storedAgentId}/dependents", node |-> "/api/stored/agents/{}/dependents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_agents_storedAgentId_export", method |-> "POST", path |-> "/api/stored/agents/{storedAgentId}/export", node |-> "/api/stored/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_stored_agents_storedAgentId_favorite", method |-> "DELETE", path |-> "/api/stored/agents/{storedAgentId}/favorite", node |-> "/api/stored/agents/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "put_api_stored_agents_storedAgentId_favorite", method |-> "PUT", path |-> "/api/stored/agents/{storedAgentId}/favorite", node |-> "/api/stored/agents/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_mcp_clients", method |-> "GET", path |-> "/api/stored/mcp-clients", node |-> "/api/stored/mcp-clients/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_mcp_clients", method |-> "POST", path |-> "/api/stored/mcp-clients", node |-> "/api/stored/mcp-clients/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions_compare", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/compare", node |-> "/api/stored/mcp-clients/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_stored_mcp_clients_mcpClientId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions_versionId", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/activate", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/restore", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "delete_api_stored_mcp_clients_storedMCPClientId", method |-> "DELETE", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_mcp_clients_storedMCPClientId", method |-> "GET", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_mcp_clients_storedMCPClientId", method |-> "PATCH", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_prompt_blocks", method |-> "GET", path |-> "/api/stored/prompt-blocks", node |-> "/api/stored/prompt-blocks/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_prompt_blocks", method |-> "POST", path |-> "/api/stored/prompt-blocks", node |-> "/api/stored/prompt-blocks/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions_compare", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/compare", node |-> "/api/stored/prompt-blocks/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_stored_prompt_blocks_promptBlockId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions_versionId", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/activate", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/restore", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "delete_api_stored_prompt_blocks_storedPromptBlockId", method |-> "DELETE", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_prompt_blocks_storedPromptBlockId", method |-> "GET", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_prompt_blocks_storedPromptBlockId", method |-> "PATCH", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_scorers", method |-> "GET", path |-> "/api/stored/scorers", node |-> "/api/stored/scorers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_scorers", method |-> "POST", path |-> "/api/stored/scorers", node |-> "/api/stored/scorers/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "get_api_stored_scorers_scorerId_versions", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_scorers_scorerId_versions", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_api_stored_scorers_scorerId_versions_compare", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions/compare", node |-> "/api/stored/scorers/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_api_stored_scorers_scorerId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_scorers_scorerId_versions_versionId", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_scorers_scorerId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}/activate", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_stored_scorers_scorerId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}/restore", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "delete_api_stored_scorers_storedScorerId", method |-> "DELETE", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_scorers_storedScorerId", method |-> "GET", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_scorers_storedScorerId", method |-> "PATCH", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_skills", method |-> "GET", path |-> "/api/stored/skills", node |-> "/api/stored/skills/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_skills", method |-> "POST", path |-> "/api/stored/skills", node |-> "/api/stored/skills/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_stored_skills_storedSkillId", method |-> "DELETE", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_skills_storedSkillId", method |-> "GET", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_skills_storedSkillId", method |-> "PATCH", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "delete_api_stored_skills_storedSkillId_favorite", method |-> "DELETE", path |-> "/api/stored/skills/{storedSkillId}/favorite", node |-> "/api/stored/skills/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "put_api_stored_skills_storedSkillId_favorite", method |-> "PUT", path |-> "/api/stored/skills/{storedSkillId}/favorite", node |-> "/api/stored/skills/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_api_stored_skills_storedSkillId_publish", method |-> "POST", path |-> "/api/stored/skills/{storedSkillId}/publish", node |-> "/api/stored/skills/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_workflows", method |-> "GET", path |-> "/api/stored/workflows", node |-> "/api/stored/workflows/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_workflows", method |-> "POST", path |-> "/api/stored/workflows", node |-> "/api/stored/workflows/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_stored_workflows_dynamicWorkflowId", method |-> "DELETE", path |-> "/api/stored/workflows/{dynamicWorkflowId}", node |-> "/api/stored/workflows/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_workflows_dynamicWorkflowId", method |-> "GET", path |-> "/api/stored/workflows/{dynamicWorkflowId}", node |-> "/api/stored/workflows/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_stored_workspaces", method |-> "GET", path |-> "/api/stored/workspaces", node |-> "/api/stored/workspaces/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_api_stored_workspaces", method |-> "POST", path |-> "/api/stored/workspaces", node |-> "/api/stored/workspaces/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_api_stored_workspaces_storedWorkspaceId", method |-> "DELETE", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_api_stored_workspaces_storedWorkspaceId", method |-> "GET", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "patch_api_stored_workspaces_storedWorkspaceId", method |-> "PATCH", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
+  [id |-> "delete_api_stored_agents_storedAgentId", method |-> "DELETE", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_agents_storedAgentId", method |-> "GET", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_agents_storedAgentId", method |-> "PATCH", path |-> "/api/stored/agents/{storedAgentId}", node |-> "/api/stored/agents/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_stored_agents_storedAgentId_change_request", method |-> "POST", path |-> "/api/stored/agents/{storedAgentId}/change-request", node |-> "/api/stored/agents/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_stored_agents_storedAgentId_dependents", method |-> "GET", path |-> "/api/stored/agents/{storedAgentId}/dependents", node |-> "/api/stored/agents/{}/dependents/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_agents_storedAgentId_export", method |-> "POST", path |-> "/api/stored/agents/{storedAgentId}/export", node |-> "/api/stored/agents/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_stored_agents_storedAgentId_favorite", method |-> "DELETE", path |-> "/api/stored/agents/{storedAgentId}/favorite", node |-> "/api/stored/agents/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_api_stored_agents_storedAgentId_favorite", method |-> "PUT", path |-> "/api/stored/agents/{storedAgentId}/favorite", node |-> "/api/stored/agents/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_mcp_clients", method |-> "GET", path |-> "/api/stored/mcp-clients", node |-> "/api/stored/mcp-clients/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_mcp_clients", method |-> "POST", path |-> "/api/stored/mcp-clients", node |-> "/api/stored/mcp-clients/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions_compare", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/compare", node |-> "/api/stored/mcp-clients/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_stored_mcp_clients_mcpClientId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_mcp_clients_mcpClientId_versions_versionId", method |-> "GET", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/activate", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/mcp-clients/{mcpClientId}/versions/{versionId}/restore", node |-> "/api/stored/mcp-clients/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "delete_api_stored_mcp_clients_storedMCPClientId", method |-> "DELETE", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_mcp_clients_storedMCPClientId", method |-> "GET", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_mcp_clients_storedMCPClientId", method |-> "PATCH", path |-> "/api/stored/mcp-clients/{storedMCPClientId}", node |-> "/api/stored/mcp-clients/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_prompt_blocks", method |-> "GET", path |-> "/api/stored/prompt-blocks", node |-> "/api/stored/prompt-blocks/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_prompt_blocks", method |-> "POST", path |-> "/api/stored/prompt-blocks", node |-> "/api/stored/prompt-blocks/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions_compare", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/compare", node |-> "/api/stored/prompt-blocks/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_stored_prompt_blocks_promptBlockId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_prompt_blocks_promptBlockId_versions_versionId", method |-> "GET", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/activate", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_stored_prompt_blocks_promptBlockId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/prompt-blocks/{promptBlockId}/versions/{versionId}/restore", node |-> "/api/stored/prompt-blocks/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "delete_api_stored_prompt_blocks_storedPromptBlockId", method |-> "DELETE", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_prompt_blocks_storedPromptBlockId", method |-> "GET", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_prompt_blocks_storedPromptBlockId", method |-> "PATCH", path |-> "/api/stored/prompt-blocks/{storedPromptBlockId}", node |-> "/api/stored/prompt-blocks/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_scorers", method |-> "GET", path |-> "/api/stored/scorers", node |-> "/api/stored/scorers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_scorers", method |-> "POST", path |-> "/api/stored/scorers", node |-> "/api/stored/scorers/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "get_api_stored_scorers_scorerId_versions", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_scorers_scorerId_versions", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_api_stored_scorers_scorerId_versions_compare", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions/compare", node |-> "/api/stored/scorers/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_api_stored_scorers_scorerId_versions_versionId", method |-> "DELETE", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_scorers_scorerId_versions_versionId", method |-> "GET", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_scorers_scorerId_versions_versionId_activate", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}/activate", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_stored_scorers_scorerId_versions_versionId_restore", method |-> "POST", path |-> "/api/stored/scorers/{scorerId}/versions/{versionId}/restore", node |-> "/api/stored/scorers/{}/versions/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "delete_api_stored_scorers_storedScorerId", method |-> "DELETE", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_scorers_storedScorerId", method |-> "GET", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_scorers_storedScorerId", method |-> "PATCH", path |-> "/api/stored/scorers/{storedScorerId}", node |-> "/api/stored/scorers/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_skills", method |-> "GET", path |-> "/api/stored/skills", node |-> "/api/stored/skills/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_skills", method |-> "POST", path |-> "/api/stored/skills", node |-> "/api/stored/skills/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_stored_skills_storedSkillId", method |-> "DELETE", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_skills_storedSkillId", method |-> "GET", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_skills_storedSkillId", method |-> "PATCH", path |-> "/api/stored/skills/{storedSkillId}", node |-> "/api/stored/skills/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "delete_api_stored_skills_storedSkillId_favorite", method |-> "DELETE", path |-> "/api/stored/skills/{storedSkillId}/favorite", node |-> "/api/stored/skills/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_api_stored_skills_storedSkillId_favorite", method |-> "PUT", path |-> "/api/stored/skills/{storedSkillId}/favorite", node |-> "/api/stored/skills/{}/favorite", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_stored_skills_storedSkillId_publish", method |-> "POST", path |-> "/api/stored/skills/{storedSkillId}/publish", node |-> "/api/stored/skills/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_workflows", method |-> "GET", path |-> "/api/stored/workflows", node |-> "/api/stored/workflows/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_workflows", method |-> "POST", path |-> "/api/stored/workflows", node |-> "/api/stored/workflows/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_stored_workflows_dynamicWorkflowId", method |-> "DELETE", path |-> "/api/stored/workflows/{dynamicWorkflowId}", node |-> "/api/stored/workflows/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_workflows_dynamicWorkflowId", method |-> "GET", path |-> "/api/stored/workflows/{dynamicWorkflowId}", node |-> "/api/stored/workflows/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_stored_workspaces", method |-> "GET", path |-> "/api/stored/workspaces", node |-> "/api/stored/workspaces/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_api_stored_workspaces", method |-> "POST", path |-> "/api/stored/workspaces", node |-> "/api/stored/workspaces/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_api_stored_workspaces_storedWorkspaceId", method |-> "DELETE", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> TRUE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_api_stored_workspaces_storedWorkspaceId", method |-> "GET", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "patch_api_stored_workspaces_storedWorkspaceId", method |-> "PATCH", path |-> "/api/stored/workspaces/{storedWorkspaceId}", node |-> "/api/stored/workspaces/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_system_api_schema", method |-> "GET", path |-> "/api/system/api-schema", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_system_packages", method |-> "GET", path |-> "/api/system/packages", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_tool_providers", method |-> "GET", path |-> "/api/tool-providers", node |-> "/api/tool-providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11158,16 +11007,16 @@ Ops == <<
   [id |-> "post_api_vector_vectorName_query", method |-> "POST", path |-> "/api/vector/{vectorName}/query", node |-> "/api/vector/{}/query/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_vector_vectorName_upsert", method |-> "POST", path |-> "/api/vector/{vectorName}/upsert", node |-> "/api/vector/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_api_vectors", method |-> "GET", path |-> "/api/vectors", node |-> "/api/vectors/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_api_workflows", method |-> "GET", path |-> "/api/workflows", node |-> "/api/workflows/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_workflows", method |-> "GET", path |-> "/api/workflows", node |-> "/api/workflows/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_workflows_events", method |-> "POST", path |-> "/api/workflows/events", node |-> "/api/workflows/events/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
-  [id |-> "get_api_workflows_run_counts", method |-> "GET", path |-> "/api/workflows/run-counts", node |-> "/api/workflows/run-counts/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_api_workflows_workflowId", method |-> "GET", path |-> "/api/workflows/{workflowId}", node |-> "/api/workflows/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_api_workflows_run_counts", method |-> "GET", path |-> "/api/workflows/run-counts", node |-> "/api/workflows/run-counts/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_api_workflows_workflowId", method |-> "GET", path |-> "/api/workflows/{workflowId}", node |-> "/api/workflows/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_workflows_workflowId_create_run", method |-> "POST", path |-> "/api/workflows/{workflowId}/create-run", node |-> "/api/workflows/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_workflows_workflowId_observe", method |-> "POST", path |-> "/api/workflows/{workflowId}/observe", node |-> "/api/workflows/{}", kind |-> "stream", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> TRUE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_workflows_workflowId_restart", method |-> "POST", path |-> "/api/workflows/{workflowId}/restart", node |-> "/api/workflows/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "post_api_workflows_workflowId_resume", method |-> "POST", path |-> "/api/workflows/{workflowId}/resume", node |-> "/api/workflows/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_api_workflows_workflowId_runs", method |-> "GET", path |-> "/api/workflows/{workflowId}/runs", node |-> "/api/workflows/{}/runs/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "delete_api_workflows_workflowId_runs_runId", method |-> "DELETE", path |-> "/api/workflows/{workflowId}/runs/{runId}", node |-> "/api/workflows/{}/runs/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
+  [id |-> "delete_api_workflows_workflowId_runs_runId", method |-> "DELETE", path |-> "/api/workflows/{workflowId}/runs/{runId}", node |-> "/api/workflows/{}/runs/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_workflows_workflowId_runs_runId", method |-> "GET", path |-> "/api/workflows/{workflowId}/runs/{runId}", node |-> "/api/workflows/{}/runs/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_workflows_workflowId_runs_runId_cancel", method |-> "POST", path |-> "/api/workflows/{workflowId}/runs/{runId}/cancel", node |-> "/api/workflows/{}/runs/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_api_workflows_workflowId_runs_runId_steps_execute", method |-> "POST", path |-> "/api/workflows/{workflowId}/runs/{runId}/steps/execute", node |-> "/api/workflows/{}/runs/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
@@ -11181,7 +11030,7 @@ Ops == <<
   [id |-> "post_api_workspaces_workspaceId_skills_sh_install", method |-> "POST", path |-> "/api/workspaces/{workspaceId}/skills-sh/install", node |-> "/api/workspaces/{}/skills-sh/install/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_api_workspaces_workspaceId_skills_sh_popular", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills-sh/popular", node |-> "/api/workspaces/{}/skills-sh/popular/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_api_workspaces_workspaceId_skills_sh_preview", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills-sh/preview", node |-> "/api/workspaces/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_api_workspaces_workspaceId_skills_sh_remove", method |-> "POST", path |-> "/api/workspaces/{workspaceId}/skills-sh/remove", node |-> "/api/workspaces/{}/skills-sh/install/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_api_workspaces_workspaceId_skills_sh_remove", method |-> "POST", path |-> "/api/workspaces/{workspaceId}/skills-sh/remove", node |-> "/api/workspaces/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_workspaces_workspaceId_skills_sh_search", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills-sh/search", node |-> "/api/workspaces/{}/skills-sh/search/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_api_workspaces_workspaceId_skills_sh_update", method |-> "POST", path |-> "/api/workspaces/{workspaceId}/skills-sh/update", node |-> "/api/workspaces/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_api_workspaces_workspaceId_skills_search", method |-> "GET", path |-> "/api/workspaces/{workspaceId}/skills/search", node |-> "/api/workspaces/{}/skills/search/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11200,28 +11049,28 @@ Ops == <<
   [id |-> "get_web_artifacts_list", method |-> "GET", path |-> "/web/artifacts/list", node |-> "/web/artifacts/list/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_channel_accounts", method |-> "GET", path |-> "/web/channel-accounts", node |-> "/web/channel-accounts/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_codebase_resolve", method |-> "GET", path |-> "/web/codebase/resolve", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_web_config_custom_providers", method |-> "GET", path |-> "/web/config/custom-providers", node |-> "/web/config/custom-providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "post_web_config_custom_providers", method |-> "POST", path |-> "/web/config/custom-providers", node |-> "/web/config/custom-providers/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "get_web_config_custom_providers", method |-> "GET", path |-> "/web/config/custom-providers", node |-> "/web/config/custom-providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "post_web_config_custom_providers", method |-> "POST", path |-> "/web/config/custom-providers", node |-> "/web/config/custom-providers/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "post_web_config_custom_providers_check", method |-> "POST", path |-> "/web/config/custom-providers/check", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "delete_web_config_custom_providers_id", method |-> "DELETE", path |-> "/web/config/custom-providers/{id}", node |-> "/web/config/custom-providers/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_config_default_model", method |-> "GET", path |-> "/web/config/default-model", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "put_web_config_default_model", method |-> "PUT", path |-> "/web/config/default-model", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
+  [id |-> "get_web_config_default_model", method |-> "GET", path |-> "/web/config/default-model", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "put_web_config_default_model", method |-> "PUT", path |-> "/web/config/default-model", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_config_features", method |-> "GET", path |-> "/web/config/features", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "put_web_config_model_packs", method |-> "PUT", path |-> "/web/config/model-packs", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_config_models", method |-> "GET", path |-> "/web/config/models", node |-> "/web/config/models/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "get_web_config_om", method |-> "GET", path |-> "/web/config/om", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "put_web_config_om_observe_attachments", method |-> "PUT", path |-> "/web/config/om/observe-attachments", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "put_web_config_om_thresholds", method |-> "PUT", path |-> "/web/config/om/thresholds", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "put_web_config_om_role_model", method |-> "PUT", path |-> "/web/config/om/{role}/model", node |-> "/web/config/om/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_config_providers", method |-> "GET", path |-> "/web/config/providers", node |-> "/web/config/providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "delete_web_config_providers_provider_key", method |-> "DELETE", path |-> "/web/config/providers/{provider}/key", node |-> "/web/config/providers/{}/key", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "put_web_config_providers_provider_key", method |-> "PUT", path |-> "/web/config/providers/{provider}/key", node |-> "/web/config/providers/{}/key", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
-  [id |-> "delete_web_config_providers_provider_oauth", method |-> "DELETE", path |-> "/web/config/providers/{provider}/oauth", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_web_config_providers_provider_oauth_complete", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/complete", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_web_config_providers_provider_oauth_poll", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/poll", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "delete_web_config_providers_provider_oauth_session_sessionId", method |-> "DELETE", path |-> "/web/config/providers/{provider}/oauth/session/{sessionId}", node |-> "/web/config/providers/{}/oauth/session/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_web_config_providers_provider_oauth_start", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/start", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "put_web_config_session_model", method |-> "PUT", path |-> "/web/config/session-model", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
+  [id |-> "put_web_config_model_packs", method |-> "PUT", path |-> "/web/config/model-packs", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_web_config_models", method |-> "GET", path |-> "/web/config/models", node |-> "/web/config/models/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "get_web_config_om", method |-> "GET", path |-> "/web/config/om", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "put_web_config_om_observe_attachments", method |-> "PUT", path |-> "/web/config/om/observe-attachments", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_web_config_om_thresholds", method |-> "PUT", path |-> "/web/config/om/thresholds", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_web_config_om_role_model", method |-> "PUT", path |-> "/web/config/om/{role}/model", node |-> "/web/config/om/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "get_web_config_providers", method |-> "GET", path |-> "/web/config/providers", node |-> "/web/config/providers/{}", kind |-> "list", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "delete_web_config_providers_provider_key", method |-> "DELETE", path |-> "/web/config/providers/{provider}/key", node |-> "/web/config/providers/{}/key", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_web_config_providers_provider_key", method |-> "PUT", path |-> "/web/config/providers/{provider}/key", node |-> "/web/config/providers/{}/key", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_web_config_providers_provider_oauth", method |-> "DELETE", path |-> "/web/config/providers/{provider}/oauth", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_web_config_providers_provider_oauth_complete", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/complete", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_web_config_providers_provider_oauth_poll", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/poll", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "delete_web_config_providers_provider_oauth_session_sessionId", method |-> "DELETE", path |-> "/web/config/providers/{provider}/oauth/session/{sessionId}", node |-> "/web/config/providers/{}/oauth/session/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_web_config_providers_provider_oauth_start", method |-> "POST", path |-> "/web/config/providers/{provider}/oauth/start", node |-> "/web/config/providers/{}/oauth", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "put_web_config_session_model", method |-> "PUT", path |-> "/web/config/session-model", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_config_versions", method |-> "GET", path |-> "/web/config/versions", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_factory_projects", method |-> "GET", path |-> "/web/factory/projects", node |-> "/web/factory/projects/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_web_factory_projects", method |-> "POST", path |-> "/web/factory/projects", node |-> "/web/factory/projects/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
@@ -11260,7 +11109,7 @@ Ops == <<
   [id |-> "get_web_factory_projects_id_intake_routes_reroute", method |-> "GET", path |-> "/web/factory/projects/{id}/intake-routes/reroute", node |-> "/web/factory/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_web_factory_projects_id_intake_routes_reroute", method |-> "POST", path |-> "/web/factory/projects/{id}/intake-routes/reroute", node |-> "/web/factory/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "delete_web_factory_projects_id_intake_routes_routeId", method |-> "DELETE", path |-> "/web/factory/projects/{id}/intake-routes/{routeId}", node |-> "/web/factory/projects/{}/intake-routes/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_factory_projects_id_intake_routes_routeId", method |-> "GET", path |-> "/web/factory/projects/{id}/intake-routes/{routeId}", node |-> "/web/factory/projects/{}/intake-routes/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_factory_projects_id_intake_routes_routeId", method |-> "GET", path |-> "/web/factory/projects/{id}/intake-routes/{routeId}", node |-> "/web/factory/projects/{}/intake-routes/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "patch_web_factory_projects_id_intake_routes_routeId", method |-> "PATCH", path |-> "/web/factory/projects/{id}/intake-routes/{routeId}", node |-> "/web/factory/projects/{}/intake-routes/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "post_web_factory_projects_id_intake_dry_run", method |-> "POST", path |-> "/web/factory/projects/{id}/intake/dry-run", node |-> "/web/factory/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_factory_projects_id_intake_not_routed", method |-> "GET", path |-> "/web/factory/projects/{id}/intake/not-routed", node |-> "/web/factory/projects/{}/intake/not-routed/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11279,9 +11128,9 @@ Ops == <<
   [id |-> "get_web_factory_projects_id_session_activity", method |-> "GET", path |-> "/web/factory/projects/{id}/session-activity", node |-> "/web/factory/projects/{}/session-activity/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_factory_projects_id_session_rows", method |-> "GET", path |-> "/web/factory/projects/{id}/session-rows", node |-> "/web/factory/projects/{}/session-rows/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_factory_projects_id_sessions", method |-> "GET", path |-> "/web/factory/projects/{id}/sessions", node |-> "/web/factory/projects/{}/sessions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_web_factory_projects_id_skills", method |-> "POST", path |-> "/web/factory/projects/{id}/skills", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
-  [id |-> "delete_web_factory_projects_id_skills_name", method |-> "DELETE", path |-> "/web/factory/projects/{id}/skills/{name}", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "put_web_factory_projects_id_skills_name", method |-> "PUT", path |-> "/web/factory/projects/{id}/skills/{name}", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "public", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_web_factory_projects_id_skills", method |-> "POST", path |-> "/web/factory/projects/{id}/skills", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
+  [id |-> "delete_web_factory_projects_id_skills_name", method |-> "DELETE", path |-> "/web/factory/projects/{id}/skills/{name}", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "put_web_factory_projects_id_skills_name", method |-> "PUT", path |-> "/web/factory/projects/{id}/skills/{name}", node |-> "/web/factory/projects/{}/skills/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_factory_projects_id_source_control_catalog", method |-> "GET", path |-> "/web/factory/projects/{id}/source-control-catalog", node |-> "/web/factory/projects/{}/source-control-catalog/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_factory_projects_id_source_control_connections", method |-> "GET", path |-> "/web/factory/projects/{id}/source-control-connections", node |-> "/web/factory/projects/{}/source-control-connections/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_web_factory_projects_id_source_control_connections", method |-> "POST", path |-> "/web/factory/projects/{id}/source-control-connections", node |-> "/web/factory/projects/{}/source-control-connections/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
@@ -11305,29 +11154,29 @@ Ops == <<
   [id |-> "post_web_github_pat", method |-> "POST", path |-> "/web/github/pat", node |-> "/web/github/pat", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "post_web_github_projects_id_commit", method |-> "POST", path |-> "/web/github/projects/{id}/commit", node |-> "/web/github/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_web_github_projects_id_issues_number", method |-> "GET", path |-> "/web/github/projects/{id}/issues/{number}", node |-> "/web/github/projects/{}/issues/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_web_github_projects_id_pr", method |-> "POST", path |-> "/web/github/projects/{id}/pr", node |-> "/web/github/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "natural_key"],
+  [id |-> "post_web_github_projects_id_pr", method |-> "POST", path |-> "/web/github/projects/{id}/pr", node |-> "/web/github/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_web_github_projects_id_prs_number", method |-> "GET", path |-> "/web/github/projects/{id}/prs/{number}", node |-> "/web/github/projects/{}/prs/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_web_github_projects_id_push", method |-> "POST", path |-> "/web/github/projects/{id}/push", node |-> "/web/github/projects/{}", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_github_repos", method |-> "GET", path |-> "/web/github/repos", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_github_status", method |-> "GET", path |-> "/web/github/status", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_github_status", method |-> "GET", path |-> "/web/github/status", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_github_subscriptions", method |-> "GET", path |-> "/web/github/subscriptions", node |-> "/web/github/subscriptions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_web_github_webhook", method |-> "POST", path |-> "/web/github/webhook", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "request_id", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "request_id"],
+  [id |-> "post_web_github_webhook", method |-> "POST", path |-> "/web/github/webhook", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "request_id", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "request_id"],
   [id |-> "get_web_gitlab_issues_issueId", method |-> "GET", path |-> "/web/gitlab/issues/{issueId}", node |-> "/web/gitlab/issues/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_web_gitlab_projects", method |-> "GET", path |-> "/web/gitlab/projects", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_gitlab_projects", method |-> "GET", path |-> "/web/gitlab/projects", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_web_gitlab_projects_registration", method |-> "POST", path |-> "/web/gitlab/projects/registration", node |-> "/web/gitlab/projects/registration/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "natural_key", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "natural_key"],
   [id |-> "get_web_gitlab_projects_id_prs_number", method |-> "GET", path |-> "/web/gitlab/projects/{id}/prs/{number}", node |-> "/web/gitlab/projects/{}/prs/{}", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_gitlab_status", method |-> "GET", path |-> "/web/gitlab/status", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_gitlab_subscriptions", method |-> "GET", path |-> "/web/gitlab/subscriptions", node |-> "/web/gitlab/subscriptions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "post_web_gitlab_webhook", method |-> "POST", path |-> "/web/gitlab/webhook", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "request_id", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
+  [id |-> "post_web_gitlab_webhook", method |-> "POST", path |-> "/web/gitlab/webhook", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "request_id", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> TRUE, stream |-> FALSE, avail |-> "conditional_gitlab", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "delete_web_intake_bindings", method |-> "DELETE", path |-> "/web/intake/bindings", node |-> "/web/intake/bindings", kind |-> "delete", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> TRUE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_intake_bindings", method |-> "GET", path |-> "/web/intake/bindings", node |-> "/web/intake/bindings", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_intake_bindings", method |-> "GET", path |-> "/web/intake/bindings", node |-> "/web/intake/bindings", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "put_web_intake_bindings", method |-> "PUT", path |-> "/web/intake/bindings", node |-> "/web/intake/bindings", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_intake_config", method |-> "GET", path |-> "/web/intake/config", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_intake_config", method |-> "GET", path |-> "/web/intake/config", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "put_web_intake_config", method |-> "PUT", path |-> "/web/intake/config", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
-  [id |-> "get_web_intake_items", method |-> "GET", path |-> "/web/intake/items", node |-> "/web/intake/items/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_intake_items", method |-> "GET", path |-> "/web/intake/items", node |-> "/web/intake/items/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_intake_label_routes", method |-> "GET", path |-> "/web/intake/label-routes", node |-> "/web/intake/label-routes/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "put_web_intake_label_routes", method |-> "PUT", path |-> "/web/intake/label-routes", node |-> "/", kind |-> "update", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
-  [id |-> "get_web_intake_sources", method |-> "GET", path |-> "/web/intake/sources", node |-> "/web/intake/sources/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
+  [id |-> "get_web_intake_sources", method |-> "GET", path |-> "/web/intake/sources", node |-> "/web/intake/sources/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_jira_status", method |-> "GET", path |-> "/web/jira/status", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "retired", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_linear_status", method |-> "GET", path |-> "/web/linear/status", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "public", builtGate |-> "public", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_source_control_projects_id_sessions", method |-> "GET", path |-> "/web/source-control/projects/{id}/sessions", node |-> "/web/source-control/projects/{}/sessions/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
@@ -11346,10 +11195,10 @@ Ops == <<
   [id |-> "put_web_user_sessions_sessionId_visibility", method |-> "PUT", path |-> "/web/user-sessions/{sessionId}/visibility", node |-> "/web/user-sessions/{}", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
   [id |-> "get_web_verification", method |-> "GET", path |-> "/web/verification", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "post_web_verification_review", method |-> "POST", path |-> "/web/verification/review", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
-  [id |-> "post_web_voice_live_session", method |-> "POST", path |-> "/web/voice/live-session", node |-> "/web/voice/live-session/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
-  [id |-> "get_web_voice_settings", method |-> "GET", path |-> "/web/voice/settings", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "safe"],
-  [id |-> "put_web_voice_settings", method |-> "PUT", path |-> "/web/voice/settings", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "idempotent"],
-  [id |-> "post_web_voice_transcribe", method |-> "POST", path |-> "/web/voice/transcribe", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> TRUE, builtIdem |-> "none"],
+  [id |-> "post_web_voice_live_session", method |-> "POST", path |-> "/web/voice/live-session", node |-> "/web/voice/live-session/{}", kind |-> "create", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> TRUE, deletes |-> FALSE, updates |-> FALSE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
+  [id |-> "get_web_voice_settings", method |-> "GET", path |-> "/web/voice/settings", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
+  [id |-> "put_web_voice_settings", method |-> "PUT", path |-> "/web/voice/settings", node |-> "/", kind |-> "update", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "idempotent", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "idempotent"],
+  [id |-> "post_web_voice_transcribe", method |-> "POST", path |-> "/web/voice/transcribe", node |-> "/", kind |-> "action", mutates |-> TRUE, gate |-> "local", builtGate |-> "local", idem |-> "none", creates |-> FALSE, deletes |-> FALSE, updates |-> TRUE, external |-> TRUE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "config_required", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "none"],
   [id |-> "get_web_workspace_changes", method |-> "GET", path |-> "/web/workspace/changes", node |-> "/web/workspace/changes/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_workspace_changes_patches", method |-> "GET", path |-> "/web/workspace/changes/patches", node |-> "/web/workspace/changes/patches/{}", kind |-> "list", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
   [id |-> "get_web_workspace_file", method |-> "GET", path |-> "/web/workspace/file", node |-> "/", kind |-> "read", mutates |-> FALSE, gate |-> "local", builtGate |-> "local", idem |-> "safe", creates |-> FALSE, deletes |-> FALSE, updates |-> FALSE, external |-> FALSE, enqueue |-> FALSE, stream |-> FALSE, avail |-> "always", builtCascade |-> FALSE, purge |-> FALSE, builtDDL |-> FALSE, builtIdem |-> "safe"],
