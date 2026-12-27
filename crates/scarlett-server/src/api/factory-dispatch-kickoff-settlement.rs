@@ -3,6 +3,7 @@ use scarlett_core::contracts::factory_dispatch_errors::{
 };
 use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
+use scarlett_runtime::fleet_config::RouteTier;
 use scarlett_runtime::pg::factory_dispatch_leases::{
     LeaseIdentity, PendingClaimUpdate, begin_claim_transaction, update_pending_claim,
 };
@@ -103,6 +104,7 @@ impl Attempt<'_> {
         pool: &PgPool,
         run: &FactoryOpenRun,
         now: i64,
+        tier: Option<RouteTier>,
     ) -> Result<(), Error> {
         if run.owner_id.as_deref() != Some(self.owner)
             || run.org_id != self.record.org_id
@@ -136,6 +138,7 @@ impl Attempt<'_> {
             &mut tx,
             &event_run(run, self.record.attempts),
             now,
+            tier,
         )
         .await?;
         scarlett_runtime::events::record_run_history(&mut tx, run, now, None).await?;
@@ -286,7 +289,7 @@ impl Attempt<'_> {
                         .await?
                 }
                 None => {
-                    self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed())
+                    self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed(), false)
                         .await?
                 }
             };
@@ -329,6 +332,9 @@ impl Attempt<'_> {
         if end.outcome == RunOutcome::Complete {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
+        if end.outcome == RunOutcome::Error && published(tx, run).await? {
+            return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
+        }
         let code = if end.allowance_spent {
             FailureCode::RunAllowanceSpent
         } else {
@@ -347,7 +353,7 @@ impl Attempt<'_> {
         now: i64,
         interrupted: bool,
         message: Option<&str>,
-    ) -> Result<(), Error> {
+    ) -> Result<Recovery, Error> {
         let mut tx = self.begin(pool).await?;
         let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
         if run.attempt != self.record.attempts
@@ -357,15 +363,17 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         let reason = if interrupted { "aborted" } else { "error" };
-        if self
-            .settle_without_receipt(&mut tx, &run, now, reason, message.unwrap_or(run_failed()))
-            .await?
-            != Recovery::Settled
-        {
-            return Err(Error::Unsettled);
+        let message = message.unwrap_or(run_failed());
+        let recovery = self
+            .settle_without_receipt(&mut tx, &run, now, reason, message, interrupted)
+            .await?;
+        match recovery {
+            Recovery::Settled => {}
+            Recovery::Complete(_) => self.verify_claim(&mut tx).await?,
+            Recovery::Start | Recovery::OlderComplete => return Err(Error::Unsettled),
         }
         tx.commit().await?;
-        Ok(())
+        Ok(recovery)
     }
 
     async fn settle_without_receipt(
@@ -375,6 +383,7 @@ impl Attempt<'_> {
         now: i64,
         unknown_reason: &str,
         message: &str,
+        interrupted: bool,
     ) -> Result<Recovery, Error> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
@@ -402,6 +411,11 @@ impl Attempt<'_> {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Complete) => Ok(Recovery::OlderComplete),
+            Some(RunOutcome::Error) | None
+                if native && !interrupted && published(tx, run).await? =>
+            {
+                Ok(Recovery::Complete(run.run.kickoff_id.clone()))
+            }
             Some(RunOutcome::Interrupted) => {
                 self.acknowledge_run_failure(tx, attempt, now, true, message)
                     .await
@@ -421,6 +435,25 @@ impl Attempt<'_> {
             }
         }
     }
+}
+
+async fn published(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
+    let run = &run.run;
+    let published = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_items
+             WHERE org_id=$1 AND factory_project_id=$2 AND id::text=$3
+               AND metadata->>'pullRequestRunId'=$4 AND metadata->'phaseOutcome'->>'runId'=$4)",
+    )
+    .bind(&run.org_id)
+    .bind(&run.factory_project_id)
+    .bind(&run.work_item_id)
+    .bind(&run.kickoff_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if published {
+        tracing::warn!(kickoff = %run.kickoff_id, "run failed after publishing; its card moves on");
+    }
+    Ok(published)
 }
 
 /// Ends the run of an attempt retired in this transaction. Its worker no longer

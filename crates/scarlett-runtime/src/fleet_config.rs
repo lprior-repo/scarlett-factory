@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::fleet_identity::{FleetIdentityError, ProviderIdentity};
@@ -54,6 +55,37 @@ pub struct FleetRoute {
     identity: ProviderIdentity,
     provider_funding_scope: String,
     resources: ResourceCharge,
+    escalation: Option<Escalation>,
+    exploration: Option<Exploration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Escalation {
+    after_failures: u32,
+    route: Box<FleetRoute>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Exploration {
+    percent: u8,
+    route: Box<FleetRoute>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteTier {
+    Base,
+    Escalated,
+    Exploring,
+}
+
+impl RouteTier {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Base => "base",
+            Self::Escalated => "escalated",
+            Self::Exploring => "exploring",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +124,10 @@ pub enum FleetConfigError {
     Duplicate(&'static str),
     #[error("configured project has no route for the requested role")]
     MissingRoute,
+    #[error(
+        "the {0} route uses a Sol model that can never start: globalCap must be above solLowAutoRatio"
+    )]
+    UnreachableTier(&'static str),
     #[error("fleet path is not an absolute normalized path: {0}")]
     InvalidPath(PathBuf),
     #[error("fleet publication target must be canonical owner/repo and base must be non-empty")]
@@ -168,6 +204,71 @@ struct RawRoute {
     #[serde(default, deserialize_with = "deserialize_effort")]
     effort: Option<String>,
     resources: RawResources,
+    #[serde(default)]
+    escalation: Option<RawEscalation>,
+    #[serde(default)]
+    exploration: Option<RawExploration>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawEscalation {
+    after_failures: u32,
+    route: RawTierRoute,
+    reason: String,
+    remove_when: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawExploration {
+    percent: u8,
+    route: RawTierRoute,
+    reason: String,
+    remove_when: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawTierRoute {
+    provider: String,
+    model: String,
+    #[serde(default, deserialize_with = "deserialize_provider_funding_scope")]
+    provider_funding_scope: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_effort")]
+    effort: Option<String>,
+    resources: RawResources,
+}
+
+impl RawTierRoute {
+    fn into_route(
+        self,
+        base: &FleetRoute,
+        tier: &'static str,
+        policy: FleetPolicy,
+    ) -> Result<Box<FleetRoute>, FleetConfigError> {
+        let identity = ProviderIdentity::new(self.provider, self.model, self.effort)?;
+        if identity == base.identity {
+            return Err(FleetConfigError::Duplicate("route model"));
+        }
+        if identity.model_tier() == ModelTier::SolLow
+            && policy.global_cap <= policy.sol_low_auto_ratio
+        {
+            return Err(FleetConfigError::UnreachableTier(tier));
+        }
+        let provider_funding_scope = self
+            .provider_funding_scope
+            .unwrap_or_else(|| format!("{}:{tier}", base.provider_funding_scope));
+        validate_string("provider funding scope", &provider_funding_scope)?;
+        Ok(Box::new(FleetRoute {
+            role: base.role.clone(),
+            identity,
+            provider_funding_scope,
+            resources: self.resources.into_charge(),
+            escalation: None,
+            exploration: None,
+        }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -358,13 +459,37 @@ impl FleetConfig {
                         .provider_funding_scope
                         .unwrap_or_else(|| format!("fleet:{}:{}", raw_lane.project_id, route.role));
                     validate_string("provider funding scope", &provider_funding_scope)?;
-                    let resources = route.resources.into_charge();
-                    Ok(FleetRoute {
+                    let mut base = FleetRoute {
                         role: route.role,
                         identity,
                         provider_funding_scope,
-                        resources,
-                    })
+                        resources: route.resources.into_charge(),
+                        escalation: None,
+                        exploration: None,
+                    };
+                    if let Some(raw) = route.escalation {
+                        validate_string("escalation reason", &raw.reason)?;
+                        validate_string("escalation removeWhen", &raw.remove_when)?;
+                        if raw.after_failures == 0 {
+                            return Err(FleetConfigError::InvalidField("escalation afterFailures"));
+                        }
+                        base.escalation = Some(Escalation {
+                            after_failures: raw.after_failures,
+                            route: raw.route.into_route(&base, "escalation", policy)?,
+                        });
+                    }
+                    if let Some(raw) = route.exploration {
+                        validate_string("exploration reason", &raw.reason)?;
+                        validate_string("exploration removeWhen", &raw.remove_when)?;
+                        if !(1..=100).contains(&raw.percent) {
+                            return Err(FleetConfigError::InvalidField("exploration percent"));
+                        }
+                        base.exploration = Some(Exploration {
+                            percent: raw.percent,
+                            route: raw.route.into_route(&base, "exploration", policy)?,
+                        });
+                    }
+                    Ok(base)
                 })
                 .collect::<Result<Vec<_>, FleetConfigError>>()?;
             let pressure = PressureConfig::new(
@@ -530,6 +655,32 @@ impl FleetRoute {
     pub fn resources(&self) -> ResourceCharge {
         self.resources
     }
+
+    pub fn is_tiered(&self) -> bool {
+        self.escalation.is_some() || self.exploration.is_some()
+    }
+
+    pub fn choose(&self, work_item_id: &str, failed_tries: u32) -> (RouteTier, &FleetRoute) {
+        if let Some(escalation) = &self.escalation
+            && failed_tries >= escalation.after_failures
+        {
+            return (RouteTier::Escalated, &escalation.route);
+        }
+        if let Some(exploration) = &self.exploration
+            && failed_tries == 0
+            && card_share(work_item_id) < exploration.percent
+        {
+            return (RouteTier::Exploring, &exploration.route);
+        }
+        (RouteTier::Base, self)
+    }
+}
+
+fn card_share(work_item_id: &str) -> u8 {
+    let digest = Sha256::digest(work_item_id.as_bytes());
+    let mut head = [0; 8];
+    head.copy_from_slice(&digest[..8]);
+    (u64::from_be_bytes(head) % 100) as u8
 }
 
 impl Publication {
@@ -580,7 +731,7 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    use super::{FleetConfig, FleetConfigError};
+    use super::{FleetConfig, FleetConfigError, RouteTier};
     use scarlett_core::fleet::{ModelTier, ResourceCharge};
 
     fn config(root: &std::path::Path) -> serde_json::Value {
@@ -673,6 +824,104 @@ mod tests {
                 .map(|route| route.model_tier()),
             Some(ModelTier::SolLow)
         );
+    }
+
+    fn tiered(root: &std::path::Path) -> serde_json::Value {
+        let mut value = config(root);
+        value["policy"]["globalCap"] = json!(100);
+        value["lanes"][0]["routes"][0]["escalation"] = json!({
+            "afterFailures": 3, "reason": "cheap tries stop helping", "removeWhen": "fewer than 1 in 50 cards escalate",
+            "route": {"provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "low",
+                "resources": {"builds": 1, "gpuSlots": 0, "memoryBytes": 10, "diskBytes": 20}}
+        });
+        value["lanes"][0]["routes"][0]["exploration"] = json!({
+            "percent": 5, "reason": "notice a better model", "removeWhen": "quarterly replay replaces it",
+            "route": {"provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "low",
+                "providerFundingScope": "billing-trial",
+                "resources": {"builds": 1, "gpuSlots": 0, "memoryBytes": 10, "diskBytes": 20}}
+        });
+        value
+    }
+
+    fn load(
+        temp: &std::path::Path,
+        value: &serde_json::Value,
+    ) -> Result<FleetConfig, FleetConfigError> {
+        let path = temp.join("fleet.json");
+        fs::write(&path, value.to_string()).expect("config file");
+        FleetConfig::load(&path)
+    }
+
+    #[test]
+    fn a_card_escalates_at_the_limit_and_a_fixed_share_explores() {
+        let temp = tempdir().expect("temporary root");
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).expect("workspace directory");
+        let parsed = load(temp.path(), &tiered(&root)).expect("tiered config");
+        let route = parsed.route_for_role("p1", "work").expect("route");
+        let cards: Vec<String> = (0..2_000).map(|index| format!("card-{index}")).collect();
+        let exploring: Vec<&String> = cards
+            .iter()
+            .filter(|card| route.choose(card, 0).0 == RouteTier::Exploring)
+            .collect();
+        assert!((60..=140).contains(&exploring.len()), "{}", exploring.len());
+        for card in &cards {
+            assert_eq!(route.choose(card, 1).0, RouteTier::Base);
+            assert_eq!(route.choose(card, 2).0, RouteTier::Base);
+            assert_eq!(route.choose(card, 3).0, RouteTier::Escalated);
+            assert_eq!(route.choose(card, 9).0, RouteTier::Escalated);
+        }
+        let (_, escalated) = route.choose("card-1", 3);
+        assert_eq!(escalated.identity().model(), "gpt-6.2-sol");
+        assert_eq!(escalated.role(), "work");
+        assert_eq!(
+            escalated.provider_funding_scope(),
+            "billing-main:escalation"
+        );
+        let (_, trial) = route.choose(exploring[0], 0);
+        assert_eq!(trial.provider_funding_scope(), "billing-trial");
+    }
+
+    #[test]
+    fn a_tier_needs_a_limit_a_reason_and_a_model_that_can_start() {
+        let temp = tempdir().expect("temporary root");
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).expect("workspace directory");
+        let refused = |pointer: &str, value: serde_json::Value| {
+            let mut changed = tiered(&root);
+            *changed.pointer_mut(pointer).expect("known field") = value;
+            load(temp.path(), &changed).expect_err(pointer)
+        };
+        let route = "/lanes/0/routes/0";
+        for (field, value) in [
+            ("escalation/afterFailures", json!(0)),
+            ("escalation/reason", json!(" ")),
+            ("escalation/removeWhen", json!("")),
+            ("exploration/percent", json!(0)),
+            ("exploration/percent", json!(101)),
+            ("exploration/reason", json!("")),
+            ("exploration/removeWhen", json!("")),
+        ] {
+            assert!(
+                matches!(
+                    refused(&format!("{route}/{field}"), value),
+                    FleetConfigError::InvalidField(_)
+                ),
+                "{field}"
+            );
+        }
+        assert!(matches!(
+            refused("/policy/globalCap", json!(99)),
+            FleetConfigError::UnreachableTier("escalation")
+        ));
+        assert!(matches!(
+            refused(
+                &format!("{route}/escalation/route"),
+                json!({"provider": "ai-deals", "model": "auto",
+                    "resources": {"builds": 1, "gpuSlots": 1, "memoryBytes": 1, "diskBytes": 1}})
+            ),
+            FleetConfigError::Duplicate("route model")
+        ));
     }
 
     #[test]

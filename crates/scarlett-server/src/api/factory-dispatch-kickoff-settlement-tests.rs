@@ -1,9 +1,11 @@
 use super::super::{Effects, PendingHandler, PendingStartDisposition, Runtime};
 use super::*;
+use crate::units::ProjectReads;
 use scarlett_core::failure::FailureClass;
 use scarlett_runtime::events::Usage;
 use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts_for_org};
 use scarlett_runtime::run_start::kickoff::kickoff_run_id;
+use scarlett_runtime::run_start::session::RunBinding;
 use serde_json::{Value, json};
 
 const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
@@ -80,7 +82,7 @@ impl Fixture {
         };
         fixture
             .attempt(OWNER)
-            .open(&fixture.pool, &fixture.run(), STARTED)
+            .open(&fixture.pool, &fixture.run(), STARTED, None)
             .await?;
         Ok(fixture)
     }
@@ -293,7 +295,7 @@ async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked()
     run.owner_id = Some(owner.clone());
     let result = fixture
         .attempt(&owner)
-        .open(&fixture.pool, &run, STARTED)
+        .open(&fixture.pool, &run, STARTED, None)
         .await;
     let opened: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_open_runs WHERE kickoff_id = $1)")
@@ -617,25 +619,18 @@ async fn kickoff_settlement_releases_abandoned_stopped_run_on_restart() -> TestR
     stopped_move_releases_card(true).await
 }
 
-async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
-    use crate::units::factory_run_outcome::{self as outcome, Finished, OutcomeClaim};
-    use crate::units::factory_work_item_transition_store::{
-        Allowance, ManualMove, Move, Outcome, interruptible_manual,
-    };
-    use scarlett_runtime::run_start::session::RunBinding;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+const PROJECT: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde80";
+const CARD: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde81";
 
+async fn card_in_work()
+-> Result<(replay_db_rs::ReplayDb, ProjectReads), Box<dyn std::error::Error + Send + Sync>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     scarlett_runtime::events::ensure_schema(pool).await?;
-    let project = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde80";
-    let card = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde81";
+    let (project, card) = (PROJECT, CARD);
     let work = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde82";
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
@@ -657,86 +652,210 @@ async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
              '{}','{}',1,'local',now(),now(),now())",
     ).bind(project).bind(card).bind(work).execute(pool).await?;
 
-    let start = |session: &'static str| async move {
-        let id = uuid::Uuid::new_v4().to_string();
-        let pending = uuid::Uuid::new_v4().to_string();
-        let bound = sqlx::query_scalar::<_, String>(
-            "INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,
+    Ok((db, storage))
+}
+
+async fn start_work(
+    pool: &PgPool,
+    session: &str,
+) -> Result<(PendingStart, RunBinding, String), Box<dyn std::error::Error + Send + Sync>> {
+    let (project, card) = (PROJECT, CARD);
+    let id = uuid::Uuid::new_v4().to_string();
+    let pending = uuid::Uuid::new_v4().to_string();
+    let bound = sqlx::query_scalar::<_, String>(
+        "INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,
                 thread_id,resource_id,session_id,branch,status,created_at)
              SELECT $1::uuid,'local',$2,$3,'work',$4,$2,$4,'main','active',now()
              WHERE NOT EXISTS (SELECT 1 FROM factory_run_bindings
                  WHERE org_id='local' AND factory_project_id=$2 AND work_item_id=$3
                    AND role='work' AND status='active')
              RETURNING id::text",
-        )
-        .bind(&id)
-        .bind(project)
-        .bind(card)
-        .bind(session)
-        .fetch_one(pool)
-        .await?;
-        sqlx::query("UPDATE factory_board_items SET sessions=jsonb_build_object('work',jsonb_build_object('sessionId',$2::text))
+    )
+    .bind(&id)
+    .bind(project)
+    .bind(card)
+    .bind(session)
+    .fetch_one(pool)
+    .await?;
+    sqlx::query("UPDATE factory_board_items SET sessions=jsonb_build_object('work',jsonb_build_object('sessionId',$2::text))
                      WHERE id=$1::uuid")
             .bind(card).bind(session).execute(pool).await?;
-        sqlx::query(
-            "INSERT INTO factory_pending_starts
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
                 (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,
                  claim_generation,available_at,lease_owner,lease_expires_at,created_at,updated_at)
              VALUES ($1::uuid,'local',$2,$3,$1::text,'execute','leased',1,1,now(),$4,
                      now()+interval '1 minute',now(),now())",
+    )
+    .bind(&pending)
+    .bind(project)
+    .bind(&bound)
+    .bind(OWNER)
+    .execute(pool)
+    .await?;
+    let record = PendingStart {
+        id: pending.clone(),
+        org_id: "local".into(),
+        factory_project_id: project.into(),
+        binding_id: bound.clone(),
+        message: Some("execute".into()),
+        kickoff_key: pending,
+        attempts: 1,
+    };
+    let binding = RunBinding {
+        id: bound.clone(),
+        session_id: session.into(),
+        thread_id: session.into(),
+        resource_id: project.into(),
+    };
+    let attempt = Attempt {
+        record: &record,
+        owner: OWNER,
+    };
+    let run_id = attempt.run_id();
+    attempt
+        .open(
+            pool,
+            &FactoryOpenRun {
+                kickoff_id: run_id.clone(),
+                binding_id: bound,
+                role: "work".into(),
+                started_by: "local".into(),
+                org_id: "local".into(),
+                factory_project_id: project.into(),
+                work_item_id: card.into(),
+                work_item_name: None,
+                session_id: session.into(),
+                thread_id: session.into(),
+                branch: "main".into(),
+                owner_id: Some(OWNER.into()),
+                heartbeat_at: Some(STARTED),
+                started_at: Some(STARTED),
+            },
+            STARTED,
+            None,
         )
-        .bind(&pending)
-        .bind(project)
-        .bind(&bound)
-        .bind(OWNER)
-        .execute(pool)
         .await?;
-        let record = PendingStart {
-            id: pending.clone(),
-            org_id: "local".into(),
-            factory_project_id: project.into(),
-            binding_id: bound.clone(),
-            message: Some("execute".into()),
-            kickoff_key: pending,
-            attempts: 1,
-        };
-        let binding = RunBinding {
-            id: bound.clone(),
-            session_id: session.into(),
-            thread_id: session.into(),
-            resource_id: project.into(),
-        };
+    Ok((record, binding, run_id))
+}
+
+async fn card_stage(pool: &PgPool) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar("SELECT stages->0 FROM factory_board_items WHERE id=$1::uuid")
+        .bind(CARD)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> TestResult {
+    use crate::units::factory_run_outcome::{self as outcome, Finished, OutcomeClaim};
+
+    for (end, publishes, report, stage) in [
+        ("completed", true, None, "pr-review"),
+        ("failed", true, None, "pr-review"),
+        ("unknown", true, None, "pr-review"),
+        ("crashed", true, None, "pr-review"),
+        ("failed", true, Some("done"), "done"),
+        ("stopped", true, None, "execute"),
+        ("unknown and stopped", true, None, "execute"),
+        ("failed", false, None, "execute"),
+        ("unknown", false, None, "execute"),
+        ("crashed", false, None, "execute"),
+    ] {
+        let case = format!("{end}, publishes: {publishes}, report: {report:?}");
+        let (_db, storage) = card_in_work().await?;
+        let pool = &storage.pool;
+        let (record, binding, run) = start_work(pool, "seat").await?;
         let attempt = Attempt {
             record: &record,
             owner: OWNER,
         };
-        let run_id = attempt.run_id();
-        attempt
-            .open(
-                pool,
-                &FactoryOpenRun {
-                    kickoff_id: run_id.clone(),
-                    binding_id: bound,
-                    role: "work".into(),
-                    started_by: "local".into(),
-                    org_id: "local".into(),
-                    factory_project_id: project.into(),
-                    work_item_id: card.into(),
-                    work_item_name: None,
-                    session_id: session.into(),
-                    thread_id: session.into(),
-                    branch: "main".into(),
-                    owner_id: Some(OWNER.into()),
-                    heartbeat_at: Some(STARTED),
-                    started_at: Some(STARTED),
-                },
-                STARTED,
+        let feed = Default::default();
+        let claim = OutcomeClaim::new(&record, OWNER);
+        let mut tool = outcome::prepare(&storage, &binding, &run)
+            .await?
+            .ok_or("run cannot report outcomes")?;
+        if let Some(report) = report {
+            let args = json!({"outcome":report,"reason":"Nothing to review"});
+            tool.execute(&storage, &feed, &claim, &args).await?;
+        }
+        if publishes {
+            let pull = crate::units::github_collaborator::PullRequest {
+                url: "https://github.com/owner/repo/pull/7".into(),
+                number: 7,
+                repository_id: Some(1),
+            };
+            tool.attach_pull_request(&storage, &feed, &claim, &pull, "head")
+                .await?;
+        }
+        let receipt = match end {
+            "completed" => Some(RunOutcome::Complete),
+            "failed" => Some(RunOutcome::Error),
+            "stopped" => Some(RunOutcome::Interrupted),
+            _ => None,
+        };
+        if let Some(receipt) = receipt {
+            attempt
+                .stage_completion(pool, &run, ENDED, &bare_end(receipt))
+                .await?
+                .commit()
+                .await?;
+        }
+        let recovery = if end.starts_with("unknown") {
+            attempt
+                .settle_unconfirmed_provider(pool, ENDED, end != "unknown", None)
+                .await?
+        } else {
+            let (tx, recovery) = attempt.resume(pool, RESUMED, false).await?;
+            tx.commit().await?;
+            recovery
+        };
+        if stage == "execute" {
+            assert_eq!(recovery, Recovery::Settled, "{case}");
+        } else {
+            assert_eq!(recovery, Recovery::Complete(run.clone()), "{case}");
+            let (tx, again) = attempt.resume(pool, RESUMED, false).await?;
+            tx.commit().await?;
+            assert_eq!(again, recovery, "{case}");
+            assert!(
+                matches!(
+                    outcome::finish(&storage, &feed, &binding, &run).await,
+                    Ok(Finished::Accepted)
+                ),
+                "{case}"
+            );
+            let (tx, again) = attempt.resume(pool, RESUMED, false).await?;
+            tx.commit().await?;
+            assert_eq!(again, recovery, "{case}");
+        }
+        assert_eq!(card_stage(pool).await?, stage, "{case}");
+        if end == "failed" {
+            let recorded: String = sqlx::query_scalar(
+                "SELECT outcome FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
             )
+            .bind(&run)
+            .fetch_one(pool)
             .await?;
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((record, binding, run_id))
+            assert_eq!(recorded, "error", "{case}");
+        }
+    }
+    Ok(())
+}
+
+async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
+    use crate::units::factory_run_outcome::{self as outcome, Finished, OutcomeClaim};
+    use crate::units::factory_work_item_transition_store::{
+        Allowance, ManualMove, Move, Outcome, interruptible_manual,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
     };
 
-    let (mut old, old_binding, old_run) = start("stopped-seat").await?;
+    let (_db, storage) = card_in_work().await?;
+    let pool = &storage.pool;
+    let (project, card) = (PROJECT, CARD);
+    let (mut old, old_binding, old_run) = start_work(pool, "stopped-seat").await?;
     let old_attempt = Attempt {
         record: &old,
         owner: OWNER,
@@ -860,7 +979,7 @@ async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
         )
     );
 
-    let (new, binding, run) = start("fresh-seat").await?;
+    let (new, binding, run) = start_work(pool, "fresh-seat").await?;
     let feed = Default::default();
     let claim = OutcomeClaim::new(&new, OWNER);
     assert_ne!(binding.id, old_binding.id);
@@ -890,12 +1009,7 @@ async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
         outcome::finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::Accepted)
     ));
-    let stages: Value =
-        sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id=$1::uuid")
-            .bind(card)
-            .fetch_one(pool)
-            .await?;
-    assert_eq!(stages, json!(["done"]));
+    assert_eq!(card_stage(pool).await?, "done");
     Ok(())
 }
 
@@ -952,8 +1066,20 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
     run.owner_id = Some(fifth_owner.clone());
     fixture
         .attempt(&fifth_owner)
-        .open(&fixture.pool, &run, STARTED)
+        .open(
+            &fixture.pool,
+            &run,
+            STARTED,
+            Some(scarlett_runtime::fleet_config::RouteTier::Escalated),
+        )
         .await?;
+    let tier: Option<String> = sqlx::query_scalar(
+        "SELECT detail->>'tier' FROM scarlett.event WHERE kind = 'run_start' AND run_id = $1",
+    )
+    .bind(&fifth)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(tier.as_deref(), Some("escalated"));
     fixture
         .attempt(&fifth_owner)
         .stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error))
@@ -1462,6 +1588,7 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
                 started_at: Some(STARTED),
             },
             STARTED,
+            None,
         )
         .await?;
     assert!(!card_movable(&pool).await?);

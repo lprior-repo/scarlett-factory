@@ -72,6 +72,7 @@ impl AsyncTurn<'_, '_, '_> {
             .window(&self.config.provider, &self.config.model);
         let trigger = window.saturating_sub(settings.reserve_tokens);
         let keep = settings.keep_recent_tokens.min(trigger / 4);
+        let shortened = shorten_requests(chat, chat_limit).map_err(ControllerRoundError::Direct)?;
         let (mut chat_bytes, cleared) =
             clear_until_fits(chat, chat_limit).map_err(ControllerRoundError::Direct)?;
         let cut = if chat_bytes > chat_limit {
@@ -83,9 +84,9 @@ impl AsyncTurn<'_, '_, '_> {
             replace_history(chat, cut, DROPPED_HISTORY.to_owned());
             chat_bytes = serialized_size(chat).map_err(ControllerRoundError::Direct)?;
         }
-        if cleared > 0 || cut > 1 {
+        if shortened > 0 || cleared > 0 || cut > 1 {
             self.usage_anchor = None;
-            tracing::info!(cleared, dropped = cut - 1, model = %self.config.model, "oldest context removed to fit the request limit");
+            tracing::info!(shortened, cleared, dropped = cut - 1, model = %self.config.model, "oldest context removed to fit the request limit");
         }
         let report = evaluate_context_budget(
             chat,
@@ -251,6 +252,47 @@ fn replace_history(chat: &mut Vec<Value>, cut: usize, mut content: String) {
         content.push_str(latest);
     }
     chat.splice(1..cut, [json!({"role":"user","content":content})]);
+}
+
+fn shorten_requests(chat: &mut [Value], limit: usize) -> Result<usize, FactoryError> {
+    if serialized_size(&chat)? <= limit {
+        return Ok(0);
+    }
+    let mut shortened = 0;
+    for message in chat.iter_mut().filter(|message| message["role"] == "user") {
+        if serialized_size(&message["content"])? <= limit / 2 {
+            continue;
+        }
+        let Some(text) = message["content"].as_str() else {
+            continue;
+        };
+        let head = fitting_bytes(text.chars(), limit / 6);
+        let tail = text.len() - fitting_bytes(text.chars().rev(), limit / 6);
+        let content = format!(
+            "{}\n\n[{} bytes of this message were left out here because it is too long to read at once. Tell the user which part you could not read, and ask for it in smaller messages if you need it.]\n\n{}",
+            &text[..head],
+            tail - head,
+            &text[tail..]
+        );
+        message["content"] = Value::from(content);
+        shortened += 1;
+    }
+    Ok(shortened)
+}
+
+fn fitting_bytes(chars: impl Iterator<Item = char>, limit: usize) -> usize {
+    let mut json = 0;
+    chars
+        .take_while(|char| {
+            json += match char {
+                '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+                '\0'..='\u{1f}' => 6,
+                char => char.len_utf8(),
+            };
+            json <= limit
+        })
+        .map(char::len_utf8)
+        .sum()
 }
 
 /// Clears tool results, oldest first and unread ones last, until `chat` serializes to at most

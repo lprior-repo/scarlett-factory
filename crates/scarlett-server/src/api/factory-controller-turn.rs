@@ -11,9 +11,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rig_core::completion::Usage;
 use scarlett_core::contracts::model_selection::CredentialScope;
+use scarlett_core::contracts::open_decisions;
 use scarlett_core::failure::FailureClass;
 use scarlett_core::fleet::BlockReason;
-use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute};
+use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute, RouteTier};
 use scarlett_runtime::fleet_identity::FleetJobConfig;
 use scarlett_runtime::fleet_pressure::{PressureMonitor, PressureSnapshot};
 use scarlett_runtime::fleet_turn_lease::{
@@ -88,9 +89,13 @@ struct Dispatch<'a> {
 pub(in crate::units) struct FleetDispatchPlan {
     lane: FleetLaneConfig,
     route: FleetRoute,
+    tier: RouteTier,
 }
 
 impl FleetDispatchPlan {
+    pub(in crate::units) fn tier(&self) -> RouteTier {
+        self.tier
+    }
     pub(in crate::units) fn route_identity(
         &self,
     ) -> &scarlett_runtime::fleet_identity::ProviderIdentity {
@@ -114,6 +119,8 @@ pub(in crate::units) enum FleetPreflightError {
     UnsupportedIdentity,
     #[error("fleet resource pressure is not ready")]
     PressureDeferred { available_at_ms: i64 },
+    #[error("failed tries of this card could not be counted")]
+    FailedTries(#[from] scarlett_runtime::events::EventError),
 }
 
 #[derive(Debug)]
@@ -1025,10 +1032,29 @@ impl TurnRuntime {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
 
+    async fn failed_tries(
+        &self,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+        route: &FleetRoute,
+    ) -> Result<u32, scarlett_runtime::events::EventError> {
+        if !route.is_tiered() {
+            return Ok(0);
+        }
+        scarlett_runtime::events::failed_tries(
+            &self.pool,
+            &run.org_id,
+            &run.factory_project_id,
+            &run.work_item_id,
+            &run.role,
+        )
+        .await
+    }
+
     pub(in crate::units) fn fleet_preflight(
         &self,
         run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
         snapshot: &PressureSnapshot,
+        failed_tries: u32,
     ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
         let Some(config) = &self.fleet_config else {
             return Ok(None);
@@ -1043,6 +1069,7 @@ impl TurnRuntime {
             }
             Err(_) => return Err(FleetPreflightError::MissingRoute),
         };
+        let (tier, route) = route.choose(&run.work_item_id, failed_tries);
         let lane = config
             .lane(&run.factory_project_id)
             .ok_or(FleetPreflightError::MissingRoute)?;
@@ -1068,6 +1095,7 @@ impl TurnRuntime {
         Ok(Some(FleetDispatchPlan {
             lane: lane.clone(),
             route: route.clone(),
+            tier,
         }))
     }
 
@@ -1099,7 +1127,7 @@ impl TurnRuntime {
         Ok(monitor.snapshot(std::time::Instant::now()))
     }
 
-    pub(in crate::units) fn fleet_preflight_live(
+    pub(in crate::units) async fn fleet_preflight_live(
         &self,
         run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
     ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
@@ -1110,8 +1138,12 @@ impl TurnRuntime {
         let Some(lane) = lane else {
             return Ok(None);
         };
+        let route = lane
+            .route(&run.role)
+            .ok_or(FleetPreflightError::MissingRoute)?;
+        let failed_tries = self.failed_tries(run, route).await?;
         let snapshot = self.pressure_snapshot(lane)?;
-        self.fleet_preflight(run, &snapshot)
+        self.fleet_preflight(run, &snapshot, failed_tries)
     }
 
     pub(in crate::units) async fn reserve_fleet_turn(
@@ -1122,6 +1154,7 @@ impl TurnRuntime {
     ) -> Result<FleetAdmission, FleetAdmissionFailure> {
         let Some(plan) = self
             .fleet_preflight_live(run)
+            .await
             .map_err(FleetAdmissionFailure::Preflight)?
         else {
             return Ok(FleetAdmission::Unconfigured);
@@ -1269,13 +1302,17 @@ impl TurnRuntime {
         }
         let route = match fleet_run {
             Some(run) => match self.fleet_config.as_ref() {
-                Some(config) if config.lane(&run.factory_project_id).is_some() => Some(
-                    config
+                Some(config) if config.lane(&run.factory_project_id).is_some() => {
+                    let route = config
                         .configured_route_for_role(&run.factory_project_id, &run.role)
                         .map_err(|_| TurnReadinessError::MissingFleetRoute)?
-                        .ok_or(TurnReadinessError::MissingFleetRoute)?
-                        .clone(),
-                ),
+                        .ok_or(TurnReadinessError::MissingFleetRoute)?;
+                    let failed_tries = self
+                        .failed_tries(run, route)
+                        .await
+                        .map_err(|_| TurnReadinessError::Internal)?;
+                    Some(route.choose(&run.work_item_id, failed_tries).1)
+                }
                 _ => None,
             },
             None => None,
@@ -1287,7 +1324,7 @@ impl TurnRuntime {
                 thread: &session.thread,
                 session: session_id.as_ref(),
             },
-            route.as_ref(),
+            route,
             false,
         )
         .await
@@ -4123,18 +4160,31 @@ struct TurnTools {
 
 impl TurnTools {
     async fn settle_interactive(&mut self, name: &str, payload: Value, answer: Value) -> Value {
-        if name == "submit_plan"
-            && answer["action"] == "approved"
+        let approved = name == "submit_plan" && answer["action"] == "approved";
+        let settled = if approved {
+            match interactive::plan_decisions(&payload)
+                .and_then(|decisions| open_decisions::settle(decisions, answer.get("answers")))
+            {
+                Ok(settled) => settled,
+                Err(error) => {
+                    return json!({"toolId":name,"isError":true,"content":format!(
+                        "The plan was not approved, because its open decisions could not be settled: {error}. Submit it again.")});
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        if approved
             && let Some(report) = &mut self.outcome
             && let Err(error) = report
                 .tool
-                .approve_plan(&report.storage, &report.feed, &report.claim)
+                .approve_plan(&report.storage, &report.feed, &report.claim, &settled)
                 .await
         {
             tracing::warn!(%error, "failed to save approved plan phase exit");
             return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
         }
-        interactive::result(name, payload, answer)
+        interactive::result(name, payload, answer, &settled)
     }
 
     async fn attach_pull_request(&mut self, args: &Value, result: &mut Value) {
@@ -4222,7 +4272,11 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 return Some(prepared);
             };
             let approves = match &self.tools.outcome {
-                Some(report) if name == "submit_plan" => {
+                Some(report)
+                    if name == "submit_plan"
+                        && interactive::plan_decisions(&payload)
+                            .is_ok_and(|decisions| !open_decisions::needs_owner(&decisions)) =>
+                {
                     report.tool.auto_approves_plan(&report.storage).await
                 }
                 _ => false,

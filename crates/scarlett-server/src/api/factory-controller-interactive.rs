@@ -1,3 +1,4 @@
+use scarlett_core::contracts::open_decisions::{self, OpenDecision, SettledDecision};
 use scarlett_runtime::turn::{controller_chat::CancelFlag, controller_turn::InteractiveTool};
 use serde_json::{Value, json};
 
@@ -230,6 +231,10 @@ impl InteractiveTools {
     }
 
     async fn plan(&self, args: &Value) -> InteractiveTool {
+        let decisions = match open_decisions::parse(&args["openDecisions"]) {
+            Ok(decisions) => decisions,
+            Err(message) => return reject(&message),
+        };
         #[cfg(target_os = "linux")]
         if let Some(workspace) = &self.workspace
             && let Some(path) = args["path"].as_str()
@@ -240,9 +245,11 @@ impl InteractiveTools {
             && let Some(plan) = workspace.capture(relative, PLAN_LIMIT).await
             && !plan.trim().is_empty()
         {
-            return InteractiveTool::Suspend(json!({"path":path,"plan":plan}));
+            return InteractiveTool::Suspend(
+                json!({"path":path,"plan":plan,"openDecisions":decisions}),
+            );
         }
-        let _ = args;
+        let _ = decisions;
         reject(
             "Submit a nonempty UTF-8 Markdown file directly under .artifacts/plans/ in the session workspace.",
         )
@@ -253,16 +260,31 @@ fn reject(message: &str) -> InteractiveTool {
     InteractiveTool::Result(json!({"content":message,"isError":true}))
 }
 
-pub(super) fn result(name: &str, payload: Value, answer: Value) -> Value {
+pub(super) fn plan_decisions(payload: &Value) -> Result<Vec<OpenDecision>, String> {
+    match &payload["openDecisions"] {
+        Value::Null => Ok(Vec::new()),
+        decisions => open_decisions::parse(decisions),
+    }
+}
+
+pub(super) fn result(
+    name: &str,
+    payload: Value,
+    answer: Value,
+    settled: &[SettledDecision],
+) -> Value {
     if name != "submit_plan" {
         return json!({"answer":answer});
     }
     let approved = answer["action"] == "approved";
-    let content = if approved {
+    let content = if !approved {
+        "Plan not approved. Revise the plan according to the user's feedback before resubmitting."
+    } else if settled.is_empty() {
         "Plan approved. Proceed with the reviewed plan."
     } else {
-        "Plan not approved. Revise the plan according to the user's feedback before resubmitting."
+        "Plan approved. Proceed with the reviewed plan. Where an answer in settledDecisions differs from the plan, the answer wins."
     };
-    json!({"toolId":name,"content":content,"isError":false,"planApproved":approved,
-        "submittedPlan":{"path":payload["path"],"plan":payload["plan"],"action":answer["action"],"feedback":answer["feedback"]}})
+    json!({"toolId":name,"content":content,"isError":false,"planApproved":approved,"settledDecisions":settled,
+        "submittedPlan":{"path":payload["path"],"plan":payload["plan"],"action":answer["action"],
+            "feedback":answer["feedback"],"answers":answer["answers"]}})
 }

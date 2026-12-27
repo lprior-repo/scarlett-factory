@@ -4,6 +4,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
+use crate::fleet_config::RouteTier;
 use crate::pg::factory_open_runs::FactoryOpenRun;
 
 /// The largest value `scarlett.event.cost_usd`, a `numeric(14, 6)`, can hold.
@@ -186,8 +187,8 @@ fn timestamp(at_ms: i64) -> Result<DateTime<Utc>, EventError> {
 }
 
 const INSERT_SQL: &str = "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, \
-work_item_id, run_id, role, attempt, outcome, failure_class, model, tokens, cost_usd) \
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::float8::numeric) \
+work_item_id, run_id, role, attempt, outcome, failure_class, model, tokens, cost_usd, detail) \
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::float8::numeric, $15) \
 ON CONFLICT (idem_key) DO NOTHING";
 
 pub async fn record_run_start(
@@ -196,15 +197,41 @@ pub async fn record_run_start(
     at_ms: i64,
     model: Option<&str>,
 ) -> Result<bool, EventError> {
-    record_run_start_on(pool, run, at_ms, model).await
+    record_run_start_on(pool, run, at_ms, model, None).await
+}
+
+pub async fn failed_tries(
+    pool: &PgPool,
+    org_id: &str,
+    factory_project_id: &str,
+    work_item_id: &str,
+    role: &str,
+) -> Result<u32, EventError> {
+    let failed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett.event WHERE kind = 'run_end' AND org_id = $1 \
+         AND factory_project_id = $2 AND work_item_id = $3 AND role = $4 \
+         AND outcome = 'error' AND failure_class = $5 AND id > COALESCE(( \
+             SELECT max(id) FROM scarlett.event WHERE kind = 'run_end' AND org_id = $1 \
+             AND factory_project_id = $2 AND work_item_id = $3 AND role = $4 \
+             AND outcome = 'complete'), 0)",
+    )
+    .bind(org_id)
+    .bind(factory_project_id)
+    .bind(work_item_id)
+    .bind(role)
+    .bind(FailureClass::ModelCapability.code())
+    .fetch_one(pool)
+    .await?;
+    Ok(u32::try_from(failed).unwrap_or(u32::MAX))
 }
 
 pub async fn audit_run_start(
     tx: &mut Transaction<'_, Postgres>,
     run: &Run<'_>,
     at_ms: i64,
+    tier: Option<RouteTier>,
 ) -> Result<(), EventError> {
-    if record_run_start_on(&mut **tx, run, at_ms, None).await? {
+    if record_run_start_on(&mut **tx, run, at_ms, None, tier).await? {
         Ok(())
     } else {
         Err(EventError::AuditConflict(run.run_id.to_owned()))
@@ -216,6 +243,7 @@ async fn record_run_start_on<'e>(
     run: &Run<'_>,
     at_ms: i64,
     model: Option<&str>,
+    tier: Option<RouteTier>,
 ) -> Result<bool, EventError> {
     let at = timestamp(at_ms)?;
     let done = sqlx::query(INSERT_SQL)
@@ -233,6 +261,7 @@ async fn record_run_start_on<'e>(
         .bind(model)
         .bind(None::<i64>)
         .bind(None::<f64>)
+        .bind(tier.map_or_else(|| json!({}), |tier| json!({"tier": tier.code()})))
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
@@ -320,6 +349,7 @@ async fn insert_run_end<'e>(
         .bind(end.and_then(|end| end.model))
         .bind(usage.and_then(|usage| usage.tokens))
         .bind(usage.and_then(|usage| usage.cost_usd))
+        .bind(json!({}))
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)

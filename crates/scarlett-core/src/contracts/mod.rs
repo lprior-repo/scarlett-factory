@@ -28,6 +28,7 @@ pub mod gitlab_webhook_request;
 pub mod goal;
 pub mod js_json;
 pub mod model_selection;
+pub mod open_decisions;
 pub mod provider_error;
 pub mod provider_merge;
 pub mod provider_model_id;
