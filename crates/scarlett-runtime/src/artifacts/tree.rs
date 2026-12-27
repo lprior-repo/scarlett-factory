@@ -901,9 +901,9 @@ mod tests {
             b"private tree child"
         );
         for error in [
-            store.get_tree_scoped(&tree_digest, &other_access),
-            store.get_scoped(&tree_digest, &other_access),
-            store.get_scoped(&child_digest, &other_access),
+            store.get_tree_scoped(&tree_digest, &other_access).map(|_| ()),
+            store.get_scoped(&tree_digest, &other_access).map(|_| ()),
+            store.get_scoped(&child_digest, &other_access).map(|_| ()),
         ]
         .into_iter()
         .map(Result::err)
