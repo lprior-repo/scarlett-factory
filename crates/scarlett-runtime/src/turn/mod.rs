@@ -10,7 +10,6 @@ pub mod controller_rows;
 pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
-pub mod default_model;
 mod http_endpoint;
 pub mod http_provider;
 pub(crate) mod http_transport;

@@ -557,7 +557,7 @@ async fn manual_run_start_replays_durable_receipt_after_binding_completion() -> 
 }
 
 #[tokio::test]
-async fn manual_run_start_rejects_legacy_completed_key_after_schema_upgrade() -> TestResult {
+async fn manual_run_start_rejects_older_completed_key_after_schema_upgrade() -> TestResult {
     let fx = fixture().await?;
     seed_registered_run_target(&fx.pool).await?;
     crate::units::factory_intake_registry::registry_snapshot(&fx.pool, "local", PROJECT).await?;
@@ -608,7 +608,7 @@ async fn manual_run_start_rejects_legacy_completed_key_after_schema_upgrade() ->
     assert_eq!(conflict["error"], "legacy_run_start_conflict");
     assert_eq!(
         conflict["message"],
-        crate::units::factory_manual_run_start::LEGACY_CONFLICT_MESSAGE
+        crate::units::factory_manual_run_start::OLDER_CONFLICT_MESSAGE
     );
     let (stored_revision, bindings, starts): (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT revision::bigint FROM factory_board_items \

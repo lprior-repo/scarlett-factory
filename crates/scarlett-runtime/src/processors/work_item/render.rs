@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::boards::Board;
 use crate::boards::semantics::board_for_work_item;
 use scarlett_core::board_engine::board_events::author_trusted;
+use scarlett_core::contracts::open_decisions;
 use serde_json::Value;
 
 use super::fields::{commit_sha, count, session_url, text};
@@ -129,6 +130,9 @@ pub fn render_work_item(input: &RenderInput<'_>) -> Result<String, Thrown> {
         Some(at) => format!("Plan approved: yes, {at}"),
         None => "Plan approved: no".to_owned(),
     });
+    if let Some(decisions) = field(metadata, "openDecisions") {
+        state.extend(open_decisions::describe(decisions));
+    }
     let rounds = count(field(metadata, "selfReviewRounds")).unwrap_or(0.0);
     let self_verdict = text(field(metadata, "selfReviewVerdict"));
     if self_verdict.is_some() || rounds > 0.0 {

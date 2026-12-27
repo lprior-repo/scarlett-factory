@@ -1040,7 +1040,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
 }
 
 #[tokio::test]
-async fn mounted_legacy_and_saved_message_content_is_searchable_and_readable()
+async fn mounted_older_and_saved_message_content_is_searchable_and_readable()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     let thread_id = "mounted-message-content-thread";

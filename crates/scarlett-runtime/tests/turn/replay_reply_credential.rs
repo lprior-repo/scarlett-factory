@@ -1,6 +1,4 @@
-use std::cell::RefCell;
 use std::error::Error;
-use std::rc::Rc;
 
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::credential_policy::resolve_authenticated_credential_tenant;
@@ -66,58 +64,6 @@ impl CredentialAuthority for Authority {
     }
 }
 
-struct EffectAuthority {
-    events: Rc<RefCell<Vec<String>>>,
-    tenant_result: Result<Option<Tenant>, FactoryError>,
-    store_error: Option<FactoryError>,
-}
-
-impl CredentialAuthority for EffectAuthority {
-    type Store = EffectStore;
-
-    fn tenant(&self, _ctx: &RequestContext<'_>) -> Result<Option<Tenant>, FactoryError> {
-        self.tenant_result.clone()
-    }
-
-    fn store(&self, _ctx: &RequestContext<'_>) -> Result<Option<Self::Store>, FactoryError> {
-        self.events.borrow_mut().push("store-provider".to_owned());
-        if let Some(error) = &self.store_error {
-            return Err(error.clone());
-        }
-        Ok(Some(EffectStore {
-            events: Rc::clone(&self.events),
-        }))
-    }
-}
-
-struct EffectStore {
-    events: Rc<RefCell<Vec<String>>>,
-}
-
-impl CredentialStore for EffectStore {
-    fn get(&self, credential_id: &str) -> Result<Option<StoredCredential>, FactoryError> {
-        self.events
-            .borrow_mut()
-            .push(format!("get:{credential_id}"));
-        match credential_id {
-            "anthropic" => Ok(Some(StoredCredential {
-                credential_type: "api_key".to_owned(),
-            })),
-            "openai-codex" => Err(FactoryError::new("first-store-error")),
-            "xai" => Err(FactoryError::new("later-store-error")),
-            _ => Ok(None),
-        }
-    }
-}
-
-fn user_tenant() -> Tenant {
-    Tenant {
-        org_id: Some("org_1".to_owned()),
-        user_id: "u1".to_owned(),
-        credential_scope: CredentialScope::User,
-    }
-}
-
 fn user_value() -> Value {
     json!({"id": "u1", "organizationId": "org_1"})
 }
@@ -154,25 +100,6 @@ fn credential_scenario(name: &str) -> Option<(Authority, Option<Value>)> {
     }
 }
 
-fn run_credential_json(credential: &RunCredential) -> Value {
-    let mut out = json!({"label": credential.label});
-    if let Some(owner) = &credential.owner_id {
-        out["ownerId"] = json!(owner);
-    }
-    out
-}
-
-fn sample_messages() -> Vec<Value> {
-    vec![
-        json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic"}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic", "credentialLabel": "kept"}}}),
-        json!({"role": "user", "content": {"metadata": {"provider": "anthropic"}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": 3}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": "openai.responses"}}}),
-        json!({"role": "assistant", "content": {}}),
-    ]
-}
-
 #[test]
 fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResult {
     let (authority, user) =
@@ -206,8 +133,4 @@ fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResul
         "reply stamping must leave a retired scarlett provider unannotated"
     );
     Ok(())
-}
-
-fn effect_trace_json(events: &Rc<RefCell<Vec<String>>>) -> Value {
-    Value::Array(events.borrow().iter().cloned().map(Value::String).collect())
 }

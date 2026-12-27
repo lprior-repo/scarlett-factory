@@ -15,7 +15,7 @@ pub const PATH_FIELDS: [&str; 7] = [
     "destination",
 ];
 
-pub const LEGACY_REMINDER_METADATA_KEY: &str = "dynamicAgentsMdReminder";
+pub const OLDER_REMINDER_METADATA_KEY: &str = "dynamicAgentsMdReminder";
 
 fn is_record(value: &Value) -> bool {
     value.is_object() || value.is_array()
@@ -47,7 +47,7 @@ pub fn metadata_reminder_path(message: &Value) -> Result<Option<String>, String>
     };
     let reminder = [
         metadata.get("systemReminder"),
-        metadata.get(LEGACY_REMINDER_METADATA_KEY),
+        metadata.get(OLDER_REMINDER_METADATA_KEY),
         metadata.get("signal").and_then(|s| s.get("attributes")),
     ]
     .into_iter()

@@ -457,10 +457,8 @@ fn status_input(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::request::{Part, Turn, provider_request_with_key};
-    use super::super::sha256_hex;
+
     use super::*;
-    use scarlett_runtime::turn::turn_wire::WireKind;
 
     #[test]
     fn configured_thresholds_change_observation_and_reflection_windows()

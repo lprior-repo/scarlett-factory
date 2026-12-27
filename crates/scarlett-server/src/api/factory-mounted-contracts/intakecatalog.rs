@@ -314,7 +314,7 @@ async fn intake_requests_do_not_create_schema_before_boot_migration() -> TestRes
 }
 
 #[tokio::test]
-async fn intake_upgrade_migrates_legacy_state_before_request_handling() -> TestResult {
+async fn intake_upgrade_migrates_older_state_before_request_handling() -> TestResult {
     let fx = fixture().await?;
     seed_catalog(&fx.pool).await?;
     sqlx::query(
@@ -350,10 +350,10 @@ async fn intake_upgrade_migrates_legacy_state_before_request_handling() -> TestR
         migrated["github"],
         json!({"enabled":true,"sourceIds":["legacy"]})
     );
-    let legacy_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM intake_settings")
+    let older_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM intake_settings")
         .fetch_one(&fx.pool)
         .await?;
-    assert_eq!(legacy_rows, 1);
+    assert_eq!(older_rows, 1);
     let copied: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM intake_source_subscriptions WHERE org_id='local' AND integration_id='github' AND source_id='legacy-repo' AND factory_project_id=$1 AND created_by_user_id='legacy-user'",
     )

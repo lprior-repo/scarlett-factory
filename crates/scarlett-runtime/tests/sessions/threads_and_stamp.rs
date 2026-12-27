@@ -85,8 +85,8 @@ fn list_keeps_own_and_stamped_only_under_memory_resource() {
     let s = session(Visibility::Org);
     let own = thread("s1", "f1");
     let stamped = vec![thread("t1", "f1"), thread("t2", "u1")];
-    let legacy = vec![thread("s1", "legacy-sid-resource")];
-    let listed = list_factory_session_threads(&s, Some(&own), false, &stamped, &legacy);
+    let older_data = vec![thread("s1", "legacy-sid-resource")];
+    let listed = list_factory_session_threads(&s, Some(&own), false, &stamped, &older_data);
     let ids: Vec<&str> = listed.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, vec!["s1", "t1"]);
     assert_eq!(

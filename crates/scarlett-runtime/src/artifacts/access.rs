@@ -150,9 +150,6 @@ fn invalid_binding<T>() -> io::Result<T> {
     Err(binding_error())
 }
 
-#[cfg(test)]
-use ring::signature::KeyPair;
-
 fn update_component_bytes(payload: &mut Vec<u8>, value: &str) {
     payload.extend_from_slice(&(value.len() as u64).to_be_bytes());
     payload.extend_from_slice(value.as_bytes());

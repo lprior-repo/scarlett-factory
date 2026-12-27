@@ -1445,8 +1445,9 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .fetch_one(&storage.pool)
     .await?;
     assert_eq!(phase_outcome, None, "a denied tool must not execute");
-    // The two provider requests above and the refused one were charged to the
-    // kickoff's durable budget, which a retried attempt of the same pending start resumes.
+    // The two provider requests above, the two refused ones and the one the grant could
+    // not pay for were charged to the kickoff's durable budget, which a retried attempt
+    // of the same pending start resumes.
     let rounds = i64::try_from(super::MAX_STEPS)?;
     let budget: (i64, i64) = sqlx::query_as(
         "SELECT initial_rounds, remaining_rounds FROM public.scarlett_controller_turn_budgets \
@@ -1457,7 +1458,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .bind(format!("factory-kickoff:{ROLE_PENDING}"))
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(budget, (rounds, rounds - 3));
+    assert_eq!(budget, (rounds, rounds - 5));
     Ok(())
 }
 
@@ -2105,4 +2106,20 @@ fn turn_session_id_is_bounded_deterministic_and_router_safe() {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
     );
+}
+
+#[test]
+fn unreviewed_complete_fails_only_on_complete_with_verdict_offered() {
+    use scarlett_runtime::turn::controller_turn::TurnTerminalReason as T;
+    assert!(super::unreviewed_complete(T::Complete, true, false));
+    assert!(!super::unreviewed_complete(T::Complete, true, true));
+    assert!(!super::unreviewed_complete(T::Complete, false, false));
+    for terminal in [
+        T::BudgetExhausted,
+        T::Aborted,
+        T::ProviderError,
+        T::Detached,
+    ] {
+        assert!(!super::unreviewed_complete(terminal, true, false));
+    }
 }

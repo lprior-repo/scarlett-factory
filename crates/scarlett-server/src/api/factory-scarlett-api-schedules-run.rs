@@ -41,7 +41,7 @@ pub(super) async fn handle(
             };
             native_json(status, json!({"error":rejection.message()}), headers)
         }
-        Ok(ManualRun::LegacyFailure(error)) => {
+        Ok(ManualRun::OlderFailure(error)) => {
             native_json(StatusCode::BAD_REQUEST, json!({"error":error}), headers)
         }
         Err(error) => {
@@ -55,7 +55,7 @@ enum ManualRun {
     Accepted(Value),
     NotFound,
     Rejected(schedule_agent::AdmissionRejection),
-    LegacyFailure(&'static str),
+    OlderFailure(&'static str),
 }
 
 async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::Result<ManualRun> {
@@ -88,9 +88,9 @@ async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::
             return Ok(ManualRun::Rejected(rejection));
         }
     } else if schedule_agent::is_agent(&row) {
-        let error = schedule_agent::legacy_failure(&row.target.0);
+        let error = schedule_agent::older_failure(&row.target.0);
         transaction.rollback().await?;
-        return Ok(ManualRun::LegacyFailure(error));
+        return Ok(ManualRun::OlderFailure(error));
     } else {
         sqlx::query(schedule_agent::STORE_PG_DEADLINE)
             .execute(&mut *transaction)

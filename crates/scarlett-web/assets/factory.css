@@ -751,6 +751,9 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .onboarding-confirm button { justify-self: start; }
 .tool-approval { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--accent); border-radius: .7rem; overflow-wrap: anywhere; }
 .tool-approval :is(h2, p, pre) { margin: 0; }
+.tool-approval label:not(:has(> input)) { display: grid; gap: var(--xs); font-weight: 600; }
+.tool-approval label > small { font-weight: 400; color: var(--muted); }
+.tool-approval label > textarea { width: 100%; min-width: 0; resize: vertical; font-weight: 400; }
 .tool-approval pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; padding: .7rem; background: var(--canvas); }
 .decision-item { display: block; margin-block: .25rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 

@@ -831,8 +831,15 @@ async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric(
         json_body(response, StatusCode::OK).await?,
         json!({"success":true})
     );
-    assert_eq!(describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
-               Some(format!("Vector index {dot:?} does not exist in this store; legacy relations are not adopted").as_str()));
+    assert_eq!(
+        describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
+        Some(
+            format!(
+                "Vector index {dot:?} does not exist in this store; legacy relations are not adopted"
+            )
+            .as_str()
+        )
+    );
     post(
         &router,
         "create-index",
@@ -973,7 +980,7 @@ async fn missing_extension_is_not_installed_by_vector_startup() -> Result<(), Bo
 }
 
 #[tokio::test]
-async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> {
+async fn unconfigured_store_keeps_older_shapes() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(false).await?;
     let response = request(&router, Method::GET, "/api/vectors", None).await?;
     assert_eq!(

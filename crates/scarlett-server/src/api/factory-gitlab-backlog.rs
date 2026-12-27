@@ -22,7 +22,8 @@ const NEXT: &str = r#"SELECT r.id::text, i.provider_metadata->>'host', r.externa
 const SUBSCRIBED: &str = "SELECT factory_project_id FROM intake_source_subscriptions
  WHERE org_id='local' AND integration_id='gitlab' AND source_id=$1 AND factory_project_id=ANY($2)";
 
-const STORED_HEADS: &str = "SELECT s.external_id, b.metadata->>'pullRequestHeadSha'
+const STORED_HEADS: &str = "SELECT s.external_id, b.metadata->>'pullRequestHeadSha',
+    COALESCE(s.metadata->>'draft', b.metadata->>'draft')
  FROM factory_work_item_sources s
  JOIN factory_board_items b ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id
    AND b.work_item_id=s.work_item_id
@@ -44,10 +45,8 @@ struct Cursor {
     handled: HashMap<String, tokio::time::Instant>,
 }
 
-/// Builds the webhook GitLab would have sent for an open, non-draft merge
-/// request, as a newly opened one.
 fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitLabWebhook> {
-    if mr["state"] != "opened" || mr["draft"] == true || mr["work_in_progress"] == true {
+    if mr["state"] != "opened" {
         return None;
     }
     let iid = mr["iid"].as_u64().filter(|iid| *iid > 0)?;
@@ -70,7 +69,10 @@ fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitL
         attributes.insert(key.into(), mr[key].clone());
     }
     attributes.insert("action".into(), json!("open"));
-    attributes.insert("draft".into(), json!(false));
+    let draft = mr["draft"]
+        .as_bool()
+        .unwrap_or(mr["work_in_progress"] == true);
+    attributes.insert("draft".into(), json!(draft));
     attributes.insert("url".into(), mr["web_url"].clone());
     attributes.insert("author_id".into(), mr["author"]["id"].clone());
     attributes.insert("last_commit".into(), json!({"id": sha}));
@@ -93,21 +95,29 @@ fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitL
 }
 
 /// Turns an opened event into what the stored cards still need: `None` when
-/// every card already has this head, an update when one has another head.
+/// every card already has this head and readiness, an update otherwise.
 fn against_cards(
     mut event: ParsedGitLabWebhook,
-    stored: &[Option<String>],
+    stored: &[Option<(String, bool)>],
 ) -> Option<ParsedGitLabWebhook> {
     if stored.is_empty() {
         return Some(event);
     }
     let attributes = &mut event.payload["object_attributes"];
     let head = attributes["last_commit"]["id"].as_str().unwrap_or_default();
-    let stale = stored.iter().find(|old| {
-        old.as_deref()
-            .is_none_or(|old| !old.eq_ignore_ascii_case(head))
-    })?;
-    if let Some(old) = stale {
+    let draft = attributes["draft"].as_bool().unwrap_or_default();
+    let missing = stored.iter().any(|card| match card {
+        None => true,
+        Some((old, was_draft)) => !old.eq_ignore_ascii_case(head) || (*was_draft && !draft),
+    });
+    if !missing {
+        return None;
+    }
+    if let Some(old) = stored
+        .iter()
+        .filter_map(|card| card.as_ref().map(|(sha, _)| sha))
+        .find(|old| !old.eq_ignore_ascii_case(head))
+    {
         attributes["oldrev"] = json!(old);
     }
     attributes["action"] = json!("update");
@@ -176,16 +186,33 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Par
         cursor.repository = key;
         cursor.page = page.checked_add(1).ok_or("GitLab page overflow")?;
     }
-    let events: Vec<(String, ParsedGitLabWebhook)> = listed
-        .iter()
-        .filter_map(|mr| {
-            let event = opened(mr, &host, project_id, &slug)?;
-            let (key, _) = gitlab_mr_target(&event, &host)?;
-            Some((format!("pull-request:{key}"), event))
-        })
-        .collect();
+    let mut events: Vec<(String, ParsedGitLabWebhook)> = Vec::new();
+    for mr in &listed {
+        let Some(event) = opened(mr, &host, project_id, &slug) else {
+            continue;
+        };
+        let Some((key, _)) = gitlab_mr_target(&event, &host) else {
+            continue;
+        };
+        let source = format!("pull-request:{key}");
+        if event.payload["object_attributes"]["draft"] == true {
+            let stored_card: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources
+                 WHERE org_id='local' AND factory_project_id=ANY($1) AND integration_id='gitlab'
+                   AND source_type='pull-request' AND external_id=$2)",
+            )
+            .bind(&projects)
+            .bind(&source)
+            .fetch_one(pool)
+            .await?;
+            if !stored_card {
+                continue;
+            }
+        }
+        events.push((source, event));
+    }
     let keys: Vec<&str> = events.iter().map(|(key, _)| key.as_str()).collect();
-    let stored: Vec<(String, Option<String>)> = sqlx::query_as(STORED_HEADS)
+    let stored: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(STORED_HEADS)
         .bind(&projects)
         .bind(&keys)
         .fetch_all(pool)
@@ -193,12 +220,15 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Par
     Ok(events
         .into_iter()
         .filter_map(|(key, event)| {
-            let heads: Vec<Option<String>> = stored
+            let cards: Vec<Option<(String, bool)>> = stored
                 .iter()
-                .filter(|(card, _)| *card == key)
-                .map(|(_, head)| head.clone())
+                .filter(|(card, _, _)| *card == key)
+                .map(|(_, head, draft)| {
+                    head.clone()
+                        .map(|head| (head, draft.as_deref() == Some("true")))
+                })
                 .collect();
-            against_cards(event, &heads)
+            against_cards(event, &cards)
         })
         .collect())
 }

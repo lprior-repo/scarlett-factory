@@ -13,13 +13,13 @@ pub(super) struct Attachment<'a> {
     pub data: Cow<'a, str>,
     pub mime: &'a str,
     pub name: Option<&'a str>,
-    pub legacy: bool,
+    pub older_data: bool,
 }
 
 impl<'a> Attachment<'a> {
     pub fn parse(part: &'a Value, image: bool) -> Result<Self, String> {
         let field = |key: &str| part[key].as_str().filter(|s| !s.is_empty());
-        let legacy = !image && field("mediaType").is_none() && field("mimeType").is_some();
+        let older_data = !image && field("mediaType").is_none() && field("mimeType").is_some();
         let mime = if image {
             field("mediaType").unwrap_or("image/jpeg")
         } else {
@@ -29,25 +29,25 @@ impl<'a> Attachment<'a> {
         };
         let name = if image { None } else { field("filename") };
         let data = match part.get("data").or_else(|| part.get("image")) {
-            None if legacy => Cow::Borrowed(""),
+            None if older_data => Cow::Borrowed(""),
             None => Cow::Borrowed(
                 part["url"]
                     .as_str()
                     .ok_or("Invalid AIV5 data part in getDataStringFromAIV5DataPart")?,
             ),
-            Some(data) => inline_data(data, mime, legacy)?,
+            Some(data) => inline_data(data, mime, older_data)?,
         };
         Ok(Self {
             data,
             mime,
             name,
-            legacy,
+            older_data,
         })
     }
 
     pub fn message_part(&self, mut fields: Value) -> Value {
         fields["type"] = json!("file");
-        fields["data"] = if self.legacy && fields.get("mediaType").is_some() {
+        fields["data"] = if self.older_data && fields.get("mediaType").is_some() {
             json!(normalize_data(&self.data, self.mime))
         } else {
             json!(self.data)
@@ -133,7 +133,7 @@ impl<'a> Attachment<'a> {
     }
 }
 
-fn inline_data<'a>(value: &'a Value, mime: &str, legacy: bool) -> Result<Cow<'a, str>, String> {
+fn inline_data<'a>(value: &'a Value, mime: &str, older_data: bool) -> Result<Cow<'a, str>, String> {
     let data = match value["type"].as_str() {
         Some("text") if value["text"].is_string() => {
             let text = value["text"].as_str().unwrap_or_default();
@@ -153,7 +153,7 @@ fn inline_data<'a>(value: &'a Value, mime: &str, legacy: bool) -> Result<Cow<'a,
     let data = data
         .as_str()
         .ok_or("Unrecognized file data in message part")?;
-    Ok(if legacy {
+    Ok(if older_data {
         Cow::Borrowed(data)
     } else {
         normalize_data(data, mime)

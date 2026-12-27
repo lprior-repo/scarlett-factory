@@ -73,7 +73,7 @@ struct ForeignKey {
 
 /// Returns how many tables of the old server were found and dealt with.
 pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupSchemaError> {
-    let legacy: Vec<(String, bool)> = sqlx::query_as(
+    let older_data: Vec<(String, bool)> = sqlx::query_as(
         "SELECT suffix, to_regclass('public.scarlett_' || suffix) IS NOT NULL
          FROM unnest($1::text[]) AS suffix
          JOIN pg_class c ON c.oid = to_regclass('public.mastra_' || suffix)
@@ -83,14 +83,14 @@ pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupS
     .bind(RENAMED_TABLES.as_slice())
     .fetch_all(&mut *connection)
     .await?;
-    if legacy.is_empty() {
+    if older_data.is_empty() {
         return Ok(0);
     }
 
     let mut moving = Vec::new();
     let mut empty = Vec::new();
     let mut conflicts = Vec::new();
-    for (suffix, both_exist) in &legacy {
+    for (suffix, both_exist) in &older_data {
         let (old, new) = (format!("mastra_{suffix}"), format!("scarlett_{suffix}"));
         lock(connection, &old).await?;
         if !both_exist {
@@ -136,7 +136,7 @@ pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupS
         )
         .await?;
     }
-    let renamed: Vec<String> = legacy
+    let renamed: Vec<String> = older_data
         .iter()
         .map(|(suffix, _)| format!("public.scarlett_{suffix}"))
         .collect();
@@ -168,7 +168,7 @@ pub(super) async fn run(connection: &mut PgConnection) -> Result<usize, StartupS
             execute(connection, &definition).await?;
         }
     }
-    Ok(legacy.len())
+    Ok(older_data.len())
 }
 
 async fn execute(connection: &mut PgConnection, statement: &str) -> Result<(), sqlx::Error> {

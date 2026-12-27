@@ -95,28 +95,4 @@ mod tests {
             include_str!("../provider_registry_golden/provider-types.sha256").trim_end()
         );
     }
-
-    fn oracle_providers() -> Map<String, Value> {
-        json!({
-            "openai": {"name": "OpenAI", "models": ["gpt-4o", "gpt-4o-mini"], "gateway": "models.dev", "url": "https://api.openai.com/v1"},
-            "my-provider": {"name": "Mine", "models": ["a"], "gateway": "netlify"},
-            "moonshotai/x": {"name": "X", "models": ["m1", "m2"], "gateway": "models.dev"},
-            "long-provider": {"name": "Long", "models": (0..12).map(|i| format!("model-number-{i}")).collect::<Vec<_>>(), "gateway": "models.dev"}
-        })
-        .as_object()
-        .cloned()
-        .unwrap_or_default()
-    }
-
-    fn oracle_models() -> Map<String, Value> {
-        json!({
-            "openai": ["gpt-4o", "gpt-4o-mini"],
-            "my-provider": ["a"],
-            "moonshotai/x": ["m1", "m2"],
-            "long-provider": (0..12).map(|i| format!("model-number-{i}")).collect::<Vec<_>>()
-        })
-        .as_object()
-        .cloned()
-        .unwrap_or_default()
-    }
 }

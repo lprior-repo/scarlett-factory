@@ -291,9 +291,10 @@ fn render_view(
     match item.and_then(|id| cards.get(id)) {
         Some(card) => {
             let targets = move_targets(board_id, board, &card.stages);
+            let reenter = reenter_target(board_id, board, &card.stages);
             rsx! {
                 CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
-            card: (**card).clone(), targets, phases: board.phases.clone(), settlements: actions.settlements,
+            card: (**card).clone(), targets, reenter, phases: board.phases.clone(), settlements: actions.settlements,
             card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
         }
         None => rsx! {
@@ -330,6 +331,33 @@ fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
 
 pub(super) fn render_queue_badge(position: u64) -> Element {
     rsx! { span { class: "run-queue-badge", "Queued (#{position})" } }
+}
+
+fn reenter_target(board_id: &str, board: &api::Board, stages: &[String]) -> Option<api::Phase> {
+    if board_id == "review" && board.source == api::BoardSource::Builtin {
+        return None;
+    }
+    let [stage] = stages else {
+        return None;
+    };
+    board
+        .phases
+        .iter()
+        .find(|phase| {
+            phase.key == *stage
+                && phase.kind == api::PhaseKind::Working
+                && phase.runner.as_ref().is_some_and(|runner| {
+                    runner
+                        .context
+                        .as_deref()
+                        .is_some_and(|context| matches!(context, "work" | "review"))
+                        && runner
+                            .skill
+                            .as_deref()
+                            .is_some_and(|skill| !skill.trim().is_empty())
+                })
+        })
+        .cloned()
 }
 
 fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<api::Phase> {
@@ -450,8 +478,14 @@ enum MoveStatus {
     Failed(String),
 }
 
-async fn submit_move(project: &str, board: &str, item: &(String, u64), stage: &str) -> MoveStatus {
-    match api::move_card(project, board, &item.0, item.1, stage).await {
+async fn submit_move(
+    project: &str,
+    board: &str,
+    item: &(String, u64),
+    stage: &str,
+    reenter: bool,
+) -> MoveStatus {
+    match api::move_card(project, board, &item.0, item.1, stage, reenter).await {
         Ok(api::MoveResponse::Settled { result }) => move_status(&result),
         Ok(api::MoveResponse::Pending { input_id }) => MoveStatus::Waiting(input_id),
         Err(error) => MoveStatus::Failed(error.to_string()),
@@ -479,6 +513,7 @@ fn CardDetails(
     board_id: String,
     card: ReadSignal<api::Card>,
     targets: ReadSignal<Vec<api::Phase>>,
+    reenter: Option<api::Phase>,
     phases: Vec<api::Phase>,
     settlements: Signal<VecDeque<feed::Settlement>>,
     card_refresh: u64,
@@ -529,8 +564,8 @@ fn CardDetails(
             }
             if card.read().stages.len() != 1 {
                 p { class: "muted", "Moving a work item requires a single active stage." }
-            } else if !targets.read().is_empty() {
-                MoveForm { project_id, board_id, card, targets, status, on_refresh, submitting }
+            } else if !targets.read().is_empty() || reenter.is_some() {
+                MoveForm { project_id, board_id, card, targets, reenter, status, on_refresh, submitting }
             }
             match status() {
                 MoveStatus::Failed(message) => rsx! { ErrorNotice { message } },
@@ -549,6 +584,7 @@ fn MoveForm(
     board_id: String,
     card: ReadSignal<api::Card>,
     targets: ReadSignal<Vec<api::Phase>>,
+    reenter: ReadSignal<Option<api::Phase>>,
     mut status: Signal<MoveStatus>,
     on_refresh: EventHandler<()>,
     submitting: bool,
@@ -562,9 +598,10 @@ fn MoveForm(
                 async move {
                     if matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_)) { return; }
                     let Some(stage) = form_text(&event, "phase").filter(|value| !value.is_empty()) else { return; };
+                    let reenter = reenter.read().as_ref().is_some_and(|phase| phase.key == stage);
                     status.set(MoveStatus::Sending);
                     let item = card.with(|c| (c.id.clone(), c.revision));
-                    status.set(submit_move(&project_id, &board_id, &item, &stage).await);
+                    status.set(submit_move(&project_id, &board_id, &item, &stage, reenter).await);
                     on_refresh.call(());
                 }
             },
@@ -572,6 +609,7 @@ fn MoveForm(
             select { id: "move-phase", name: "phase", required: true, disabled: submitting,
                 option { value: "", selected: true, disabled: true, "Select a stage" }
                 for target in targets.read().iter() { option { key: "{target.key}", value: "{target.key}", "{target.name}" } }
+                if let Some(target) = reenter.read().as_ref() { option { key: "reenter-{target.key}", value: "{target.key}", "Re-enter {target.name}" } }
             }
             Button { primary: true, submit: true, disabled: submitting, "Move work item" }
         }
@@ -904,6 +942,70 @@ mod tests {
         ] {
             assert_eq!(targets(kind, next.clone()), expected, "{kind} {next}");
         }
+    }
+
+    #[test]
+    fn reenter_target_offers_only_a_runnable_current_working_stage() {
+        let board = |source: &str, kind: &str, runner: serde_json::Value| {
+            from_value::<crate::api::Board>(json!({
+                "name": "Work", "problems": [], "source": source, "phases": [
+                    { "key": "review", "name": "Review", "kind": kind, "runner": runner }
+                ]
+            }))
+            .unwrap()
+        };
+        let runnable = json!({ "context": "review", "skill": "factory-review" });
+        for (board_id, source, kind, runner, expected) in [
+            (
+                "work",
+                "builtin",
+                "working",
+                runnable.clone(),
+                Some("review"),
+            ),
+            ("work", "stored", "resting", runnable.clone(), None),
+            ("work", "stored", "working", json!(null), None),
+            (
+                "work",
+                "stored",
+                "working",
+                json!({ "context": "review", "skill": "  " }),
+                None,
+            ),
+            (
+                "work",
+                "stored",
+                "working",
+                json!({ "context": "", "skill": "factory-review" }),
+                None,
+            ),
+            (
+                "work",
+                "stored",
+                "working",
+                json!({ "context": "plan", "skill": "factory-plan" }),
+                None,
+            ),
+            ("review", "builtin", "working", runnable, None),
+        ] {
+            let board = board(source, kind, runner.clone());
+            let target = super::reenter_target(board_id, &board, &["review".to_owned()]);
+            assert_eq!(
+                target.as_ref().map(|phase| phase.key.as_str()),
+                expected,
+                "{board_id} {source} {kind} {runner}"
+            );
+        }
+        let board = board(
+            "stored",
+            "working",
+            json!({ "context": "review", "skill": "factory-review" }),
+        );
+        assert!(super::reenter_target("work", &board, &[]).is_none());
+        assert!(
+            super::reenter_target("work", &board, &["review".to_owned(), "done".to_owned()])
+                .is_none()
+        );
     }
 
     #[test]

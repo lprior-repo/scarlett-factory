@@ -210,11 +210,4 @@ fn xai_credentials(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::StatusCode;
-    use serde_json::Value;
-
-    use super::{Provider, interpret, request};
-}
+mod tests {}

@@ -3,17 +3,10 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use scarlett_runtime::pg::controller_turn_budget::ensure_schema;
-use scarlett_runtime::pg::controller_turn_messages::TurnScope;
-use scarlett_runtime::pg::js_value::{JsValue, js_stringify};
-use scarlett_runtime::pg::memory_messages::MemoryMessage;
 use scarlett_runtime::pg::memory_threads::{NewMemoryThread, save_thread};
-use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_turn::{AsyncRowSink, RequestBudget};
-use scarlett_runtime::turn::thread_history::{ThreadHistory, chat_history};
 use scarlett_runtime::turn_pg::scope::{RunFence, TurnStoreScope};
 use scarlett_runtime::turn_pg::sink::PgTurnRowSink;
-use scarlett_runtime::turn_pg::{load_thread_history, parse_turn_rows, stored_row};
-use serde_json::{Value, json};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -24,15 +17,7 @@ const DDL: &str = include_str!("../pg/fixtures/memory_threads_ddl.sql");
 
 const THREAD_ID: &str = "live-http-thread";
 const RESOURCE_ID: &str = "local";
-const SIGNAL_ID: &str = "10b31b9d-fc82-49c6-ab9a-215ba56bc22c";
-const ASSISTANT_ID: &str = "1e84430a-56c0-4551-ac4a-0e4e34d1754f";
 const THREAD_BASELINE: &str = "2026-12-08T00:00:00.000Z";
-const SIGNAL_AT: &str = "2026-12-09T07:53:12.336Z";
-const ASSISTANT_AT: &str = "2026-12-09T07:53:12.412Z";
-const SCOPE: TurnScope<'static> = TurnScope {
-    thread_id: THREAD_ID,
-    resource_id: RESOURCE_ID,
-};
 
 static DB_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -78,46 +63,6 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     Ok(pool)
 }
 
-fn stored_row_from(capture: &Value, id: &str) -> Result<Value, Box<dyn Error>> {
-    let rows = capture["storedRows"]
-        .as_array()
-        .ok_or("capture has no storedRows")?;
-    let row = rows
-        .iter()
-        .find(|row| row["id"].as_str() == Some(id))
-        .ok_or_else(|| format!("storedRows has no {id}"))?;
-    Ok(row.clone())
-}
-
-fn transcript_created(capture: &Value, id: &str) -> Result<String, Box<dyn Error>> {
-    let messages = capture["transcript"]["messages"]
-        .as_array()
-        .ok_or("capture transcript has no messages")?;
-    let created = messages
-        .iter()
-        .find(|message| message["id"].as_str() == Some(id))
-        .and_then(|message| message["createdAt"].as_str())
-        .ok_or_else(|| format!("transcript createdAt for {id} missing"))?;
-    Ok(created.to_owned())
-}
-
-fn turn_rows(capture: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
-    let stored = capture["storedRows"]
-        .as_array()
-        .ok_or("capture has no storedRows")?;
-    let mut rows = Vec::with_capacity(stored.len());
-    for row in stored {
-        let id = row["id"].as_str().ok_or("stored row has no id")?;
-        let created = transcript_created(capture, id)?;
-        let mut row = row.clone();
-        row.as_object_mut()
-            .ok_or("stored row is not an object")?
-            .insert("createdAt".to_owned(), json!(created));
-        rows.push(row);
-    }
-    Ok(rows)
-}
-
 async fn seed_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -155,27 +100,6 @@ async fn seed_fence(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-fn refusal(result: Result<(), FactoryError>) -> Result<String, Box<dyn Error>> {
-    match result {
-        Ok(()) => Err("expected the sink to refuse the rows".to_owned().into()),
-        Err(error) => Ok(error.0),
-    }
-}
-
-async fn save_in_lane(
-    pool: PgPool,
-    scope: TurnStoreScope,
-    fence: Option<RunFence>,
-    rows: Vec<Value>,
-) -> Result<(), FactoryError> {
-    let sink = PgTurnRowSink::new(pool, scope);
-    let mut sink = match fence {
-        Some(fence) => sink.with_fence(fence),
-        None => sink,
-    };
-    sink.save(&rows).await
 }
 
 type Reservation = Result<Option<RequestBudget>, String>;

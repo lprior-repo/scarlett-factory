@@ -13,7 +13,7 @@ use sqlx::{Connection, PgPool, Row};
 
 /// The pinned writer promotes `source` to `executionSource` at write time;
 /// equality and count_distinct must project through the same expression so a
-/// legacy row carrying only `source` counts under the same predicate that
+/// older row carrying only `source` counts under the same predicate that
 /// filters it.
 pub(super) const EXECUTION_SOURCE_PROJECTION: &str =
     "COALESCE(payload->>'executionSource', payload->>'source')";

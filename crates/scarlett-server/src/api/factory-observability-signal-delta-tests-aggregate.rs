@@ -433,7 +433,7 @@ async fn feedback_aggregate_only_counts_numeric_records_with_matching_identity_a
 }
 
 #[tokio::test]
-async fn feedback_legacy_source_falls_back_for_both_filters_and_explicit_fields_take_precedence()
+async fn feedback_older_source_falls_back_for_both_filters_and_explicit_fields_take_precedence()
 -> TestResult<()> {
     let fx = fixture().await?;
     for (id, source, execution, value) in [
@@ -615,7 +615,7 @@ async fn metric_aggregate_distinguishes_epoch_bound_and_raw_comparison_fallback(
 }
 
 #[tokio::test]
-async fn metric_aggregate_uses_legacy_dates_and_rejects_padded_iso_and_unbindable_years()
+async fn metric_aggregate_uses_older_dates_and_rejects_padded_iso_and_unbindable_years()
 -> TestResult<()> {
     // Given stored data within February, but near neither coerced boundary.
     let fx = fixture().await?;
@@ -638,8 +638,8 @@ async fn metric_aggregate_uses_legacy_dates_and_rejects_padded_iso_and_unbindabl
     let router = router_for(&fx).await?;
     let input = |start: Value, end: Value| json!({"name":["latency"],"aggregation":"sum","filters":{"timestamp":{"start":start,"end":end}}});
 
-    // When callers use legacy strings or date-array coercion, only February is selected.
-    let legacy = post(
+    // When callers use older strings or date-array coercion, only February is selected.
+    let older_data = post(
         &router,
         METRICS,
         input(json!("February 2026"), json!([2, 10, 2026])),
@@ -647,7 +647,7 @@ async fn metric_aggregate_uses_legacy_dates_and_rejects_padded_iso_and_unbindabl
     )
     .await?;
     assert_eq!(
-        legacy,
+        older_data,
         json!({"value":4,"estimatedCost":null,"costUnit":null})
     );
 

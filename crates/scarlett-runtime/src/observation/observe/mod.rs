@@ -2,7 +2,6 @@ pub mod attachments;
 pub mod civil;
 pub mod commit;
 pub mod compose;
-pub mod cycle;
 pub mod degenerate;
 pub mod index;
 pub mod js_text;

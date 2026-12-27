@@ -6,14 +6,11 @@ use scarlett_runtime::pg::controller_turn_messages::{
     TurnScope, TurnStoreError, load_turn_messages, save_turn_messages,
 };
 use scarlett_runtime::pg::js_json::parse_js;
-use scarlett_runtime::pg::js_value::{JsValue, js_stringify, js_text, same_as_json};
+use scarlett_runtime::pg::js_value::js_stringify;
 use scarlett_runtime::pg::memory_message_save::NewMessage;
-use scarlett_runtime::pg::memory_message_write::{MessageUpdate, update_messages};
-use scarlett_runtime::pg::memory_messages::MemoryMessage;
 use scarlett_runtime::pg::memory_threads::{
     MemoryThreadError, NewMemoryThread, get_thread_by_id, save_thread,
 };
-use scarlett_runtime::pg::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError};
 use serde_json::Value;
 use sqlx::{
     PgPool,
@@ -25,12 +22,9 @@ const DDL: &str = crate::support::MEMORY_THREADS_SCHEMA;
 
 const THREAD_ID: &str = "live-http-thread";
 const RESOURCE_ID: &str = "local";
-const SIGNAL_ID: &str = "10b31b9d-fc82-49c6-ab9a-215ba56bc22c";
-const ASSISTANT_ID: &str = "1e84430a-56c0-4551-ac4a-0e4e34d1754f";
 const THREAD_BASELINE: &str = "2026-12-08T00:00:00.000Z";
 const SIGNAL_AT: &str = "2026-12-09T07:53:12.336Z";
 const ASSISTANT_AT: &str = "2026-12-09T07:53:12.412Z";
-const MOVED_RESOURCE: &str = "moved-resource";
 const SCOPE: TurnScope<'static> = TurnScope {
     thread_id: THREAD_ID,
     resource_id: RESOURCE_ID,
@@ -79,38 +73,6 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     Ok(pool)
 }
 
-fn stored_row<'a>(capture: &'a Value, id: &str) -> Result<&'a Value, Box<dyn Error>> {
-    capture["storedRows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["id"].as_str() == Some(id))
-        .ok_or_else(|| format!("stored row {id} missing from capture").into())
-}
-
-fn transcript_created<'a>(capture: &'a Value, id: &str) -> Result<&'a str, Box<dyn Error>> {
-    capture["transcript"]["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|message| message["id"].as_str() == Some(id))
-        .and_then(|message| message["createdAt"].as_str())
-        .ok_or_else(|| format!("transcript createdAt for {id} missing").into())
-}
-
-fn turn_message<'a>(capture: &'a Value, id: &'a str) -> Result<NewMessage<'a>, Box<dyn Error>> {
-    let row = stored_row(capture, id)?;
-    Ok(NewMessage {
-        id,
-        thread_id: row["threadId"].as_str(),
-        resource_id: row["resourceId"].as_str(),
-        role: row["role"].as_str().ok_or("stored row role missing")?,
-        content: &row["content"],
-        created_at: transcript_created(capture, id)?,
-        msg_type: row["type"].as_str(),
-    })
-}
-
 async fn seed_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -132,152 +94,11 @@ async fn seed_thread(
     Ok(())
 }
 
-async fn move_thread_resource(
-    pool: &PgPool,
-    thread_id: &str,
-    resource_id: &str,
-) -> Result<(), Box<dyn Error>> {
-    sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
-        .bind(thread_id)
-        .bind(resource_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-async fn seed_message(
-    pool: &PgPool,
-    id: &str,
-    thread_id: &str,
-    resource_id: Option<&str>,
-    role: &str,
-    msg_type: &str,
-    created_at: &str,
-) -> Result<(), Box<dyn Error>> {
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_messages
-               (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
-           VALUES ($1, $2, '{}'::text, $3, $4, $5, ($6::timestamptz AT TIME ZONE 'UTC'), $6::timestamptz)"#,
-    )
-    .bind(id)
-    .bind(thread_id)
-    .bind(role)
-    .bind(msg_type)
-    .bind(resource_id)
-    .bind(created_at)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn seed_fence(
-    pool: &PgPool,
-    run_id: &str,
-    generation: i64,
-    owner_id: &str,
-) -> Result<(), Box<dyn Error>> {
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_memory_run_fences ("runId", generation, "ownerId")
-           VALUES ($1, $2, $3)"#,
-    )
-    .bind(run_id)
-    .bind(generation)
-    .bind(owner_id)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
 async fn thread_updated_at(pool: &PgPool, thread_id: &str) -> Result<String, Box<dyn Error>> {
     get_thread_by_id(pool, thread_id, None)
         .await?
         .map(|thread| thread.updated_at)
         .ok_or_else(|| format!("thread {thread_id} missing").into())
-}
-
-fn js_path<'a>(value: &'a JsValue, keys: &[&str]) -> Option<&'a JsValue> {
-    let mut node = value;
-    for key in keys {
-        node = node.get(key)?;
-    }
-    Some(node)
-}
-
-fn js_part(value: &JsValue, index: usize) -> Option<&JsValue> {
-    match value {
-        JsValue::Array(items) => items.get(index),
-        _ => None,
-    }
-}
-
-fn consumed_text(message: &MemoryMessage, index: usize) -> Result<String, Box<dyn Error>> {
-    let parts = js_path(&message.content, &["parts"]).ok_or("content has no parts")?;
-    let part = js_part(parts, index).ok_or("content has no part at index")?;
-    match js_path(part, &["text"]) {
-        Some(JsValue::Str(units)) => Ok(js_text(units)),
-        _ => Err("part text is not a string".into()),
-    }
-}
-
-fn assert_signal_consumed(message: &MemoryMessage) -> Result<(), Box<dyn Error>> {
-    assert_eq!(consumed_text(message, 0)?, "live controller oracle");
-    let author = js_path(
-        &message.content,
-        &["providerMetadata", "scarlett", "author", "id"],
-    );
-    assert!(
-        author.is_some_and(|author| same_as_json(author, &Value::String("local".into()))),
-        "signal author must survive as local"
-    );
-    let signal_id = js_path(&message.content, &["metadata", "signal", "id"]);
-    assert!(
-        signal_id.is_some_and(|id| same_as_json(id, &Value::String(SIGNAL_ID.into()))),
-        "signal metadata must keep its own id"
-    );
-    let accepted = js_path(&message.content, &["metadata", "signal", "acceptedAt"]);
-    assert!(
-        accepted
-            .is_some_and(|at| same_as_json(at, &Value::String("2026-12-09T07:53:12.322Z".into()))),
-        "signal acceptedAt must survive"
-    );
-    let tokens = js_path(&message.content, &["parts"])
-        .and_then(|parts| js_part(parts, 0))
-        .and_then(|part| {
-            js_path(
-                part,
-                &["providerMetadata", "scarlett", "tokenEstimate", "tokens"],
-            )
-        });
-    assert!(
-        tokens.is_some_and(|tokens| same_as_json(tokens, &Value::from(4))),
-        "signal token estimate must survive"
-    );
-    Ok(())
-}
-
-fn assert_assistant_consumed(message: &MemoryMessage) -> Result<(), Box<dyn Error>> {
-    assert_eq!(consumed_text(message, 0)?, "oracle:live controller oracle");
-    let model = js_path(&message.content, &["metadata", "modelId"]);
-    assert!(
-        model.is_some_and(|model| same_as_json(model, &Value::String("echo".into()))),
-        "assistant metadata must keep modelId echo"
-    );
-    let provider = js_path(&message.content, &["metadata", "provider"]);
-    assert!(
-        provider.is_some_and(|provider| {
-            same_as_json(provider, &Value::String("live-http-oracle".into()))
-        }),
-        "assistant metadata must keep provider live-http-oracle"
-    );
-    let content = js_path(&message.content, &["content"]);
-    assert!(
-        content.is_some_and(|content| same_as_json(
-            content,
-            &Value::String("oracle:live controller oracle".into())
-        )),
-        "assistant content field must survive"
-    );
-    Ok(())
 }
 
 #[tokio::test]

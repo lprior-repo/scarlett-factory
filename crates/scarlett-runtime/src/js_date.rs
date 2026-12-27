@@ -52,7 +52,6 @@ fn local_to_utc(wall: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     #[test]
     fn resolves_local_wall_time_with_native_dst_disambiguation() {

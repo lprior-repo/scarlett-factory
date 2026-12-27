@@ -1,11 +1,9 @@
 use scarlett_core::contracts::{
-    audit::is_wire_audit_page,
     factory::{
-        SessionActivity, feed_topic, is_person_session_branch, legacy_github_work_item_branch,
-        merge_request_number_from_branch, pull_request_number_from_branch,
+        SessionActivity, feed_topic, is_person_session_branch, merge_request_number_from_branch,
+        older_github_work_item_branch, pull_request_number_from_branch,
     },
     is_eu_region, task_key_of,
-    workspace::{normalize_setup_commands, repo_setup_marker_path, setup_marker_content},
 };
 use serde_json::{Value, json};
 
@@ -26,19 +24,6 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn commands(value: &Value) -> Option<Vec<&str>> {
-    match value {
-        Value::String(command) => Some(vec![command]),
-        Value::Array(commands) => commands.iter().map(Value::as_str).collect(),
-        Value::Object(value)
-            if value.len() == 1 && value.get("$undefined") == Some(&Value::Bool(true)) =>
-        {
-            Some(Vec::new())
-        }
-        _ => None,
-    }
-}
-
 fn invoke(name: &str, args: &[Value]) -> Option<Value> {
     let first = args.first();
     let text = first.and_then(Value::as_str);
@@ -55,20 +40,10 @@ fn invoke(name: &str, args: &[Value]) -> Option<Value> {
             };
             wire_optional(flags.status().map(|status| status.as_str()))
         }
-        "isWireAuditPageWire" => json!(is_wire_audit_page(first?)),
-        "legacyGithubWorkItemBranch" => wire_optional(legacy_github_work_item_branch(text?)),
+        "legacyGithubWorkItemBranch" => wire_optional(older_github_work_item_branch(text?)),
         "pullRequestNumberFromBranch" => wire_optional(pull_request_number_from_branch(text?)),
         "mergeRequestNumberFromBranch" => wire_optional(merge_request_number_from_branch(text?)),
         "isPersonSessionBranch" => json!(is_person_session_branch(text?)),
-        "repoSetupMarkerPath" => json!(repo_setup_marker_path(text?)),
-        "normalizeSetupCommands" => {
-            let commands = first.map_or_else(|| Some(Vec::new()), commands)?;
-            json!(normalize_setup_commands(commands).collect::<Vec<_>>())
-        }
-        "setupMarkerContent" => {
-            let commands = first.map_or_else(|| Some(Vec::new()), commands)?;
-            json!(setup_marker_content(commands))
-        }
         _ => return None,
     };
     Some(value)
@@ -99,15 +74,12 @@ fn native_contracts_replay_rust_anything_original_results() -> Result<(), Box<dy
                     Ok((matched + 1, unrepresentable))
                 } else {
                     assert_eq!(case["error_type"], "TypeError", "fixture {}", index + 1);
-                    assert!(matches!(
-                        name,
-                        "sessionRowStatus" | "normalizeSetupCommands" | "setupMarkerContent"
-                    ));
+                    assert!(matches!(name, "sessionRowStatus"));
                     assert!(actual.is_none(), "fixture {}: {name} {args:?}", index + 1);
                     Ok((matched, unrepresentable + 1))
                 }
             },
         )?;
-    assert_eq!(counts, (2_307, 15));
+    assert_eq!(counts, (1_653, 1));
     Ok(())
 }

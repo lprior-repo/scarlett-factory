@@ -1,7 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-pub mod audit;
 pub mod clickhouse_observability;
 pub mod factory;
 pub mod factory_board_run;
@@ -29,7 +28,7 @@ pub mod gitlab_webhook_request;
 pub mod goal;
 pub mod js_json;
 pub mod model_selection;
-pub mod models_dev;
+pub mod open_decisions;
 pub mod provider_error;
 pub mod provider_merge;
 pub mod provider_model_id;
@@ -38,6 +37,7 @@ pub use provider_registry as provider_registry_port;
 pub mod registry_refresh;
 mod utf16_json_error_position;
 pub mod v8_json_diagnostic;
+pub mod verification_certificate;
 pub mod workflow_checkpoint;
 pub mod workflow_dynamic_graph;
 pub mod workflow_journal;
@@ -50,7 +50,6 @@ pub mod workflow_steps;
 pub mod workflow_stored_steps;
 pub mod workflow_structure;
 pub mod workflow_write_inputs;
-pub mod workspace;
 
 pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 

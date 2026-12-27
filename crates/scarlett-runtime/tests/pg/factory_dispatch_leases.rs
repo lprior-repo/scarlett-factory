@@ -1,8 +1,6 @@
 use scarlett_core::contracts::factory_dispatch_cycle::Slot;
 use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
-use scarlett_core::contracts::factory_dispatch_policy::{
-    DecisionLane, DecisionProvenance, POSTPONE_MS, decision_lane,
-};
+use scarlett_core::contracts::factory_dispatch_policy::POSTPONE_MS;
 use scarlett_core::contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsInUse};
 use scarlett_runtime::pg::factory_dispatch_cycle::{
     ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms,
@@ -11,11 +9,10 @@ use scarlett_runtime::pg::factory_dispatch_lease_renewal::{LeaseError, with_leas
 use scarlett_runtime::pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
     PendingClaimUpdate, PendingStartFailure, begin_claim_transaction, claim_deferred_decisions,
-    claim_generation, claim_gitlab_authoring, claim_pending_starts, claim_pending_starts_for_org,
-    claim_supported_decisions, complete_deferred_decision, complete_pending_start,
-    defer_pending_start, delivery_generation, fail_deferred_decision, fail_pending_start,
-    next_claimable_at_ms, postpone_deferred_decision, propose_deferred_decision,
-    renew_deferred_decision, renew_pending_start, supersede_leased_decision, update_pending_claim,
+    claim_generation, claim_gitlab_authoring, claim_pending_starts, claim_supported_decisions,
+    complete_deferred_decision, complete_pending_start, defer_pending_start, delivery_generation,
+    fail_deferred_decision, fail_pending_start, next_claimable_at_ms, postpone_deferred_decision,
+    propose_deferred_decision, renew_deferred_decision, renew_pending_start, update_pending_claim,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -982,26 +979,6 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     );
     assert_eq!(postponed.last_error, None);
     factory_schema::drop_factory_schema(pool, &schema).await
-}
-
-fn captured_lane(name: &str) -> Result<DecisionLane, String> {
-    match name {
-        "interactive" => Ok(DecisionLane::Interactive),
-        "automated" => Ok(DecisionLane::Automated),
-        "bookkeeping" => Ok(DecisionLane::Bookkeeping),
-        other => Err(format!("unknown captured lane {other}")),
-    }
-}
-
-fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvenance {
-    let field = |name: &str| actor.and_then(|actor| actor.get(name));
-    DecisionProvenance {
-        github_actor: field("type") == Some(&json!("github")),
-        human: field("human") == Some(&json!(true)),
-        trusted: field("trusted") == Some(&json!(true)),
-        factory_authored: field("factoryAuthored") != Some(&json!(false)),
-        root_event: causal.as_array().is_some_and(Vec::is_empty),
-    }
 }
 
 #[tokio::test]

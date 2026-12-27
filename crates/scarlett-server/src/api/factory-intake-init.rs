@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
+const COPY_OLDER_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
 const SERIALIZABLE_ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -137,7 +137,7 @@ const DATA_MIGRATIONS: Collection = Collection {
     indexes: &[],
 };
 
-const LEGACY_SETTINGS: Collection = Collection {
+const OLDER_SETTINGS: Collection = Collection {
     name: "intake_settings",
     columns: &[
         column("id", ColumnType::UuidPk),
@@ -154,7 +154,7 @@ const LEGACY_SETTINGS: Collection = Collection {
     indexes: &[],
 };
 
-const LEGACY_BINDINGS: Collection = Collection {
+const OLDER_BINDINGS: Collection = Collection {
     name: "intake_source_bindings",
     columns: &[
         column("id", ColumnType::UuidPk),
@@ -193,18 +193,18 @@ pub(crate) async fn ensure_schema(
     for collection in [&ORG_SETTINGS, &SUBSCRIPTIONS, &DATA_MIGRATIONS] {
         ensure_collection(pool, collection).await?;
     }
-    let has_legacy_settings = ensure_legacy_collection(pool, &LEGACY_SETTINGS).await?;
-    let has_legacy_bindings = ensure_legacy_collection(pool, &LEGACY_BINDINGS).await?;
-    if has_legacy_settings {
-        fold_legacy_selections(pool).await?;
+    let has_older_settings = ensure_older_collection(pool, &OLDER_SETTINGS).await?;
+    let has_older_bindings = ensure_older_collection(pool, &OLDER_BINDINGS).await?;
+    if has_older_settings {
+        fold_older_selections(pool).await?;
     }
-    if has_legacy_bindings {
-        copy_legacy_bindings(pool).await?;
+    if has_older_bindings {
+        copy_older_bindings(pool).await?;
     }
     Ok(())
 }
 
-async fn ensure_legacy_collection(
+async fn ensure_older_collection(
     pool: &PgPool,
     collection: &Collection,
 ) -> Result<bool, sqlx::Error> {
@@ -363,7 +363,7 @@ pub(super) fn selection_source_ids(selection: &Value) -> Result<Vec<&str>, sqlx:
     }
 }
 
-async fn fold_legacy_selections(pool: &PgPool) -> Result<(), sqlx::Error> {
+async fn fold_older_selections(pool: &PgPool) -> Result<(), sqlx::Error> {
     let rows: Vec<(String, Value)> = sqlx::query_as("SELECT org_id, config FROM intake_settings")
         .fetch_all(pool)
         .await?;
@@ -386,8 +386,8 @@ async fn fold_legacy_selections(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-async fn copy_legacy_bindings(pool: &PgPool) -> Result<(), sqlx::Error> {
-    run_serializable(|| copy_legacy_bindings_once(pool)).await
+async fn copy_older_bindings(pool: &PgPool) -> Result<(), sqlx::Error> {
+    run_serializable(|| copy_older_bindings_once(pool)).await
 }
 
 pub(super) async fn run_serializable<F, Fut>(run: F) -> Result<(), sqlx::Error>
@@ -414,20 +414,20 @@ pub(super) fn selection_enabled(selection: &Value) -> Result<bool, sqlx::Error> 
         .ok_or_else(|| unsupported("intake selection enabled is not a boolean"))
 }
 
-async fn copy_legacy_bindings_once(pool: &PgPool) -> Result<(), sqlx::Error> {
+async fn copy_older_bindings_once(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
         .execute(&mut *tx)
         .await?;
     let done: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM intake_data_migrations WHERE name = $1)")
-            .bind(COPY_LEGACY_BINDINGS_MIGRATION)
+            .bind(COPY_OLDER_BINDINGS_MIGRATION)
             .fetch_one(&mut *tx)
             .await?;
     if !done {
         sqlx::query(COPY_BINDINGS_SQL).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO intake_data_migrations (name, completed_at) VALUES ($1, now())")
-            .bind(COPY_LEGACY_BINDINGS_MIGRATION)
+            .bind(COPY_OLDER_BINDINGS_MIGRATION)
             .execute(&mut *tx)
             .await?;
     }

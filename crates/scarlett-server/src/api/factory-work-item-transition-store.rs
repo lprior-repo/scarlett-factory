@@ -1132,10 +1132,11 @@ pub(super) fn phase_decisions(
     stage: &str,
     from: &str,
     ingress: &str,
+    reenter: bool,
     item: WorkItemFacts,
 ) -> Value {
     use scarlett_runtime::agents::phase_runner::{
-        Board, BoardPhase, EntryRule, PhaseRunner, phase_run_decision,
+        Board, BoardPhase, EntryFlags, EntryRule, PhaseRunner, phase_run_decision,
     };
     let phase = BoardPhase {
         kind: "working".into(),
@@ -1154,7 +1155,18 @@ pub(super) fn phase_decisions(
         ingress_id: ingress.into(),
         item,
     };
-    json!(phase_run_decision(&board, stage, &rule, Default::default()).as_slice())
+    json!(
+        phase_run_decision(
+            &board,
+            stage,
+            &rule,
+            EntryFlags {
+                reenter,
+                ..Default::default()
+            },
+        )
+        .as_slice()
+    )
 }
 
 fn local_facts(title: &str) -> WorkItemFacts {
@@ -1211,7 +1223,14 @@ fn accepted(
     let decisions = if human && from == request.stage && !request.reenter {
         json!([])
     } else if let Some(runner) = request.runner {
-        let mut decisions = phase_decisions(runner, request.stage, from, request.ingress, facts);
+        let mut decisions = phase_decisions(
+            runner,
+            request.stage,
+            from,
+            request.ingress,
+            request.reenter,
+            facts,
+        );
         if human && decisions.get(0).is_some() {
             decisions[0]["precedingMessage"] = json!(message);
         }
@@ -1536,6 +1555,56 @@ mod tests {
     const WORK: &str = "72000000-0000-4000-8000-000000000002";
     const CARD: &str = "72000000-0000-4000-8000-000000000003";
     const BINDING: &str = "72000000-0000-4000-8000-000000000004";
+
+    #[test]
+    fn phase_decisions_skip_same_stage_without_reenter() {
+        let runner = json!({"context":"work","skill":"factory-plan"});
+        assert_eq!(
+            phase_decisions(
+                &runner,
+                "planning",
+                "planning",
+                "human:test",
+                false,
+                local_facts("Fixture")
+            ),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn phase_decisions_reenter_same_stage_invokes_skill_with_resume() {
+        let runner = json!({"context":"work","skill":"factory-plan"});
+        let decisions = phase_decisions(
+            &runner,
+            "planning",
+            "planning",
+            "human:test",
+            true,
+            local_facts("Fixture"),
+        );
+        assert_eq!(decisions[0]["type"], "invokeSkill");
+        assert_eq!(decisions[0]["cancelInFlight"], true);
+        assert_eq!(decisions[0]["resume"], true);
+        assert_eq!(decisions[0].get("startsAfterOwnMove"), None);
+    }
+
+    #[test]
+    fn phase_decisions_cross_stage_starts_after_move_without_reentry() {
+        let runner = json!({"context":"work","skill":"factory-plan"});
+        let decisions = phase_decisions(
+            &runner,
+            "planning",
+            "intake",
+            "human:test",
+            false,
+            local_facts("Fixture"),
+        );
+        assert_eq!(decisions[0]["type"], "invokeSkill");
+        assert_eq!(decisions[0]["startsAfterOwnMove"], true);
+        assert_eq!(decisions[0].get("cancelInFlight"), None);
+        assert_eq!(decisions[0].get("resume"), None);
+    }
 
     async fn seed(
         pool: &PgPool,
@@ -1977,7 +2046,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn legacy_goal_and_subscription_block_only_a_move_that_starts_a_run()
+    async fn older_goal_and_subscription_block_only_a_move_that_starts_a_run()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_phase_goal").await? else {
             return Ok(());

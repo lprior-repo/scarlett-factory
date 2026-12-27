@@ -334,6 +334,7 @@ async fn mounted_dataset_requests_do_not_create_optional_schema() -> Result<(), 
     Ok(())
 }
 
+#[tokio::test]
 async fn failed_item_or_version_insert_does_not_advance_dataset_version()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

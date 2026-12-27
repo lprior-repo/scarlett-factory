@@ -138,43 +138,10 @@ async fn transfer(
 mod tests {
     use std::time::Duration;
 
-    use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage, storage_at};
+    use super::super::test_support::{registry, storage_at};
     use super::*;
-    use axum::body::to_bytes;
-    use axum::http::{HeaderMap, Method, Request};
+    use axum::http::HeaderMap;
     use replay_db_rs::{ReplayDb, ToolPaths};
-
-    async fn replay(
-        controller_id: &str,
-        session_id: &str,
-        thread_id: &str,
-        body: &'static str,
-    ) -> (u64, Value) {
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri("/api/agent-controller/x/sessions/y/threads/z/owner")
-            .header("content-type", "application/json")
-            .body(Body::from(body))
-            .expect("request builds");
-        let (parts, body) = request.into_parts();
-        let response = handle(
-            &registry(),
-            &storage(),
-            controller_id,
-            session_id,
-            thread_id,
-            body,
-            &parts.headers,
-        )
-        .await;
-        let status = u64::from(response.status().as_u16());
-        let bytes = to_bytes(response.into_body(), BODY_LIMIT)
-            .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
-    }
 
     #[tokio::test]
     async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {

@@ -125,7 +125,7 @@ fn identity_does_not_override_the_actual_pgvector_dimension() -> TestResult {
 }
 
 #[test]
-fn a_matching_legacy_name_and_dimension_do_not_prove_identity() -> TestResult {
+fn a_matching_older_name_and_dimension_do_not_prove_identity() -> TestResult {
     let config = memory();
     let request = request(&config)?;
     let local = LocalEmbedderIdentity::new(SELECTOR, DIGEST, DIM)?;

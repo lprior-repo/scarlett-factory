@@ -53,7 +53,7 @@ pub(super) fn parse_rows(root: &Map<String, Value>) -> Result<RowsPlan, Vec<Valu
     })
 }
 
-pub(super) fn parse_legacy(root: &Map<String, Value>) -> Result<LegacyPlan, Vec<Value>> {
+pub(super) fn parse_older(root: &Map<String, Value>) -> Result<OlderPlan, Vec<Value>> {
     let mut issues = Vec::new();
     strict_keys(root, &["traces", "where", "page"], &[], &mut issues);
     let mut from = String::new();
@@ -92,18 +92,18 @@ pub(super) fn parse_legacy(root: &Map<String, Value>) -> Result<LegacyPlan, Vec<
     let thread_predicate = root
         .get("where")
         .and_then(|v| parse_thread_predicate(v, &mut issues, &mut 0, 1));
-    let page = parse_page(root.get("page"), MAX_LEGACY, 100, true, &mut issues);
+    let page = parse_page(root.get("page"), MAX_OLDER, 100, true, &mut issues);
     if !issues.is_empty() {
         return Err(issues);
     }
-    let binding = legacy_binding(
+    let binding = older_binding(
         &from,
         &to,
         trace_predicate.as_ref(),
         thread_predicate.as_ref(),
     );
-    let cursor = parse_cursor(page.after.as_deref(), &binding, decode_legacy_cursor)?;
-    Ok(LegacyPlan {
+    let cursor = parse_cursor(page.after.as_deref(), &binding, decode_older_cursor)?;
+    Ok(OlderPlan {
         from,
         to,
         trace_predicate,

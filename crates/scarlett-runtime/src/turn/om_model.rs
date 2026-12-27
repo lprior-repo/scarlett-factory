@@ -110,7 +110,7 @@ pub struct OmRoleInput<'a> {
     pub route_memory: RouteMemory<'a>,
     pub selection: Option<Selection>,
     pub settings_override: Option<&'a str>,
-    pub legacy_model_id: Option<&'a str>,
+    pub older_model_id: Option<&'a str>,
     pub main_model_id: Option<&'a str>,
     pub default_om: &'a str,
     pub can_use_provider: &'a dyn Fn(&str) -> bool,
@@ -198,7 +198,7 @@ pub fn resolve_om_role_model(input: &OmRoleInput<'_>) -> OmRoleChoice {
     if let Some(id) = input.settings_override.filter(|id| !id.is_empty()) {
         return model(id.to_owned());
     }
-    if let Some(id) = input.legacy_model_id.filter(|id| !id.is_empty()) {
+    if let Some(id) = input.older_model_id.filter(|id| !id.is_empty()) {
         return model(id.to_owned());
     }
     auto()
@@ -344,7 +344,7 @@ mod tests {
             route_memory: RouteMemory::None,
             selection: None,
             settings_override: None,
-            legacy_model_id: None,
+            older_model_id: None,
             main_model_id: Some("anthropic/claude-sonnet-4-5"),
             default_om: FALLBACK_OM_MODEL_ID,
             can_use_provider: usable,
@@ -420,12 +420,12 @@ mod tests {
         let never: &dyn Fn(&str) -> bool = &|id| id != "bad/one";
         let mut input = base(OmRole::Observer, &none_usable, never);
         input.route_memory = RouteMemory::Ids(vec![Some("bad/one"), Some("openai/x")]);
-        input.legacy_model_id = Some("openai/legacy");
+        input.older_model_id = Some("openai/legacy");
         assert_eq!(resolve_om_role_model(&input), model("openai/legacy"));
     }
 
     #[test]
-    fn selection_then_override_then_legacy_then_auto() {
+    fn selection_then_override_then_older_then_auto() {
         let mut input = base(OmRole::Observer, &none_usable, &resolves_all);
         input.selection = Some(Selection::Auto);
         input.settings_override = Some("openai/over");
@@ -438,10 +438,10 @@ mod tests {
         assert_eq!(resolve_om_role_model(&input), model("openai/over"));
 
         input.settings_override = Some("");
-        input.legacy_model_id = Some("openai/legacy");
+        input.older_model_id = Some("openai/legacy");
         assert_eq!(resolve_om_role_model(&input), model("openai/legacy"));
 
-        input.legacy_model_id = None;
+        input.older_model_id = None;
         assert_eq!(
             resolve_om_role_model(&input),
             auto_to("anthropic/claude-haiku-4-5")

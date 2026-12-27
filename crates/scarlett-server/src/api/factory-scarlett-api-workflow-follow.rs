@@ -169,7 +169,7 @@ struct Follow {
     run_id: String,
     deadline: Instant,
     revision: Revision,
-    legacy: bool,
+    older_data: bool,
     started: bool,
     seen: HashMap<Call, SeenCall>,
     remaining: usize,
@@ -183,7 +183,7 @@ impl Follow {
         snapshot: Snapshot,
         deadline: Instant,
         offset: usize,
-        legacy: bool,
+        older_data: bool,
     ) -> Result<Self, FollowError> {
         let mut follow = Self {
             pool: run.pool.clone(),
@@ -191,7 +191,7 @@ impl Follow {
             run_id: run.run_id.to_owned(),
             deadline,
             revision: snapshot.revision,
-            legacy,
+            older_data,
             started: false,
             seen: HashMap::new(),
             remaining: MAX_OUTPUT_BYTES,
@@ -210,7 +210,7 @@ impl Follow {
         finite_capture: bool,
     ) -> Result<Option<Bytes>, FollowError> {
         let mut batch = String::new();
-        if !self.legacy {
+        if !self.older_data {
             self.start(&mut batch)?;
         }
         let path = wire::executed_step_ids(run).enumerate();
@@ -230,8 +230,8 @@ impl Follow {
             self.start(&mut batch)?;
         }
         if self.revision.terminal {
-            let finish = if self.legacy {
-                wire::legacy_finish(&self.run_id)
+            let finish = if self.older_data {
+                wire::older_finish(&self.run_id)
             } else {
                 wire::workflow_finish(&self.run_id, run)
             };
@@ -250,8 +250,8 @@ impl Follow {
 
     fn start(&mut self, batch: &mut String) -> Result<(), FollowError> {
         if !self.started {
-            let event = if self.legacy {
-                wire::legacy_start(&self.run_id)
+            let event = if self.older_data {
+                wire::older_start(&self.run_id)
             } else {
                 wire::workflow_start(&self.workflow_id, &self.run_id)
             };
@@ -300,9 +300,9 @@ impl Follow {
         if !new_call && !new_result {
             return Ok(());
         }
-        let (start, result, finish) = if self.legacy {
+        let (start, result, finish) = if self.older_data {
             let [start, result, finish] =
-                wire::legacy_step_events(&self.workflow_id, &self.run_id, id, record, index);
+                wire::older_step_events(&self.workflow_id, &self.run_id, id, record, index);
             (start, result, Some(finish))
         } else {
             let [start, result] =
@@ -398,7 +398,7 @@ pub(super) async fn observe_v2_run(
 async fn observe(
     run: MountedRun<'_>,
     offset: usize,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
 ) -> Response {
     if run.run_id.is_empty() {
@@ -415,7 +415,7 @@ async fn observe(
             snapshot,
             Instant::now() + FOLLOW_BUDGET,
             offset,
-            legacy,
+            older_data,
             headers,
         ),
         Ok(Ok(Read::End | Read::Unchanged)) => {
@@ -431,10 +431,10 @@ fn response(
     snapshot: Snapshot,
     deadline: Instant,
     offset: usize,
-    legacy: bool,
+    older_data: bool,
     headers: &HeaderMap,
 ) -> Response {
-    let follow = match Follow::initial(run, snapshot, deadline, offset, legacy) {
+    let follow = match Follow::initial(run, snapshot, deadline, offset, older_data) {
         Ok(follow) => follow,
         Err(cause) => return admission_failure(cause, headers),
     };
@@ -842,7 +842,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initial_terminal_and_suspended_runs_are_finite_legacy_captures() -> TestResult {
+    async fn initial_terminal_and_suspended_runs_are_finite_older_captures() -> TestResult {
         let (_db, pool) = database().await?;
         for status in ["success", "suspended", "pending"] {
             let mut tx = pool.begin().await?;

@@ -8,6 +8,7 @@ pub mod agents;
 pub mod artifacts;
 pub mod auth;
 pub mod boards;
+mod evidence;
 pub mod cli {
     pub mod fleet_control;
     pub mod verify;

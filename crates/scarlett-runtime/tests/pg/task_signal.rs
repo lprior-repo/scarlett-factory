@@ -2,7 +2,7 @@
 mod support;
 
 use scarlett_runtime::pg::scarlett_memory::{
-    NewMessage, Order, append_turn, ensure_thread, list_messages, save_messages,
+    NewMessage, Order, append_turn, ensure_thread, list_messages,
 };
 use scarlett_runtime::turn::task_state::{
     SignalMode, Task, TaskOp, TaskSignal, TaskSignalInput, compute_task_signal,

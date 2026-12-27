@@ -4,7 +4,7 @@ const OBSERVATION_INDEX_PREFIX: &str = "memory_observations";
 const DEFAULT_NAMESPACE: &str = "default";
 
 #[derive(sqlx::FromRow)]
-struct LegacySession {
+struct OlderSession {
     org_id: String,
     user_id: String,
     factory_project_id: Option<String>,
@@ -31,7 +31,7 @@ pub(crate) async fn migrate_sessions(pool: &PgPool) -> sqlx::Result<()> {
 
 async fn migrate_session(pool: &PgPool, id: &str) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
-    let Some(session) = sqlx::query_as::<_, LegacySession>(
+    let Some(session) = sqlx::query_as::<_, OlderSession>(
         "SELECT org_id, user_id, factory_project_id, visibility IS NOT DISTINCT FROM 'private' AS private,
             origin_session_id IS NOT NULL OR starts_with(branch,'slack/') AS shared,
             resources_migrated_at IS NULL AS migrate, visibility_checked_at IS NULL AS check_visibility

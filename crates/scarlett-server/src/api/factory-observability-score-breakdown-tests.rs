@@ -412,21 +412,26 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
 }
 
 #[tokio::test]
-async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<()> {
+async fn score_timestamp_domain_and_older_source_match_storage() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);
-    let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
-    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
-        .await?;
+    let older_data = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
+    f.event(
+        "score",
+        "exact-ms",
+        "2026-02-10T00:00:00.123Z",
+        older_data(2),
+    )
+    .await?;
     f.event(
         "score",
         "within-ms",
         "2026-02-10T00:00:00.123999Z",
-        legacy(5),
+        older_data(5),
     )
     .await?;
-    let mut conflicting = legacy(11);
+    let mut conflicting = older_data(11);
     conflicting["executionSource"] = json!("manual");
     f.event(
         "score",

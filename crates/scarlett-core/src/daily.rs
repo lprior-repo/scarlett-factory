@@ -157,6 +157,38 @@ pub struct DailyReport {
     /// Failed runs by cause; `None` holds those without a recorded cause.
     pub failures: Vec<Failure>,
     pub boards: Vec<DailyBoard>,
+    #[serde(default)]
+    pub weeks: Vec<Week>,
+    #[serde(default)]
+    pub review_replay: ReviewReplay,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewReplay {
+    pub cards: i64,
+    pub priced: i64,
+    pub cost_usd: Option<f64>,
+    pub returned: i64,
+}
+
+impl ReviewReplay {
+    pub const MIN_CARDS: i64 = 5;
+
+    pub fn keep_review(&self) -> bool {
+        self.cards >= Self::MIN_CARDS && self.returned > 0
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Week {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub partial: bool,
+    pub waits: Vec<crate::flow::weekly::Wait>,
+    pub excluded_cards: usize,
+    pub failures: Vec<Failure>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

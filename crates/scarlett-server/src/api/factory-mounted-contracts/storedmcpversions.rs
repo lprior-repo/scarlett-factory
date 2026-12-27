@@ -474,7 +474,7 @@ async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResu
     assert_eq!(restored["changeMessage"], "Restored from version 1");
     assert!(restored["createdAt"].as_str().is_some());
     assert!(restored.get("createdAtZ").is_none());
-    let restored_id = restored["id"]
+    let _restored_id = restored["id"]
         .as_str()
         .ok_or("restored version id is missing")?;
 

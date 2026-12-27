@@ -616,7 +616,7 @@ pub(super) async fn handle(
             .flat_map(|all| all.keys())
             .cloned()
             .collect::<Vec<_>>();
-        // Startup imports legacy snapshots, so use the same journal as run list and detail.
+        // Startup imports older snapshots, so use the same journal as run list and detail.
         let rows = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut tx = storage
                 .pool
@@ -939,7 +939,7 @@ mod timetravel_tests;
 mod processor_tests {
     use serde_json::json;
 
-    use super::{processor_output, processor_run};
+    use super::processor_output;
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

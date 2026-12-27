@@ -156,6 +156,57 @@ fn Report(report: DailyReport) -> Element {
                 }
             }
         }
+        if !report.weeks.is_empty() {
+            h3 { "Weekly review" }
+            p { class: "muted", "Weeks start Monday at 08:00 server time. Waiting excludes recorded run time." }
+            for week in &report.weeks {
+                article { class: "flow-board",
+                    h4 {
+                        "{crate::dates::decision_time(&week.from.to_rfc3339())} to {crate::dates::decision_time(&week.to.to_rfc3339())}"
+                        if week.partial { " · Partial week" }
+                    }
+                    if let Some(top) = week.waits.first() {
+                        p { strong { "Longest wait: {top.board} / {top.phase}" } " · {Unit::Duration.show(top.wait_ms as f64)}" }
+                        details {
+                            summary { "Waiting by station" }
+                            ul {
+                                for wait in &week.waits {
+                                    li { "{wait.board} / {wait.phase} · {Unit::Duration.show(wait.wait_ms as f64)}" }
+                                }
+                            }
+                        }
+                    } else {
+                        p { "No measured waiting time." }
+                    }
+                    if week.excluded_cards > 0 {
+                        p { class: "muted", "Waiting after a missing run end was excluded for {week.excluded_cards} cards." }
+                    }
+                    if week.failures.is_empty() {
+                        p { "No recorded failures." }
+                    } else {
+                        h4 { "Failed runs by cause" }
+                        ol {
+                            for failure in &week.failures {
+                                li { "{failure_name(failure.class.as_deref())} · {failure.runs}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if report.review_replay.cards > 0 {
+            h3 { "Replay: skip the first review?" }
+            p { "Through this report, {report.review_replay.cards} published cards had a completed review. Review sent {report.review_replay.returned} back to Building." }
+            if let Some(cost) = report.review_replay.cost_usd {
+                p { "Recorded first-review cost: {Unit::Dollars.show(cost)} across {report.review_replay.priced} priced cards." }
+            }
+            if report.review_replay.keep_review() {
+                strong { "Keep review: skipping it would miss a return to Building." }
+            } else {
+                p { "No decision. Removing review requires independent holdout evidence." }
+            }
+            p { class: "muted", "Historical comparison only. Minimum {scarlett_core::daily::ReviewReplay::MIN_CARDS} cards, zero missed returns. No policy changes." }
+        }
         for board in report.boards.iter() {
             BoardFlow { key: "{board.board}", board: board.clone() }
         }

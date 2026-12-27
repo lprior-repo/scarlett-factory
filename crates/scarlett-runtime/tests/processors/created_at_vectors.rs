@@ -1,7 +1,7 @@
 use chrono::{Local, NaiveDateTime, TimeZone, Utc};
 use scarlett_runtime::processors::message_list::created_at::CreatedAt;
 use scarlett_runtime::processors::message_list::types::ScarlettDbMessage;
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[test]
 fn offset_timestamp_is_written_back_as_utc_through_message_round_trip() -> Result<(), String> {

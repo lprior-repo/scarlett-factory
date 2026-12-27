@@ -97,9 +97,6 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
-#[path = "factory-credential-writer.rs"]
-#[allow(dead_code)]
-mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 pub(crate) mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -393,15 +390,12 @@ mod factory_scarlett_api_workspaces;
 #[path = "factory-scarlett-model-dispatch.rs"]
 mod factory_scarlett_model_dispatch;
 #[path = "factory-scarlett-task-ids.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_ids;
 #[path = "factory-scarlett-task-list.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_list;
 #[path = "factory-scarlett-task-state.rs"]
 mod factory_scarlett_task_state;
 #[path = "factory-scarlett-task-store.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_store;
 #[path = "factory-scarlett-task-tools.rs"]
 mod factory_scarlett_task_tools;
@@ -513,9 +507,6 @@ mod factory_sandbox_env_routes;
 #[path = "factory-sandbox-env-store.rs"]
 mod factory_sandbox_env_store;
 
-#[cfg(test)]
-#[path = "factory-session-model-context.rs"]
-mod factory_session_model_context;
 #[path = "factory-session-model-policy.rs"]
 mod factory_session_model_policy;
 #[path = "factory-session-mutations.rs"]
@@ -618,7 +609,7 @@ mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
 pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
-pub(crate) use factory_work_item_split_pass::complete_legacy_split;
+pub(crate) use factory_work_item_split_pass::complete_older_split;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-transition.rs"]
@@ -938,7 +929,6 @@ pub(crate) mod original {
 
     #[derive(Clone)]
     pub enum Original {
-        #[allow(dead_code)]
         Comparison(Infallible),
         Disabled,
     }

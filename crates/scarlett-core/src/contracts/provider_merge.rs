@@ -26,13 +26,3 @@ pub struct MergedRegistry {
     pub reasoning: Map<String, Value>,
     pub failed_gateways: Vec<String>,
 }
-
-pub(crate) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}

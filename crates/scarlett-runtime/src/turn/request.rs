@@ -1,9 +1,6 @@
-use std::cell::OnceCell;
-
 use serde_json::{Map, Value};
 
 use crate::turn::FactoryError;
-use crate::turn::routed_model_defaults::RoutedRead;
 
 pub trait Controller {
     fn session_id(&self) -> Option<&str>;
@@ -19,7 +16,6 @@ pub struct RequestContext<'a> {
     pub user: Option<&'a Value>,
     pub controller: Option<&'a dyn Controller>,
     processor_data: Option<&'a Map<String, Value>>,
-    pub(crate) routed_read: OnceCell<RoutedRead>,
 }
 
 impl<'a> RequestContext<'a> {
@@ -28,7 +24,6 @@ impl<'a> RequestContext<'a> {
             user,
             controller,
             processor_data: None,
-            routed_read: OnceCell::new(),
         }
     }
 

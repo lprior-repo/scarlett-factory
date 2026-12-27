@@ -200,7 +200,7 @@ impl<'a> Issue<'a> {
                     .cloned()
                     .collect(),
             }))),
-            Err(CardWireError::LegacyReviewPlacement) => Ok(Some(Placement::OutsideContract)),
+            Err(CardWireError::OlderReviewPlacement) => Ok(Some(Placement::OutsideContract)),
             Err(error) => Err(error.into()),
         }
     }

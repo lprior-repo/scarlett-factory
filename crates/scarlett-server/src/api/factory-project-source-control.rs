@@ -763,21 +763,4 @@ pub(super) async fn delete_repository(
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::Value;
-
-    use super::super::input::{parse_repository_link_input, parse_repository_update_input};
-    use super::*;
-
-    fn epoch() -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339("2026-02-02T10:01:00.000Z")
-            .expect("time")
-            .into()
-    }
-
-    fn time() -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339("2026-02-02T10:01:00.123Z")
-            .expect("time")
-            .into()
-    }
-}
+mod tests {}

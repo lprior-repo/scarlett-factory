@@ -17,7 +17,7 @@ use scarlett_core::board_engine::phase_automation::{
     Decision as PhaseDecision, StageEntry, WorkItem, auto_approved_exit_tool, starts_in_auto_phase,
 };
 use scarlett_core::board_engine::rule_group::JsRuleEvaluator;
-use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
+use scarlett_core::contracts::factory_dispatch_errors::{FailureCode, RUN_STOPPED};
 use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use scarlett_runtime::dispatcher::effects::{
     DispatchAttempt, PgDecisionStore, SystemClock, dispatch_decision,
@@ -323,6 +323,8 @@ impl DecisionEffects for Effects {
                     FailureCode::ManualApprovalRequired | FailureCode::RunAllowanceSpent
                 ) {
                     typed_code.metadata().label.to_owned()
+                } else if message.as_deref() == Some(RUN_STOPPED) {
+                    RUN_STOPPED.to_owned()
                 } else if message.as_deref() == Some(UNANSWERED_REQUEST) {
                     UNANSWERED_REQUEST.to_owned()
                 } else {
@@ -597,6 +599,7 @@ impl Effects {
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
             FleetAdmission::Reserved { plan, turn } => {
+                let tier = plan.tier();
                 let pool = pool.clone();
                 let record = record.clone();
                 let owner = attempt.owner.to_owned();
@@ -611,7 +614,7 @@ impl Effects {
                             owner: &owner,
                         };
                         attempt
-                            .open(&pool, &run, SystemClock::now_ms())
+                            .open(&pool, &run, SystemClock::now_ms(), Some(tier))
                             .await
                             .map_err(FleetPrepareError::Kickoff)?;
                         opened.notify_one();
@@ -633,7 +636,7 @@ impl Effects {
                 (FleetAdmission::Reserved { plan, turn }, kickoff)
             }
             FleetAdmission::Unconfigured => {
-                if let Err(error) = attempt.open(pool, &run, now).await {
+                if let Err(error) = attempt.open(pool, &run, now, None).await {
                     return settlement_failure(attempt.record, error);
                 }
                 opened.notify_one();
@@ -694,6 +697,12 @@ impl Effects {
         let (meter, result) = match turn_result {
             Ok(result) => result,
             Err(FleetPrepareError::Kickoff(error)) => return settlement_failure(attempt.record, error),
+            Err(FleetPrepareError::Setup(_)) if prompt.2.load(std::sync::atomic::Ordering::Acquire) => {
+                return match attempt.stop_before_provider(pool, SystemClock::now_ms(), &run.work_item_id).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
+            }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::BuildRepositoryRequired(reason))) => {
                 return refuse_build_repository(attempt, pool, &reason).await;
             }
@@ -798,7 +807,8 @@ impl Effects {
                     )
                     .await
                 {
-                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt, &id).await),
+                    Ok(_) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),
                 };
             }
@@ -808,7 +818,7 @@ impl Effects {
         }
         match self.resume_kickoff(attempt).await {
             Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt, &id).await),
-            Ok(Recovery::LegacyComplete) => Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::OlderComplete) => Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
             Err(error) => settlement_failure(attempt.record, error),
@@ -937,7 +947,7 @@ impl Effects {
         };
         match self.resume_kickoff(&attempt).await {
             Ok(Recovery::Complete(id)) => return Ok(self.finish_kickoff(&attempt, &id).await),
-            Ok(Recovery::LegacyComplete) => return Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::OlderComplete) => return Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => return Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => {}
             Err(error) => return settlement_failure(&record, error),

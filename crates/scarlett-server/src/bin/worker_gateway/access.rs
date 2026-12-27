@@ -633,9 +633,9 @@ mod tests {
                 .expect("read checked artifact"),
             content.to_vec()
         );
-        let above_legacy_gateway_cap = vec![0x5a; 8 * 1024 * 1024 + 1];
+        let above_older_gateway_cap = vec![0x5a; 8 * 1024 * 1024 + 1];
         let large_digest = store
-            .put_scoped(&access, &above_legacy_gateway_cap)
+            .put_scoped(&access, &above_older_gateway_cap)
             .expect("publish artifact within native store cap");
         let response_payload = store
             .get_scoped(&large_digest, &access)
@@ -650,7 +650,7 @@ mod tests {
             .collect()
             .await
             .expect("collect artifact response");
-        assert_eq!(response.to_bytes(), above_legacy_gateway_cap);
+        assert_eq!(response.to_bytes(), above_older_gateway_cap);
 
         let other_access = test_access(&store, "owner-1", "other-repo");
         let other_digest = store

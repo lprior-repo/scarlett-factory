@@ -242,7 +242,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn maps_structured_and_exact_legacy_errors_without_classifying_unrelated_cron_messages() {
+    fn maps_structured_and_exact_older_errors_without_classifying_unrelated_cron_messages() {
         let decode =
             |status, body| failure_details(status, Some(serde_json::from_value(body).unwrap()));
         let explicit = decode(

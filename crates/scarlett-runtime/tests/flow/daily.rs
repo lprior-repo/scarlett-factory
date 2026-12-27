@@ -145,6 +145,18 @@ async fn a_day_counts_exactly_the_events_between_two_eight_o_clocks(pool: PgPool
 
     let report = read(&pool, None, None).await.unwrap();
     assert_eq!(report.date, day("2026-12-23"));
+    let week = &report.weeks[0];
+    assert_eq!(week.from, at("2026-12-21T14:00:00Z"));
+    assert_eq!(week.to, report.to);
+    assert!(week.partial);
+    assert_eq!(week.failures[0].class.as_deref(), Some("env_failure"));
+    assert_eq!(
+        week.failures[1],
+        Failure {
+            class: None,
+            runs: 1
+        }
+    );
     assert_eq!(report.from, at("2026-12-22T14:00:00Z"));
     assert_eq!(report.to, at("2026-12-23T14:00:00Z"));
     let pair = |measure: scarlett_core::daily::Measure| (measure.value, measure.previous);
@@ -202,8 +214,19 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     std::fs::write(&path, goals.to_string()).unwrap();
     start(&pool, "p1", "r1", "c1", "2026-12-21T15:00:00Z").await;
     start(&pool, "p1", "r2", "c2", "2026-12-21T15:00:00Z").await;
+    start(&pool, "p1", "r3", "c3", "2026-12-21T15:00:00Z").await;
+    start(&pool, "p1", "r4", "c4", "2026-12-21T15:00:00Z").await;
     publish(&pool, "r1", "c1", "2026-12-22T15:00:00Z").await;
     publish(&pool, "r2", "c2", "2026-12-23T15:00:00Z").await;
+    publish(&pool, "r3", "c3", "2026-12-22T16:00:00Z").await;
+    sqlx::raw_sql(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome)
+         VALUES ('goal-end:r1', 'run_end', '2026-12-22T15:00:00Z', 'org', 'p1', 'c1', 'r1', 'work', 1, 'complete'),
+                ('goal-end:r2', 'run_end', '2026-12-23T15:00:00Z', 'org', 'p1', 'c2', 'r2', 'work', 1, 'complete');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let history = json!([
         {"stage": "execute", "enteredAt": "2026-12-22T15:00:00Z", "exitedAt": "2026-12-22T16:00:00Z"},
         {"stage": "pr-review", "enteredAt": "2026-12-22T16:00:00Z", "exitedAt": "2026-12-23T15:00:00Z"},
@@ -222,8 +245,10 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     let goal = report.goals.first().unwrap();
     assert_eq!(
         (goal.current_percent, goal.previous_percent),
-        (Some(50.0), Some(0.0))
+        (Some(25.0), Some(0.0))
     );
+    assert_eq!(report.weeks[0].waits[0].phase, "pr-review");
+    assert_eq!(report.weeks[0].waits[0].wait_ms, 22 * 3_600_000);
     let board = report.boards.first().unwrap();
     assert_eq!(report.boards.len(), 1);
     assert_eq!(board.completed.value, Some(0.0));
@@ -234,6 +259,38 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
         .collect();
     assert_eq!(load, [("pr-review", 1)]);
     assert_eq!(board.biggest_wait.as_deref(), Some("pr-review"));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn only_the_first_completed_review_after_publish_counts(pool: PgPool) {
+    schema(&pool).await;
+    for id in ["a", "b", "c", "d", "e"] {
+        publish(&pool, id, id, "2026-12-22T14:00:00Z").await;
+    }
+    sqlx::raw_sql(
+        "INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role,outcome,cost_usd)
+         SELECT 'first:' || work_item_id,'run_end','2026-12-22T16:00Z','org','p1',work_item_id,
+                'review:' || work_item_id,'review','complete',CASE WHEN work_item_id != 'b' THEN 0.25 END
+         FROM scarlett.event WHERE kind='publish';
+         INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,card_id,work_item_id,phase,actor)
+         VALUES ('in','stage_enter','2026-12-22T15:00Z','org','p1','a','underlying-item','pr-review','agent:one'),
+                ('out','stage_enter','2026-12-22T16:01Z','org','p1','a','underlying-item','execute','agent:two');
+         INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role,outcome,cost_usd)
+         VALUES ('again','run_end','2026-12-22T17:00Z','org','p1','a','again','review','complete',5),
+                ('early','run_end','2026-12-22T12:00Z','org','p1','b','early','review','complete',8);"
+    ).execute(&pool).await.unwrap();
+    let replay = read(&pool, None, None).await.unwrap().review_replay;
+    assert_eq!((replay.cards, replay.priced, replay.returned), (5, 4, 1));
+    assert_eq!(replay.cost_usd, Some(1.0));
+    assert!(replay.keep_review());
+    assert!(
+        !read(&pool, None, Some("2026-12-22"))
+            .await
+            .unwrap()
+            .review_replay
+            .keep_review()
+    );
 }
 
 #[sqlx::test(migrations = false)]

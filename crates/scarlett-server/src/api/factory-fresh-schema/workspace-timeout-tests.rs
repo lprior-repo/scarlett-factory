@@ -5,7 +5,7 @@ use super::Lab;
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn upgrades_workspace_operation_timeout_without_losing_legacy_values()
+async fn upgrades_workspace_operation_timeout_without_losing_older_values()
 -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::open("workspace_timeout_upgrade").await? else {
         return Ok(());
@@ -19,14 +19,14 @@ async fn upgrades_workspace_operation_timeout_without_losing_legacy_values()
         )
         .execute(&mut *connection)
         .await?;
-        let legacy_type: String = sqlx::query_scalar(
+        let older_type: String = sqlx::query_scalar(
             "SELECT data_type FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'scarlett_workspace_versions'
                AND column_name = 'operationTimeout'",
         )
         .fetch_one(&mut *connection)
         .await?;
-        assert_eq!(legacy_type, "integer");
+        assert_eq!(older_type, "integer");
         sqlx::query(
             "INSERT INTO public.scarlett_workspace_versions
                 (id, \"workspaceId\", \"versionNumber\", name, \"operationTimeout\", \"createdAt\")
@@ -49,7 +49,7 @@ async fn upgrades_workspace_operation_timeout_without_losing_legacy_values()
         .await?;
         assert_eq!(column_type, "numeric");
 
-        let legacy_rows: Vec<(String, Option<f64>)> = sqlx::query_as(
+        let older_rows: Vec<(String, Option<f64>)> = sqlx::query_as(
             "SELECT id, \"operationTimeout\"::double precision
              FROM public.scarlett_workspace_versions
              WHERE id IN ('legacy-timeout', 'legacy-null-timeout') ORDER BY id",
@@ -57,7 +57,7 @@ async fn upgrades_workspace_operation_timeout_without_losing_legacy_values()
         .fetch_all(&mut *connection)
         .await?;
         assert_eq!(
-            legacy_rows,
+            older_rows,
             vec![
                 ("legacy-null-timeout".to_owned(), None),
                 ("legacy-timeout".to_owned(), Some(45000.0)),

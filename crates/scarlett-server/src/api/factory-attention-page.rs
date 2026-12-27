@@ -85,54 +85,10 @@ fn next_position<'a, T>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::factory_attention_cursor::{
-        DATE_LIMIT_MS, InvalidAttentionCursor, parse_attention_cursor,
-    };
+    use super::super::factory_attention_cursor::{DATE_LIMIT_MS, parse_attention_cursor};
     use super::super::factory_decision_query::decode_base64url;
     use super::*;
     use base64::{Engine, engine::general_purpose};
-    use serde_json::Value;
-    use serde_json::json;
-
-    #[derive(serde::Deserialize)]
-    struct Recorded<'a> {
-        name: &'a str,
-        #[serde(flatten)]
-        input: Input,
-        expect: Value,
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(tag = "op", rename_all = "lowercase")]
-    enum Input {
-        Encode {
-            cursors: Vec<(AttentionKind, Option<Position>)>,
-        },
-        Parse {
-            before: Option<String>,
-        },
-        Merge {
-            pages: Vec<RecordedPage>,
-            limit: usize,
-        },
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct RecordedPage {
-        kind: AttentionKind,
-        incoming: Option<Position>,
-        entries: Vec<AttentionEntry<String>>,
-        has_more: bool,
-        continuation: Option<Position>,
-    }
-
-    fn position_value(position: Option<&Position>) -> Value {
-        position.map_or(
-            Value::Null,
-            |position| json!({"occurredMs": position.millis(), "id": position.id()}),
-        )
-    }
 
     #[test]
     fn encoder_writes_null_for_active_kinds_and_iso_for_positions()
@@ -169,10 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn legacy_array_cursor_resumes_only_automation_failed() -> Result<(), &'static str> {
-        let legacy = general_purpose::URL_SAFE_NO_PAD
+    fn older_array_cursor_resumes_only_automation_failed() -> Result<(), &'static str> {
+        let older_data = general_purpose::URL_SAFE_NO_PAD
             .encode(r#"["2026-01-04T10:00:00.000Z","77000000-0000-4000-8000-000000000013"]"#);
-        let cursor = parse_attention_cursor(Some(&legacy))
+        let cursor = parse_attention_cursor(Some(&older_data))
             .map_err(|_| "legacy cursor must be valid")?
             .ok_or("legacy cursor must be present")?;
         assert!(cursor.contains(AttentionKind::AutomationFailed));
@@ -198,42 +154,5 @@ mod tests {
         assert!(cursor.contains(AttentionKind::AgentWaiting));
         assert!(cursor.incoming(AttentionKind::AgentWaiting).is_none());
         Ok(())
-    }
-
-    fn parse_case(before: Option<&str>) -> Value {
-        match parse_attention_cursor(before) {
-            Err(InvalidAttentionCursor) => json!({"ok": false}),
-            Ok(None) => json!({"ok": true, "absent": true}),
-            Ok(Some(cursor)) => {
-                let cursors: Vec<Value> = AttentionKind::ALL
-                    .into_iter()
-                    .filter(|kind| cursor.contains(*kind))
-                    .map(|kind| json!([kind.wire(), position_value(cursor.incoming(kind))]))
-                    .collect();
-                json!({"ok": true, "cursors": cursors})
-            }
-        }
-    }
-
-    fn merge_case(recorded: &[RecordedPage], limit: usize) -> Value {
-        let pages: Vec<_> = recorded
-            .iter()
-            .map(|page| AttentionPage {
-                kind: page.kind,
-                incoming: page.incoming.as_ref(),
-                entries: &page.entries,
-                has_more: page.has_more,
-                continuation: page.continuation.as_ref(),
-            })
-            .collect();
-        let merged = merge_attention_pages(&pages, limit);
-        let mut out = json!({
-            "items": merged.items,
-            "hasMore": merged.next_cursor.is_some(),
-        });
-        if let Some(next) = merged.next_cursor {
-            out["nextCursor"] = json!(next);
-        }
-        out
     }
 }

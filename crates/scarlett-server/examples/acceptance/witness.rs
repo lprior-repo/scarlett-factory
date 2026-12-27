@@ -199,7 +199,8 @@ pub(super) fn verify(
             && evidence["base"] == pin
             && evidence["passed"] == 1
             && evidence["failed"] == 0
-            && evidence["ignored"] == 0,
+            && evidence["ignored"] == 0
+            && evidence["formatted"] == true,
         "independent evidence mismatch"
     );
     ensure!(

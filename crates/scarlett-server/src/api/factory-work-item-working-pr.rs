@@ -229,9 +229,9 @@ async fn select_working_pr(
     if !linked_source(&sources, selection.number).is_some_and(is_open_pull_request_source) {
         return Ok(Decision::NotOpen);
     }
-    let legacy_review = current.board["board"] == "review";
-    let kept = legacy_review && review_placements_kept(&mut tx, LOCAL, project).await?;
-    if legacy_review && !kept {
+    let older_review = current.board["board"] == "review";
+    let kept = older_review && review_placements_kept(&mut tx, LOCAL, project).await?;
+    if older_review && !kept {
         present_as_work(&mut current.board);
     }
     let Some(work): Option<Value> = sqlx::query_scalar(
@@ -374,7 +374,7 @@ mod working_pr_pg_regression {
     const MISSING_PROJECT: &str = "0a000000-0000-4000-8000-000000000099";
     const CARD: &str = "0c000000-0000-4000-8000-000000000001";
     const WORK_ITEM: &str = "0e000000-0000-4000-8000-000000000001";
-    const LEGACY_ONLY: &str = "0c000000-0000-4000-8000-000000000099";
+    const OLDER_ONLY: &str = "0c000000-0000-4000-8000-000000000099";
     const INSTALLATION: &str = "0b000000-0000-4000-8000-000000000001";
     const CONNECTION: &str = "0d000000-0000-4000-8000-000000000001";
     const PROJECT_REPOSITORY: &str = "0f000000-0000-4000-8000-000000000001";
@@ -729,7 +729,7 @@ mod working_pr_pg_regression {
     }
 
     #[tokio::test]
-    async fn working_pr_ignores_legacy_rows_and_keeps_preflight_error_order()
+    async fn working_pr_ignores_older_rows_and_keeps_preflight_error_order()
     -> Result<(), Box<dyn Error>> {
         let db = replay_db().await;
         let (router, pool) = working_pr_fixture(&db).await?;
@@ -751,7 +751,7 @@ mod working_pr_pg_regression {
         for (project, card, number, status, error) in [
             (
                 MISSING_PROJECT,
-                LEGACY_ONLY,
+                OLDER_ONLY,
                 OPEN_PULL_REQUEST,
                 StatusCode::NOT_FOUND,
                 "Project not found",
@@ -772,7 +772,7 @@ mod working_pr_pg_regression {
             ),
             (
                 PROJECT,
-                LEGACY_ONLY,
+                OLDER_ONLY,
                 OPEN_PULL_REQUEST,
                 StatusCode::NOT_FOUND,
                 "Work item not found",
@@ -828,12 +828,12 @@ mod working_pr_pg_regression {
         .await?;
         assert_eq!(stored, ("work".to_owned(), json!([{"stage":"pr-review"}])));
         guard.rollback().await?;
-        let legacy: Value =
+        let older_data: Value =
             sqlx::query_scalar("SELECT metadata FROM work_items WHERE id = $1::uuid")
-                .bind(LEGACY_ONLY)
+                .bind(OLDER_ONLY)
                 .fetch_one(&pool)
                 .await?;
-        assert_eq!(legacy, json!({"number": 7, "state": "open"}));
+        assert_eq!(older_data, json!({"number": 7, "state": "open"}));
         Ok(())
     }
 

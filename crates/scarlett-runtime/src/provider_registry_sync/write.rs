@@ -41,7 +41,7 @@ async fn write_synced(path: &Path, content: &str) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Resolve the current pointer once to an immutable generation. Legacy root
+/// Resolve the current pointer once to an immutable generation. Older root
 /// files are used only before the generation store has ever been created.
 pub fn resolve_generation(root: &Path) -> io::Result<PathBuf> {
     let generations = root.join(GENERATIONS_DIR);

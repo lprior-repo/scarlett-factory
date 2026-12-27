@@ -1,5 +1,4 @@
-use scarlett_runtime::processors::message_list::types::{MessageSource, ScarlettDbMessage};
-use serde_json::Value;
+use scarlett_runtime::processors::message_list::types::MessageSource;
 
 #[test]
 fn message_source_accepts_every_dist_variant() {

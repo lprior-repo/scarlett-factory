@@ -172,7 +172,7 @@ impl Replay {
 fn anthropic_replay_hands_off_directional_and_detail_counts_once() {
     let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
     replay.text_only();
-    let (sample, legacy) = replay.finish();
+    let (sample, older_data) = replay.finish();
     assert_eq!(sample.provider.as_deref(), Some("anthropic"));
     assert_eq!(sample.model.as_deref(), Some("fixture-effective-model"));
     assert!(replay.before <= sample.started_at);
@@ -196,7 +196,7 @@ fn anthropic_replay_hands_off_directional_and_detail_counts_once() {
         }
     );
     assert_eq!(
-        legacy,
+        older_data,
         json!({
             "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {}, "finish_reason": null}],
@@ -218,14 +218,14 @@ fn anthropic_replay_keeps_reported_zero_and_does_not_fill_absent_directions() {
         .replace("\"thinking_tokens\":2", "\"thinking_tokens\":0");
     let mut replay = Replay::anthropic("fixture-request-model", fixture);
     replay.text_only();
-    let (sample, legacy) = replay.finish();
+    let (sample, older_data) = replay.finish();
     assert_eq!(sample.usage.input_tokens, None);
     assert_eq!(sample.usage.output_tokens, Some(0));
     assert_eq!(sample.usage.cached_input_tokens, Some(0));
     assert_eq!(sample.usage.reasoning_tokens, Some(0));
     assert_eq!(sample.usage.cost, None);
     assert_eq!(
-        legacy["usage"],
+        older_data["usage"],
         json!({"total_tokens": null, "cost_usd": null})
     );
 
@@ -251,7 +251,7 @@ fn anthropic_replay_keeps_terminal_input_zero_when_no_input_was_in_message_start
     );
     let mut replay = Replay::anthropic("fixture-request-model", fixture);
     replay.text_only();
-    let (sample, legacy) = replay.finish();
+    let (sample, older_data) = replay.finish();
     assert_eq!(sample.usage.input_tokens, Some(12));
     assert_eq!(
         sample.billable.uncached_input, None,
@@ -260,14 +260,14 @@ fn anthropic_replay_keeps_terminal_input_zero_when_no_input_was_in_message_start
     assert_eq!(sample.usage.output_tokens, Some(3));
     assert_eq!(sample.usage.cost, None);
     assert_eq!(
-        legacy["usage"],
+        older_data["usage"],
         json!({"total_tokens": null, "cost_usd": null})
     );
 }
 
 #[test]
 fn anthropic_replay_keeps_catalog_partial_and_complete_prices() {
-    for (cache_split, expected, legacy_cost) in [
+    for (cache_split, expected, older_cost) in [
         ("", 0.0000795, Value::Null),
         (
             ",\"cache_creation\":{\"ephemeral_5m_input_tokens\":7,\"ephemeral_1h_input_tokens\":0}",
@@ -281,14 +281,14 @@ fn anthropic_replay_keeps_catalog_partial_and_complete_prices() {
         );
         let mut replay = Replay::anthropic("claude-sonnet-4-6", fixture);
         replay.text_only();
-        let (sample, legacy) = replay.finish();
+        let (sample, older_data) = replay.finish();
         let cost = sample.usage.cost.expect("catalog price");
-        assert_eq!(cost.is_complete(), !legacy_cost.is_null());
+        assert_eq!(cost.is_complete(), !older_cost.is_null());
         assert!((cost.total - expected).abs() < 1e-12);
-        match legacy_cost.as_f64() {
-            None => assert!(legacy["usage"]["cost_usd"].is_null()),
+        match older_cost.as_f64() {
+            None => assert!(older_data["usage"]["cost_usd"].is_null()),
             Some(expected) => assert!(
-                legacy["usage"]["cost_usd"]
+                older_data["usage"]["cost_usd"]
                     .as_f64()
                     .is_some_and(|actual| (actual - expected).abs() < 1e-12)
             ),
@@ -297,7 +297,7 @@ fn anthropic_replay_keeps_catalog_partial_and_complete_prices() {
 }
 
 #[test]
-fn ended_call_with_no_usage_still_has_one_completion_but_no_legacy_usage_chunk() {
+fn ended_call_with_no_usage_still_has_one_completion_but_no_older_usage_chunk() {
     let fixture = ANTHROPIC
         .replace(
             ",\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":7}",
@@ -409,7 +409,7 @@ fn openai_chat_refusal_ends_the_adapter_stream_with_a_generic_failure() {
 fn openai_chat_replay_preserves_explicit_zero_price_in_both_handoffs() {
     let mut replay = replay_chat(OPENAI_ZERO_PRICE);
     replay.text_only();
-    let (sample, legacy) = replay.finish();
+    let (sample, older_data) = replay.finish();
     assert_eq!(sample.provider.as_deref(), Some("gateway"));
     assert_eq!(sample.usage.input_tokens, Some(0));
     assert_eq!(sample.usage.output_tokens, Some(0));
@@ -417,7 +417,10 @@ fn openai_chat_replay_preserves_explicit_zero_price_in_both_handoffs() {
         sample.usage.cost,
         Some(rig_core::completion::Cost::from_total(0.0))
     );
-    assert_eq!(legacy["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+    assert_eq!(
+        older_data["usage"],
+        json!({"total_tokens": 0, "cost_usd": 0.0})
+    );
 }
 
 #[test]
@@ -434,12 +437,15 @@ fn openai_chat_total_does_not_turn_a_missing_output_into_reported_zero() {
     let fixture = OPENAI_ZERO_PRICE.replace("\"completion_tokens\":0,", "");
     let mut replay = replay_chat(fixture);
     replay.text_only();
-    let (sample, legacy) = replay.finish();
+    let (sample, older_data) = replay.finish();
     assert_eq!(sample.usage.input_tokens, Some(0));
     assert_eq!(sample.usage.output_tokens, None);
     assert_eq!(
         sample.usage.cost,
         Some(rig_core::completion::Cost::from_total(0.0))
     );
-    assert_eq!(legacy["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+    assert_eq!(
+        older_data["usage"],
+        json!({"total_tokens": 0, "cost_usd": 0.0})
+    );
 }
