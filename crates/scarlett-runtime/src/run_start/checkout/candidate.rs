@@ -182,6 +182,22 @@ impl FixedPaths {
             Some("selects the toolchain")
         } else if name == POLICY_FILE {
             Some("is the verification policy of the repository")
+        } else if path
+            .split('/')
+            .any(|part| matches!(part, ".moon" | ".github" | ".gitlab"))
+            || matches!(
+                name,
+                "moon.yml"
+                    | ".gitlab-ci.yml"
+                    | "clippy.toml"
+                    | ".clippy.toml"
+                    | "rustfmt.toml"
+                    | ".rustfmt.toml"
+                    | "deny.toml"
+                    | "nextest.toml"
+            )
+        {
+            Some("configures the checks that judge the candidate")
         } else if name == ".gitattributes" {
             Some("changes how Git checks files out")
         } else if name == "build.rs" && self.package_roots.contains(parent(&path)) {
@@ -795,6 +811,12 @@ mod tests {
             "app/src/setup/main.rs",
             "rust-toolchain",
             "app/rust-toolchain.toml",
+            ".moon/tasks/all.yml",
+            "app/moon.yml",
+            ".github/workflows/ci.yml",
+            ".gitlab-ci.yml",
+            "app/Clippy.toml",
+            ".config/nextest.toml",
             "app/.gitattributes",
             ".scarlett-verification-policy.json",
             "macros/src/lib.rs",

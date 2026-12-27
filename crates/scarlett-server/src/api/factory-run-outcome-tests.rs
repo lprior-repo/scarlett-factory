@@ -317,7 +317,7 @@ async fn approved_submitted_plan_is_the_planning_exit() -> Result<(), TestError>
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::NoReport)
     ));
-    tool.approve_plan(&storage, &feed, &claim).await?;
+    tool.approve_plan(&storage, &feed, &claim, &[]).await?;
     assert!(matches!(
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::Accepted)
@@ -391,7 +391,7 @@ async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> R
     .bind(CARD)
     .execute(&storage.pool)
     .await?;
-    tool.approve_plan(&storage, &feed, &claim).await?;
+    tool.approve_plan(&storage, &feed, &claim, &[]).await?;
     assert!(matches!(
         finish(&storage, &feed, &binding, &run).await,
         Ok(Finished::NoReport)

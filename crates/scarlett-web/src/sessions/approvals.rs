@@ -160,6 +160,7 @@ pub(super) fn ToolApprovals(
     let mut approval_instance = use_signal(|| None::<String>);
     let mut reply = use_signal(String::new);
     let mut choices = use_signal(Vec::<String>::new);
+    let mut answers = use_signal(std::collections::BTreeMap::<String, String>::new);
 
     let answer_thread = thread_id.clone();
     feed::use_events(&format!("{url}/stream?approvalInstance=true"), |events| {
@@ -240,6 +241,7 @@ pub(super) fn ToolApprovals(
                 if !matches_id(pending, &request.tool_call_id) {
                     reply.set(String::new());
                     choices.write().clear();
+                    answers.write().clear();
                 }
                 pending.set(Some(request));
                 failure.set(None);
@@ -451,6 +453,27 @@ pub(super) fn ToolApprovals(
                         },
                         _ => rsx! {
                             {super::prose::body(payload["plan"].as_str().unwrap_or_default())}
+                            for decision in payload["openDecisions"].as_array().into_iter().flatten() {
+                                if let (Some(id), Some(question), Some(default)) = (
+                                    decision["id"].as_str(),
+                                    decision["question"].as_str(),
+                                    decision["default"].as_str(),
+                                ) {
+                                    label { key: "{id}", "data-open-decision": "{id}",
+                                        if decision["impact"] == "consequential" { "Your decision: {question}" } else { "Default taken: {question}" }
+                                        small { "Leave empty to accept: {default}" }
+                                        textarea {
+                                            rows: 2,
+                                            maxlength: 1000,
+                                            value: answers.read().get(id).cloned().unwrap_or_default(),
+                                            oninput: {
+                                                let id = id.to_owned();
+                                                move |event: FormEvent| { answers.write().insert(id.clone(), event.value()); }
+                                            },
+                                        }
+                                    }
+                                }
+                            }
                             label { "Revision feedback"
                                 textarea { value: "{reply}", oninput: move |event| reply.set(event.value()) }
                             }
@@ -464,6 +487,7 @@ pub(super) fn ToolApprovals(
                                         move |_| answer.call((id.clone(), run.clone(), approved, Some(json!({
                                             "action":if approved {"approved"} else {"rejected"},
                                             "feedback":reply.read().trim(),
+                                            "answers":&*answers.read(),
                                         }))))
                                     },
                                     "{label}"

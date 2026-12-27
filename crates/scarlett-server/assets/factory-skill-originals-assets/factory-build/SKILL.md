@@ -28,7 +28,7 @@ The Factory system prompt either identifies the **Target repository** or says th
 
 ## Phase 1: Find the plan
 
-Use the plan approved in Planning: the plan message in this conversation, or `.artifacts/plans/issue-<number>.md` relative to the session workspace root (in a one-repository sandbox the workspace root is that repository's checkout). If neither exists, or the signal shows no approved plan, the card should not be here: report the outcome going back to the phase it came from (Planning on the default board, outcome `replan`) with a reason saying the plan is missing, and stop.
+Use the plan approved in Planning: the plan message in this conversation, or `.artifacts/plans/issue-<number>.md` relative to the session workspace root (in a one-repository sandbox the workspace root is that repository's checkout). The signal's `Decided by the owner:` and `Default taken:` lines settle the plan's open decisions; where one differs from the plan, the line wins. If neither exists, or the signal shows no approved plan, the card should not be here: report the outcome going back to the phase it came from (Planning on the default board, outcome `replan`) with a reason saying the plan is missing, and stop.
 
 When the card came back from self-review (the signal shows a last self-review verdict of `request changes`), this round fixes the self-review's required changes: read each one from the signal, confirm it against the code on the work branch, fix the confirmed ones with tests, and note any you disagree with and why. Do not implement the follow-ups, and do not redo work the required changes do not touch.
 

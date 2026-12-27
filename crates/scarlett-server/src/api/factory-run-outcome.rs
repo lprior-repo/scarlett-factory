@@ -2,6 +2,7 @@ use chrono::{SecondsFormat, Utc};
 use scarlett_core::contracts::factory_phase_outcomes::{
     Outcome as PhaseChoice, pending_phase_outcome, phase_outcomes,
 };
+use scarlett_core::contracts::open_decisions::{self, SettledDecision};
 use scarlett_runtime::pg::factory_dispatch_leases::{LeaseIdentity, begin_claim_transaction};
 use scarlett_runtime::pg::factory_open_runs::{FactoryOpenRun, lock_kickoff_lease};
 use scarlett_runtime::run_start::{
@@ -492,6 +493,7 @@ impl OutcomeTool {
         storage: &ProjectReads,
         feed: &Feed,
         claim: &OutcomeClaim,
+        settled: &[SettledDecision],
     ) -> Result<(), String> {
         if self.plan_exit() {
             let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -499,9 +501,12 @@ impl OutcomeTool {
                 "phase":self.current,"tool":"submit_plan","at":at,
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
-            let update = json!({"phaseExit":stamp,"planApprovedAt":at});
+            let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
+                .map_err(|error| error.to_string())?;
+            let update = json!({"phaseExit":stamp,"planApprovedAt":at,"openDecisions":decisions});
             self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].clone();
+            self.card.metadata["openDecisions"] = decisions;
             feed.touch(&self.card.project);
         }
         Ok(())

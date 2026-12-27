@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rig_core::completion::Usage;
 use scarlett_core::contracts::model_selection::CredentialScope;
+use scarlett_core::contracts::open_decisions;
 use scarlett_core::failure::FailureClass;
 use scarlett_core::fleet::BlockReason;
 use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute};
@@ -4123,18 +4124,31 @@ struct TurnTools {
 
 impl TurnTools {
     async fn settle_interactive(&mut self, name: &str, payload: Value, answer: Value) -> Value {
-        if name == "submit_plan"
-            && answer["action"] == "approved"
+        let approved = name == "submit_plan" && answer["action"] == "approved";
+        let settled = if approved {
+            match interactive::plan_decisions(&payload)
+                .and_then(|decisions| open_decisions::settle(decisions, answer.get("answers")))
+            {
+                Ok(settled) => settled,
+                Err(error) => {
+                    return json!({"toolId":name,"isError":true,"content":format!(
+                        "The plan was not approved, because its open decisions could not be settled: {error}. Submit it again.")});
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        if approved
             && let Some(report) = &mut self.outcome
             && let Err(error) = report
                 .tool
-                .approve_plan(&report.storage, &report.feed, &report.claim)
+                .approve_plan(&report.storage, &report.feed, &report.claim, &settled)
                 .await
         {
             tracing::warn!(%error, "failed to save approved plan phase exit");
             return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
         }
-        interactive::result(name, payload, answer)
+        interactive::result(name, payload, answer, &settled)
     }
 
     async fn attach_pull_request(&mut self, args: &Value, result: &mut Value) {
@@ -4222,7 +4236,11 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 return Some(prepared);
             };
             let approves = match &self.tools.outcome {
-                Some(report) if name == "submit_plan" => {
+                Some(report)
+                    if name == "submit_plan"
+                        && interactive::plan_decisions(&payload)
+                            .is_ok_and(|decisions| !open_decisions::needs_owner(&decisions)) =>
+                {
                     report.tool.auto_approves_plan(&report.storage).await
                 }
                 _ => false,

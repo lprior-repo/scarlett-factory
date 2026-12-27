@@ -30,6 +30,7 @@ pub mod goal;
 pub mod js_json;
 pub mod model_selection;
 pub mod models_dev;
+pub mod open_decisions;
 pub mod provider_error;
 pub mod provider_merge;
 pub mod provider_model_id;
