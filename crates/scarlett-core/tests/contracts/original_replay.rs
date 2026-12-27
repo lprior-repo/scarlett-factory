@@ -1,14 +1,9 @@
 use scarlett_core::contracts::{
-    audit::is_wire_audit_page,
     factory::{
-        SessionActivity, feed_topic, is_person_session_branch, older_github_work_item_branch,
-        merge_request_number_from_branch, pull_request_number_from_branch,
+        SessionActivity, feed_topic, is_person_session_branch, merge_request_number_from_branch,
+        older_github_work_item_branch, pull_request_number_from_branch,
     },
-    is_eu_region,
-    reasoning_identity::{
-        append_reasoning_identity_keys, get_reasoning_identity_keys, hash_identity_value,
-    },
-    task_key_of,
+    is_eu_region, task_key_of,
     workspace::{normalize_setup_commands, repo_setup_marker_path, setup_marker_content},
 };
 use serde_json::{Value, json};
@@ -59,7 +54,6 @@ fn invoke(name: &str, args: &[Value]) -> Option<Value> {
             };
             wire_optional(flags.status().map(|status| status.as_str()))
         }
-        "isWireAuditPageWire" => json!(is_wire_audit_page(first?)),
         "legacyGithubWorkItemBranch" => wire_optional(older_github_work_item_branch(text?)),
         "pullRequestNumberFromBranch" => wire_optional(pull_request_number_from_branch(text?)),
         "mergeRequestNumberFromBranch" => wire_optional(merge_request_number_from_branch(text?)),
@@ -72,11 +66,6 @@ fn invoke(name: &str, args: &[Value]) -> Option<Value> {
         "setupMarkerContent" => {
             let commands = first.map_or_else(|| Some(Vec::new()), commands)?;
             json!(setup_marker_content(commands))
-        }
-        "hashIdentityValue" => json!(hash_identity_value(text?)),
-        "getReasoningIdentityKeys" => json!(get_reasoning_identity_keys(args)),
-        "appendReasoningIdentityKeys" => {
-            json!(append_reasoning_identity_keys(text?.to_owned(), &args[1..]))
         }
         _ => return None,
     };
@@ -117,6 +106,6 @@ fn native_contracts_replay_rust_anything_original_results() -> Result<(), Box<dy
                 }
             },
         )?;
-    assert_eq!(counts, (2_965, 15));
+    assert_eq!(counts, (2_274, 15));
     Ok(())
 }

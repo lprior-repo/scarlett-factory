@@ -1,7 +1,6 @@
 use std::{cell::Cell, error::Error, io};
 
 use scarlett_runtime::memory::{
-    embedder::{EmbedderInput, RouterBuilder, resolve_factory_embedder},
     js::truthy,
     knowledge_scope::{
         SessionScopes, SessionState as ScopeSession, encode_scope_id, resolve_session_scopes,
@@ -283,70 +282,3 @@ fn resolve_session_scopes_matches_original() -> TestResult {
 }
 
 struct CapturedRouter;
-
-impl RouterBuilder for CapturedRouter {
-    type Model = Value;
-    type Error = String;
-
-    fn build(&self, router: &str) -> Result<Value, String> {
-        match router {
-            "openai/x" => {
-                Err("API key not found for provider openai. Set OPENAI_API_KEY".to_owned())
-            }
-            "nope" | "" => Err(format!(
-                "Invalid model string format: \"{router}\". Expected format: \"provider/model\""
-            )),
-            other => Ok(json!({"router": other})),
-        }
-    }
-}
-
-#[test]
-fn resolve_factory_embedder_matches_original() -> TestResult {
-    let rows = rows("resolveFactoryEmbedder")?;
-    assert_eq!(rows.len(), 8);
-    for row in rows {
-        let config = args(&row)?.first().unwrap_or(&Value::Null);
-        let embedder = match config.get("embedder") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(placeholder)) if placeholder == "<object>" => {
-                Some(EmbedderInput::Instance(json!({"instance": "<object>"})))
-            }
-            Some(Value::String(router)) => Some(EmbedderInput::Router(router.clone())),
-            Some(instance) => Some(EmbedderInput::Instance(instance.clone())),
-        };
-        let vector_present = truthy(config.get("vector"));
-        let got = resolve_factory_embedder(embedder, vector_present, &CapturedRouter);
-        let ok = &row["ok"];
-        if ok.get("$undefined").is_some() {
-            assert_eq!(got, Ok(None), "{row}");
-        } else if let Some(thrown) = ok.get("thrown").and_then(Value::as_str) {
-            let Err(error) = got else {
-                return Err(io::Error::other(format!("expected a refusal for {row}")).into());
-            };
-            assert_eq!(error.to_string(), thrown, "{row}");
-        } else if let Some(value) = ok.get("value") {
-            assert_eq!(got, Ok(Some(value.clone())), "{row}");
-        } else if ok.get("same_ref").is_some() {
-            assert_eq!(got, Ok(Some(json!({"instance": "<object>"}))), "{row}");
-        } else {
-            return Err(io::Error::other(format!("unrecognised fixture outcome {row}")).into());
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn router_embedder_builds_a_model() {
-    let got = resolve_factory_embedder(
-        Some(EmbedderInput::Router(
-            "openai/text-embedding-3-small".to_owned(),
-        )),
-        true,
-        &CapturedRouter,
-    );
-    assert_eq!(
-        got,
-        Ok(Some(json!({"router": "openai/text-embedding-3-small"})))
-    );
-}

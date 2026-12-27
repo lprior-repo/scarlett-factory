@@ -1,8 +1,6 @@
 mod attach_pull_request_replay;
-mod attach_source_storage_replay;
 mod decision_route_replay;
 mod event_routing_replay;
-mod linear_renamed_replay;
 mod linked_keep_replay;
 mod materialized_move_replay;
 mod requested_decision_replay;

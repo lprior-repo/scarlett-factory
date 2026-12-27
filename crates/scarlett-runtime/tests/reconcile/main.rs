@@ -1,5 +1,4 @@
 mod config_replay;
-mod connect_events_replay;
 mod github_event_worker_replay;
 mod github_stale_reviews_replay;
 mod github_token_refresh_replay;
@@ -7,7 +6,6 @@ mod issue_reconcile_worker;
 mod linked_repositories_changed;
 mod platform_connect_replay;
 mod platform_error_replay;
-mod pull_request_source_replay;
 mod reconcile_restart;
 mod settle_or_abort_replay;
 mod slack_thread_replay;

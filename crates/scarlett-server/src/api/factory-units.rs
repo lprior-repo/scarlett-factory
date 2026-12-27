@@ -97,9 +97,6 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
-#[path = "factory-credential-writer.rs"]
-#[allow(dead_code)]
-mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 pub(crate) mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -397,15 +394,12 @@ mod factory_scarlett_api_workspaces;
 #[path = "factory-scarlett-model-dispatch.rs"]
 mod factory_scarlett_model_dispatch;
 #[path = "factory-scarlett-task-ids.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_ids;
 #[path = "factory-scarlett-task-list.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_list;
 #[path = "factory-scarlett-task-state.rs"]
 mod factory_scarlett_task_state;
 #[path = "factory-scarlett-task-store.rs"]
-#[allow(dead_code)]
 mod factory_scarlett_task_store;
 #[path = "factory-scarlett-task-tools.rs"]
 mod factory_scarlett_task_tools;
@@ -944,7 +938,6 @@ pub(crate) mod original {
 
     #[derive(Clone)]
     pub enum Original {
-        #[allow(dead_code)]
         Comparison(Infallible),
         Disabled,
     }

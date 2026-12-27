@@ -5,7 +5,6 @@ pub mod intake;
 pub mod issue_ops;
 pub mod oauth;
 pub mod platform_foundation;
-pub mod platform_source_id;
 pub mod queries;
 pub mod refresh;
 pub mod source_set;

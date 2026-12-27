@@ -121,7 +121,6 @@ pub(super) async fn handle(
     .await
 }
 
-#[allow(dead_code)]
 #[derive(Debug, serde::Deserialize)]
 struct TaskSnapshot {
     id: String,
