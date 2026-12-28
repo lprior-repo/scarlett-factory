@@ -1,6 +1,6 @@
 # Offline native package review (opt-in)
 
-To install and run the service, follow [the operator guide](../docs/operations.md).
+To install and run the service, follow the [native service instructions](../README.md#opt-in-native-service-candidate).
 This page covers only the release-bundle review.
 
 This is a release-artifact checklist, not a service installer or a production

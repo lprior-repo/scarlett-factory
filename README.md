@@ -1,8 +1,24 @@
-# Scarlett — native Rust Factory candidate
+# Scarlett — self-hosted software factory
 
-Scarlett is a self-hosted Rust software factory. One binary, `dev`, runs the server and its operator commands. Install it as a user service with `scripts/install-service.sh`. The implementation is incomplete; review the [web route gaps](docs/gaps/web-route-native-gaps.md) and [native UI gaps](docs/gaps/ui-native-only-gaps.md) before using it for a workload.
+Scarlett turns work items into plans, tested changes and code reviews. The Rust server (`dev`) runs on loopback with PostgreSQL and a Dioxus web interface. **Evaluate it on a dedicated host and a disposable database.** A working board does not mean a model, verifier or remote repository is connected.
 
-Before you install or run it, read the [operator guide](docs/operations.md). It covers requirements, the local release gate, verifier setup, spending limits, start and stop, logs, backups, upgrades, rollback and the known limits. Several of those limits affect safety and money.
+## What Scarlett can do
+
+| Task | What to expect |
+| --- | --- |
+| Organize work | Create cards, edit boards and order intake rules. The [Work board](crates/scarlett-runtime/src/boards/work_seed.rs) includes Intake, Triage, Planning, Building and Review. Its working phases start manually by default, and submitted plans need approval. |
+| Connect repositories | Link GitHub or GitLab repositories. With intake configured, Scarlett can poll [open GitHub issues](crates/scarlett-server/src/api/factory-github-backlog.rs) and GitLab merge requests. |
+| Review changes | Track new MR commits on the same card and record a verdict for the reviewed commit. [Posting comments](#gitlab-review-setup) is a separate opt-in. |
+| Run coding tasks | Choose a direct model or the [embedded Auto router](#model-routing). For a mapped Rust repository, agents can propose a patch, run sandboxed Cargo tests and request publication of the tested tree. Publishing a branch is not the same as merging it. |
+| Operate a fleet | Inspect queue capacity, blocked work, verification and usage in **Operations**. Pause intake, reconcile charges and inspect held turns with `dev fleet-control`. The [daily report](crates/scarlett-runtime/src/daily.rs) summarizes flow, failures, published cards and recorded costs. |
+
+## What to update next
+
+1. **Finish GitLab setup in the UI and test it on a hosted project.** Give operators a way to enable intake, confirm the destination project and see whether comment posting is disabled, pending or complete. The [two-push fixture](crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs) supplies the verdict itself. Repeat it with a real reviewer: one MR, one card and one comment updated to the second commit.
+2. **Bring the embedded router in line with Billion Token Router.** Scarlett builds [its own router](crates/scarlett-router/). Its [local model](crates/ai-deals-core/src/domain.rs) is still Qwen4. Separate the GPU model from the scoring baseline and test Muse Glimmer routing. Verify secret redaction for requests, streamed replies, errors and logs before relying on it for sensitive work.
+3. **Qualify a release from a clean checkout.** Run `bash scripts/release-gate.sh` for the workspace, WebAssembly, database and browser checks. Then [exercise local publication](#check-local-coding-end-to-end) and retain the report for that revision. Test rejection of invalid receipts separately. Neither a health check nor the archived v4 results establishes release readiness.
+
+See [installation](#opt-in-native-service-candidate) and [repository configuration](docs/repository-checkouts.md) before enabling dispatch. The [route audit](docs/gaps/web-route-native-gaps.md) and [UI smoke results](docs/gaps/ui-native-only-gaps.md) describe earlier revisions, not current coverage.
 
 The application shares a root Cargo.lock. `scarlett-core` owns deterministic
 decisions, `scarlett-runtime` runs adapters and workers, `scarlett-server`
@@ -11,15 +27,19 @@ serves HTTP, and `scarlett-web` builds the Dioxus interface. Run
 to check the package boundaries and count physical Rust lines. Append
 `-- /path/to/baseline` for a before/after comparison. Application counts
 exclude dedicated tests, examples and proofs but include inline tests.
-See [verified publication](docs/verified-one.md) for the isolated operator flow.
 
 ## Check local coding end to end
 
-Use the [live acceptance check](docs/verified-one.md) to test the coding loop
-with a local model, disposable PostgreSQL and a loopback Git remote. No
-hosted GitHub or GitLab account or Node service is required. The fixture starts with a failing test, checks each tool request,
-and tests the published result from a fresh clone. `/ready` alone does not
-exercise this path.
+On a clean evaluation checkout, run `bash scripts/second-host-acceptance.sh publish`
+as a non-root user with a local model serving `http://127.0.0.1:11001/v1/models`.
+The [script](scripts/second-host-acceptance.sh) builds the server and verifier tools,
+uses disposable PostgreSQL and a loopback Git remote, and writes evidence under
+`verification/second-host/`. It checks that the parent fails, the published
+change passes, replay succeeds and a conflicting publication is refused.
+It runs only the `publish` case. The [acceptance example](crates/scarlett-server/examples/acceptance.rs)
+also defines separate rejection cases. This check does not contact a hosted Git forge.
+
+### Spending controls
 
 For funded dispatch, set `SCARLETT_FUNDING_POLICY` to an absolute path. One
 entry can fund a whole project, with `projectLimitMicrousd` as its spending cap.
@@ -30,8 +50,9 @@ records. A charge still unknown after ten minutes, or one that can never be
 looked up, settles at the full reservation and is marked as an estimate. A
 charge above the reservation settles at the reservation and is recorded as an
 overrun. `pricing` applies only to providers that report no charge; without it,
-their calls settle at the full reservation. The [spending policy](docs/operations.md#5-spending-policy)
-section gives the prices, the failure rules and the settlement commands.
+their calls settle at the full reservation. Check the [funding policy fields](crates/scarlett-runtime/src/funding_policy.rs)
+before dispatch. Use `dev fleet-control funding-unsettled` to inspect unsettled calls
+and overruns, and `dev fleet-control funding-settle --help` for manual settlement.
 
 ## Scarlett Factory v4 specification
 
@@ -147,7 +168,7 @@ SCARLETT_DISPOSABLE_DB=1 "$smoke" review-telemetry
 
 ## Services and logs
 
-Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its own `TMPDIR` in `.tmp/`.
+Local session sandboxes default to `~/.scarlettcode/web/sandboxes`. Set `SCARLETTCODE_LOCAL_SANDBOX_ROOT` to change that root. Pinned repository runs use separate temporary checkouts.
 
 The Rust server listens on `127.0.0.1:4112` and reads `~/.config/scarlett/native.env`. `scripts/install-service.sh` installs the server, Dioxus UI and both service units. It leaves service state unchanged. Use a private database copy during evaluation. Keep the original encryption key when restoring existing credentials.
 
@@ -168,7 +189,7 @@ The server binary also carries the operator commands. An installed release names
 | Command | Purpose |
 | --- | --- |
 | `dev` | Run the server |
-| `dev verify` | Check an approved patch in a sandbox and issue a signed receipt. See [the verification walkthrough](docs/verified-one.md). |
+| `dev verify` | Check an approved patch in a sandbox and issue a signed receipt. The [verifier service](deploy/systemd/scarlett-native-verifier.service) runs `dev verify serve`. This is separate from the Settings review board. |
 | `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake, settle provider calls, release held turns |
 
 ## Configuration
@@ -187,22 +208,26 @@ The native service uses the Rust crates under `crates/`:
 | Sandboxes   | Local — agent commands run on this machine | —                                   |
 | Secrets     | AES encryption of stored credentials       | `FACTORY_CREDENTIAL_ENCRYPTION_KEY` |
 
-Coverage and known gaps are tracked in the [route gap ledger](docs/gaps/web-route-native-gaps.md) and [native UI gap ledger](docs/gaps/ui-native-only-gaps.md).
-
 > [!WARNING]
-> Local sandboxes run agent commands as the server's user, with access to its files and network. Use them only on a machine dedicated to this Factory. For shared or multi-tenant hosts, replace `LocalFactorySandbox` with an isolated provider such as `E2BFactorySandbox`.
+> Use a dedicated machine. Local sessions run as the service user. Offline Cargo checks in a restricted sandbox do not isolate the entire service. Do not expose the loopback server through a tunnel or reverse proxy.
 
 ## Native service entrypoints
 
 The native candidate is installed and managed through `scripts/install-service.sh` and the user unit in `deploy/systemd/`. It requires `DATABASE_URL` and `FACTORY_CREDENTIAL_ENCRYPTION_KEY`; configure these in `~/.config/scarlett/native.env`. The server binds to loopback on port 4112. Unported routes may return `501 native_route_unavailable`.
 
-## Run your first issue
+## Try the board without a provider
 
-1. Open **Settings → Work Intake → GitHub issues**. Enable **Sync GitHub issues** and select your repository.
-1. Create a small GitHub issue, such as adding contribution guidance to the repository's README.
-1. Find the issue in **Work → Intake**, select **Investigate**, and open its session to follow the agent's work.
+Open **Work → New work item**, enter a title and choose **Create work item**. Reload and reopen the card to check persistence. Use **Routing** to inspect intake rules and history. This checks the board without spending money on model calls.
 
-See the [normalized Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) for interface contracts, model providers, repository integrations, authentication, storage, and sandbox options.
+## GitLab review setup
+
+1. Set `GITLAB_ACCESS_TOKEN` in the private service environment. For a group token set `GITLAB_ACCESS_TOKEN_TYPE=group`. For self-managed GitLab set `GITLAB_BASE_URL`. Restart the service and check **Settings → Connections**.
+2. In repository settings, choose **Load GitLab projects**, select the project and **Register GitLab project** if needed. Connect the installation, select the repository and choose **Link repository**. Keep the link ID for the repository map.
+3. **Linking does not subscribe the project.** The Routing page edits rules, not source subscriptions. Inspect `GET /web/intake/config` and `GET /web/intake/bindings` on the local server before changing either. Use the encoded source `id` from `GET /web/gitlab/projects`, not the repository link ID.
+4. Use the [local intake API](crates/scarlett-server/src/api/factory-intake-mutation-route.rs) to enable `gitlab` with `PUT /web/intake/config`, preserving existing `sourceIds` when adding the source. Bind it with `PUT /web/intake/bindings` using `integrationId` (`gitlab`), `sourceId` and `factoryProjectId`. **Rebinding moves the source away from its previous project.** Read both settings back. The [poller](crates/scarlett-server/src/api/factory-gitlab-backlog.rs) checks open MRs in batches on a 30-second timer. A full sweep can take multiple ticks.
+5. To allow review notes on GitLab, grant comment access and set `SCARLETT_REVIEW_COMMENTS` in the service environment, then restart. The [allowlist](crates/scarlett-server/src/api/factory-review-comments.rs) uses comma-separated entries such as `gitlab:gitlab.com/12345,github:example/repo`. Use the numeric GitLab project ID, not the Scarlett link ID. Leave it unset to keep verdicts on the board.
+
+A review comment reports a verdict for a specific commit. It does not approve or merge the MR in GitLab.
 
 ## Opt-in native service candidate
 
@@ -226,7 +251,7 @@ chmod 600 ~/.config/scarlett/native.env
 
 Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](docs/repository-checkouts.md) for optional provider, sandbox and Git settings.
 
-Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq` and `curl`. The [requirements](docs/operations.md#1-requirements) section lists the rest. Keep port 4112 reserved for the service. The unit reports started once `/ready` answers. The installer builds the locked server and Dioxus UI under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq` and `curl`. Run `bash scripts/release-gate.sh tools` to check the [release prerequisites](scripts/require-tool.sh). Keep port 4112 reserved for the service. The unit reports started once `/ready` answers. The installer builds the locked server and Dioxus UI under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
 scripts/install-service.sh
@@ -248,7 +273,7 @@ Stop and disable the candidate with `systemctl --user disable --now scarlett-nat
 
 ### Reverting a native evaluation release
 
-Back up the evaluation database before upgrading. The server unit restarts on failure, but it never switches to another release. To revert, stop the service and switch back to the last active release. After a database upgrade, do not revert the files alone. See [rollback](docs/operations.md#13-rollback).
+Before upgrading, run `scripts/backup-native.sh --env-file "$HOME/.config/scarlett/native.env" "$HOME/scarlett-backups"`. Activation checks for a backup newer than the installed release. To revert, stop the service and switch back to the last active release. If the schema changed, use [restore-native.sh](scripts/restore-native.sh) with a separate empty database and the matching backup.
 
 ```bash
 scripts/install-service.sh --rollback
@@ -259,7 +284,14 @@ Rollback swaps `current` and `previous`. It requires two installed releases and 
 
 Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks afterwards.
 
-Turns stay off until `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` are both set. A successful readiness check only verifies the server. To enable dispatch against a disposable database and loopback provider, add both the provider URL and model to `~/.config/scarlett/native.env`. The unit disables dotenv loading and supplies its own private scratch directory.
+## Model routing
+
+Choose one mode in `~/.config/scarlett/native.env` and restart the service. Without either mode, agent turns stay off. `/ready` does not test inference.
+
+- **Direct provider:** Set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Include `SCARLETT_TURN_PROVIDER_KEY` only if required.
+- **Embedded Auto:** Set `SCARLETT_ROUTER_LISTEN=127.0.0.1:11410` and omit the direct URL. The [server](crates/scarlett-server/src/model_router.rs) uses `http://127.0.0.1:11410/v1` and defaults to model `auto` when `SCARLETT_TURN_MODEL` is unset. Use that endpoint in any funding policy. Supply a Surplus key in `SCARLETT_TURN_PROVIDER_KEY` for marketplace access. `SCARLETT_ROUTER_LOCAL=true` enables local GPU routes and permits startup without a Surplus key.
+
+Marketplace requests send prompts and code to third-party sellers. Enabling local routes does not enforce local-only routing. For a local-only evaluation, use a direct local provider without marketplace forwarding.
 
 ### Optional local dispatch and repository profile
 
@@ -285,9 +317,9 @@ Automated dispatch accepts optional JSON profiles in `SCARLETT_ROLE_PLANNER`, `S
 
 - **Service:** Check `scarlett-native.service` status and logs, then query `/health` and `/ready` on port 4112.
 - **Port changes:** The shipped native service binds to loopback port 4112.
-- **Missing issues:** Check repository access and your **Work Intake** selections.
+- **Missing issues or merge requests:** Check repository access, intake configuration, project bindings and **Routing** history. For GitLab see [review setup](#gitlab-review-setup).
 - **Start limit:** If systemd refuses a start with `start-limit-hit`, fix the cause, run `systemctl --user reset-failed <unit>`, then start the unit again.
-- **Verifier:** `scarlett-native-verifier.service` does not start if `verifier.env` or `policy.json` is missing. See [verifier setup](docs/operations.md#4-verifier-setup).
+- **Verifier:** The [verifier unit](deploy/systemd/scarlett-native-verifier.service) requires both `verifier.env` and `policy.json` under `~/.config/scarlett/verifier/`. Activation can generate a key pair; it does not supply those two files. Keep database and provider credentials out of the verifier environment.
 
 See the [native service configuration](deploy/native.env.example) and [normalized specification](verification/scarlett-v4/ScarlettFactory.md) for additional details.
 
