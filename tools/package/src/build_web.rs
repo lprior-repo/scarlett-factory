@@ -1,3 +1,4 @@
+use scraper::{ElementRef, Html, Selector};
 use serde_json::Value;
 use std::env;
 use std::ffi::OsStr;
@@ -247,6 +248,44 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+fn has_loader_script(index: &[u8], loader: &str) -> bool {
+    let Ok(index) = std::str::from_utf8(index) else {
+        return false;
+    };
+    let Ok(selector) = Selector::parse("script[src]") else {
+        return false;
+    };
+    let root = Html::parse_document(index);
+    // Dioxus emits the configured base path; packaged fixtures also use the root path.
+    // This checks a static declaration, not browser resolution or execution.
+    let asset = format!("/assets/{loader}");
+    let prefixed_asset = format!("/dioxus/assets/{loader}");
+    root.select(&selector).any(|script| {
+        let element = script.value();
+        let appropriate_src = element
+            .attr("src")
+            .is_some_and(|src| src == asset || src == prefixed_asset);
+        let appropriate_type = element.attr("type").is_none_or(|kind| {
+            let kind = kind.trim();
+            kind.is_empty()
+                || kind.eq_ignore_ascii_case("module")
+                || kind.eq_ignore_ascii_case("text/javascript")
+                || kind.eq_ignore_ascii_case("application/javascript")
+        });
+        appropriate_src
+            && appropriate_type
+            && !script
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|parent| {
+                    matches!(
+                        parent.value().name(),
+                        "template" | "noscript" | "svg" | "math"
+                    )
+                })
+    })
+}
+
 const WASM_V1_HEADER: [u8; 8] = *b"\0asm\x01\0\0\0";
 
 fn wasm_section_len(reader: &mut impl Read) -> io::Result<u64> {
@@ -384,9 +423,8 @@ pub fn validate_and_install(
 
     let bundle_ok = match (index_bytes.as_deref(), loader_bytes.as_deref()) {
         (Some(idx), Some(ldr)) => {
-            let expected_loader_ref = format!("/assets/{loader}");
             let expected_wasm_ref = format!("/assets/{wasm}");
-            contains_bytes(idx, expected_loader_ref.as_bytes())
+            has_loader_script(idx, loader)
                 && contains_bytes(ldr, expected_wasm_ref.as_bytes())
                 && !contains_bytes(ldr, b"./snippets/")
         }
@@ -567,6 +605,107 @@ mod tests {
         assert!(dest.join("assets/scarlett-web_bg-def456.wasm").is_file());
         assert!(dest.join("assets/app-999.css").is_file());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn requires_loader_script_reference_not_text() -> Result<(), Box<dyn std::error::Error>> {
+        let root = unique_tmp_dir("build-web-script-declaration");
+        let test = || -> Result<(), Box<dyn std::error::Error>> {
+            let ui = root.join("public");
+            let assets = ui.join("assets");
+            fs::create_dir_all(&assets)?;
+            fs::write(
+                root.join(".manifest.json"),
+                r#"{"assets":[[
+                {"bundled_path":"scarlett-web-abc.js"},
+                {"bundled_path":"scarlett-web_bg-def.wasm"}
+            ]]}"#,
+            )?;
+            fs::write(
+                assets.join("scarlett-web-abc.js"),
+                "fetch('/assets/scarlett-web_bg-def.wasm');",
+            )?;
+            fs::write(assets.join("scarlett-web_bg-def.wasm"), WASM_FIXTURE)?;
+            for (name, html, expected) in [
+                (
+                    "fixture",
+                    r#"<script src="/assets/scarlett-web-abc.js"></script>"#,
+                    true,
+                ),
+                (
+                    "dioxus module",
+                    r#"<script type="module" async src="/dioxus/assets/scarlett-web-abc.js"></script>"#,
+                    true,
+                ),
+                (
+                    "dioxus module with preload",
+                    r#"<link rel="modulepreload" href="/dioxus/assets/scarlett-web-abc.js"><script type="module" async src="/dioxus/assets/scarlett-web-abc.js"></script>"#,
+                    true,
+                ),
+                (
+                    "HTML attribute case",
+                    r#"<SCRIPT SRC='/dioxus/assets/scarlett-web-abc.js' TYPE='module'></SCRIPT>"#,
+                    true,
+                ),
+                ("text", r#"<p>/assets/scarlett-web-abc.js</p>"#, false),
+                (
+                    "wrong suffix",
+                    r#"<script src="/assets/scarlett-web-abc.js.bak"></script>"#,
+                    false,
+                ),
+                (
+                    "comment",
+                    r#"<script src="/assets/other.js"></script><!-- /assets/scarlett-web-abc.js -->"#,
+                    false,
+                ),
+                (
+                    "preload only",
+                    r#"<link rel="modulepreload" href="/dioxus/assets/scarlett-web-abc.js">"#,
+                    false,
+                ),
+                (
+                    "inert template",
+                    r#"<template><script src="/assets/scarlett-web-abc.js"></script></template>"#,
+                    false,
+                ),
+                (
+                    "inert noscript",
+                    r#"<noscript><script src="/assets/scarlett-web-abc.js"></script></noscript>"#,
+                    false,
+                ),
+                (
+                    "non-script type",
+                    r#"<script type="application/json" src="/assets/scarlett-web-abc.js"></script>"#,
+                    false,
+                ),
+                (
+                    "inactive attribute",
+                    r#"<script data-src="/assets/scarlett-web-abc.js"></script>"#,
+                    false,
+                ),
+                (
+                    "foreign asset path",
+                    r#"<script src="https://example.invalid/assets/scarlett-web-abc.js"></script>"#,
+                    false,
+                ),
+                (
+                    "wrong prefix",
+                    r#"<script src="/unrelated/assets/scarlett-web-abc.js"></script>"#,
+                    false,
+                ),
+            ] {
+                fs::write(ui.join("index.html"), html)?;
+                assert_eq!(
+                    validate_and_install(&ui, "", None).is_ok(),
+                    expected,
+                    "{name}"
+                );
+            }
+            Ok(())
+        };
+        let result = test();
+        fs::remove_dir_all(root)?;
+        result
     }
 
     #[test]
