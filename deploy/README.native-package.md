@@ -89,3 +89,42 @@ it takes a caller-supplied dist, does not pin its content, and still uses a
 disposable PostgreSQL instance for product routes. A passing bundle check is
 not a product smoke pass. Health/readiness, explicit loopback lab execution,
 and any future service change are separate decisions.
+
+## Optional private PostgreSQL user service
+
+For an existing socket-only PostgreSQL cluster installed at
+`%h/.local/scarlett-pg/bin`, with data at `%h/.local/state/scarlett-pg/data`,
+copy `systemd/examples/scarlett-pg.service` to
+`~/.config/systemd/user/scarlett-pg.service`. Then copy `systemd/examples/private-postgres.conf` to
+`~/.config/systemd/user/scarlett-native.service.d/private-postgres.conf`.
+
+The examples use the private socket at
+`%h/.local/state/scarlett-pg/socket` and port `54341`, and target the existing
+`scarlett_native` database. They do not create a database, set a
+password, or provision credentials. The drop-in is opt-in and leaves the
+packaged unit unchanged. The drop-in does not set a connection string: the
+existing application environment must point to this socket independently.
+
+Stop both the standalone PostgreSQL instance managing that data directory and
+any standalone instance of the application before handing over to systemd, so
+only one PostgreSQL postmaster and one application instance run at a time.
+Enable linger for unattended reboots and ensure `scarlett-native` is enabled,
+in addition to enabling and starting the PostgreSQL unit:
+
+```bash
+loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable --now scarlett-pg.service
+systemctl --user enable --now scarlett-native.service
+```
+
+To roll back, restore the previous DB setup, including the previous
+application environment, remove the drop-in and disable the PostgreSQL unit,
+then reload and restart the application:
+
+```bash
+rm ~/.config/systemd/user/scarlett-native.service.d/private-postgres.conf
+systemctl --user disable --now scarlett-pg.service
+systemctl --user daemon-reload
+systemctl --user restart scarlett-native.service
+```
