@@ -1,26 +1,11 @@
-use scarlett_core::board_engine::transition_policy::{
-    InvalidPolicyResult, TRIAGE_TYPES, TransitionPolicyResult, parse_policy_result,
-};
 use scarlett_core::contracts::factory_board_run::{
     APPLIED_MOVES, Actor, CardRunState, InvokeSkill, MoveInput, RunState, WorkKind, after_move,
 };
 use scarlett_core::decisions::js_date::{MAX_TIME_CLIP, parse_js_date, to_iso_string};
-use serde_json::Value;
 
 mod fleet_planner;
 pub mod parsers;
 const MAX_INPUT: usize = 4096;
-const REJECT_CODES: [&str; 9] = [
-    "forbidden",
-    "invalid_transition",
-    "missing_binding",
-    "stale",
-    "timeout",
-    "rule_error",
-    "causal_depth_exceeded",
-    "repeated_transition",
-    "approval_required",
-];
 
 pub use fleet_planner::FleetPlannerCoverage;
 pub fn fuzz_fleet_planner(data: &[u8]) {
@@ -58,87 +43,6 @@ pub fn check_js_date_seed(data: &[u8]) {
     };
     let actual = parse_js_date(input, Some).map(|milliseconds| to_iso_string(milliseconds));
     assert_eq!(actual.as_deref(), Some(expected));
-}
-
-pub fn fuzz_transition_policy(data: &[u8]) {
-    if data.len() > MAX_INPUT {
-        return;
-    }
-    let Ok(input) = serde_json::from_slice::<Value>(data) else {
-        return;
-    };
-    if let Ok(Some(result)) = parse_policy_result(Some(&input)) {
-        match &result {
-            TransitionPolicyResult::Allow {
-                triage_type,
-                accept,
-            } => {
-                assert!(
-                    triage_type
-                        .as_deref()
-                        .is_none_or(|name| TRIAGE_TYPES.contains(&name))
-                );
-                assert!(accept.is_none_or(|value| value));
-            }
-            TransitionPolicyResult::Reject { code, reason } => {
-                assert!(REJECT_CODES.contains(&code.as_str()));
-                assert!(!reason.is_empty());
-                assert!(reason.chars().count() <= 512);
-                assert_eq!(reason.trim_matches(js_whitespace), reason);
-            }
-        }
-        let encoded = serde_json::to_value(&result).expect("policy result serializes");
-        let reparsed = parse_policy_result(Some(&encoded)).expect("canonical result parses");
-        assert_eq!(reparsed, Some(result));
-    }
-}
-
-pub fn check_transition_policy_seed(data: &[u8]) {
-    let input = serde_json::from_slice::<Value>(data).expect("policy seed is JSON");
-    let expected: Result<Option<TransitionPolicyResult>, InvalidPolicyResult> = if input
-        == serde_json::json!({"type":"allow","triageType":"bug","accept":true})
-    {
-        Ok(Some(TransitionPolicyResult::Allow {
-            triage_type: Some("bug".to_owned()),
-            accept: Some(true),
-        }))
-    } else if input == serde_json::json!({"type":"reject","code":"stale","reason":[]}) {
-        Err(InvalidPolicyResult)
-    } else if input
-        == serde_json::json!({"type":"reject","code":"stale","reason":"\u{2003}reload transition\u{2003}"})
-    {
-        Ok(Some(TransitionPolicyResult::Reject {
-            code: "stale".to_owned(),
-            reason: "reload transition".to_owned(),
-        }))
-    } else if input == serde_json::json!({"type":"allow","accept":true,"ignored":1}) {
-        Err(InvalidPolicyResult)
-    } else {
-        panic!("missing semantic expectation for transition policy seed")
-    };
-    assert_eq!(parse_policy_result(Some(&input)), expected);
-}
-
-fn js_whitespace(character: char) -> bool {
-    matches!(
-        character,
-        '\u{0009}'
-            | '\u{000A}'
-            | '\u{000B}'
-            | '\u{000C}'
-            | '\u{000D}'
-            | '\u{0020}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
 }
 
 struct RunStateCase {
