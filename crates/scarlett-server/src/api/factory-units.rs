@@ -765,6 +765,7 @@ pub struct ProjectReads {
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub(crate) github_token: Option<Arc<github_collaborator::GithubTokenAuth>>,
+    pub(crate) review_group: Option<String>,
     pub gitlab_webhook_secret: String,
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,

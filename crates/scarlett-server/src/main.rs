@@ -1,5 +1,6 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod gitlab_group_review;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
@@ -509,6 +510,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         _ => {}
     }
     launch_environment::load(PathBuf::from("."))?;
+    let offline = matches!(
+        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+        Some("1" | "true")
+    );
+    let group_review = gitlab_group_review::Worker::load(offline)?;
     let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
         launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
     )?;
@@ -827,6 +833,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         bm25_search: std::env::var("SCARLETT_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
         gitlab,
+        review_group: group_review.as_ref().map(|worker| worker.group.clone()),
         github_webhook_secret: match &source_control_config.github {
             Some(environment::GithubAuth::App { webhook_secret, .. }) => {
                 webhook_secret.clone().unwrap_or_default()
@@ -872,10 +879,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         vector_store,
         split_window,
     };
-    let offline = matches!(
-        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
-        Some("1" | "true")
-    );
+    let group_review = group_review
+        .map(|worker| tokio::spawn(worker.run(projects.dispatch_pause.clone(), stop.subscribe())));
     let gitlab_backlog = (projects.gitlab.is_some()
         && projects.integrations.contains(&"gitlab")
         && !offline)
@@ -973,6 +978,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         notification_result,
         backlog_result,
         gitlab_backlog_result,
+        group_review_result,
         review_comments_result,
         schedule_result,
         experiment_scoring_result,
@@ -983,6 +989,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
         drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
         drain_dispatch_worker(
@@ -1007,6 +1014,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     notification_result?;
     backlog_result?;
     gitlab_backlog_result?;
+    group_review_result?;
     review_comments_result?;
     schedule_result?;
     experiment_scoring_result?;
