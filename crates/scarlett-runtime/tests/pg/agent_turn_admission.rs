@@ -58,8 +58,8 @@ mod schema_install;
 mod settlement;
 #[path = "agent_turn_admission/transfer_guard.rs"]
 mod transfer_guard;
-#[path = "agent_turn_admission/transfer_helpers.rs"]
-mod transfer_helpers;
+#[path = "agent_turn_admission/thread_deletion.rs"]
+mod thread_deletion;
 #[path = "agent_turn_admission/upgrade_populated.rs"]
 mod upgrade_populated;
 #[path = "agent_turn_admission/validations.rs"]

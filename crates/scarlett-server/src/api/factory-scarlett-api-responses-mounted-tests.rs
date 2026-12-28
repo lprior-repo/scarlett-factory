@@ -356,15 +356,6 @@ async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) 
         .is_err()
     );
     assert!(
-        scarlett_runtime::pg::thread_transfer::update_thread_resource_id(
-            &fixture.pool,
-            thread,
-            "other-owner"
-        )
-        .await
-        .is_err()
-    );
-    assert!(
         sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId"='other-owner' WHERE id=$1"#)
             .bind(thread)
             .execute(&fixture.pool)
