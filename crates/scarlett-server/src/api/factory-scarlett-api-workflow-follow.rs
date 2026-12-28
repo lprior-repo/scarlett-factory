@@ -667,7 +667,11 @@ mod tests {
         assert_eq!(types(&frames(&repeat)?), ["step-result"]);
         assert_eq!(frames(&repeat)?[0]["payload"]["stepCallId"], call_id);
 
-        let changed = finish_running_run(&pool, run_id, Map::from_iter([("status".to_owned(), json!("success"))]))
+        let changed = finish_running_run(
+            &pool,
+            run_id,
+            Map::from_iter([("status".to_owned(), json!("success"))]),
+        )
         .await?;
         assert!(changed.is_some());
         let (a_finish, b_finish) = tokio::join!(
@@ -708,10 +712,14 @@ mod tests {
             .ok_or("observer missed committed step result")??;
         assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
 
-        finish_running_run(&pool, run_id, Map::from_iter([
+        finish_running_run(
+            &pool,
+            run_id,
+            Map::from_iter([
                 ("status".to_owned(), json!("success")),
                 ("result".to_owned(), json!({"value":42})),
-            ]))
+            ]),
+        )
         .await?
         .ok_or("terminal workflow status was not committed")?;
         let finish = timeout(TEST_TIMEOUT, body.next())
@@ -745,7 +753,11 @@ mod tests {
             .ok_or("offset incorrectly skipped a future live result")??;
         assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
 
-        finish_running_run(&pool, run_id, Map::from_iter([("status".to_owned(), json!("success"))]))
+        finish_running_run(
+            &pool,
+            run_id,
+            Map::from_iter([("status".to_owned(), json!("success"))]),
+        )
         .await?
         .ok_or("terminal workflow status was not committed")?;
         let finish = timeout(TEST_TIMEOUT, body.next())
