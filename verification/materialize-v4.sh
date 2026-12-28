@@ -34,8 +34,8 @@ case "$destination/" in
   "$repo/"*) fail 'output directory must be outside the repository' ;;
 esac
 
-pin=5b8693e1df23f079fc7a54ab1569e333f4e59fc0
-git -C "$repo" cat-file -e "$pin^{commit}" 2>/dev/null || fail 'pinned Git commit is unavailable locally'
+pin=d984c8b5c4d591062f660af9ed3e813ff154a766
+git -C "$repo" cat-file -e "$pin^{commit}" 2>/dev/null || fail "pinned Git commit is unavailable locally: $pin"
 
 stage=$(mktemp -d "$parent/.materialize-v4.XXXXXXXX") || fail 'cannot create staging directory'
 cleanup() {
@@ -72,14 +72,13 @@ done < "$tracked_file"
 rm -- "$tracked_file"
 
 historical_paths=(
-  checks/http/audit/summary.json
-  factory-legacy-api-schema.json
-  factory-openapi-original.json
-  http/classification.json
-  http/controls.json
-  http/corrections.json
-  http/families.json
-  http/ops_table.json
+  ScarlettFactory.md
+  Verification.md
+  tools/README.md
+  tools/audit-brief.md
+  tools/classification-brief.md
+  tools/duplicate-handling-brief.md
+  tools/schema-ddl-brief.md
 )
 for relative in "${historical_paths[@]}"; do
   [[ -z ${tracked[$relative]+x} ]] || fail "historical file is now tracked in the current bundle: $relative"
