@@ -40,7 +40,7 @@ pub fn low_latency(
     use axum::serve::ListenerExt;
     listener.tap_io(|socket| {
         if let Err(error) = socket.set_nodelay(true) {
-            eprintln!("model router: setting TCP_NODELAY: {error}");
+            crate::elog!("model router: setting TCP_NODELAY: {error}");
         }
     })
 }

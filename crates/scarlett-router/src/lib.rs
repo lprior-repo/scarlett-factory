@@ -1,13 +1,15 @@
 //! The model router Scarlett hosts in its own process.
 //!
-//! Imported from billion-token-router a5e02a7, without its CLI, deal alerts,
+//! Imported from billion-token-router 6b8098d, without its CLI, deal alerts,
 //! signal handling and OpenSSL client.
+#![deny(clippy::print_stderr)]
 
 pub mod benchmark;
 pub mod embedded;
 pub mod heartbeat;
 pub mod net;
 pub mod plan;
+pub mod scrub;
 pub mod serve;
 
 pub const FLOOR: f64 = 35.0;

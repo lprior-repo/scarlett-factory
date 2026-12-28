@@ -8,7 +8,7 @@ use crate::{
     plan::Tuning,
     serve::{self, ReqwestUpstream},
 };
-use ai_deals_core::domain::LOCAL_MODEL;
+use ai_deals_core::domain::BASELINE_MODEL;
 use reqwest::Client;
 use std::{
     io,
@@ -144,7 +144,7 @@ async fn cached_scores(dir: &Path) -> Benchmarks {
     {
         Ok(scores) => scores,
         Err(error) => {
-            eprintln!("model router: ignoring cached scores: {error:#}");
+            crate::elog!("model router: ignoring cached scores: {error:#}");
             Benchmarks::default()
         }
     }
@@ -162,20 +162,20 @@ async fn refresh_scores(
     };
     let wanted = TARGETS
         .into_iter()
-        .chain([LOCAL_MODEL, LUNA])
+        .chain([BASELINE_MODEL, LUNA])
         .chain(catalog.iter().map(String::as_str))
         .map(slug)
         .collect();
     let mut errors = Vec::new();
     let found = benchmark::lookup(http, cached_scores(dir).await, wanted, &mut errors).await;
     for error in errors {
-        eprintln!("model router: {error}");
+        crate::elog!("model router: {error}");
     }
     let scores = match found {
         Ok((scores, true)) => Arc::new(scores),
         Ok((_, false)) => return,
         Err(error) => {
-            eprintln!("model router: scores unavailable: {error:#}");
+            crate::elog!("model router: scores unavailable: {error:#}");
             return;
         }
     };
@@ -186,6 +186,6 @@ async fn refresh_scores(
         .map_err(anyhow::Error::from)
         .and_then(|r| r.map_err(anyhow::Error::from))
     {
-        eprintln!("model router: scores not saved: {error:#}");
+        crate::elog!("model router: scores not saved: {error:#}");
     }
 }
