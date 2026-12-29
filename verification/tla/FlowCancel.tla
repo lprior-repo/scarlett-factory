@@ -11,8 +11,8 @@ SignalState == {"none", "cancel", "kill"}
 scopeOf == [w \in Work |-> IF w = "normal" THEN "root" ELSE "child"]
 parent == [s \in Scopes |-> IF s = "child" THEN "root" ELSE "root"]
 
-VARIABLES scopeStatus, workStatus, decision, held, killSeen, signal
-vars == <<scopeStatus, workStatus, decision, held, killSeen, signal>>
+VARIABLES scopeStatus, workStatus, decision, held, killSeen, signal, killIssued
+vars == <<scopeStatus, workStatus, decision, held, killSeen, signal, killIssued>>
 
 Init ==
     /\ scopeStatus = [s \in Scopes |-> "active"]
@@ -21,6 +21,7 @@ Init ==
     /\ held = [s \in Scopes |-> s = "root"]
     /\ killSeen = [s \in Scopes |-> FALSE]
     /\ signal = [w \in Work |-> "none"]
+    /\ killIssued = [s \in Scopes |-> 0]
 
 ScopeLive(s) == scopeStatus[s] \in {"active", "canceling"}
 ScopeKilled(s) == scopeStatus[s] = "killed"
@@ -34,7 +35,7 @@ AdmitNormal ==
     /\ ~killSeen["root"]
     /\ workStatus' = [workStatus EXCEPT !["normal"] = "admitted"]
     /\ decision' = [decision EXCEPT !["normal"] = "accepted"]
-    /\ UNCHANGED <<scopeStatus, killSeen, held, signal>>
+    /\ UNCHANGED <<scopeStatus, killSeen, held, signal, killIssued>>
 
 AdmitCleanup ==
     /\ decision["cleanup"] = "none"
@@ -44,7 +45,7 @@ AdmitCleanup ==
     /\ workStatus' = [workStatus EXCEPT !["cleanup"] = "admitted"]
     /\ decision' = [decision EXCEPT !["cleanup"] = "accepted"]
     /\ held' = [held EXCEPT !["child"] = TRUE]
-    /\ UNCHANGED <<scopeStatus, killSeen, signal>>
+    /\ UNCHANGED <<scopeStatus, killSeen, signal, killIssued>>
 
 Start(w) ==
     /\ w \in Work
@@ -54,13 +55,14 @@ Start(w) ==
     /\ (w = "normal" => scopeStatus["root"] = "active")
     /\ (w = "cleanup" => scopeStatus["root"] = "canceling")
     /\ workStatus' = [workStatus EXCEPT ![w] = "running"]
-    /\ UNCHANGED <<scopeStatus, decision, held, killSeen, signal>>
+    /\ UNCHANGED <<scopeStatus, decision, held, killSeen, signal, killIssued>>
 
 Finish(w) ==
     /\ w \in Work
     /\ workStatus[w] = "running"
+    /\ signal[w] # "kill"
     /\ workStatus' = [workStatus EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<scopeStatus, decision, held, killSeen, signal>>
+    /\ UNCHANGED <<scopeStatus, decision, held, killSeen, signal, killIssued>>
 
 CancelRoot ==
     /\ scopeStatus["root"] = "active"
@@ -77,7 +79,7 @@ CancelRoot ==
                          THEN "cancelled" ELSE @]
     /\ signal' = [w \in Work |-> IF scopeOf[w] = "root" /\ signal[w] = "none"
                                  THEN "cancel" ELSE signal[w]]
-    /\ UNCHANGED <<held, killSeen>>
+    /\ UNCHANGED <<held, killSeen, killIssued>>
 
 CancelChild ==
     /\ scopeStatus["child"] = "active"
@@ -91,29 +93,51 @@ CancelChild ==
                           THEN "cancelled" ELSE @]
     /\ signal' = [w \in Work |-> IF scopeOf[w] = "child" /\ signal[w] = "none"
                                  THEN "cancel" ELSE signal[w]]
-    /\ UNCHANGED <<held, killSeen>>
+    /\ UNCHANGED <<held, killSeen, killIssued>>
 
 Kill(s) ==
     /\ s \in Scopes
     /\ ScopeLive(s)
-    /\ scopeStatus' = [scopeStatus EXCEPT ![s] = "killed",
-                                      !["child"] = IF s = "root" THEN "killed" ELSE @]
-    /\ workStatus' = [w \in Work |->
-          IF scopeOf[w] = s \/ (s = "root" /\ scopeOf[w] = "child")
-          THEN IF workStatus[w] \in {"done", "cancelled", "dropped"}
-               THEN workStatus[w] ELSE "dropped"
-          ELSE workStatus[w]]
-    /\ decision' = [w \in Work |->
-          IF scopeOf[w] = s \/ (s = "root" /\ scopeOf[w] = "child")
-          THEN IF decision[w] = "pending" THEN "withdrawn" ELSE decision[w]
-          ELSE decision[w]]
-    /\ held' = [held EXCEPT ![s] = FALSE,
-                              !["child"] = IF s = "root" THEN FALSE ELSE @]
-    /\ killSeen' = [killSeen EXCEPT ![s] = TRUE,
-                              !["child"] = IF s = "root" THEN TRUE ELSE @]
-    /\ signal' = [w \in Work |->
-          IF scopeOf[w] = s \/ (s = "root" /\ scopeOf[w] = "child")
-          THEN "kill" ELSE signal[w]]
+    /\ killIssued[s] < 2
+    /\ LET affected == {w \in Work : scopeOf[w] = s \/ (s = "root" /\ scopeOf[w] = "child")}
+           running == {w \in affected : workStatus[w] = "running"}
+           terminal == running = {}
+       IN
+       /\ scopeStatus' = [scopeStatus EXCEPT ![s] = IF terminal THEN "killed" ELSE "canceling",
+                                         !["child"] = IF s = "root" THEN
+                                                       IF terminal \/ scopeStatus["child"] = "killed"
+                                                       THEN "killed" ELSE "canceling"
+                                                       ELSE @]
+       /\ workStatus' = [w \in Work |->
+             IF w \in affected /\ workStatus[w] = "admitted"
+             THEN "dropped" ELSE workStatus[w]]
+       /\ decision' = [w \in Work |->
+             IF w \in affected /\ decision[w] = "pending" THEN "withdrawn" ELSE decision[w]]
+       /\ held' = [held EXCEPT ![s] = IF terminal THEN FALSE ELSE @,
+                                 !["child"] = IF s = "root" /\ terminal THEN FALSE ELSE @]
+       /\ killSeen' = [killSeen EXCEPT ![s] = terminal,
+                                   !["child"] = IF s = "root" /\ terminal THEN TRUE ELSE @]
+       /\ signal' = [w \in Work |-> IF w \in affected THEN "kill" ELSE signal[w]]
+       /\ killIssued' = [killIssued EXCEPT ![s] = @ + 1]
+
+KillAck(w) ==
+    /\ w \in Work
+    /\ workStatus[w] = "running"
+    /\ signal[w] = "kill"
+    /\ LET s == scopeOf[w]
+           rootAffected == {x \in Work : scopeOf[x] = "root" \/ scopeOf[x] = "child"}
+           remaining == {x \in Work : scopeOf[x] = s /\ x # w /\ workStatus[x] = "running"}
+           rootRemaining == {x \in Work : x # w /\ workStatus[x] \in {"admitted", "running"}}
+           done == IF s = "root" THEN rootRemaining = {} ELSE remaining = {}
+       IN
+       /\ workStatus' = [workStatus EXCEPT ![w] = "dropped"]
+       /\ scopeStatus' = [scopeStatus EXCEPT ![s] = IF done THEN "killed" ELSE @,
+                                         !["child"] = IF s = "root" /\ done THEN "killed" ELSE @]
+       /\ held' = [held EXCEPT ![s] = IF done THEN FALSE ELSE @,
+                                 !["child"] = IF s = "root" /\ done THEN FALSE ELSE @]
+       /\ killSeen' = [killSeen EXCEPT ![s] = done,
+                                   !["child"] = IF s = "root" /\ done THEN TRUE ELSE @]
+       /\ UNCHANGED <<decision, signal, killIssued>>
 
 Release(s) ==
     /\ s \in Scopes
@@ -134,7 +158,7 @@ Release(s) ==
              /\ (\A w \in Work : scopeOf[w] = "child" =>
                   workStatus[w] = "idle" \/ WorkTerminal(w))
           THEN FALSE ELSE @]
-    /\ UNCHANGED <<workStatus, decision, killSeen, signal>>
+    /\ UNCHANGED <<workStatus, decision, killSeen, signal, killIssued>>
 
 LateAnswer ==
     /\ \E w \in Work : decision[w] \in {"cancelled", "withdrawn"}
@@ -148,6 +172,7 @@ Next ==
     \/ CancelRoot
     \/ CancelChild
     \/ \E s \in Scopes : Kill(s)
+    \/ \E w \in Work : KillAck(w)
     \/ \E s \in Scopes : Release(s)
     \/ LateAnswer
 
@@ -158,6 +183,7 @@ TypeOK ==
     /\ held \in [Scopes -> BOOLEAN]
     /\ killSeen \in [Scopes -> BOOLEAN]
     /\ signal \in [Work -> SignalState]
+    /\ killIssued \in [Scopes -> {0, 1, 2}]
 
 CleanupAdmission ==
     scopeStatus["root"] = "canceling" /\ workStatus["cleanup"] = "admitted"
@@ -171,17 +197,23 @@ KillOutranksCancel ==
     /\ \A s \in Scopes : scopeStatus[s] = "killed" => killSeen[s]
 
 NoLateWork ==
-    /\ \A w \in Work :
+    /\     \A w \in Work :
         (ScopeKilled(scopeOf[w]) \/ decision[w] \in {"cancelled", "withdrawn"})
         => workStatus[w] \notin {"admitted", "running"}
+    /\ \A w \in Work : signal[w] = "kill" /\ workStatus[w] = "running"
+       => scopeStatus[scopeOf[w]] = "canceling"
     /\ \A w \in Work : workStatus[w] = "running" => ScopeLive(scopeOf[w])
 
 HeldForStartedWork ==
     \A w \in Work : workStatus[w] \in {"admitted", "running"} => held[scopeOf[w]]
 
 SignalMonotone ==
-    /\ \A w \in Work : signal[w] = "kill" => killSeen[scopeOf[w]]
+    /\ \A w \in Work : signal[w] = "kill" =>
+          killIssued[scopeOf[w]] > 0 \/ killIssued["root"] > 0
     /\ \A w \in Work : signal[w] = "kill" => signal[w] # "cancel"
+
+KillRequestPreserved ==
+    \A s \in Scopes : killIssued[s] > 0 => scopeStatus[s] \in {"canceling", "killed", "released"}
 
 KillSignalWinsRace ==
     \A w \in Work : killSeen[scopeOf[w]] => signal[w] = "kill"
@@ -194,6 +226,11 @@ EventuallyReleased ==
        => <> (\A s \in Scopes : scopeStatus[s] \in {"killed", "released"}))
 
 Spec == Init /\ [][Next]_vars
+        /\ WF_vars(Kill("root"))
+        /\ WF_vars(Kill("child"))
+        /\ WF_vars(KillAck("normal"))
+        /\ WF_vars(KillAck("cleanup"))
+        /\ WF_vars(AdmitCleanup)
         /\ WF_vars(Start("normal"))
         /\ WF_vars(Start("cleanup"))
         /\ WF_vars(Finish("normal"))
