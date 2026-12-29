@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::types::{QueuedStep, Record, Repeat, Save};
-use scarlett_runtime::flow::store::{inbox, runs, steps, turn};
+use scarlett_runtime::flow::store::{expiry, inbox, runs, steps, turn};
 use sqlx::Row;
 
 #[tokio::test]
@@ -323,5 +323,92 @@ async fn completed_remote_step_rejects_wrong_attempt_and_ignores_late_cancel()
     .fetch_one(pool)
     .await?;
     assert_eq!(super::unpack(&body), "{\"remote\":true}");
+    Ok(())
+}
+
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn remote_completion_rejects_stale_same_worker_claim_after_reclaim()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = runs::start(
+        pool,
+        "remote-ack-same-worker",
+        "remote-ack-same-worker-run",
+        "{}",
+        1,
+        "{}",
+        None,
+    )
+    .await?;
+    let owner = super::lease(pool, run, "owner-a").await?;
+    let start_id: i64 = sqlx::query_scalar(
+        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert!(
+        turn::save(
+            pool,
+            &owner,
+            &Save {
+                applied: vec![start_id],
+                records: vec![Record {
+                    origin: "engine".to_owned(),
+                    body: "{\"kind\":\"remote_started\",\"firing\":41}".to_owned(),
+                }],
+                steps: vec![QueuedStep {
+                    firing: 41,
+                    attempt: 0,
+                    queue: "remote".to_owned(),
+                    body: "{\"input\":true}".to_owned(),
+                    machine: "remote-machine".to_owned(),
+                    repeat: Repeat::Safe,
+                }],
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+
+    let stale = steps::claim(pool, "remote", "remote-machine", "worker-same", 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("remote step was not claimed".into()))?;
+    sqlx::query(
+        "UPDATE flow.step
+         SET claim_until = now() - interval '1 second'
+         WHERE run_id = $1 AND execution = 0 AND firing = 41 AND attempt = 0",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    assert_eq!(expiry::sweep(pool, 10).await?, 1);
+    let fresh = steps::claim(pool, "remote", "remote-machine", "worker-same", 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("expired remote step was not reclaimed".into()))?;
+    assert_eq!(stale.claim_no, 1);
+    assert_eq!(fresh.claim_no, 2);
+
+    assert!(!steps::complete(pool, &stale, "{\"remote\":\"stale\"}").await?);
+    assert!(steps::complete(pool, &fresh, "{\"remote\":\"fresh\"}").await?);
+    assert!(!steps::complete(pool, &stale, "{\"remote\":\"stale-after\"}").await?);
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:41:0'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(count, 1);
+    let body: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:41:0'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(super::unpack(&body), "{\"remote\":\"fresh\"}");
     Ok(())
 }

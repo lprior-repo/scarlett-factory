@@ -166,3 +166,52 @@ async fn recovery_load_discards_corrupt_snapshot_and_replays_authoritative_full_
     assert_eq!(row.try_get::<i64, _>("next_seq")?, 503);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn recovery_load_rejects_snapshot_transplanted_from_another_live_run()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let foreign_run = start(pool, "foreign-snapshot").await?;
+    let foreign_lease = super::lease(pool, foreign_run, "snapshot-owner").await?;
+    assert!(
+        turn::save(
+            pool,
+            &foreign_lease,
+            &Save {
+                records: records("foreign-prefix", 500),
+                snapshot: Some(b"foreign-live-state".to_vec()),
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+
+    let own_run = start(pool, "own-snapshot").await?;
+    let own_lease = super::lease(pool, own_run, "snapshot-owner").await?;
+    let own_records = records("own-prefix", 500);
+    assert!(
+        turn::save(
+            pool,
+            &own_lease,
+            &Save {
+                records: own_records,
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+    sqlx::query("UPDATE flow.snapshot SET run_id = $2 WHERE run_id = $1")
+        .bind(foreign_run)
+        .bind(own_run)
+        .execute(pool)
+        .await?;
+
+    let own_lease = super::lease(pool, own_run, "snapshot-owner").await?;
+    let cold = recovery::load(pool, &own_lease).await?;
+    assert!(cold.snapshot.is_none());
+    assert_eq!(cold.next_seq, 0);
+    assert_eq!(cold.tail, records("own-prefix", 500));
+    Ok(())
+}

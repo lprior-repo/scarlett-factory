@@ -247,3 +247,48 @@ async fn terminal_release_completes_only_on_the_pinned_machine() -> Result<(), s
     assert_eq!(row.try_get::<Option<String>, _>("sandbox_ref")?, None);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore]
+async fn same_worker_machine_reacquisition_rejects_both_stale_outcomes() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = seeded_scope(pool, "same-worker-machine-expiry", "acquiring", None).await?;
+    let _shard = shard_owner(pool).await?;
+    let first = workspaces::claim(pool, "sandbox", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    sqlx::query(
+        "UPDATE flow.scope SET claim_until = clock_timestamp() - interval '1 second'
+         WHERE run_id = $1 AND execution = 0 AND scope = 1",
+    )
+    .bind(run_id)
+    .execute(pool)
+    .await?;
+    let second = workspaces::claim(pool, "sandbox", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    assert!(second.claim_no > first.claim_no);
+    assert!(!workspaces::complete(pool, &first, Some("sandbox://stale-success")).await?);
+    assert!(!workspaces::complete(pool, &first, None).await?);
+    assert_eq!(scope_inbox_count(pool, run_id, 0, 1).await?, 0);
+    assert!(workspaces::complete(pool, &second, Some("sandbox://fresh")).await?);
+    assert_eq!(scope_inbox_count(pool, run_id, 0, 1).await?, 1);
+    let row = sqlx::query(
+        "SELECT state, machine, sandbox_ref FROM flow.scope
+         WHERE run_id = $1 AND execution = 0 AND scope = 1",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(row.try_get::<String, _>("state")?, "held");
+    assert_eq!(
+        row.try_get::<Option<String>, _>("machine")?.as_deref(),
+        Some("machine-a")
+    );
+    assert_eq!(
+        row.try_get::<Option<String>, _>("sandbox_ref")?.as_deref(),
+        Some("sandbox://fresh")
+    );
+    Ok(())
+}

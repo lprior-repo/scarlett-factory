@@ -206,6 +206,7 @@ async fn tail_accepts_valid_middle_page_and_rejects_overlapping_predecessor(
     super::expire(pool, control_lease.shard).await?;
     let corrupt_lease = super::lease(pool, corrupt, "middle-control").await?;
     assert!(history::tail(pool, &corrupt_lease, 1).await.is_err());
+    super::expire(pool, corrupt_lease.shard).await?;
 
     let extra = prepared_run(pool, "middle-extra").await?;
     insert_batch(pool, extra, 0, &first).await?;
@@ -321,5 +322,59 @@ async fn tail_rejects_trailing_row_after_next_seq() -> Result<(), sqlx::Error> {
     ];
     insert_batch(pool, run, 10, &trailing).await?;
     assert!(history::tail(pool, &lease, 10).await.is_err());
+    Ok(())
+}
+
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn history_and_tail_reject_missing_intermediate_full_turn() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let before = vec![
+        record("host", "{\"seq\":0}"),
+        record("engine", "{\"seq\":1}"),
+    ];
+    let missing = vec![
+        record("host", "{\"seq\":2}"),
+        record("engine", "{\"seq\":3}"),
+    ];
+    let after = vec![
+        record("host", "{\"seq\":4}"),
+        record("engine", "{\"seq\":5}"),
+    ];
+    let corrupt = prepared_run(pool, "missing-turn-corrupt").await?;
+    insert_batch(pool, corrupt, 0, &before).await?;
+    insert_batch(pool, corrupt, 4, &after).await?;
+    let corrupt_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(corrupt)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, corrupt, 6, corrupt_bytes).await?;
+    let corrupt_lease = super::lease(pool, corrupt, "missing-turn").await?;
+    assert!(history::load(pool, &corrupt_lease).await.is_err());
+    assert!(history::tail(pool, &corrupt_lease, 1).await.is_err());
+
+    let control = prepared_run(pool, "missing-turn-control").await?;
+    insert_batch(pool, control, 0, &before).await?;
+    insert_batch(pool, control, 2, &missing).await?;
+    insert_batch(pool, control, 4, &after).await?;
+    let control_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(control)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, control, 6, control_bytes).await?;
+    let control_lease = super::lease(pool, control, "missing-turn").await?;
+    let (_, loaded) = history::load(pool, &control_lease).await?;
+    let expected: Vec<_> = [before, missing, after].into_iter().flatten().collect();
+    assert_eq!(loaded, expected);
+    let tail = history::tail(pool, &control_lease, 1).await?;
+    assert_eq!(tail.first(), Some(&expected[1]));
+    assert_eq!(tail.last(), Some(&expected[5]));
+    assert_eq!(tail.len(), 5);
     Ok(())
 }
