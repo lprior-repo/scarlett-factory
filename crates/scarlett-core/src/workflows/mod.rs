@@ -1,10 +1,22 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
+pub mod dependencies;
+pub mod engine;
 mod entries;
 mod flow;
+pub mod mapping;
+pub mod predicate;
 use entries::{validate_entry, validate_schema};
 use flow::infer_graph_schemas;
+
+#[derive(Clone, Copy)]
+pub struct Evaluation<'a> {
+    pub init_data: &'a Value,
+    pub state: &'a Value,
+    pub request_context: &'a Value,
+    pub step_results: &'a std::collections::BTreeMap<String, Value>,
+}
 
 use crate::contracts::workflow_dynamic_graph::{
     for_each_single_step_entry, for_each_single_step_entry_with_path,
@@ -12,6 +24,7 @@ use crate::contracts::workflow_dynamic_graph::{
 
 #[derive(Clone)]
 struct Definition<'a> {
+    engine: engine::Engine,
     state: Option<&'a Value>,
     request_context: Option<&'a Value>,
     id: &'a str,
@@ -202,7 +215,15 @@ fn parse_definition<'a>(value: &'a Value, prefix: &str) -> Result<Definition<'a>
     let Some(graph) = object.get("graph").and_then(Value::as_array) else {
         return Err(format!("{prefix} graph must be an array."));
     };
+    let admitted_engine = engine::admit(value).map_err(|message| {
+        if prefix.is_empty() {
+            message
+        } else {
+            format!("{prefix} {message}")
+        }
+    })?;
     Ok(Definition {
+        engine: admitted_engine,
         state: object.get("stateSchema"),
         request_context: object.get("requestContextSchema"),
         id,
@@ -310,7 +331,13 @@ fn validate_member(member: &Definition<'_>, catalog: &Catalog, issues: &mut Vec<
     for (index, entry) in member.graph.iter().enumerate() {
         let path = format!("graph.{index}");
 
-        validate_entry(entry, &path, true, issues);
+        validate_entry(
+            entry,
+            &path,
+            true,
+            issues,
+            matches!(member.engine, engine::Engine::ScarlettV1),
+        );
     }
     for_each_single_step_entry_with_path(member.graph, |entry, path| {
         for key in ["inputSchema", "outputSchema"] {
@@ -649,6 +676,95 @@ mod dependency_order_tests {
         assert_eq!(
             dependency_order(&members).expect_err("cycle blocks dependent"),
             "Dynamic workflow bundle has a circular nested-workflow dependency among: alpha, dependent, zeta."
+        );
+    }
+}
+
+#[cfg(test)]
+mod engine_admission_tests {
+    use super::prepare;
+    use serde_json::{Value, json};
+
+    fn definition(metadata: Option<Value>, graph: Value) -> Value {
+        let mut value = json!({"id":"sample","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":graph});
+        if let Some(metadata) = metadata {
+            value["metadata"] = metadata;
+        }
+        value
+    }
+
+    #[test]
+    fn native_metadata_opt_in_finishes() {
+        let config = definition(
+            Some(json!({"scarlettEngine":"scarlett-v1"})),
+            json!([{"type":"sleep","id":"pause","duration":1.0}]),
+        );
+        assert_eq!(
+            prepare(&config, &json!({}), None).and_then(|preflight| preflight.finish()),
+            Ok(vec![0])
+        );
+    }
+
+    #[test]
+    fn absent_metadata_preserves_legacy_admission() {
+        let config = definition(None, json!([{"type":"sleep","id":"pause","duration":1.0}]));
+        assert!(
+            prepare(&config, &json!({}), None)
+                .and_then(|preflight| preflight.finish())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unknown_engine_in_dependency_is_rejected_during_prepare() {
+        let mut config = definition(None, json!([{"type":"sleep","id":"pause","duration":1.0}]));
+        config["dependencies"] = json!([definition(
+            Some(json!({"scarlettEngine":"future-v2"})),
+            json!([{"type":"sleep","id":"child","duration":1.0}])
+        )]);
+        assert_eq!(
+            prepare(&config, &json!({}), None)
+                .err()
+                .expect("unknown dependency engine"),
+            "dependencies Unknown Scarlett workflow engine \"future-v2\"."
+        );
+    }
+
+    #[test]
+    fn native_capability_is_rejected_for_valid_definition() {
+        let config = definition(
+            Some(json!({"scarlettEngine":"scarlett-v1"})),
+            json!([{"type":"agent","id":"worker","agentId":"worker"}]),
+        );
+        assert!(prepare(&config, &json!({}), None).is_err());
+    }
+
+    #[test]
+    fn native_schema_is_checked_by_legacy_validation() {
+        let mut config = definition(
+            Some(json!({"scarlettEngine":"scarlett-v1"})),
+            json!([{"type":"sleep","id":"pause","duration":1.0}]),
+        );
+        config["inputSchema"] = json!({"type":"unsupported"});
+        let error = prepare(&config, &json!({}), None)
+            .expect("engine admission")
+            .finish()
+            .expect_err("invalid schema");
+        assert!(error.contains("[unsupported-schema-keyword] inputSchema"));
+    }
+
+    #[test]
+    fn native_parallel_timer_leaves_finish_cleanly() {
+        let config = definition(
+            Some(json!({"scarlettEngine":"scarlett-v1"})),
+            json!([{"type":"parallel","id":"waits","steps":[
+                {"type":"sleep","id":"short","duration":1.0},
+                {"type":"sleepUntil","id":"later","date":"2030-01-01T00:00:00.000Z"}
+            ]}]),
+        );
+        assert_eq!(
+            prepare(&config, &json!({}), None).and_then(|preflight| preflight.finish()),
+            Ok(vec![0])
         );
     }
 }

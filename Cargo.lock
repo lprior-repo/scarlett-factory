@@ -4870,6 +4870,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "indexmap",
+ "petgraph",
  "regex",
  "ryu-js",
  "saphyr",

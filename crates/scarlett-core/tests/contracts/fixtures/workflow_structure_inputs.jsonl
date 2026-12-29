@@ -10,3 +10,9 @@
 {"id":"wf","graph":[{"type":"foreach","id":"container","step":{"type":"agent","id":"container"},"opts":{"concurrency":1}}]}
 {"id":"wf","graph":[{"type":"workflow","id":"nested","workflowId":"wf"}]}
 {"id":"wf","graph":[{"type":"loop","predicate":{"id":"p","fn":"test"},"step":{"type":"agent","id":"x"}},{"type":"foreach","opts":{"concurrency":2},"step":{"type":"workflow","id":"nested","workflowId":"other"}}]}
+{"id":"wf","graph":[{"type":"sleep","id":"timer"},{"type":"sleep","id":"timer"}]}
+{"id":"wf","graph":[{"type":"parallel","id":"timer","steps":[{"type":"sleepUntil","id":"timer"}]}]}
+{"id":"wf","graph":[{"type":"sleep","id":"timer"},{"type":"foreach","id":"timer","step":{"type":"agent","id":"child"},"opts":{"concurrency":1}}]}
+{"id":"wf","graph":[{"type":"sleep","id":""}]}
+{"id":"wf","graph":[{"type":"parallel"}]}
+{"id":"wf","graph":[{"type":"parallel","steps":{}}]}
