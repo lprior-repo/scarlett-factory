@@ -2,18 +2,19 @@
 EXTENDS Naturals, TLC
 
 Modes == {"safe", "check_first", "never"}
-Phases == {"queued", "running", "checking", "done", "halted"}
-MaxClock == 5
-LossCap == 2
+Phases == {"queued", "running", "checking", "done", "halted", "cancelled"}
+Winners == {"none", "claim", "attempt", "cap", "cancel"}
+MaxClock == 8
+LossCap == 4
 
 VARIABLES mode, clock, phase, claimNo, oldClaimNo, attempt,
           claimDue, attemptDue, timeoutHandled, inboxCount,
           resultCount, resultClaimNo, staleRejected, losses, uncertain,
-          lastReclaimAt, lastReclaimDue
+          lastReclaimAt, lastReclaimDue, timerWinner
 vars == <<mode, clock, phase, claimNo, oldClaimNo, attempt,
            claimDue, attemptDue, timeoutHandled, inboxCount,
            resultCount, resultClaimNo, staleRejected, losses, uncertain,
-           lastReclaimAt, lastReclaimDue>>
+           lastReclaimAt, lastReclaimDue, timerWinner>>
 
 Init ==
     /\ mode \in Modes
@@ -23,7 +24,7 @@ Init ==
     /\ oldClaimNo = 0
     /\ attempt = 0
     /\ claimDue = 2
-    /\ attemptDue = 4
+    /\ attemptDue = 7
     /\ timeoutHandled = FALSE
     /\ inboxCount = 0
     /\ resultCount = 0
@@ -33,13 +34,15 @@ Init ==
     /\ uncertain = FALSE
     /\ lastReclaimAt = 0
     /\ lastReclaimDue = 0
+    /\ timerWinner = "none"
 
 Tick ==
     /\ clock < MaxClock
     /\ clock' = clock + 1
     /\ UNCHANGED <<mode, phase, claimNo, oldClaimNo, attempt, claimDue,
                     attemptDue, timeoutHandled, inboxCount, resultCount,
-                    resultClaimNo, staleRejected, losses, uncertain, lastReclaimAt, lastReclaimDue>>
+                    resultClaimNo, staleRejected, losses, uncertain,
+                    lastReclaimAt, lastReclaimDue, timerWinner>>
 
 Claim ==
     /\ phase = "queued"
@@ -47,10 +50,10 @@ Claim ==
     /\ claimNo' = 1
     /\ attempt' = 1
     /\ claimDue' = clock + 2
-    /\ attemptDue' = clock + 4
+    /\ attemptDue' = clock + 7
     /\ UNCHANGED <<mode, clock, oldClaimNo, timeoutHandled, inboxCount,
-                    resultCount, resultClaimNo, staleRejected, losses, uncertain,
-                    lastReclaimAt, lastReclaimDue>>
+                    resultCount, resultClaimNo, staleRejected, losses,
+                    uncertain, lastReclaimAt, lastReclaimDue, timerWinner>>
 
 Reclaim ==
     /\ phase = "running"
@@ -64,30 +67,56 @@ Reclaim ==
     /\ lastReclaimAt' = clock
     /\ lastReclaimDue' = attemptDue
     /\ claimDue' = clock + 2
-    /\ phase' = IF mode = "safe" THEN "running" ELSE IF mode = "check_first" THEN "checking" ELSE "halted"
+    /\ timerWinner' = "claim"
+    /\ phase' = IF mode = "safe" THEN "running"
+                ELSE IF mode = "check_first" THEN "checking"
+                ELSE "halted"
     /\ uncertain' = IF mode = "never" THEN TRUE ELSE uncertain
     /\ UNCHANGED <<mode, clock, attempt, attemptDue, timeoutHandled,
                     inboxCount, resultCount, resultClaimNo, staleRejected>>
 
+CapExpiry ==
+    /\ phase = "running"
+    /\ clock >= claimDue
+    /\ clock < attemptDue
+    /\ losses = LossCap
+    /\ timerWinner' = "cap"
+    /\ phase' = "halted"
+    /\ UNCHANGED <<mode, clock, claimNo, oldClaimNo, attempt, claimDue,
+                    attemptDue, timeoutHandled, inboxCount, resultCount,
+                    resultClaimNo, staleRejected, losses, uncertain,
+                    lastReclaimAt, lastReclaimDue>>
+
 CheckedRetry ==
     /\ mode = "check_first"
     /\ phase = "checking"
+    /\ clock < attemptDue
     /\ phase' = "running"
     /\ claimDue' = clock + 2
     /\ UNCHANGED <<mode, clock, claimNo, oldClaimNo, attempt, attemptDue,
                     timeoutHandled, inboxCount, resultCount, staleRejected,
-                    resultClaimNo, losses, uncertain, lastReclaimAt, lastReclaimDue>>
+                    resultClaimNo, losses, uncertain, lastReclaimAt,
+                    lastReclaimDue, timerWinner>>
 
 Timeout ==
-    /\ phase = "running"
+    /\ (phase = "running" \/ phase = "checking")
     /\ clock >= attemptDue
     /\ ~timeoutHandled
-    /\ phase # "done"
     /\ timeoutHandled' = TRUE
+    /\ timerWinner' = "attempt"
     /\ phase' = "halted"
     /\ uncertain' = TRUE
     /\ UNCHANGED <<mode, clock, claimNo, oldClaimNo, attempt, claimDue,
-                    attemptDue, inboxCount, resultCount, resultClaimNo, staleRejected, losses,
+                    attemptDue, inboxCount, resultCount, resultClaimNo,
+                    staleRejected, losses, lastReclaimAt, lastReclaimDue>>
+
+Cancel ==
+    /\ (phase = "running" \/ phase = "checking")
+    /\ phase' = "cancelled"
+    /\ timerWinner' = "cancel"
+    /\ UNCHANGED <<mode, clock, claimNo, oldClaimNo, attempt, claimDue,
+                    attemptDue, timeoutHandled, inboxCount, resultCount,
+                    resultClaimNo, staleRejected, losses, uncertain,
                     lastReclaimAt, lastReclaimDue>>
 
 Deliver ==
@@ -99,8 +128,10 @@ Deliver ==
     /\ resultCount' = 1
     /\ resultClaimNo' = claimNo
     /\ phase' = "done"
+    /\ timerWinner' = "claim"
     /\ UNCHANGED <<mode, clock, claimNo, oldClaimNo, attempt, claimDue,
-                    attemptDue,                     timeoutHandled, staleRejected, losses, uncertain, lastReclaimAt, lastReclaimDue>>
+                    attemptDue, timeoutHandled, staleRejected, losses,
+                    uncertain, lastReclaimAt, lastReclaimDue>>
 
 Stale ==
     /\ phase = "running"
@@ -111,7 +142,7 @@ Stale ==
     /\ UNCHANGED <<mode, clock, phase, claimNo, oldClaimNo, attempt,
                     claimDue, attemptDue, timeoutHandled, inboxCount,
                     resultCount, resultClaimNo, losses, uncertain,
-                    lastReclaimAt, lastReclaimDue>>
+                    lastReclaimAt, lastReclaimDue, timerWinner>>
 
 TypeOK ==
     /\ mode \in Modes
@@ -129,6 +160,9 @@ TypeOK ==
     /\ staleRejected \in BOOLEAN
     /\ losses \in 0..LossCap
     /\ uncertain \in BOOLEAN
+    /\ lastReclaimAt \in Nat
+    /\ lastReclaimDue \in Nat
+    /\ timerWinner \in Winners
 
 ClaimExpiryBeforeAttemptTimeout == lastReclaimAt = 0 \/ lastReclaimAt < lastReclaimDue
 ResultClaimIsCurrent == resultCount = 0 \/ resultClaimNo = claimNo
@@ -139,7 +173,14 @@ NeverNoSecondAttempt == mode = "never" => attempt <= 1
 NoSecondAttemptWithoutRepeat == attempt > 1 => mode # "never"
 UncertainStops == uncertain => phase = "halted"
 ReclaimWitness == ClaimExpiryBeforeAttemptTimeout
+NoRequeueAfterCap == losses = LossCap => claimNo <= LossCap + 1
+TimerWinnerMatchesState ==
+    /\ (timerWinner = "attempt" => timeoutHandled)
+    /\ (timerWinner = "cap" => losses = LossCap /\ phase = "halted")
+    /\ (timerWinner = "cancel" => phase = "cancelled")
+    /\ (timerWinner = "claim" => claimNo > 0)
+    /\ (timerWinner = "claim" /\ lastReclaimAt # 0 => lastReclaimAt < lastReclaimDue)
 
-Next == Tick \/ Claim \/ Reclaim \/ CheckedRetry \/ Timeout \/ Deliver \/ Stale
+Next == Tick \/ Claim \/ Reclaim \/ CapExpiry \/ CheckedRetry \/ Timeout \/ Cancel \/ Deliver \/ Stale
 Spec == Init /\ [][Next]_vars
 ====

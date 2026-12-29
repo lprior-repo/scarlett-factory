@@ -11,9 +11,9 @@ GroupOf(s) == CASE s = "root" -> "g1" [] s = "childA" -> "g1" [] s = "grandchild
 WorkScope(w) == CASE w = "workA" -> "childA" [] w = "workB" -> "childB" [] OTHER -> "grandchild"
 
 VARIABLES scopes, parent, cancelled, killedGroups, workStatus, startedWork, cancelSignal,
-          badScopeAdmissions, badWorkStarts, rejectedParentChanges, rejectedGrowth
+          badScopeAdmissions, badWorkStarts, badCancelSignals, rejectedParentChanges, rejectedGrowth
 vars == <<scopes, parent, cancelled, killedGroups, workStatus, startedWork, cancelSignal,
-          badScopeAdmissions, badWorkStarts, rejectedParentChanges, rejectedGrowth>>
+          badScopeAdmissions, badWorkStarts, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 ParentAllowed(s, p) ==
     s \in {"childA", "childB", "grandchild"} /\
@@ -42,6 +42,7 @@ Init ==
     /\ cancelSignal = {}
     /\ badScopeAdmissions = {}
     /\ badWorkStarts = {}
+    /\ badCancelSignals = {}
     /\ rejectedParentChanges = 0
     /\ rejectedGrowth = 0
 
@@ -55,8 +56,10 @@ AddScope(s, p) ==
     /\ parent' = [parent EXCEPT ![s] = p]
     /\ badScopeAdmissions' = badScopeAdmissions \cup
         IF EffectiveKilled(s) THEN {s} ELSE {}
+    /\ badCancelSignals' = badCancelSignals \cup
+        IF EffectiveCancelled(p) THEN {w \in WorkIds : WorkScope(w) = s} ELSE {}
     /\ UNCHANGED <<cancelled, killedGroups, workStatus, startedWork,
-                    badWorkStarts, cancelSignal, rejectedParentChanges, rejectedGrowth>>
+                    badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 RejectGrowth(s, p) ==
     /\ s \in ScopeIds \ {"root"}
@@ -65,7 +68,7 @@ RejectGrowth(s, p) ==
     /\ rejectedGrowth < 2
     /\ rejectedGrowth' = rejectedGrowth + 1
     /\ UNCHANGED <<scopes, parent, cancelled, killedGroups, workStatus, startedWork,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedParentChanges>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges>>
 
 RejectParentChange(s, p) ==
     /\ s \in scopes
@@ -75,7 +78,7 @@ RejectParentChange(s, p) ==
     /\ rejectedParentChanges < 2
     /\ rejectedParentChanges' = rejectedParentChanges + 1
     /\ UNCHANGED <<scopes, parent, cancelled, killedGroups, workStatus, startedWork,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedGrowth>>
 
 CancelScope(s) ==
     /\ s \in scopes
@@ -85,7 +88,7 @@ CancelScope(s) ==
         {w \in WorkIds : WorkScope(w) \in scopes /\
             DescendantScope(WorkScope(w), s)}
     /\ UNCHANGED <<scopes, parent, killedGroups, workStatus, startedWork,
-                    badScopeAdmissions, badWorkStarts, rejectedParentChanges, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 KillGroup(g) ==
     /\ g \in Groups
@@ -95,7 +98,7 @@ KillGroup(g) ==
         IF workStatus[w] = "running" /\ GroupOf(WorkScope(w)) = g
         THEN "suppressed" ELSE workStatus[w]]
     /\ UNCHANGED <<scopes, parent, cancelled, startedWork,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedParentChanges, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 StartWork(w) ==
     /\ w \in WorkIds
@@ -107,7 +110,7 @@ StartWork(w) ==
     /\ badWorkStarts' = badWorkStarts \cup
         IF Blocked(WorkScope(w)) THEN {w} ELSE {}
     /\ UNCHANGED <<scopes, parent, cancelled, killedGroups,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedParentChanges, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 SuppressWork(w) ==
     /\ w \in WorkIds
@@ -116,14 +119,14 @@ SuppressWork(w) ==
     /\ Blocked(WorkScope(w))
     /\ workStatus' = [workStatus EXCEPT ![w] = "suppressed"]
     /\ UNCHANGED <<scopes, parent, cancelled, killedGroups, startedWork,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedParentChanges, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 FinishWork(w) ==
     /\ w \in WorkIds
     /\ workStatus[w] = "running"
     /\ workStatus' = [workStatus EXCEPT ![w] = "suppressed"]
     /\ UNCHANGED <<scopes, parent, cancelled, killedGroups, startedWork,
-                    badScopeAdmissions, badWorkStarts, cancelSignal, rejectedParentChanges, rejectedGrowth>>
+                    badScopeAdmissions, badWorkStarts, cancelSignal, badCancelSignals, rejectedParentChanges, rejectedGrowth>>
 
 Next ==
     \/ \E s \in ScopeIds, p \in ScopeIds : AddScope(s, p)
@@ -145,6 +148,7 @@ TypeOK ==
     /\ startedWork \subseteq WorkIds
     /\ cancelSignal \subseteq WorkIds
     /\ badScopeAdmissions \subseteq ScopeIds
+    /\ badCancelSignals \subseteq WorkIds
     /\ badWorkStarts \subseteq WorkIds
     /\ rejectedParentChanges \in 0..2
     /\ rejectedGrowth \in 0..2
@@ -166,6 +170,9 @@ CancelSignalReachesRunningDescendants ==
 
 ScopeGrowthRespectsKilledGroups ==
     badScopeAdmissions = {}
+
+NewNestedWorkInheritsCancel ==
+    badCancelSignals = {}
 
 KilledGroupSuppressesNewWork ==
     \A w \in WorkIds : EffectiveKilled(WorkScope(w)) /\ w \notin startedWork =>

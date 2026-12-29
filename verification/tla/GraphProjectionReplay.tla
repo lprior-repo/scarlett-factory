@@ -9,12 +9,12 @@ Ops == {"add_node", "add_edge", "withdraw_node"}
 VARIABLES log, step, projectionValid, nodeCounter, edgeCounter,
           activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
           incoming, crashed, recovered, rejectionCount, retryCount,
-          retryReady, terminal
+          retryReady, terminal, mismatch
 
 vars == <<log, step, projectionValid, nodeCounter, edgeCounter,
            activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
            incoming, crashed, recovered, rejectionCount, retryCount,
-           retryReady, terminal>>
+           retryReady, terminal, mismatch>>
 
 EmptyProjection == [nodeCounter |-> 1,
                     edgeCounter |-> 0,
@@ -28,7 +28,9 @@ EventFor(s) == CASE s = 1 -> [op |-> "add_node", id |-> 2, src |-> 0, dst |-> 0]
                     [] s = 2 -> [op |-> "add_edge", id |-> 1, src |-> 1, dst |-> 2]
                     [] s = 3 -> [op |-> "withdraw_node", id |-> 2, src |-> 0, dst |-> 0]
                     [] s = 4 -> [op |-> "add_node", id |-> 3, src |-> 0, dst |-> 0]
-                    [] s = 5 -> [op |-> "add_edge", id |-> 2, src |-> 1, dst |-> 3]
+                    [] s = 5 -> [op |-> "add_edge", id |-> 2, src |-> 1, dst |-> 2]
+
+CanonicalLog == log = [i \in 1..Len(log) |-> EventFor(i)]
 
 ApplyEvent(p, e) ==
     IF e.op = "add_node"
@@ -80,6 +82,7 @@ Init ==
     /\ retryCount = 0
     /\ retryReady = FALSE
     /\ terminal = FALSE
+    /\ mismatch = FALSE
 
 RejectBadInput ==
     /\ ~crashed /\ ~terminal /\ step < 5
@@ -88,7 +91,7 @@ RejectBadInput ==
     /\ retryReady' = TRUE
     /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
                    activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
-                   incoming, crashed, recovered, retryCount, terminal>>
+                   incoming, crashed, recovered, retryCount, terminal, mismatch>>
 
 RetryRejectedInput ==
     /\ ~crashed /\ ~terminal /\ step < 5
@@ -97,7 +100,30 @@ RetryRejectedInput ==
     /\ retryReady' = FALSE
     /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
                    activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
-                   incoming, crashed, recovered, rejectionCount, terminal>>
+                   incoming, crashed, recovered, rejectionCount, terminal, mismatch>>
+
+PersistCorruptLog ==
+    /\ ~crashed /\ ~terminal /\ step < 5 /\ ~retryReady /\ ~mismatch
+    /\ \E e \in {[op |-> "add_node", id |-> 2, src |-> 0, dst |-> 0],
+                 [op |-> "add_edge", id |-> 1, src |-> 1, dst |-> 2],
+                 [op |-> "withdraw_node", id |-> 2, src |-> 0, dst |-> 0],
+                 [op |-> "add_node", id |-> 3, src |-> 0, dst |-> 0],
+                 [op |-> "add_edge", id |-> 2, src |-> 1, dst |-> 2],
+                 [op |-> "add_edge", id |-> 2, src |-> 1, dst |-> 3]} :
+       /\ e # EventFor(step + 1)
+       /\ log' = Append(log, e)
+       /\ step' = step + 1
+       /\ nodeCounter' = ApplyEvent(CurrentProjection, e).nodeCounter
+       /\ edgeCounter' = ApplyEvent(CurrentProjection, e).edgeCounter
+       /\ activeNodes' = ApplyEvent(CurrentProjection, e).activeNodes
+       /\ withdrawnNodes' = ApplyEvent(CurrentProjection, e).withdrawnNodes
+       /\ activeEdges' = ApplyEvent(CurrentProjection, e).activeEdges
+       /\ withdrawnEdges' = ApplyEvent(CurrentProjection, e).withdrawnEdges
+       /\ incoming' = ApplyEvent(CurrentProjection, e).incoming
+    /\ projectionValid' = FALSE
+    /\ recovered' = recovered
+    /\ mismatch' = TRUE
+    /\ UNCHANGED <<crashed, rejectionCount, retryCount, retryReady, terminal>>
 
 ApplyGoodInput ==
     /\ ~crashed /\ ~terminal /\ step < 5
@@ -112,8 +138,9 @@ ApplyGoodInput ==
        /\ activeEdges' = ApplyEvent(CurrentProjection, e).activeEdges
        /\ withdrawnEdges' = ApplyEvent(CurrentProjection, e).withdrawnEdges
        /\ incoming' = ApplyEvent(CurrentProjection, e).incoming
-    /\ projectionValid' = TRUE
+    /\ projectionValid' = ~mismatch
     /\ recovered' = recovered
+    /\ mismatch' = mismatch
     /\ UNCHANGED <<crashed, rejectionCount, retryCount, retryReady, terminal>>
 
 CrashAtPrefix ==
@@ -123,13 +150,12 @@ CrashAtPrefix ==
     /\ recovered' = FALSE
     /\ UNCHANGED <<log, step, nodeCounter, edgeCounter, activeNodes,
                    withdrawnNodes, activeEdges, withdrawnEdges, incoming,
-                   rejectionCount, retryCount, retryReady, terminal>>
+                   rejectionCount, retryCount, retryReady, terminal, mismatch>>
 
 Recover ==
     /\ crashed
     /\ crashed' = FALSE
     /\ recovered' = TRUE
-    /\ projectionValid' = TRUE
     /\ nodeCounter' = ReplayedProjection.nodeCounter
     /\ edgeCounter' = ReplayedProjection.edgeCounter
     /\ activeNodes' = ReplayedProjection.activeNodes
@@ -137,7 +163,8 @@ Recover ==
     /\ activeEdges' = ReplayedProjection.activeEdges
     /\ withdrawnEdges' = ReplayedProjection.withdrawnEdges
     /\ incoming' = ReplayedProjection.incoming
-    /\ UNCHANGED <<log, step, rejectionCount, retryCount, retryReady, terminal>>
+    /\ projectionValid' = ~mismatch
+    /\ UNCHANGED <<log, step, rejectionCount, retryCount, retryReady, terminal, mismatch>>
 
 Finish ==
     /\ ~crashed /\ ~terminal /\ step = 5 /\ ~retryReady
@@ -145,7 +172,7 @@ Finish ==
     /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
                    activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
                    incoming, crashed, recovered, rejectionCount, retryCount,
-                   retryReady>>
+                   retryReady, mismatch>>
 
 TerminalStutter ==
     /\ terminal
@@ -154,6 +181,7 @@ TerminalStutter ==
 Next ==
     \/ RejectBadInput
     \/ RetryRejectedInput
+    \/ PersistCorruptLog
     \/ ApplyGoodInput
     \/ CrashAtPrefix
     \/ Recover
@@ -179,21 +207,25 @@ TypeOK ==
     /\ rejectionCount \in 0..5
     /\ retryCount \in 0..5
     /\ retryReady \in BOOLEAN /\ terminal \in BOOLEAN
+    /\ mismatch \in BOOLEAN
 
 ProjectionMatchesLog ==
     projectionValid => CurrentProjection = ReplayedProjection
 
 CountersMatchSets ==
-    /\ nodeCounter = Cardinality(activeNodes \cup withdrawnNodes)
-    /\ edgeCounter = Cardinality(activeEdges \cup withdrawnEdges)
+    mismatch \/
+      /\ nodeCounter = Cardinality(activeNodes \cup withdrawnNodes)
+      /\ edgeCounter = Cardinality(activeEdges \cup withdrawnEdges)
 
 DisjointGraphSets ==
-    /\ activeNodes \cap withdrawnNodes = {}
-    /\ activeEdges \cap withdrawnEdges = {}
+    mismatch \/
+      /\ activeNodes \cap withdrawnNodes = {}
+      /\ activeEdges \cap withdrawnEdges = {}
 
 IncomingViewConsistent ==
-    /\ \A n \in Nodes : incoming[n] \subseteq activeEdges \cup withdrawnEdges
-    /\ \A e \in activeEdges : \E n \in Nodes : e \in incoming[n]
+    mismatch \/
+      /\ \A n \in Nodes : incoming[n] \subseteq activeEdges \cup withdrawnEdges
+      /\ \A e \in activeEdges : \E n \in Nodes : e \in incoming[n]
 
 RejectedInputsAreRetried ==
     /\ rejectionCount >= retryCount
@@ -204,6 +236,7 @@ RetryProgress == []((retryReady) => <>~retryReady)
 RecoveryRebuildsDeterministically ==
     /\ crashed => ~projectionValid
     /\ (recovered /\ projectionValid) => ProjectionMatchesLog
+    /\ mismatch => ~projectionValid
 
 SuffixAfterRecovery ==
     recovered /\ step > 3 => Len(log) = step
@@ -219,4 +252,6 @@ THEOREM Spec => []RejectedInputsAreRetried
 THEOREM Spec => []RecoveryRebuildsDeterministically
 THEOREM Spec => []SuffixAfterRecovery
 THEOREM Spec => []TerminalIsStable
+THEOREM Spec => []((mismatch) \/ CanonicalLog)
+THEOREM Spec => []RecoveryRebuildsDeterministically
 ====

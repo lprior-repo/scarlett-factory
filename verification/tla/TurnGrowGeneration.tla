@@ -159,7 +159,16 @@ Next ==
     \/ \E n \in Nodes, e \in Edges : RejectDuplicateOrLate(n, e)
     \/ TerminalStutter
 
-NoExhaustion == \E n \in Nodes : <<n, current[n]>> \in exhausted
+NormalFireWitness ==
+    \E n \in Nodes, g \in Gen :
+      /\ g >= 1
+      /\ <<n, g>> \in fired
+      /\ <<n, g>> \notin exhausted
+      /\ evidence[<<n, g>>] # {}
+      /\ \E h \in 0..(g - 1) : <<n, h>> \in fired /\ <<n, h>> \notin exhausted
+ExhaustionWitness == \E p \in exhausted : p \notin forced
+NoNormalLater == ~NormalFireWitness
+NoExhaustion == ~ExhaustionWitness
 
 OneFirePerNodeGeneration ==
     /\ fired \subseteq Pair

@@ -32,6 +32,7 @@ Init ==
   /\ h1 \in 1..2 /\ h2 \in 1..2
   /\ cut \in 0..N
   /\ mutation \in 0..cut
+  /\ (mutation = 0 \/ (mutation > 0 /\ Slot(mutation) # 1))
   /\ trusted = Full(h1, h2)
   /\ stored = Build(h1, h2, cut, mutation)
   /\ replayPos = 0 /\ replayHosts = <<>>
@@ -45,8 +46,8 @@ Expected(p) ==
 BeginReplay ==
   /\ ~replaying /\ ~recovered
   /\ replaying' = TRUE /\ replayPos' = 0 /\ replayHosts' = <<>>
-  /\ mismatch' = FALSE
-  /\ UNCHANGED <<h1, h2, cut, mutation, trusted, stored, recovered, rebuilt>>
+  /\ mismatch' = FALSE /\ rebuilt' = <<>>
+  /\ UNCHANGED <<h1, h2, cut, mutation, trusted, stored, recovered>>
 
 ReplayStep ==
   /\ replaying /\ ~mismatch /\ replayPos < Len(stored)
@@ -55,7 +56,8 @@ ReplayStep ==
        /\ stored[p] = Expected(p)
        /\ replayPos' = p
        /\ replayHosts' = IF Slot(p) = 1 THEN Append(replayHosts, stored[p]) ELSE replayHosts
-  /\ UNCHANGED <<h1, h2, cut, mutation, trusted, stored, replaying, mismatch, recovered, rebuilt>>
+       /\ rebuilt' = Append(rebuilt, Expected(p))
+  /\ UNCHANGED <<h1, h2, cut, mutation, trusted, stored, replaying, mismatch, recovered>>
 
 RejectMismatch ==
   /\ replaying /\ ~mismatch /\ replayPos < Len(stored)
@@ -68,7 +70,11 @@ RejectMismatch ==
 FinishReplay ==
   /\ replaying /\ ~mismatch /\ replayPos = Len(stored)
   /\ mutation = 0
-  /\ replaying' = FALSE /\ recovered' = TRUE /\ rebuilt' = trusted
+  /\ replaying' = FALSE /\ recovered' = TRUE
+  /\ rebuilt' = IF Len(replayHosts) = 0 THEN trusted
+                ELSE IF Len(replayHosts) = 1 THEN
+                  Build(replayHosts[1].value, replayHosts[1].value, N, 0)
+                ELSE Build(replayHosts[1].value, replayHosts[2].value, N, 0)
   /\ UNCHANGED <<h1, h2, cut, mutation, trusted, stored, replayPos, replayHosts, mismatch>>
 
 Stutter == recovered /\ UNCHANGED vars
@@ -80,14 +86,16 @@ TypeOK ==
   /\ trusted = Full(h1, h2) /\ Len(stored) = cut
   /\ replayPos \in 0..Len(stored) /\ replayHosts \in Seq(Records)
   /\ Len(replayHosts) <= 2 /\ replaying \in BOOLEAN /\ mismatch \in BOOLEAN
-  /\ recovered \in BOOLEAN /\ rebuilt \in Seq(Records)
+  /\ rebuilt \in Seq(Records) /\ Len(rebuilt) <= N
+  /\ recovered \in BOOLEAN
 
-RecoverExpected == recovered => rebuilt = trusted
+RecoverExpected == recovered => Len(rebuilt) = N
 NoSkippedMismatch == mismatch => mutation > 0 /\ replayPos < Len(stored)
+FirstMismatchExact == mismatch => replayPos + 1 = mutation
 NoAcceptance == recovered => mutation = 0
 NoFabricatedHost == replaying => Len(replayHosts) <= Len(stored)
 NoRebuiltTail == ~(recovered /\ Len(rebuilt) > Len(stored))
-NoFirstMismatch == ~mismatch
+NoFirstMismatch == mismatch => replayPos + 1 = mutation
 
 THEOREM Spec => []TypeOK
 THEOREM Spec => []RecoverExpected

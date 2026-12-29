@@ -14,14 +14,14 @@ VARIABLES phase, killed, promptGroupKilled, held, releaseList,
           routeRequests, routeAnswers, startedBeforeKill,
           heldBeforeKill, parkedBeforeKill, joinWasUnmet,
           finalWasBlocked, releaseCount, history, lateRequest, lateRejected,
-          lateAccepted
+          lateAccepted, unknownAnswers, survivingRequests
 
 vars == <<phase, killed, promptGroupKilled, held, releaseList,
            copyState, joinMet, admissions, admissionAnswers,
            routeRequests, routeAnswers, startedBeforeKill,
            heldBeforeKill, parkedBeforeKill, joinWasUnmet,
            finalWasBlocked, releaseCount, history, lateRequest, lateRejected,
-           lateAccepted>>
+           lateAccepted, unknownAnswers, survivingRequests>>
 
 Init ==
     /\ phase = "live"
@@ -45,6 +45,8 @@ Init ==
     /\ lateRequest = FALSE
     /\ lateRejected = FALSE
     /\ lateAccepted = FALSE
+    /\ unknownAnswers = {}
+    /\ survivingRequests = {}
 
 StartAdmission ==
     /\ phase = "live" /\ ~killed
@@ -60,7 +62,8 @@ StartAdmission ==
                     copyState, joinMet, admissionAnswers,
                     routeRequests, routeAnswers, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 RememberStarted ==
     /\ FALSE
@@ -70,7 +73,8 @@ RememberStarted ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 RememberHeld ==
     /\ phase = "live" /\ startedBeforeKill /\ ~heldBeforeKill
@@ -80,7 +84,8 @@ RememberHeld ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 RememberParked ==
     /\ phase = "live" /\ heldBeforeKill /\ ~parkedBeforeKill
@@ -90,7 +95,8 @@ RememberParked ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 RememberUnmetJoin ==
     /\ phase = "live" /\ parkedBeforeKill /\ ~joinWasUnmet
@@ -100,7 +106,8 @@ RememberUnmetJoin ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, finalWasBlocked,
-                    releaseCount, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 PromptGroupKill ==
     /\ phase = "live" /\ ~killed
@@ -110,10 +117,12 @@ PromptGroupKill ==
     /\ phase' = "draining"
     /\ copyState' = [copyState EXCEPT !["copy-a"] = "killed", !["copy-b"] = "killed"]
     /\ joinMet' = joinMet
-    /\ admissions' = admissions
-    /\ admissionAnswers' = admissionAnswers
-    /\ routeRequests' = routeRequests
-    /\ routeAnswers' = routeAnswers
+    /\ admissions' = admissions \ {"admission-a"}
+    /\ admissionAnswers' = admissionAnswers \ {"admission-a"}
+    /\ routeRequests' = routeRequests \ {"route-a"}
+    /\ routeAnswers' = routeAnswers \ {"route-a"}
+    /\ unknownAnswers' = unknownAnswers \cup (Admissions \cup Routes)
+    /\ survivingRequests' = {"admission-b", "route-b"}
     /\ startedBeforeKill' = startedBeforeKill
     /\ heldBeforeKill' = heldBeforeKill
     /\ parkedBeforeKill' = parkedBeforeKill
@@ -137,7 +146,8 @@ AnswerAdmission(a) ==
                     copyState, joinMet, admissions, routeRequests,
                     routeAnswers, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, history, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, history, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 AnswerRoute(r) ==
     /\ r \in routeRequests \ routeAnswers
@@ -149,7 +159,8 @@ AnswerRoute(r) ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
-                    releaseCount, history, lateRequest, lateRejected, lateAccepted>>
+                    releaseCount, history, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 WithdrawAdmission(a) ==
     /\ killed /\ a \in admissions
@@ -162,7 +173,8 @@ WithdrawAdmission(a) ==
                     copyState, joinMet, routeRequests, routeAnswers,
                     startedBeforeKill, heldBeforeKill, parkedBeforeKill,
                     joinWasUnmet, finalWasBlocked, releaseCount, history,
-                    lateRequest, lateRejected, lateAccepted>>
+                    lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 WithdrawRoute(r) ==
     /\ killed /\ r \in routeRequests
@@ -175,7 +187,8 @@ WithdrawRoute(r) ==
                     copyState, joinMet, admissions, admissionAnswers,
                     startedBeforeKill, heldBeforeKill, parkedBeforeKill,
                     joinWasUnmet, finalWasBlocked, releaseCount, history,
-                    lateRequest, lateRejected, lateAccepted>>
+                    lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 MaterializeRelease(s) ==
     /\ phase = "draining" /\ killed
@@ -190,7 +203,8 @@ MaterializeRelease(s) ==
                     admissions, admissionAnswers, routeRequests,
                     routeAnswers, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet,
-                    finalWasBlocked, history, lateRequest, lateRejected, lateAccepted>>
+                    finalWasBlocked, history, lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 CanFinalize ==
     held = {} /\ admissions = {} /\ routeRequests = {}
@@ -206,7 +220,8 @@ AttemptFinal ==
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet, history,
-                    lateRequest, lateRejected, lateAccepted>>
+                    lateRequest, lateRejected, lateAccepted,
+                    unknownAnswers, survivingRequests>>
 
 LateStartRequest ==
     /\ ~lateRequest
@@ -216,7 +231,7 @@ LateStartRequest ==
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
-                    lateRejected, lateAccepted>>
+                    lateRejected, lateAccepted, unknownAnswers, survivingRequests>>
 
 LateStartReject ==
     /\ lateRequest /\ phase \in {"draining", "final"}
@@ -227,7 +242,7 @@ LateStartReject ==
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
-                    lateAccepted>>
+                    lateAccepted, unknownAnswers, survivingRequests>>
 
 LateStartAccept ==
     /\ lateRequest /\ phase = "live" /\ ~killed
@@ -238,7 +253,7 @@ LateStartAccept ==
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
-                    lateRejected>>
+                    lateRejected, unknownAnswers, survivingRequests>>
 
 StartAfterKill == LateStartAccept
 

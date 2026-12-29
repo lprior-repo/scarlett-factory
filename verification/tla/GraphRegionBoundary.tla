@@ -1,181 +1,143 @@
 ---- MODULE GraphRegionBoundary ----
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Inputs, Copies
+FirstRegion == {"first_copy"}
+SecondRegion == {"boundary", "second_copy"}
+Boundary == {"boundary"}
+AllCopies == FirstRegion \cup SecondRegion
 
-Phases == {"candidate", "rejected", "active", "done"}
-BadInputs == Inputs \ {"good"}
+VARIABLES stage, firstTokens, secondTokens, firstDone, secondDone,
+          firstExit, secondExit, secondStarted
 
-VARIABLES input, phase, activeCopies, bodyTokens, completed, exitToken, originalTokens, activated,
-          expansionAttempted, foreignAttempted, originalAttempted, originalRejected
-
-LeakingExpansion == input = "leaking_expansion"
-ForeignIncoming == input = "foreign_incoming"
-
-vars == <<input, phase, activeCopies, bodyTokens, completed, exitToken, originalTokens, activated,
-          expansionAttempted, foreignAttempted, originalAttempted, originalRejected>>
+vars == <<stage, firstTokens, secondTokens, firstDone, secondDone,
+          firstExit, secondExit, secondStarted>>
 
 Init ==
-    /\ Inputs # {}
-    /\ Copies # {}
-    /\ "good" \in Inputs
-    /\ input \in Inputs
-    /\ phase = "candidate"
-    /\ activeCopies = {}
-    /\ bodyTokens = {}
-    /\ completed = {}
-    /\ exitToken = FALSE
-    /\ originalTokens = 0
-    /\ activated = FALSE
-    /\ expansionAttempted = FALSE
-    /\ foreignAttempted = FALSE
-    /\ originalAttempted = FALSE
-    /\ originalRejected = FALSE
+    /\ stage = "first_entry"
+    /\ firstTokens = {}
+    /\ secondTokens = {}
+    /\ firstDone = {}
+    /\ secondDone = {}
+    /\ firstExit = FALSE
+    /\ secondExit = FALSE
+    /\ secondStarted = FALSE
 
-Reject(i) ==
-    /\ i \in BadInputs
-    /\ input = i
-    /\ phase = "candidate"
-    /\ phase' = "rejected"
-    /\ UNCHANGED <<input, activeCopies, bodyTokens, completed, exitToken, originalTokens, activated,
-                   expansionAttempted, foreignAttempted, originalAttempted, originalRejected>>
+FirstExpand ==
+    /\ stage = "first_entry"
+    /\ stage' = "first_body"
+    /\ firstTokens' = FirstRegion
+    /\ UNCHANGED <<secondTokens, firstDone, secondDone,
+                   firstExit, secondExit, secondStarted>>
 
-RejectExpansion ==
-    /\ LeakingExpansion
-    /\ phase = "candidate"
-    /\ phase' = "rejected"
-    /\ expansionAttempted' = TRUE
-    /\ UNCHANGED <<input, activeCopies, bodyTokens, completed, exitToken, originalTokens, activated,
-                   foreignAttempted, originalAttempted, originalRejected>>
+CompleteFirst(c) ==
+    /\ stage = "first_body"
+    /\ c \in firstTokens
+    /\ c \notin firstDone
+    /\ firstDone' = firstDone \cup {c}
+    /\ UNCHANGED <<stage, firstTokens, secondTokens, secondDone,
+                   firstExit, secondExit, secondStarted>>
 
-RejectForeign ==
-    /\ ForeignIncoming
-    /\ phase = "candidate"
-    /\ phase' = "rejected"
-    /\ foreignAttempted' = TRUE
-    /\ UNCHANGED <<input, activeCopies, bodyTokens, completed, exitToken, originalTokens, activated,
-                   expansionAttempted, originalAttempted, originalRejected>>
+FirstExit ==
+    /\ stage = "first_body"
+    /\ firstDone = firstTokens
+    /\ firstTokens = FirstRegion
+    /\ stage' = "boundary"
+    /\ firstExit' = TRUE
+    /\ UNCHANGED <<firstTokens, secondTokens, firstDone, secondDone,
+                   secondExit, secondStarted>>
 
-Activate ==
-    /\ input = "good"
-    /\ phase = "candidate"
-    /\ phase' = "active"
-    /\ activeCopies' = Copies
-    /\ bodyTokens' = Copies
-    /\ completed' = {}
-    /\ exitToken' = FALSE
-    /\ originalTokens' = 0
-    /\ activated' = TRUE
-    /\ UNCHANGED <<input, expansionAttempted, foreignAttempted, originalAttempted, originalRejected>>
+SecondStart ==
+    /\ stage = "boundary"
+    /\ firstExit
+    /\ ~secondStarted
+    /\ stage' = "second_entry"
+    /\ secondTokens' = Boundary
+    /\ secondStarted' = TRUE
+    /\ UNCHANGED <<firstTokens, secondDone, firstDone,
+                   firstExit, secondExit>>
 
-CompleteCopy(c) ==
-    /\ c \in Copies
-    /\ phase = "active"
-    /\ c \in bodyTokens
-    /\ c \notin completed
-    /\ completed' = completed \cup {c}
-    /\ bodyTokens' = bodyTokens
-    /\ UNCHANGED <<input, phase, activeCopies, exitToken, originalTokens, activated,
-                   expansionAttempted, foreignAttempted, originalAttempted, originalRejected>>
+SecondExpand ==
+    /\ stage = "second_entry"
+    /\ secondStarted
+    /\ stage' = "second_body"
+    /\ secondTokens' = SecondRegion
+    /\ UNCHANGED <<firstTokens, firstDone, secondDone,
+                   firstExit, secondExit, secondStarted>>
 
-OriginalTokenArrives ==
-    /\ phase = "active"
-    /\ originalAttempted = FALSE
-    /\ originalAttempted' = TRUE
-    /\ originalRejected' = TRUE
-    /\ originalTokens' = 0
-    /\ UNCHANGED <<input, phase, activeCopies, bodyTokens, completed, exitToken, activated,
-                   expansionAttempted, foreignAttempted>>
+CompleteSecond(c) ==
+    /\ stage = "second_body"
+    /\ c \in secondTokens
+    /\ c \notin secondDone
+    /\ secondDone' = secondDone \cup {c}
+    /\ UNCHANGED <<stage, firstTokens, secondTokens, firstDone,
+                   firstExit, secondExit, secondStarted>>
 
-Exit ==
-    /\ phase = "active"
-    /\ activeCopies # {}
-    /\ completed = activeCopies
-    /\ bodyTokens = activeCopies
-    /\ phase' = "done"
-    /\ exitToken' = TRUE
-    /\ UNCHANGED <<input, activeCopies, bodyTokens, completed, originalTokens, activated,
-                   expansionAttempted, foreignAttempted, originalAttempted, originalRejected>>
+SecondExit ==
+    /\ stage = "second_body"
+    /\ secondDone = secondTokens
+    /\ secondTokens = SecondRegion
+    /\ stage' = "done"
+    /\ secondExit' = TRUE
+    /\ UNCHANGED <<firstTokens, secondTokens, firstDone, secondDone,
+                   firstExit, secondStarted>>
 
 Terminal ==
-    /\ phase \in {"rejected", "done"}
+    /\ stage = "done"
     /\ UNCHANGED vars
 
 Next ==
-    \/ \E i \in BadInputs : Reject(i)
-    \/ RejectExpansion
-    \/ RejectForeign
-    \/ Activate
-    \/ \E c \in Copies : CompleteCopy(c)
-    \/ OriginalTokenArrives
-    \/ Exit
+    \/ FirstExpand
+    \/ \E c \in FirstRegion : CompleteFirst(c)
+    \/ FirstExit
+    \/ SecondStart
+    \/ SecondExpand
+    \/ \E c \in SecondRegion : CompleteSecond(c)
+    \/ SecondExit
     \/ Terminal
 
 TypeOK ==
-    /\ input \in Inputs
-    /\ phase \in Phases
-    /\ activeCopies \subseteq Copies
-    /\ bodyTokens \subseteq Copies
-    /\ completed \subseteq Copies
-    /\ exitToken \in BOOLEAN
-    /\ originalTokens \in Nat
-    /\ activated \in BOOLEAN
-    /\ expansionAttempted \in BOOLEAN
-    /\ foreignAttempted \in BOOLEAN
-    /\ originalAttempted \in BOOLEAN
-    /\ originalRejected \in BOOLEAN
+    /\ stage \in {"first_entry", "first_body", "boundary", "second_entry", "second_body", "done"}
+    /\ firstTokens \subseteq FirstRegion
+    /\ secondTokens \subseteq SecondRegion
+    /\ firstDone \subseteq FirstRegion
+    /\ secondDone \subseteq SecondRegion
+    /\ firstExit \in BOOLEAN
+    /\ secondExit \in BOOLEAN
+    /\ secondStarted \in BOOLEAN
 
-RejectBeforeActivation ==
-    /\ phase = "rejected" => input \in BadInputs
-    /\ phase = "rejected" => ~activated
-    /\ phase = "rejected" => activeCopies = {}
-    /\ phase = "rejected" => bodyTokens = {}
+NoCrossing ==
+    /\ firstTokens \cap SecondRegion = {}
+    /\ secondTokens \cap FirstRegion = {}
+    /\ firstDone \cap SecondRegion = {}
+    /\ secondDone \cap FirstRegion = {}
 
-NoLeakExpansion ==
-    /\ phase = "candidate" => activeCopies = {}
-    /\ phase = "candidate" => bodyTokens = {}
-    /\ phase = "candidate" => ~activated
+BoundaryBelongsToSecond ==
+    /\ secondStarted => Boundary \subseteq secondTokens
+    /\ firstTokens \cap Boundary = {}
+    /\ firstDone \cap Boundary = {}
 
-NoForeignIncoming ==
-    /\ activeCopies \subseteq Copies
-    /\ bodyTokens \subseteq activeCopies
-    /\ completed \subseteq activeCopies
+FirstDoesNotSwallowSecondStart ==
+    /\ stage = "first_entry" => ~secondStarted
+    /\ stage = "first_body" => ~secondStarted
+    /\ stage = "boundary" => ~secondStarted
+    /\ firstTokens \cap Boundary = {}
 
-NoBadActivation ==
-    activated => ~LeakingExpansion /\ ~ForeignIncoming
+OrderedRegions ==
+    /\ firstExit => firstDone = FirstRegion
+    /\ secondStarted => firstExit
+    /\ secondExit => secondStarted
 
-NoOriginalTokenSlip ==
-    originalTokens = 0
-
-NoOriginalAttempt ==
-    ~originalAttempted
-
-BoundaryAttemptsAreRejected ==
-    /\ expansionAttempted => phase = "rejected"
-    /\ foreignAttempted => phase = "rejected"
-    /\ originalAttempted => originalTokens = 0
-    /\ originalAttempted => originalRejected
-
-ExitWaitsForActiveCopies ==
-    /\ exitToken => phase = "done"
-    /\ phase = "done" => completed = activeCopies
-    /\ phase = "active" => ~exitToken
-
-ActivationShape ==
-    /\ activated => input = "good"
-    /\ activated => activeCopies = Copies
-    /\ activated => bodyTokens = Copies
+ExitCompleteness ==
+    /\ firstExit => stage \in {"boundary", "second_entry", "second_body", "done"}
+    /\ secondExit => stage = "done"
 
 Safety ==
     /\ TypeOK
-    /\ RejectBeforeActivation
-    /\ NoLeakExpansion
-    /\ NoForeignIncoming
-    /\ NoBadActivation
-    /\ NoOriginalTokenSlip
-    /\ BoundaryAttemptsAreRejected
-    /\ ExitWaitsForActiveCopies
-    /\ ActivationShape
+    /\ NoCrossing
+    /\ BoundaryBelongsToSecond
+    /\ FirstDoesNotSwallowSecondStart
+    /\ OrderedRegions
+    /\ ExitCompleteness
 
 Spec == Init /\ [][Next]_vars
 

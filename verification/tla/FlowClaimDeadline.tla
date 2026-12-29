@@ -8,10 +8,12 @@ Outcomes == {"none", "success", "timed_out"}
 
 VARIABLES clock, shardOwner, phase, claimEpoch, claimOwner, claimDue, attemptDue,
           outcome, resultSeen, resultEpoch, timerSeen, timerEpoch,
-          renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt
+          renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt,
+          attemptExpiryRejected
 vars == <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue, attemptDue,
            outcome, resultSeen, resultEpoch, timerSeen, timerEpoch,
-           renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+           renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt,
+           attemptExpiryRejected>>
 
 Init ==
     /\ clock = 0
@@ -31,13 +33,15 @@ Init ==
     /\ lateRenewRejected = FALSE
     /\ lateCommitRejected = FALSE
     /\ commitAt = 0
+    /\ attemptExpiryRejected = FALSE
 
 Tick ==
     /\ clock < MaxClock
     /\ clock' = clock + 1
     /\ UNCHANGED <<shardOwner, phase, claimEpoch, claimOwner, claimDue, attemptDue,
                     outcome, resultSeen, resultEpoch, timerSeen, timerEpoch,
-                    renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt,
+                    attemptExpiryRejected>>
 
 Claim ==
     /\ phase = "idle"
@@ -55,6 +59,7 @@ Claim ==
     /\ renewSeen' = FALSE
     /\ renewEpoch' = 0
     /\ commitAt' = 0
+    /\ attemptExpiryRejected' = FALSE
     /\ UNCHANGED <<clock, shardOwner, lateRenewRejected, lateCommitRejected>>
 
 Handoff ==
@@ -62,7 +67,8 @@ Handoff ==
     /\ shardOwner' = IF shardOwner = "local" THEN "remote" ELSE "local"
     /\ UNCHANGED <<clock, phase, claimEpoch, claimOwner, claimDue, attemptDue,
                     outcome, resultSeen, resultEpoch, timerSeen, timerEpoch,
-                    renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    renewSeen, renewEpoch, lateRenewRejected, lateCommitRejected, commitAt,
+                    attemptExpiryRejected>>
 
 ObserveResult ==
     /\ phase = "running"
@@ -71,7 +77,7 @@ ObserveResult ==
     /\ resultEpoch' = claimEpoch
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue,
                     attemptDue, outcome, timerSeen, timerEpoch, renewSeen,
-                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt, attemptExpiryRejected>>
 
 ObserveAttemptTimeout ==
     /\ phase = "running"
@@ -81,7 +87,7 @@ ObserveAttemptTimeout ==
     /\ timerEpoch' = claimEpoch
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue,
                     attemptDue, outcome, resultSeen, resultEpoch, renewSeen,
-                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt, attemptExpiryRejected>>
 
 ConsumeResult ==
     /\ phase = "running"
@@ -98,7 +104,7 @@ ConsumeResult ==
     /\ timerSeen' = FALSE
     /\ UNCHANGED <<clock, shardOwner, claimEpoch, claimOwner, claimDue, attemptDue,
                     resultEpoch, timerEpoch,
-                    renewEpoch, lateRenewRejected, lateCommitRejected>>
+                    renewEpoch, lateRenewRejected, lateCommitRejected, attemptExpiryRejected>>
 
 RejectLateResult ==
     /\ phase = "running"
@@ -108,7 +114,7 @@ RejectLateResult ==
     /\ resultSeen' = FALSE
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue,
                     attemptDue, outcome, resultEpoch, timerSeen, timerEpoch,
-                    renewSeen, renewEpoch, lateRenewRejected, commitAt>>
+                    renewSeen, renewEpoch, lateRenewRejected, commitAt, attemptExpiryRejected>>
 
 ConsumeTimeout ==
     /\ phase = "running"
@@ -122,7 +128,7 @@ ConsumeTimeout ==
     /\ resultSeen' = FALSE
     /\ UNCHANGED <<clock, shardOwner, claimEpoch, claimOwner, claimDue, attemptDue,
                     resultEpoch, timerEpoch,
-                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    renewEpoch, lateRenewRejected, lateCommitRejected, commitAt, attemptExpiryRejected>>
 
 ObserveRenew ==
     /\ phase = "running"
@@ -132,20 +138,22 @@ ObserveRenew ==
     /\ renewEpoch' = claimEpoch
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue,
                     attemptDue, outcome, resultSeen, resultEpoch, timerSeen,
-                    timerEpoch, lateRenewRejected, lateCommitRejected, commitAt>>
+                    timerEpoch, lateRenewRejected, lateCommitRejected, commitAt, attemptExpiryRejected>>
 
 ConsumeRenew ==
     /\ phase = "running"
     /\ renewSeen
     /\ renewEpoch = claimEpoch
     /\ shardOwner = "local"
-    /\ IF clock < claimDue
-          THEN /\ claimDue' = clock + ClaimLease
-               /\ renewSeen' = FALSE
-               /\ lateRenewRejected' = lateRenewRejected
+    /\ IF clock < claimDue /\ clock < attemptDue
+           THEN /\ claimDue' = clock + ClaimLease
+                /\ renewSeen' = FALSE
+                /\ lateRenewRejected' = lateRenewRejected
+                /\ attemptExpiryRejected' = FALSE
           ELSE /\ lateRenewRejected' = TRUE
                /\ renewSeen' = FALSE
                /\ claimDue' = claimDue
+               /\ attemptExpiryRejected' = (clock >= attemptDue) /\ (clock < claimDue)
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, attemptDue,
                     outcome, resultSeen, resultEpoch, timerSeen, timerEpoch,
                     renewEpoch, lateCommitRejected, commitAt>>
@@ -155,6 +163,7 @@ RejectStaleRenew ==
     /\ renewSeen
     /\ (renewEpoch # claimEpoch \/ shardOwner # "local")
     /\ lateRenewRejected' = TRUE
+    /\ attemptExpiryRejected' = (clock >= attemptDue) /\ (clock < claimDue)
     /\ renewSeen' = FALSE
     /\ UNCHANGED <<clock, shardOwner, phase, claimEpoch, claimOwner, claimDue,
                     attemptDue, outcome, resultSeen, resultEpoch, timerSeen,
@@ -185,6 +194,7 @@ TypeOK ==
     /\ renewEpoch \in 0..(MaxClock + 1)
     /\ lateRenewRejected \in BOOLEAN
     /\ lateCommitRejected \in BOOLEAN
+    /\ attemptExpiryRejected \in BOOLEAN
 
 SingleTerminalOutcome ==
     phase = "terminal" => outcome \in {"success", "timed_out"}

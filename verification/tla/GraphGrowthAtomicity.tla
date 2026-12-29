@@ -1,15 +1,15 @@
 ---- MODULE GraphGrowthAtomicity ----
 EXTENDS Naturals, FiniteSets
 
-VARIABLES nodes, edges, scopes, withdrawnNodes, withdrawnEdges,
+VARIABLES nodes, edges, scopes, entries, programs, withdrawnNodes, withdrawnEdges,
     nextNode, nextEdge, nextScope, round, phase, lastResult,
-    beforeNodes, beforeEdges, beforeScopes, beforeWithdrawnNodes,
+    beforeNodes, beforeEdges, beforeScopes, beforeEntries, beforePrograms, beforeWithdrawnNodes,
     beforeWithdrawnEdges, beforeNextNode, beforeNextEdge,
     beforeNextScope, badAttempts, goodAccepts
 
-vars == <<nodes, edges, scopes, withdrawnNodes, withdrawnEdges,
+vars == <<nodes, edges, scopes, entries, programs, withdrawnNodes, withdrawnEdges,
     nextNode, nextEdge, nextScope, round, phase, lastResult,
-    beforeNodes, beforeEdges, beforeScopes, beforeWithdrawnNodes,
+    beforeNodes, beforeEdges, beforeScopes, beforeEntries, beforePrograms, beforeWithdrawnNodes,
     beforeWithdrawnEdges, beforeNextNode, beforeNextEdge,
     beforeNextScope, badAttempts, goodAccepts>>
 
@@ -17,6 +17,17 @@ Source == IF round = 0 THEN 0 ELSE nextNode - 1
 WithdrawTarget == IF round = 0 THEN 0 ELSE 1
 CandidateNodes == {nextNode, nextNode + 1}
 CandidateScopes == {nextScope}
+CandidateEntries == (entries \ {WithdrawTarget}) \cup CandidateNodes
+CandidatePrograms ==
+    {p \in programs : p.node # WithdrawTarget}
+    \cup {
+        [node |-> nextNode, program |-> round + 1],
+        [node |-> nextNode + 1, program |-> round + 2]
+    }
+CandidateBadEntries == (entries \ {WithdrawTarget}) \cup {99}
+CandidateBadPrograms == CandidatePrograms \cup {
+    [node |-> 99, program |-> round + 3]
+}
 CandidateGoodEdges == {
     [id |-> nextEdge, from |-> nextNode, to |-> nextNode + 1],
     [id |-> nextEdge + 1, from |-> nextNode + 1, to |-> nextNode]
@@ -42,10 +53,17 @@ ValidPiece(ns, es, ss) ==
     /\ {e.to : e \in es} \subseteq nodes \cup ns
     /\ {e.id : e \in es} = {nextEdge, nextEdge + 1}
 
+ValidProjection ==
+    CandidateEntries \subseteq nodes \cup CandidateNodes
+    /\ {p.node : p \in CandidatePrograms} = CandidateNodes
+    /\ {p.node : p \in CandidatePrograms} \subseteq CandidateEntries
+
 TypeOK ==
     nodes \subseteq Nat
     /\ edges \subseteq [id: Nat, from: Nat, to: Nat]
     /\ scopes \subseteq Nat
+    /\ entries \subseteq Nat
+    /\ programs \subseteq [node: Nat, program: Nat]
     /\ withdrawnNodes \subseteq Nat
     /\ withdrawnEdges \subseteq Nat
     /\ nextNode \in Nat
@@ -78,6 +96,8 @@ AtomicReject ==
         nodes = beforeNodes
         /\ edges = beforeEdges
         /\ scopes = beforeScopes
+        /\ entries = beforeEntries
+        /\ programs = beforePrograms
         /\ withdrawnNodes = beforeWithdrawnNodes
         /\ withdrawnEdges = beforeWithdrawnEdges
         /\ nextNode = beforeNextNode
@@ -86,6 +106,8 @@ AtomicReject ==
 
 GraphGrowthShape ==
     Cardinality(nodes) = 1 + 2 * round
+    /\ entries \subseteq nodes
+    /\ {p.node : p \in programs} = entries
     /\ Cardinality(edges) = 2 * round
     /\ Cardinality(scopes) = 1 + round
     /\ withdrawnNodes \subseteq nodes
@@ -94,9 +116,16 @@ GraphGrowthShape ==
 RejectedInvalid ==
     lastResult = "rejected" =>
         ~ValidPiece(CandidateNodes, CandidateBadEdges, CandidateScopes)
+        \/ ~(CandidateBadEntries \subseteq nodes \cup CandidateNodes)
+        \/ ~(CandidateBadPrograms = CandidatePrograms)
+
+ProjectionAtomic ==
+    {p.node : p \in programs} = entries
+    /\ entries \subseteq ActiveNodes
 
 ActiveView ==
     ActiveNodes \subseteq nodes
+    /\ entries \subseteq ActiveNodes
     /\ {e.id : e \in ActiveEdges} \subseteq {e.id : e \in edges}
     /\ withdrawnNodes \cap ActiveNodes = {}
     /\ withdrawnEdges \cap {e.id : e \in ActiveEdges} = {}
@@ -107,6 +136,8 @@ Init ==
     nodes = {0}
     /\ edges = {}
     /\ scopes = {0}
+    /\ entries = {0}
+    /\ programs = {[node |-> 0, program |-> 0]}
     /\ withdrawnNodes = {}
     /\ withdrawnEdges = {}
     /\ nextNode = 1
@@ -118,6 +149,8 @@ Init ==
     /\ beforeNodes = {0}
     /\ beforeEdges = {}
     /\ beforeScopes = {0}
+    /\ beforeEntries = {0}
+    /\ beforePrograms = {[node |-> 0, program |-> 0]}
     /\ beforeWithdrawnNodes = {}
     /\ beforeWithdrawnEdges = {}
     /\ beforeNextNode = 1
@@ -133,6 +166,8 @@ GrowGood ==
     /\ nodes' = nodes \cup CandidateNodes
     /\ edges' = edges \cup CandidateGoodEdges
     /\ scopes' = scopes \cup CandidateScopes
+    /\ entries' = CandidateEntries
+    /\ programs' = CandidatePrograms
     /\ withdrawnNodes' = withdrawnNodes \cup {WithdrawTarget}
     /\ withdrawnEdges' = withdrawnEdges \cup {
         e.id : e \in {x \in edges : x.from = WithdrawTarget \/ x.to = WithdrawTarget}}
@@ -145,6 +180,8 @@ GrowGood ==
     /\ beforeNodes' = nodes
     /\ beforeEdges' = edges
     /\ beforeScopes' = scopes
+    /\ beforeEntries' = entries
+    /\ beforePrograms' = programs
     /\ beforeWithdrawnNodes' = withdrawnNodes
     /\ beforeWithdrawnEdges' = withdrawnEdges
     /\ beforeNextNode' = nextNode
@@ -160,6 +197,8 @@ RejectBad ==
     /\ nodes' = nodes
     /\ edges' = edges
     /\ scopes' = scopes
+    /\ entries' = entries
+    /\ programs' = programs
     /\ withdrawnNodes' = withdrawnNodes
     /\ withdrawnEdges' = withdrawnEdges
     /\ nextNode' = nextNode
@@ -171,6 +210,8 @@ RejectBad ==
     /\ beforeNodes' = nodes
     /\ beforeEdges' = edges
     /\ beforeScopes' = scopes
+    /\ beforeEntries' = entries
+    /\ beforePrograms' = programs
     /\ beforeWithdrawnNodes' = withdrawnNodes
     /\ beforeWithdrawnEdges' = withdrawnEdges
     /\ beforeNextNode' = nextNode

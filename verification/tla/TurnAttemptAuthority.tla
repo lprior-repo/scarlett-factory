@@ -138,6 +138,11 @@ HeldByItsAttempt == \A s \in held : holder[s] # {}
 HolderMatchesHeld == \A s \in Scopes : (s \in held) <=> (holder[s] # {})
 NoSharedStart ==
     ~\E a, b \in started : a # b /\ ScopeOf(a) = ScopeOf(b)
+SharedReacquireWitness ==
+    /\ "a0" \in finished
+    /\ "b0" \in started
+    /\ "b0" \in admitHistory
+    /\ "b0" \in holder[ScopeOf("b0")]
 RetryNeedsFreshAdmission ==
     \A a \in started : a = "a1" =>
         ParentOf(a) \in finished /\ (\E i \in 1..Len(admitHistory) : admitHistory[i] = a)

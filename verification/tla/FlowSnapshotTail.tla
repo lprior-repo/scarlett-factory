@@ -19,12 +19,12 @@ SnapshotSource == "snapshot"
 FallbackSource == "fallback"
 
 VARIABLES owner, epoch, phase, crashKind, turnNo, pending, committed,
-  snapshotData, snapshotSeq, snapshotStatus, candidate, source,
-  published, publishedFromSnapshot, crashBaseline
+  snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+  candidate, source, published, publishedFromSnapshot, crashBaseline
 
 vars == <<owner, epoch, phase, crashKind, turnNo, pending, committed,
-  snapshotData, snapshotSeq, snapshotStatus, candidate, source,
-  published, publishedFromSnapshot, crashBaseline>>
+  snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+  candidate, source, published, publishedFromSnapshot, crashBaseline>>
 
 Init ==
   /\ owner = CHOOSE o \in Owners : TRUE
@@ -37,6 +37,8 @@ Init ==
   /\ snapshotData = <<>>
   /\ snapshotSeq = 0
   /\ snapshotStatus = Good
+  /\ durableTail = <<>>
+  /\ tailStatus = Good
   /\ candidate = <<>>
   /\ source = NoSource
   /\ published = <<>>
@@ -53,8 +55,8 @@ StartTurn(b) ==
     [] b = "b3" -> <<"r4", "r5">>
     [] OTHER -> <<"r6">>
   /\ UNCHANGED <<owner, epoch, phase, crashKind, turnNo, committed,
-    snapshotData, snapshotSeq, snapshotStatus, candidate, source,
-    published, publishedFromSnapshot, crashBaseline>>
+    snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+    candidate, source, published, publishedFromSnapshot, crashBaseline>>
 
 CommitTurn ==
   /\ phase = Active
@@ -70,8 +72,12 @@ CommitTurn ==
         THEN snapshotSeq' = Len(committed \o pending)
         ELSE snapshotSeq' = snapshotSeq
   /\ IF (turnNo + 1) % SnapCadence = 0
+        THEN durableTail' = <<>>
+        ELSE durableTail' = SubSeq(committed \o pending, snapshotSeq + 1, Len(committed \o pending))
+  /\ IF (turnNo + 1) % SnapCadence = 0
         THEN snapshotStatus' = Good
         ELSE snapshotStatus' = snapshotStatus
+  /\ tailStatus' = Good
   /\ UNCHANGED <<owner, epoch, phase, crashKind, candidate, source,
     published, publishedFromSnapshot, crashBaseline>>
 
@@ -83,8 +89,8 @@ CrashBeforeCommit ==
   /\ pending' = <<>>
   /\ crashBaseline' = committed
   /\ UNCHANGED <<owner, epoch, turnNo, committed, snapshotData,
-    snapshotSeq, snapshotStatus, candidate, source, published,
-    publishedFromSnapshot>>
+    snapshotSeq, snapshotStatus, durableTail, tailStatus, candidate,
+    source, published, publishedFromSnapshot>>
 
 CrashAfterCommit ==
   /\ phase = Active
@@ -94,8 +100,8 @@ CrashAfterCommit ==
   /\ crashKind' = AfterCommit
   /\ crashBaseline' = committed
   /\ UNCHANGED <<owner, epoch, turnNo, pending, committed, snapshotData,
-    snapshotSeq, snapshotStatus, candidate, source, published,
-    publishedFromSnapshot>>
+    snapshotSeq, snapshotStatus, durableTail, tailStatus, candidate,
+    source, published, publishedFromSnapshot>>
 
 Takeover(o) ==
   /\ phase = Crashed
@@ -108,7 +114,8 @@ Takeover(o) ==
   /\ source' = NoSource
   /\ publishedFromSnapshot' = FALSE
   /\ UNCHANGED <<crashKind, turnNo, pending, committed, snapshotData,
-    snapshotSeq, snapshotStatus, published, crashBaseline>>
+    snapshotSeq, snapshotStatus, durableTail, tailStatus, published,
+    crashBaseline>>
 
 DamageSnapshot ==
   /\ phase = Recovering
@@ -116,37 +123,57 @@ DamageSnapshot ==
   /\ snapshotStatus' = Corrupt
   /\ snapshotData' = <<BadData>>
   /\ UNCHANGED <<owner, epoch, phase, crashKind, turnNo, pending,
-    committed, snapshotSeq, candidate, source, published,
-    publishedFromSnapshot, crashBaseline>>
+    committed, snapshotSeq, durableTail, tailStatus, candidate, source,
+    published, publishedFromSnapshot, crashBaseline>>
 
 IncompatibleSnapshot ==
   /\ phase = Recovering
   /\ snapshotStatus = Good
   /\ snapshotStatus' = Incompatible
   /\ UNCHANGED <<owner, epoch, phase, crashKind, turnNo, pending,
-    committed, snapshotData, snapshotSeq, candidate, source, published,
-    publishedFromSnapshot, crashBaseline>>
+    committed, snapshotData, snapshotSeq, durableTail, tailStatus,
+    candidate, source, published, publishedFromSnapshot, crashBaseline>>
+
+DamageTail ==
+  /\ phase = Recovering
+  /\ tailStatus = Good
+  /\ tailStatus' = Corrupt
+  /\ durableTail' = <<BadData>>
+  /\ UNCHANGED <<owner, epoch, phase, crashKind, turnNo, pending,
+    committed, snapshotData, snapshotSeq, snapshotStatus, candidate,
+    source, published, publishedFromSnapshot, crashBaseline>>
+
+TruncateTail ==
+  /\ phase = Recovering
+  /\ tailStatus = Good
+  /\ Len(durableTail) > 0
+  /\ tailStatus' = Corrupt
+  /\ durableTail' = SubSeq(durableTail, 1, Len(durableTail) - 1)
+  /\ UNCHANGED <<owner, epoch, phase, crashKind, turnNo, pending,
+    committed, snapshotData, snapshotSeq, snapshotStatus, candidate,
+    source, published, publishedFromSnapshot, crashBaseline>>
 
 LoadSnapshot ==
   /\ phase = Recovering
   /\ snapshotStatus = Good
-  /\ snapshotSeq <= Len(committed)
-  /\ candidate' = snapshotData \o SubSeq(committed, snapshotSeq + 1, Len(committed))
+  /\ tailStatus = Good
+  /\ snapshotData \o durableTail = committed
+  /\ candidate' = snapshotData \o durableTail
   /\ source' = SnapshotSource
   /\ phase' = Loaded
   /\ UNCHANGED <<owner, epoch, crashKind, turnNo, pending, committed,
-    snapshotData, snapshotSeq, snapshotStatus, published,
-    publishedFromSnapshot, crashBaseline>>
+    snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+    published, publishedFromSnapshot, crashBaseline>>
 
 LoadFallback ==
   /\ phase = Recovering
-  /\ snapshotStatus # Good
+  /\ (snapshotStatus # Good \/ tailStatus # Good \/ snapshotData \o durableTail # committed)
   /\ candidate' = committed
   /\ source' = FallbackSource
   /\ phase' = Loaded
   /\ UNCHANGED <<owner, epoch, crashKind, turnNo, pending, committed,
-    snapshotData, snapshotSeq, snapshotStatus, published,
-    publishedFromSnapshot, crashBaseline>>
+    snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+    published, publishedFromSnapshot, crashBaseline>>
 
 Publish ==
   /\ phase = Loaded
@@ -155,8 +182,8 @@ Publish ==
   /\ publishedFromSnapshot' = (source = SnapshotSource)
   /\ phase' = Published
   /\ UNCHANGED <<owner, epoch, crashKind, turnNo, pending, committed,
-    snapshotData, snapshotSeq, snapshotStatus, candidate, source,
-    crashBaseline>>
+    snapshotData, snapshotSeq, snapshotStatus, durableTail, tailStatus,
+    candidate, source, crashBaseline>>
 
 Next ==
   (\E b \in Batches : StartTurn(b))
@@ -166,6 +193,8 @@ Next ==
   \/ (\E o \in Owners : Takeover(o))
   \/ DamageSnapshot
   \/ IncompatibleSnapshot
+  \/ DamageTail
+  \/ TruncateTail
   \/ LoadSnapshot
   \/ LoadFallback
   \/ Publish
@@ -181,6 +210,8 @@ TypeOK ==
   /\ snapshotData \in Seq(Records)
   /\ snapshotSeq \in 0..Len(committed)
   /\ snapshotStatus \in {Good, Corrupt, Incompatible}
+  /\ durableTail \in Seq(Records)
+  /\ tailStatus \in {Good, Corrupt}
   /\ candidate \in Seq(Records)
   /\ source \in {NoSource, SnapshotSource, FallbackSource}
   /\ published \in Seq(Records)
@@ -188,11 +219,8 @@ TypeOK ==
   /\ crashBaseline \in Seq(Records)
   /\ Len(committed) <= MaxTurns * 2
 
-CommittedPrefix ==
-  \E n \in 0..Len(committed) : snapshotSeq = n /\ snapshotData = SubSeq(committed, 1, n)
-
 SnapshotPinned ==
-  snapshotStatus = Good => CommittedPrefix
+  snapshotStatus = Good => snapshotData = SubSeq(committed, 1, snapshotSeq)
 
 LoadedExact ==
   phase = Loaded => candidate = committed
@@ -201,15 +229,13 @@ PublishedExact ==
   phase = Published => published = committed
 
 CorruptionNeverPublished ==
-  snapshotStatus # Good => ~publishedFromSnapshot
-
-CrashLosesOnlyPending ==
-  crashKind = BeforeCommit => pending = <<>>
+  (snapshotStatus # Good \/ tailStatus # Good) => ~publishedFromSnapshot
 
 CrashPreservesCommitted ==
   crashKind \in {BeforeCommit, AfterCommit} => committed = crashBaseline
 
-Safety == TypeOK /\ SnapshotPinned /\ LoadedExact /\ PublishedExact /\ CorruptionNeverPublished /\ CrashPreservesCommitted
+Safety == TypeOK /\ SnapshotPinned /\ LoadedExact /\ PublishedExact
+  /\ CorruptionNeverPublished /\ CrashPreservesCommitted
 
 Spec == Init /\ [][Next]_vars
 THEOREM Spec => []TypeOK
