@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, steps, timers, turn,
+    expiry, runs, steps, timers, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease, StepClaim, StepKey},
 };
 use sqlx::PgPool;
@@ -87,6 +87,46 @@ fn shard_lease(lease: &Lease) -> ShardLease {
         lease_no: lease.lease_no,
         owner: lease.owner.clone(),
     }
+}
+
+async fn never_setup(
+    pool: &PgPool,
+    key: &str,
+    firing: i64,
+) -> Result<(Lease, StepClaim), sqlx::Error> {
+    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let lease = super::lease(pool, run_id, "owner-never").await?;
+    sqlx::query(
+        "INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body)
+         VALUES ($1, $2, 0, $3, 0, 'cpu', 'machine-never', 'never', $4)",
+    )
+    .bind(run_id)
+    .bind(lease.shard)
+    .bind(firing)
+    .bind(super::pack(r#"{"work":true}"#))
+    .execute(pool)
+    .await?;
+    let claim = steps::claim(pool, "cpu", "machine-never", "worker-never", 60_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("claim missing".into()))?;
+    sqlx::query(
+        "UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second'
+         WHERE run_id = $1 AND execution = 0 AND firing = $2 AND attempt = 0",
+    )
+    .bind(run_id)
+    .bind(firing)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO flow.timer (run_id, shard, execution, firing, attempt, kind, due_at)
+         VALUES ($1, $2, 0, $3, 0, 'timeout', clock_timestamp() - interval '1 second')",
+    )
+    .bind(run_id)
+    .bind(lease.shard)
+    .bind(firing)
+    .execute(pool)
+    .await?;
+    Ok((lease, claim))
 }
 
 async fn settle(pool: &PgPool, lease: &Lease, firing: i64) -> Result<bool, sqlx::Error> {
@@ -337,6 +377,35 @@ async fn due_timeout_is_loaded_after_crash_and_settles_once() -> Result<(), sqlx
     assert_eq!(loaded.len(), 1);
     assert!(settle(&db.pool, &lease, 42).await?);
     assert!(!steps::complete(&db.pool, &claim, r#"{"late":true}"#).await?);
+    assert!(
+        timers::due(&db.pool, &shard_lease(&lease), 10)
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn due_timeout_wins_expiry_sweep_for_never_repeat() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (lease, claim) = never_setup(&db.pool, "never-timeout-expiry", 48).await?;
+    let (timeout, expired) =
+        tokio::join!(settle(&db.pool, &lease, 48), expiry::sweep(&db.pool, 10));
+    assert!(timeout?);
+    assert_eq!(expired?, 0);
+    assert!(!steps::complete(&db.pool, &claim, r#"{"late":true}"#).await?);
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM flow.step WHERE run_id = $1 AND firing = 48")
+            .bind(lease.run_id)
+            .fetch_one(&db.pool)
+            .await?;
+    assert_eq!(state, "dropped");
+    let records: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.record WHERE run_id = $1")
+        .bind(lease.run_id)
+        .fetch_one(&db.pool)
+        .await?;
+    assert_eq!(records, 1);
     assert!(
         timers::due(&db.pool, &shard_lease(&lease), 10)
             .await?

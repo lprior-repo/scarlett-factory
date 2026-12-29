@@ -100,8 +100,8 @@ async fn owner_must_support_every_running_engine_version() -> Result<(), sqlx::E
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn takeover_requires_all_live_versions_and_ignores_terminal_versions()
--> Result<(), sqlx::Error> {
+async fn takeover_requires_all_live_versions_and_ignores_terminal_versions(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let first = "version-matrix-0";
     let shard_id = shard::for_project(first);
@@ -166,5 +166,86 @@ async fn expired_owner_cannot_renew_or_view_after_takeover() -> Result<(), sqlx:
     let run_id = runs::start(&db.pool, "owner-crash", "run", "{}", 1, "{}", None).await?;
     assert!(runs::view(&db.pool, &old, run_id).await?.is_none());
     assert!(runs::view(&db.pool, &new, run_id).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn concurrent_expired_claim_vs_unsupported_admission_is_atomic() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let project = "concurrent-expired-unsupported";
+    let shard_id = shard::for_project(project);
+    let old = claim(&db.pool, project, "owner-old", &[1], 30_000).await?;
+    assert_eq!(old.shard, shard_id);
+    expire(&db.pool, shard_id).await?;
+    let barrier = std::sync::Arc::new(Barrier::new(3));
+    let claim_pool = db.pool.clone();
+    let claim_barrier = barrier.clone();
+    let admission_pool = db.pool.clone();
+    let admission_barrier = barrier.clone();
+    let claim_future = tokio::spawn(async move {
+        claim_barrier.wait().await;
+        shard::claim(&claim_pool, shard_id, "owner-v1", &[1], 30_000).await
+    });
+    let admission_future = tokio::spawn(async move {
+        admission_barrier.wait().await;
+        runs::start(&admission_pool, project, "unsupported", "{}", 2, "{}", None).await
+    });
+    barrier.wait().await;
+    let claimed = claim_future
+        .await
+        .map_err(|error| sqlx::Error::Protocol(error.to_string().into()))??;
+    let admitted = admission_future
+        .await
+        .map_err(|error| sqlx::Error::Protocol(error.to_string().into()))?;
+    let claim_succeeded = claimed.is_some();
+    let admission_succeeded = admitted.is_ok();
+    assert_eq!(claim_succeeded as u8 + admission_succeeded as u8, 1);
+
+    let live_owner: Option<String> = sqlx::query_scalar(
+        "SELECT lease_owner FROM flow.shard WHERE shard = $1 AND lease_until > clock_timestamp()",
+    )
+    .bind(shard_id)
+    .fetch_optional(&db.pool)
+    .await?;
+    let supported: Vec<i32> =
+        sqlx::query_scalar("SELECT versions FROM flow.shard WHERE shard = $1")
+            .bind(shard_id)
+            .fetch_one(&db.pool)
+            .await?;
+    let running_versions: Vec<i32> = sqlx::query_scalar(
+        "SELECT COALESCE(array_agg(DISTINCT engine_version), ARRAY[]::integer[]) FROM flow.run WHERE shard = $1 AND status = 'running'",
+    )
+    .bind(shard_id)
+    .fetch_one(&db.pool)
+    .await?;
+    if live_owner.is_some() {
+        assert!(running_versions
+            .iter()
+            .all(|version| supported.contains(version)));
+    }
+    let run_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.run WHERE project_id = $1 AND start_key = $2",
+    )
+    .bind(project)
+    .bind("unsupported")
+    .fetch_one(&db.pool)
+    .await?;
+    let inbox_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id IN (SELECT run_id FROM flow.run WHERE project_id = $1 AND start_key = $2)",
+    )
+    .bind(project)
+    .bind("unsupported")
+    .fetch_one(&db.pool)
+    .await?;
+    if claim_succeeded {
+        assert!(!admission_succeeded);
+        assert_eq!(run_count, 0);
+        assert_eq!(inbox_count, 0);
+    } else {
+        assert!(admission_succeeded);
+        assert_eq!(run_count, 1);
+        assert_eq!(inbox_count, 1);
+    }
     Ok(())
 }

@@ -206,6 +206,74 @@ async fn cold_load_rejects_invalid_snapshot_version_and_checksum() -> Result<(),
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn cold_load_wrong_snapshot_version_replays_all_counted_frames() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = start(pool, "wrong-version-multiframe").await?;
+    let shard_lease = claim(pool, run_id, "version-writer").await?;
+    save(
+        pool,
+        &shard_lease,
+        run_id,
+        records("first-unique", 500),
+        Some(b"stale-state".to_vec()),
+    )
+    .await?;
+    save(
+        pool,
+        &shard_lease,
+        run_id,
+        records("middle-unique", 3),
+        None,
+    )
+    .await?;
+    let lease = save(pool, &shard_lease, run_id, records("last-unique", 2), None).await?;
+    sqlx::query("UPDATE flow.snapshot SET engine_version = 99 WHERE run_id = $1")
+        .bind(run_id)
+        .execute(pool)
+        .await?;
+    let cold = recovery::load(pool, &lease).await?;
+    assert!(cold.snapshot.is_none());
+    assert_eq!(cold.next_seq, 0);
+    assert_eq!(cold.tail.len(), 505);
+    let mut expected = records("first-unique", 500);
+    expected.extend(records("middle-unique", 3));
+    expected.extend(records("last-unique", 2));
+    assert_eq!(cold.tail.first(), expected.first());
+    assert_eq!(cold.tail.last(), expected.last());
+    assert_eq!(cold.tail, expected);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn cold_load_rejects_corrupt_tail_instead_of_using_snapshot() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = start(pool, "corrupt-tail-stale-snapshot").await?;
+    let shard_lease = claim(pool, run_id, "corrupt-writer").await?;
+    save(
+        pool,
+        &shard_lease,
+        run_id,
+        records("snapshot-prefix", 500),
+        Some(b"stale-state".to_vec()),
+    )
+    .await?;
+    let lease = save(pool, &shard_lease, run_id, records("tail", 2), None).await?;
+    let snapshot = snapshots::load(pool, &lease).await?.expect("snapshot");
+    assert_eq!(snapshot.next_seq, 500);
+    sqlx::query("DELETE FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq = 500")
+        .bind(run_id)
+        .bind(lease.execution)
+        .execute(pool)
+        .await?;
+    assert!(recovery::load(pool, &lease).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn cold_load_handles_partial_and_missing_snapshots() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -264,8 +332,8 @@ async fn cold_load_handles_partial_and_missing_snapshots() -> Result<(), sqlx::E
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn cold_load_matches_full_history_for_binary_records_and_utf8_frame_boundaries(
-) -> Result<(), sqlx::Error> {
+async fn cold_load_matches_full_history_for_binary_records_and_utf8_frame_boundaries()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = start(pool, "binary-utf8-boundaries").await?;

@@ -73,6 +73,44 @@ async fn purge_retries_finished_lineage_until_parent_child_grandchild_are_gone()
 
 #[tokio::test]
 #[ignore]
+async fn purge_retains_depth_bound_live_lineage_then_retires_leaf_first() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = format!("lineage-depth-bound-{}", Uuid::new_v4());
+    let (_, _) = own(pool, &project).await?;
+    let mut lineage = Vec::with_capacity(9);
+    lineage.push(run(pool, &project, "root", None).await?);
+    for depth in 1..=8 {
+        let parent = lineage[depth - 1];
+        let key = format!("child-{depth}");
+        lineage.push(run(pool, &project, &key, Some(parent)).await?);
+    }
+    for id in lineage.iter().take(8) {
+        finish(pool, *id, "success").await?;
+    }
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 0);
+    let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
+        .bind(&lineage)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(retained, 9);
+    finish(pool, lineage[8], "success").await?;
+    for expected_remaining in (0..=8).rev() {
+        assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
+        let remaining: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
+                .bind(&lineage)
+                .fetch_one(pool)
+                .await?;
+        assert_eq!(remaining, expected_remaining);
+    }
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn purge_protects_finished_ancestors_from_live_descendants() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -90,12 +128,11 @@ async fn purge_protects_finished_ancestors_from_live_descendants() -> Result<(),
         .fetch_one(pool)
         .await?;
     assert_eq!(count, 3);
-    let graph_digest: Vec<u8> = sqlx::query_scalar(
-        "SELECT graph_digest FROM flow.run WHERE run_id = $1",
-    )
-    .bind(parent)
-    .fetch_one(pool)
-    .await?;
+    let graph_digest: Vec<u8> =
+        sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+            .bind(parent)
+            .fetch_one(pool)
+            .await?;
 
     finish_after(pool, grandchild, "success", "1 minute").await?;
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);

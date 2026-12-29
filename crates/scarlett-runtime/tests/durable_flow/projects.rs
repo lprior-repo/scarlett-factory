@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    projects, runs, schema, turn,
+    history, projects, runs, schema, shard, turn,
     types::{Record, Save},
 };
 use sqlx::{PgPool, Row};
@@ -139,6 +139,114 @@ async fn same_start_key_is_scoped_to_project() -> Result<(), sqlx::Error> {
         None
     );
     assert_eq!(projects::status(&db.pool, "projects-b", first).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn distinct_workflows_and_inputs_replay_with_project_boundary() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let project_a = "distinct-workflow-a";
+    let project_b = (1..10_000)
+        .map(|n| format!("distinct-workflow-b-{n}"))
+        .find(|project| shard::for_project(project) == shard::for_project(project_a))
+        .ok_or_else(|| sqlx::Error::Protocol("could not find project on shared shard".into()))?;
+    let key = "shared-start-key";
+    let graph_a = r#"{"workflow":"alpha","step":"a"}"#;
+    let graph_b = r#"{"workflow":"beta","step":"b"}"#;
+    let input_a = r#"{"request":"alpha-input"}"#;
+    let input_b = r#"{"request":"beta-input"}"#;
+    let run_a = runs::start(&db.pool, project_a, key, graph_a, 1, input_a, None).await?;
+    let run_b = runs::start(&db.pool, &project_b, key, graph_b, 1, input_b, None).await?;
+    assert_ne!(run_a, run_b);
+    let digests: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT graph_digest FROM flow.run WHERE run_id IN ($1, $2) ORDER BY project_id",
+    )
+    .bind(run_a)
+    .bind(run_b)
+    .fetch_all(&db.pool)
+    .await?;
+    assert_eq!(digests.len(), 2);
+    assert_ne!(digests[0], digests[1]);
+    let inputs: Vec<Vec<u8>> = sqlx::query_scalar("SELECT i.body FROM flow.inbox i JOIN flow.run r ON r.run_id = i.run_id WHERE i.run_id IN ($1, $2) AND i.dedupe_key = 'start' ORDER BY r.project_id")
+        .bind(run_a).bind(run_b).fetch_all(&db.pool).await?;
+    assert_eq!(inputs.len(), 2);
+    assert_ne!(inputs[0], inputs[1]);
+    assert_eq!(super::unpack(&inputs[0]), input_a);
+    assert_eq!(super::unpack(&inputs[1]), input_b);
+    append(
+        &db.pool,
+        run_a,
+        vec![Record {
+            origin: "host".into(),
+            body: r#"{"history":"alpha"}"#.into(),
+        }],
+    )
+    .await?;
+    append(
+        &db.pool,
+        run_b,
+        vec![Record {
+            origin: "engine".into(),
+            body: r#"{"history":"beta"}"#.into(),
+        }],
+    )
+    .await?;
+    let lease_a = super::lease(&db.pool, run_a, "projects-test-worker").await?;
+    let lease_b = super::lease(&db.pool, run_b, "projects-test-worker").await?;
+    let (replayed_graph_a, replayed_a) = history::load(&db.pool, &lease_a).await?;
+    let (replayed_graph_b, replayed_b) = history::load(&db.pool, &lease_b).await?;
+    assert_eq!(replayed_graph_a, graph_a);
+    assert_eq!(replayed_graph_b, graph_b);
+    assert_eq!(replayed_a[0].body, r#"{"history":"alpha"}"#);
+    assert_eq!(replayed_b[0].body, r#"{"history":"beta"}"#);
+    assert_eq!(
+        projects::status(&db.pool, project_a, run_a).await?,
+        Some("running".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, &project_b, run_b).await?,
+        Some("running".into())
+    );
+    assert_eq!(
+        projects::records(&db.pool, project_a, run_a, 0, -1, 100).await?,
+        replayed_a
+    );
+    assert_eq!(
+        projects::records(&db.pool, &project_b, run_b, 0, -1, 100).await?,
+        replayed_b
+    );
+    assert!(
+        projects::records(&db.pool, project_a, run_b, 0, -1, 100)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        projects::records(&db.pool, &project_b, run_a, 0, -1, 100)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(projects::status(&db.pool, project_a, run_b).await?, None);
+    assert_eq!(projects::status(&db.pool, &project_b, run_a).await?, None);
+    let duplicate_a = runs::start(&db.pool, project_a, key, graph_b, 1, input_b, None)
+        .await
+        .expect_err("changed workflow and input must reject duplicate");
+    assert!(matches!(duplicate_a, sqlx::Error::Protocol(_)));
+    let duplicate_b = runs::start(&db.pool, &project_b, key, graph_a, 1, input_a, None)
+        .await
+        .expect_err("changed workflow and input must reject duplicate");
+    assert!(matches!(duplicate_b, sqlx::Error::Protocol(_)));
+    let run_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.run WHERE project_id IN ($1, $2) AND start_key = $3",
+    )
+    .bind(project_a)
+    .bind(&project_b)
+    .bind(key)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(run_count, 2);
+    assert!(!projects::send(&db.pool, project_a, run_b, "cross-boundary", "{}").await?);
+    assert!(!projects::send(&db.pool, &project_b, run_a, "cross-boundary", "{}").await?);
     Ok(())
 }
 

@@ -312,3 +312,90 @@ async fn stale_version_and_digest_save_refused_valid_fence_remains() -> Result<(
     assert_eq!(applied, 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn blocked_save_rejects_expired_fence_without_leaked_effects() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    schema::install(pool).await?;
+    let run = start(pool, "blocked-save").await?;
+    let owner = fence(pool, "blocked-owner").await?;
+    let lease = view(pool, &owner, run).await?;
+    let inbox_id = inbox(pool, run).await?;
+    let mut blocker = pool.begin().await?;
+    sqlx::query("SELECT shard FROM flow.shard WHERE shard = $1 FOR UPDATE")
+        .bind(owner.shard)
+        .fetch_one(&mut *blocker)
+        .await?;
+    sqlx::query("UPDATE flow.shard SET lease_until = clock_timestamp() - interval '1 second' WHERE shard = $1")
+        .bind(owner.shard)
+        .execute(&mut *blocker)
+        .await?;
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await?;
+    let save_pool = pool.clone();
+    let save_lease = lease_copy(&lease);
+    let mut save = tokio::spawn(async move {
+        turn::save(
+            &save_pool,
+            &save_lease,
+            &Save {
+                applied: vec![inbox_id],
+                records: vec![Record {
+                    origin: "host".to_owned(),
+                    body: "{\"event\":\"blocked\"}".to_owned(),
+                }],
+                ..Save::default()
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(blocker_pid)
+                .fetch_one(&mut *blocker)
+                .await?;
+            if waiting {
+                return Ok::<(), sqlx::Error>(());
+            }
+            if save.is_finished() {
+                let completed = (&mut save)
+                    .await
+                    .map_err(|error| sqlx::Error::Protocol(error.to_string().into()))??;
+                return Err(sqlx::Error::Protocol(
+                    format!("save completed before blocking: {completed}").into(),
+                ));
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .map_err(|_| sqlx::Error::Protocol("save did not block on shard row".into()))??;
+    blocker.commit().await?;
+    assert!(
+        !save
+            .await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string().into()))??
+    );
+    let records: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.record WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(records, 0);
+    let applied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND applied_at IS NOT NULL",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(applied, 0);
+    assert!(!shard::renew(pool, &owner, 30_000).await?);
+    let takeover = fence(pool, "takeover-owner").await?;
+    assert_eq!(takeover.shard, owner.shard);
+    assert_eq!(takeover.lease_no, owner.lease_no + 1);
+    assert_eq!(takeover.owner, "takeover-owner");
+    Ok(())
+}
