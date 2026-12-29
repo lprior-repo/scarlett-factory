@@ -162,7 +162,7 @@ fn class_filtered_retry_timing_caps_and_preserves_only_final_result() -> Result<
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 4,
-            outcome: final_outcome.clone(),
+            outcome: final_outcome,
         })]
     );
     assert_eq!(
@@ -261,7 +261,7 @@ fn unmatched_timeout_class_does_not_retry_when_timeout_retries_are_disabled() ->
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: outcome.clone(),
+            outcome,
         },
         Out::default(),
     );

@@ -104,8 +104,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     assert_eq!(groups.len(), 1);
     let result = groups
         .first()
-        .ok_or_else(|| "routing command had no groups".to_owned())?
-        .clone();
+        .ok_or_else(|| "routing command had no groups".to_owned())?;
     let (next, routed) = apply(
         state,
         Event::Routed {
@@ -160,7 +159,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
         .ok_or_else(|| "routing proposal had no candidate".to_owned())?;
     assert_eq!(emitted.0, candidate.target);
     assert_eq!(emitted.1.payload, json!({"answer": 7}));
-    Ok(result)
+    Ok(result.clone())
 }
 
 #[test]

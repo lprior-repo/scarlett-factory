@@ -3,7 +3,7 @@ use super::*;
 fn active_nodes(s: &State) -> Vec<NodeId> {
     (0..s.live.graph().nodes.len())
         .filter_map(|index| {
-            let node = NodeId::new(index as u32);
+            let node = u32::try_from(index).ok().map(NodeId::new)?;
             s.live.active(node).then_some(node)
         })
         .collect()
@@ -69,7 +69,9 @@ fn decide_run(s: &mut State, attempt: u32, decision: Admission, o: &mut Out) {
         Admission::Admit => {
             s.phase = Phase::Live;
             for index in 0..s.entry.map_or(s.live.graph().entries.len(), |_| 1) {
-                let node = s.entry.unwrap_or_else(|| s.live.graph().entries[index]);
+                let Some(node) = s.entry.or_else(|| s.live.graph().entries.get(index).copied()) else {
+                    continue;
+                };
                 if !s.live.active(node) {
                     s.error(ErrorKind::UnknownNode, o);
                     continue;
@@ -77,7 +79,7 @@ fn decide_run(s: &mut State, attempt: u32, decision: Admission, o: &mut Out) {
                 s.enqueue(Record::Emitted {
                     to: node,
                     token: Token {
-                        edge: EdgeId::new(u32::MAX - node.get()),
+                        edge: EdgeId::new(u32::MAX.saturating_sub(node.get())),
                         from: FiringId::new(0),
                         generation: 0,
                         payload: Value::Null,

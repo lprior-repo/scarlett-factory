@@ -93,7 +93,7 @@ mod tests {
         let mut outcome = Outcome::new(Status::PartialSuccess, json!({"value": true}));
         outcome.message = Some("retained failure details".to_owned());
         outcome.metrics = metrics;
-        outcome.original = Some(Box::new(original.clone()));
+        outcome.original = Some(Box::new(original));
 
         let encoded = serde_json::to_value(&outcome)?;
         let decoded: Outcome = serde_json::from_value(encoded)?;

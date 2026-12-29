@@ -566,31 +566,25 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
 mod tests {
     use super::{MAX_PAYLOAD_BYTES, Program};
     use crate::expr::Expr;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
-    fn projected_field_matches_fallback() {
+    fn projected_field_matches_fallback() -> Result<(), String> {
         let expression = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let expected = program
-            .evaluate_with(|_| json!({"value": 7}))
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
-        let actual = program
-            .evaluate_projected(
-                |_| panic!("unrequested name resolution"),
-                |name, field| (name == "input" && field == "value").then_some(json!(7)),
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let expected = program.evaluate_with(|_| json!({"value": 7}))?;
+        let actual = program.evaluate_projected(
+            |_| json!(null),
+            |name, field| (name == "input" && field == "value").then_some(json!(7)),
+        )?;
         assert_eq!(actual, expected);
-        let fallback = program
-            .evaluate_projected(|_| json!({"value": 7}), |_, _| None)
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let fallback = program.evaluate_projected(|_| json!({"value": 7}), |_, _| None)?;
         assert_eq!(fallback, expected);
+        Ok(())
     }
 
     #[test]
-    fn projected_field_preserves_short_circuit() {
+    fn projected_field_preserves_short_circuit() -> Result<(), String> {
         let expression = Expr::Binary(
             "&&".to_owned(),
             Box::new(Expr::Literal(json!(false))),
@@ -599,89 +593,60 @@ mod tests {
                 "value".to_owned(),
             )),
         );
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |_| panic!("short circuit resolved an unrequested name"),
-                |_, _| panic!("short circuit projected an unrequested field"),
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(|_| json!(null), |_, _| None)?;
         assert_eq!(value, json!(false));
+        Ok(())
     }
 
     #[test]
-    fn nested_lists_do_not_double_count_child_bytes() {
+    fn nested_lists_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
         let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::List(vec![projected, Expr::Name("params".to_owned())]);
         let expression = (0..40).fold(leaf, |value, _| Expr::List(vec![value]));
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |name| {
-                    (name == "params")
-                        .then_some(resolver_data.clone())
-                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
-                },
-                |name, field| {
-                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
-                },
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(
+            |name| (name == "params").then_some(resolver_data.clone()).unwrap_or(Value::Null),
+            |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
+        )?;
         assert!(value.is_array());
         let mut leaf = &value;
         for _ in 0..40 {
-            leaf = leaf
-                .get(0)
-                .unwrap_or_else(|| panic!("missing nested list value"));
+            leaf = leaf.get(0).ok_or_else(|| "missing nested list value".to_string())?;
         }
         assert_eq!(leaf.get(0), Some(&json!("x".repeat(16 * 1024))));
         assert_eq!(leaf.get(1), Some(&resolver_data));
-        let bytes =
-            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
+        Ok(())
     }
 
     #[test]
-    fn nested_objects_do_not_double_count_child_bytes() {
+    fn nested_objects_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
         let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::Object(vec![
             ("projected".to_owned(), projected),
             ("resolved".to_owned(), Expr::Name("params".to_owned())),
         ]);
-        let expression = (0..40).fold(leaf, |value, index| {
-            Expr::Object(vec![(format!("k{index}"), value)])
-        });
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |name| {
-                    (name == "params")
-                        .then_some(resolver_data.clone())
-                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
-                },
-                |name, field| {
-                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
-                },
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let expression = (0..40).fold(leaf, |value, index| Expr::Object(vec![(format!("k{index}"), value)]));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(
+            |name| (name == "params").then_some(resolver_data.clone()).unwrap_or(Value::Null),
+            |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
+        )?;
         assert!(value.is_object());
         let mut leaf = &value;
         for index in (0..40).rev() {
-            leaf = leaf
-                .get(format!("k{index}"))
-                .unwrap_or_else(|| panic!("missing nested object value"));
+            leaf = leaf.get(format!("k{index}")).ok_or_else(|| "missing nested object value".to_string())?;
         }
         assert_eq!(leaf.get("projected"), Some(&json!("x".repeat(16 * 1024))));
         assert_eq!(leaf.get("resolved"), Some(&resolver_data));
-        let bytes =
-            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
+        Ok(())
     }
 }

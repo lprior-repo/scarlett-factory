@@ -142,7 +142,7 @@ fn fresh_independent_states_validate_batches_and_apply_groups_before_tokens() ->
 
     let state = awaiting_route()?;
     let valid = vec![choice(0, 0), choice(1, 2)];
-    let (state, out) = routed(state, valid.clone());
+    let (state, out) = routed(state, valid);
     assert_eq!(state.status(), RunStatus::Success);
     assert_eq!(out.records.len(), 5);
     assert!(matches!(

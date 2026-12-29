@@ -35,36 +35,36 @@ pub(crate) fn call(
         "skipped" => status(args, resolve, &["skipped"]),
         "cancelled" => status(args, resolve, &["cancelled"]),
         "timed_out" => status(args, resolve, &["timed_out"]),
-        "not" => Value::Bool(!truthy(&args[0])),
-        "len" => Value::Number(serde_json::Number::from(length(&args[0])?)),
-        "to_string" => Value::String(stringify(&args[0])?),
-        "normalize_label" => Value::String(normalize(&args[0])?),
+        "not" => Value::Bool(!truthy(arg(args, 0)?)),
+        "len" => Value::Number(serde_json::Number::from(length(arg(args, 0)?)?)),
+        "to_string" => Value::String(stringify(arg(args, 0)?)?),
+        "normalize_label" => Value::String(normalize(arg(args, 0)?)?),
         "default" => {
-            if is_missing(&args[0]) {
-                args[1].clone()
+            if is_missing(arg(args, 0)?) {
+                arg(args, 1)?.clone()
             } else {
-                args[0].clone()
+                arg(args, 0)?.clone()
             }
         }
-        "get" => get(&args[0], &args[1])?,
-        "contains" => Value::Bool(contains(&args[0], &args[1])?),
+        "get" => get(arg(args, 0)?, arg(args, 1)?)?,
+        "contains" => Value::Bool(contains(arg(args, 0)?, arg(args, 1)?)?),
         "index_of" => {
-            let index = index_of(&args[0], &args[1])?;
+            let index = index_of(arg(args, 0)?, arg(args, 1)?)?;
             match index {
                 Some(i) => Value::Number(serde_json::Number::from(i)),
                 None => Value::Null,
             }
         }
         "matches" => {
-            let text = as_str(&args[0], "matches text")?;
-            let pattern = as_str(&args[1], "matches pattern")?;
+            let text = as_str(arg(args, 0)?, "matches text")?;
+            let pattern = as_str(arg(args, 1)?, "matches pattern")?;
             if text.len() > MAX_OUTPUT_BYTES || pattern.len() > MAX_OUTPUT_BYTES {
                 return Err("builtin input exceeds byte limit".into());
             }
             let regex = Regex::new(pattern).map_err(|e| format!("invalid pattern: {e}"))?;
             Value::Bool(regex.is_match(text))
         }
-        "concat" => match (&args[0], &args[1]) {
+        "concat" => match (arg(args, 0)?, arg(args, 1)?) {
             (Value::String(left), Value::String(right)) => {
                 if left.len().saturating_add(right.len()) > MAX_OUTPUT_BYTES {
                     return Err("builtin output exceeds byte limit".into());
@@ -76,8 +76,8 @@ pub(crate) fn call(
                 if count > MAX_OUTPUT_ITEMS {
                     return Err("builtin output exceeds item limit".into());
                 }
-                bounded_value(&args[0])?;
-                bounded_value(&args[1])?;
+                bounded_value(arg(args, 0)?)?;
+                bounded_value(arg(args, 1)?)?;
                 let mut out = Vec::with_capacity(count);
                 out.extend(left.iter().cloned());
                 out.extend(right.iter().cloned());
@@ -88,8 +88,8 @@ pub(crate) fn call(
                 if count > MAX_OUTPUT_ITEMS {
                     return Err("builtin output exceeds item limit".into());
                 }
-                bounded_value(&args[0])?;
-                bounded_value(&args[1])?;
+                bounded_value(arg(args, 0)?)?;
+                bounded_value(arg(args, 1)?)?;
                 let mut out = left.clone();
                 out.extend(
                     right
@@ -101,8 +101,8 @@ pub(crate) fn call(
             _ => return Err("concat expects two texts, lists, or objects".into()),
         },
         "split" => {
-            let text = as_str(&args[0], "split text")?;
-            let separator = as_str(&args[1], "split separator")?;
+            let text = as_str(arg(args, 0)?, "split text")?;
+            let separator = as_str(arg(args, 1)?, "split separator")?;
             if text.len() > MAX_OUTPUT_BYTES {
                 return Err("builtin output exceeds byte limit".into());
             }
@@ -124,12 +124,17 @@ pub(crate) fn call(
             bounded(&out)?;
             Value::Array(out)
         }
-        "sort_by_key" => sort_by_key(&args[0], &args[1])?,
-        "pluck" => pluck(&args[0], &args[1])?,
+        "sort_by_key" => sort_by_key(arg(args, 0)?, arg(args, 1)?)?,
+        "pluck" => pluck(arg(args, 0)?, arg(args, 1)?)?,
         _ => return Err(format!("unknown function: {name}")),
     };
     bounded_value(&value)?;
     Ok(value)
+}
+
+fn arg(args: &[Value], index: usize) -> Result<&Value, String> {
+    args.get(index)
+        .ok_or_else(|| "missing builtin argument".to_string())
 }
 
 fn status(args: &[Value], resolve: &impl Fn(&str) -> Value, accepted: &[&str]) -> Value {
@@ -257,18 +262,24 @@ fn sort_by_key(value: &Value, field: &Value) -> Result<Value, String> {
             })
             .collect();
         order.sort_by(|a, b| {
-            compare_sort_key_cached(
-                keys[*a],
-                keys[*b],
-                serialized[*a].as_deref(),
-                serialized[*b].as_deref(),
-            )
-            .then_with(|| a.cmp(b))
+            let left = keys.get(*a).copied().unwrap_or(&Value::Null);
+            let right = keys.get(*b).copied().unwrap_or(&Value::Null);
+            let left_serialized = serialized.get(*a).and_then(Option::as_deref);
+            let right_serialized = serialized.get(*b).and_then(Option::as_deref);
+            compare_sort_key_cached(left, right, left_serialized, right_serialized)
+                .then_with(|| a.cmp(b))
         });
     } else {
-        order.sort_by(|a, b| compare_sort_key(keys[*a], keys[*b]).then_with(|| a.cmp(b)));
+        order.sort_by(|a, b| {
+            let left = keys.get(*a).copied().unwrap_or(&Value::Null);
+            let right = keys.get(*b).copied().unwrap_or(&Value::Null);
+            compare_sort_key(left, right).then_with(|| a.cmp(b))
+        });
     }
-    let sorted: Vec<Value> = order.into_iter().map(|i| items[i].clone()).collect();
+    let sorted: Vec<Value> = order
+        .into_iter()
+        .map(|i| items.get(i).cloned().unwrap_or(Value::Null))
+        .collect();
     bounded(&sorted)?;
     Ok(Value::Array(sorted))
 }
@@ -343,6 +354,9 @@ fn pluck(value: &Value, field: &Value) -> Result<Value, String> {
     let items = value
         .as_array()
         .ok_or_else(|| "pluck expects a list".to_string())?;
+    if items.len() > MAX_OUTPUT_ITEMS {
+        return Err("builtin output exceeds item limit".into());
+    }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let object = item

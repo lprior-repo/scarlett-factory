@@ -56,7 +56,8 @@ pub(super) fn resolve(s: &mut State, id: FiringId, attempt: u32, choices: &[Choi
     let restart = choices.iter().enumerate().find_map(|(index, choice)| {
         let edge = choice.edge?;
         let value = s.live().graph().edges.get(edge.as_usize())?;
-        value.restart.then_some((index as u32, edge, value.to))
+        let group = u32::try_from(index).ok()?;
+        value.restart.then_some((group, edge, value.to))
     });
     if let Some((group, edge, target)) = restart {
         let allowed = s.execution.saturating_add(1) < s.max_executions;
@@ -79,7 +80,11 @@ pub(super) fn resolve(s: &mut State, id: FiringId, attempt: u32, choices: &[Choi
         return;
     }
     for (index, choice) in choices.iter().enumerate() {
-        let group = index as u32;
+        let Ok(group) = u32::try_from(index) else {
+            s.error(ErrorKind::InvalidRouting, o);
+            state::close(s, id);
+            return;
+        };
         let edge = choice.edge;
         if choice.blocked {
             s.error(ErrorKind::RoutingBlocked, o);
@@ -113,7 +118,9 @@ pub(super) fn resolve(s: &mut State, id: FiringId, attempt: u32, choices: &[Choi
 pub(super) fn emit(s: &mut State, id: FiringId, group: u32, edge: Option<EdgeId>, o: &mut Out) {
     emit_inner(s, id, group, edge, o);
     let last = s.firing(id).is_some_and(|firing| {
-        firing.groups.is_empty() || group as usize + 1 >= firing.groups.len()
+        firing.groups.is_empty()
+            || usize::try_from(group)
+                .is_ok_and(|group| group >= firing.groups.len().saturating_sub(1))
     });
     if last {
         state::close(s, id);

@@ -69,7 +69,7 @@ fn exhausted_retry_cycle_terminates_with_terminal_failure() -> Result<(), String
         execution: 1,
         max_executions: 1,
     };
-    let (state, out) = step(start(checked), started.clone());
+    let (state, out) = step(start(checked), started);
     assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
 
     let (state, out) = step(
@@ -120,7 +120,7 @@ fn exhausted_retry_cycle_terminates_with_terminal_failure() -> Result<(), String
         Event::Finished {
             firing,
             attempt: 2,
-            outcome: terminal.clone(),
+            outcome: terminal,
         },
     );
     assert_eq!(
