@@ -192,3 +192,89 @@ async fn tail_and_load_reject_valid_body_with_wrong_log_bytes() -> Result<(), sq
     assert!(history::tail(pool, &run_lease, 0).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn tail_rejects_corrupt_trailing_frame_after_initial_frame_would_finish()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = prepared_run(pool, "trailing-frame-overlap").await?;
+    let first = vec![
+        record("host", "{\"n\":1}"),
+        record("engine", "{\"n\":2}"),
+        record("host", "{\"n\":3}"),
+        record("engine", "{\"n\":4}"),
+        record("host", "{\"n\":5}"),
+    ];
+    let second = vec![
+        record("engine", "{\"n\":6}"),
+        record("host", "{\"n\":7}"),
+        record("engine", "{\"n\":8}"),
+        record("host", "{\"n\":9}"),
+        record("engine", "{\"n\":10}"),
+    ];
+    insert_batch(pool, run, 0, &first).await?;
+    insert_batch(pool, run, 5, &second).await?;
+    let log_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, run, 10, log_bytes).await?;
+    let lease = super::lease(pool, run, "trailing-frame-overlap").await?;
+    assert_eq!(history::tail(pool, &lease, 5).await?, second);
+
+    let trailing = vec![
+        record("host", "{\"n\":8}"),
+        record("engine", "{\"n\":9}"),
+        record("host", "{\"n\":10}"),
+    ];
+    insert_batch(pool, run, 7, &trailing).await?;
+    assert!(history::tail(pool, &lease, 5).await.is_err());
+    assert!(history::load(pool, &lease).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn tail_rejects_trailing_row_after_next_seq() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = prepared_run(pool, "trailing-after-next").await?;
+    let first = vec![
+        record("host", "{\"n\":1}"),
+        record("engine", "{\"n\":2}"),
+        record("host", "{\"n\":3}"),
+        record("engine", "{\"n\":4}"),
+        record("host", "{\"n\":5}"),
+    ];
+    let second = vec![
+        record("engine", "{\"n\":6}"),
+        record("host", "{\"n\":7}"),
+        record("engine", "{\"n\":8}"),
+        record("host", "{\"n\":9}"),
+        record("engine", "{\"n\":10}"),
+    ];
+    insert_batch(pool, run, 0, &first).await?;
+    insert_batch(pool, run, 5, &second).await?;
+    let log_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, run, 10, log_bytes).await?;
+    let lease = super::lease(pool, run, "trailing-after-next").await?;
+    assert!(history::tail(pool, &lease, 10).await?.is_empty());
+
+    let trailing = vec![
+        record("host", "{\"n\":11}"),
+        record("engine", "{\"n\":12}"),
+        record("host", "{\"n\":13}"),
+    ];
+    insert_batch(pool, run, 10, &trailing).await?;
+    assert!(history::tail(pool, &lease, 10).await.is_err());
+    Ok(())
+}

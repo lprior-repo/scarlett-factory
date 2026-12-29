@@ -5,6 +5,11 @@ use super::types::{Lease, Save};
 
 const SNAPSHOT_RECORD_CADENCE: i64 = 500;
 const SNAPSHOT_BYTE_CADENCE: i64 = 4 * 1024 * 1024;
+const SNAPSHOT_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+fn snapshot_len_allowed(len: usize) -> bool {
+    len <= SNAPSHOT_MAX_BYTES
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -78,7 +83,10 @@ async fn save_batch_with_totals(
         .iter()
         .enumerate()
         .filter_map(|(index, (lease, save))| {
-            save.snapshot.as_deref().map(|_| (index, *lease, *save))
+            save.snapshot
+                .as_deref()
+                .filter(|state| snapshot_len_allowed(state.len()))
+                .map(|_| (index, *lease, *save))
         })
         .collect();
     if active.is_empty() {
@@ -88,7 +96,8 @@ async fn save_batch_with_totals(
     let executions: Vec<i32> = active.iter().map(|(_, lease, _)| lease.execution).collect();
     let prior = sqlx::query(
         "SELECT run_id, execution, engine_version, next_seq, log_bytes FROM flow.snapshot \
-         WHERE (run_id, execution) IN (SELECT * FROM UNNEST($1::uuid[], $2::int4[]))",
+         WHERE (run_id, execution) IN (SELECT * FROM UNNEST($1::uuid[], $2::int4[])) \
+           AND octet_length(state) <= 67108864",
     )
     .bind(&run_ids)
     .bind(&executions)
@@ -200,6 +209,7 @@ pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx
                   AND r.execution = $2
                   AND r.engine_version = $3
                   AND r.graph_digest = $4
+                  AND octet_length(s.state) <= 67108864
                   AND s.next_seq <= r.next_seq
                   AND s.next_seq <= $5
                   AND s.log_bytes <= r.log_bytes

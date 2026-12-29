@@ -2,7 +2,8 @@ use scarlett_runtime::flow::store::{
     machines, runs, steps, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save},
 };
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, postgres::PgListener};
+use std::time::Duration;
 use uuid::Uuid;
 
 async fn setup(pool: &PgPool, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
@@ -84,6 +85,38 @@ async fn queue_scope(pool: &PgPool, lease: &Lease, scope: i32) -> Result<(), sql
     {
         return Err(sqlx::Error::Protocol("scope was not queued".into()));
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn lost_machine_notifies_after_commit_with_run_id_and_durable_loss() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let mut listener = PgListener::connect_with(&db.pool).await?;
+    listener.listen("scarlett_flow").await?;
+    let (run_id, lease) = setup(&db.pool, "machine-loss-committed-notification").await?;
+    let startup = tokio::time::timeout(Duration::from_secs(2), listener.recv())
+        .await
+        .map_err(|_| sqlx::Error::Protocol("startup notification timed out".into()))??;
+    assert_ne!(startup.payload(), run_id.to_string());
+    queue_step(&db.pool, &lease, 51, "dead-machine").await?;
+    assert_eq!(machines::lost(&db.pool, "dead-machine", 1).await?, 1);
+    let notification = tokio::time::timeout(Duration::from_secs(2), listener.recv())
+        .await
+        .map_err(|_| sqlx::Error::Protocol("loss notification timed out".into()))??;
+    assert_eq!(notification.payload(), run_id.to_string());
+    let row = sqlx::query(
+        "SELECT dedupe_key, body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:51:0'",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(row.try_get::<String, _>("dedupe_key")?, "step:0:51:0");
+    assert_eq!(
+        super::unpack(&row.try_get::<Vec<u8>, _>("body")?),
+        "{\"class\":\"workspace_lost\",\"execution\":0,\"firing\":51,\"attempt\":0}"
+    );
     Ok(())
 }
 
@@ -224,8 +257,8 @@ async fn lost_machine_wait_remains_answerable_while_sibling_fails() -> Result<()
     assert_eq!(rows[1].try_get::<String, _>("state")?, "done");
     Ok(())
 }
-async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_station(
-) -> Result<(), sqlx::Error> {
+async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_station()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (dead_run, dead_lease) =
         setup_project(&db.pool, "machine-loss-project-a", "dead-1").await?;
@@ -273,9 +306,11 @@ async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_st
     .fetch_all(&db.pool)
     .await?;
     assert_eq!(states.len(), 6);
-    assert!(states
-        .iter()
-        .all(|(_, state, machine)| state == "done" && machine == "dead-machine"));
+    assert!(
+        states
+            .iter()
+            .all(|(_, state, machine)| state == "done" && machine == "dead-machine")
+    );
     let live_states: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT firing, state, machine FROM flow.step WHERE run_id = $1 ORDER BY firing",
     )
@@ -284,9 +319,11 @@ async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_st
     .await?;
     assert_eq!(live_states.len(), 7);
     assert_eq!(live_states[0], (33, "queued".into(), "live-machine".into()));
-    assert!(live_states[1..]
-        .iter()
-        .all(|(_, state, machine)| state == "done" && machine == "dead-machine"));
+    assert!(
+        live_states[1..]
+            .iter()
+            .all(|(_, state, machine)| state == "done" && machine == "dead-machine")
+    );
     Ok(())
 }
 

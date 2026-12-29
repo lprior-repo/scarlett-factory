@@ -1,7 +1,7 @@
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use super::codec::pack;
+use super::inbox::enqueue_locked;
 
 pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sqlx::Error> {
     if machine.is_empty() || limit <= 0 {
@@ -76,19 +76,14 @@ pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sql
             continue;
         }
         let key = format!("step:{execution}:{firing}:{attempt}");
-        let body = pack(&format!(
+        let body = format!(
             "{{\"class\":\"workspace_lost\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
-        ))?;
-        sqlx::query(
-            "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
-             VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, dedupe_key) DO NOTHING",
-        )
-        .bind(shard)
-        .bind(run_id)
-        .bind(key)
-        .bind(body)
-        .execute(&mut *tx)
-        .await?;
+        );
+        if !enqueue_locked(&mut tx, run_id, &key, &body).await? {
+            return Err(sqlx::Error::Protocol(
+                "workspace_lost step inbox conflict".into(),
+            ));
+        }
         settled += 1;
     }
     let remaining = limit.saturating_sub(settled as i64);
@@ -153,17 +148,18 @@ pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sql
                 settled += 1;
                 continue;
             }
-            let body = pack("{\"state\":\"failed\",\"class\":\"workspace_lost\"}")?;
-            sqlx::query(
-                "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
-                 VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, dedupe_key) DO NOTHING",
+            if !enqueue_locked(
+                &mut tx,
+                run_id,
+                &key,
+                "{\"state\":\"failed\",\"class\":\"workspace_lost\"}",
             )
-            .bind(shard)
-            .bind(run_id)
-            .bind(key)
-            .bind(body)
-            .execute(&mut *tx)
-            .await?;
+            .await?
+            {
+                return Err(sqlx::Error::Protocol(
+                    "workspace_lost scope inbox conflict".into(),
+                ));
+            }
             settled += 1;
         }
     }

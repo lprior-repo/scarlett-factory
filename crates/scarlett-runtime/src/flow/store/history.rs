@@ -48,9 +48,7 @@ pub async fn tail(pool: &PgPool, lease: &Lease, from_seq: i64) -> Result<Vec<Rec
         return Err(corrupt("record bounds"));
     }
     if from_seq == next_seq {
-        if from_seq == 0 && log_bytes != 0 {
-            return Err(corrupt("log byte count mismatch"));
-        }
+        verify_empty_tail(&mut tx, lease, execution, next_seq, log_bytes).await?;
         tx.commit().await?;
         return Ok(Vec::new());
     }
@@ -105,6 +103,7 @@ pub(super) async fn recovery_tail(
         if prefix_bytes != log_bytes {
             return Err(corrupt("log byte count mismatch"));
         }
+        verify_empty_tail(&mut tx, lease, execution, next_seq, log_bytes).await?;
         tx.commit().await?;
         return Ok(Vec::new());
     }
@@ -131,6 +130,48 @@ pub(super) async fn recovery_tail(
     }
     tx.commit().await?;
     Ok(records)
+}
+
+async fn verify_empty_tail(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &Lease,
+    execution: i32,
+    next_seq: i64,
+    log_bytes: i64,
+) -> Result<(), sqlx::Error> {
+    let last = sqlx::query("SELECT first_seq, count FROM flow.record WHERE run_id = $1 AND execution = $2 ORDER BY first_seq DESC LIMIT 1")
+        .bind(lease.run_id)
+        .bind(execution)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(row) = last else {
+        if next_seq != 0 {
+            return Err(corrupt("record gap"));
+        }
+        if log_bytes != 0 {
+            return Err(corrupt("log byte count mismatch"));
+        }
+        return Ok(());
+    };
+    let first: i64 = row.try_get("first_seq")?;
+    let count: i32 = row.try_get("count")?;
+    if first < 0 || count <= 0 {
+        return Err(corrupt("record bounds"));
+    }
+    if first >= next_seq {
+        return Err(corrupt("extraneous record"));
+    }
+    let end = first
+        .checked_add(i64::from(count))
+        .ok_or_else(|| corrupt("record bounds"))?;
+    if end != next_seq {
+        return Err(corrupt(if end > next_seq {
+            "extraneous record"
+        } else {
+            "record gap"
+        }));
+    }
+    Ok(())
 }
 
 async fn begin_read(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
@@ -171,6 +212,7 @@ async fn page_records(
     let mut cursor = None;
     let mut last_first = None;
     let mut first_page = true;
+    let mut artificial_initial_page = initial.is_some();
     let mut page = initial.map(|row| vec![row]);
     loop {
         let rows = match page.take() {
@@ -191,7 +233,7 @@ async fn page_records(
                             .bind(execution)
                             .bind(cursor)
                             .bind(PAGE_SIZE)
-                            .bind(MAX_LOG_BYTES)
+                            .bind(MAX_LOG_BYTES - bytes)
                             .fetch_all(&mut **tx)
                             .await?
                     }
@@ -200,7 +242,7 @@ async fn page_records(
                             .bind(lease.run_id)
                             .bind(execution)
                             .bind(PAGE_SIZE)
-                            .bind(MAX_LOG_BYTES)
+                            .bind(MAX_LOG_BYTES - bytes)
                             .fetch_all(&mut **tx)
                             .await?
                     }
@@ -264,10 +306,12 @@ async fn page_records(
             first_page = false;
         }
         if expected == next_seq
+            && !artificial_initial_page
             && page_len < usize::try_from(PAGE_SIZE).map_err(|_| corrupt("page size"))?
         {
             break;
         }
+        artificial_initial_page = false;
     }
     Ok((records, bytes))
 }

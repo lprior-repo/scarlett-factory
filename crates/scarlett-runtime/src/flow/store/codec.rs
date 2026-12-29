@@ -8,7 +8,7 @@ const MAX_RECORDS: usize = 100_000;
 const MAX_BODY: usize = MAX_PAYLOAD;
 const MAX_TOTAL_BODIES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_FRAME: usize = MAX_TOTAL_BODIES + 4 + MAX_RECORDS * (8 + 6);
-const MIN_RECORD_FRAME: usize = 8 + 4 + 2;
+const MIN_RECORD_FRAME: usize = 8 + 4 + 1;
 pub(super) const MAX_GRAPH_FRAME: usize = 1_048_576 + HEADER_LEN;
 
 fn protocol(message: impl Into<String>) -> sqlx::Error {
@@ -297,6 +297,30 @@ mod tests {
             body: "{\"ok\":true}".into(),
         }];
         assert_eq!(decode(&encode(&records).unwrap()).unwrap(), records);
+    }
+    #[test]
+    fn one_byte_host_records_roundtrip() {
+        let single = vec![Record {
+            origin: "host".into(),
+            body: "0".into(),
+        }];
+        assert_eq!(decode(&encode(&single).unwrap()).unwrap(), single);
+
+        let consecutive = vec![
+            Record {
+                origin: "host".into(),
+                body: "0".into(),
+            },
+            Record {
+                origin: "host".into(),
+                body: "0".into(),
+            },
+            Record {
+                origin: "host".into(),
+                body: "0".into(),
+            },
+        ];
+        assert_eq!(decode(&encode(&consecutive).unwrap()).unwrap(), consecutive);
     }
     #[test]
     fn empty_record_lists_are_rejected() {

@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    history, runs, shard, snapshots, turn,
+    codec, history, recovery, runs, shard, snapshots, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::{PgPool, Row};
@@ -72,6 +72,44 @@ async fn save_one_record(pool: &PgPool, lease: &Lease, state: &[u8]) -> Result<(
         )
         .await?
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn cold_recovery_rejects_extra_record_at_exact_snapshot_frontier() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = save_snapshot(
+        pool,
+        "identity-extra-frontier",
+        "snapshot-owner",
+        1,
+        b"exact-state-at-500",
+        "{\"seq\":499}",
+    )
+    .await?;
+    let lease = current_lease(pool, run_id, "snapshot-owner").await?;
+    assert_eq!(lease.next_seq, 500);
+    let valid = recovery::load(pool, &lease).await?;
+    assert_eq!(valid.snapshot, Some(b"exact-state-at-500".to_vec()));
+    assert_eq!(valid.next_seq, 500);
+    assert!(valid.tail.is_empty());
+    let body = codec::encode(&[Record {
+        origin: "engine".into(),
+        body: "{\"seq\":500}".into(),
+    }])
+    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    sqlx::query("INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, $2, $3, $4, $5)")
+        .bind(run_id).bind(lease.execution).bind(lease.next_seq).bind(1_i32).bind(body).execute(pool).await?;
+    let stored_next_seq: i64 =
+        sqlx::query_scalar("SELECT next_seq FROM flow.run WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(stored_next_seq, lease.next_seq);
+    assert!(recovery::load(pool, &lease).await.is_err());
     Ok(())
 }
 
