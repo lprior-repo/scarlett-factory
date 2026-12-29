@@ -10,11 +10,11 @@ EventCode == [admit |-> 1, acquire |-> 2, start |-> 3, route |-> 4,
 
 VARIABLES generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held,
           killed, finished, engineFold, hostHistory, log, replayPos, replayFold,
-          replayLog, replayEnabled
+          replayLog, replayEnabled, decision
 
 vars == <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held,
            killed, finished, engineFold, hostHistory, log, replayPos, replayFold,
-           replayLog, replayEnabled>>
+           replayLog, replayEnabled, decision>>
 
 Init ==
     /\ generation = 0
@@ -38,13 +38,16 @@ Init ==
     /\ replayFold = 0
     /\ replayLog = <<>>
     /\ replayEnabled = FALSE
+    /\ decision = [state |-> "idle", requestVisible |-> FALSE, commitLost |-> FALSE, replayNeeded |-> FALSE, replayed |-> FALSE, answerDelivered |-> FALSE, inbox |-> "empty", approvalApplied |-> FALSE, answerCount |-> 0, applicationCount |-> 0]
 
 JoinMet(n) == ((n = "a") /\ (n \in forced)) \/ ((n = "b") /\ (tokens[n] >= 1))
-Eligible(n) == (n \in live) /\ (phase[n] = "pending") /\ JoinMet(n) /\ ~killed /\ ~finished
+DecisionAllowsProgress == decision.state \in {"idle", "applied"}
+Eligible(n) == DecisionAllowsProgress /\ (n \in live) /\ (phase[n] = "pending") /\ JoinMet(n) /\ ~killed /\ ~finished
 NextFold(s, e) == (s + EventCode[e]) % 8
 Record(s, e) == <<e, NextFold(s, e)>>
 
 GrowGraph ==
+    /\ DecisionAllowsProgress
     /\ ~finished
     /\ graph = {"a"}
     /\ graph' = {"a", "b"}
@@ -53,9 +56,10 @@ GrowGraph ==
     /\ Len(hostHistory) < 24
     /\ UNCHANGED <<generation, phase, tokens, forced, fired, fireHistory, attempts,
                     admitted, held, killed, finished, engineFold, hostHistory, log,
-                    replayPos, replayFold, replayLog, replayEnabled>>
+                    replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 WithdrawNode(n) ==
+    /\ DecisionAllowsProgress
     /\ n \in live /\ n # "a" /\ ~finished
     /\ Len(hostHistory) < 24
     /\ live' = live \ {n}
@@ -63,7 +67,7 @@ WithdrawNode(n) ==
     /\ admitted' = [admitted EXCEPT ![n] = FALSE]
     /\ held' = [held EXCEPT ![n] = FALSE]
     /\ UNCHANGED <<generation, graph, graphEver, tokens, forced, fired, fireHistory, attempts, killed,
-                    finished, engineFold, hostHistory, log,                     replayPos, replayFold, replayLog, replayEnabled>>
+                    finished, engineFold, hostHistory, log,                     replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Admit(n) ==
     /\ Eligible(n)
@@ -74,7 +78,7 @@ Admit(n) ==
     /\ hostHistory' = Append(hostHistory, "admit")
     /\ log' = Append(log, Record(engineFold, "admit"))
     /\ UNCHANGED <<generation, graph, graphEver, live, tokens, forced, fired, fireHistory, attempts, held, killed,
-                    finished, replayPos, replayFold, replayLog, replayEnabled>>
+                    finished, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Acquire(n) ==
     /\ ~killed /\ ~finished /\ phase[n] = "admitted" /\ admitted[n]
@@ -84,7 +88,7 @@ Acquire(n) ==
     /\ hostHistory' = Append(hostHistory, "acquire")
     /\ log' = Append(log, Record(engineFold, "acquire"))
     /\ UNCHANGED <<generation, graph, graphEver, live, tokens, forced, fired, fireHistory, attempts, admitted, killed,
-                    finished, replayPos, replayFold, replayLog, replayEnabled>>
+                    finished, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Start(n) ==
     /\ ~killed /\ ~finished /\ phase[n] = "running" /\ held[n]
@@ -97,16 +101,17 @@ Start(n) ==
     /\ hostHistory' = Append(hostHistory, "start")
     /\ log' = Append(log, Record(engineFold, "start"))
     /\ UNCHANGED <<generation, graph, graphEver, live, tokens, forced, admitted, held, killed,
-                    finished, replayPos, replayFold, replayLog, replayEnabled>>
+                    finished, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Route ==
+    /\ DecisionAllowsProgress
     /\ ~killed /\ ~finished /\ "b" \in live /\ phase["a"] = "done" /\ phase["b"] = "pending"
     /\ tokens["b"] = 0
     /\ tokens' = [tokens EXCEPT !["b"] = 1]
     /\ engineFold' = NextFold(engineFold, "route")
     /\ hostHistory' = Append(hostHistory, "route")
     /\ log' = Append(log, Record(engineFold, "route"))
-    /\ UNCHANGED <<generation, graph, graphEver, live, phase, forced, fired, fireHistory, attempts, admitted, held, killed, finished, replayPos, replayFold, replayLog, replayEnabled>>
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, forced, fired, fireHistory, attempts, admitted, held, killed, finished, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Release(n) ==
     /\ ~finished /\ phase[n] = "done" /\ held[n] /\ admitted[n]
@@ -116,7 +121,7 @@ Release(n) ==
     /\ hostHistory' = Append(hostHistory, "release")
     /\ log' = Append(log, Record(engineFold, "release"))
     /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, killed,
-                    finished, replayPos, replayFold, replayLog, replayEnabled>>
+                    finished, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Kill ==
     /\ ~killed /\ ~finished
@@ -128,7 +133,7 @@ Kill ==
     /\ hostHistory' = Append(hostHistory, "kill")
     /\ log' = Append(log, Record(engineFold, "kill"))
     /\ UNCHANGED <<generation, graph, graphEver, live, tokens, forced, fired, fireHistory, attempts, finished,
-                    replayPos, replayFold, replayLog, replayEnabled>>
+                    replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 Finish ==
     /\ ~finished /\ (killed \/ \A n \in live : phase[n] = "done")
@@ -139,9 +144,10 @@ Finish ==
     /\ hostHistory' = Append(hostHistory, "finish")
     /\ log' = Append(log, Record(engineFold, "finish"))
     /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted,
-                    held, killed, replayPos, replayFold, replayLog, replayEnabled>>
+                    held, killed, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 NextGeneration ==
+    /\ DecisionAllowsProgress
     /\ ~finished /\ ~killed /\ generation = 0
     /\ \A n \in live : phase[n] = "done" /\ ~held[n] /\ ~admitted[n]
     /\ generation' = 1
@@ -151,7 +157,7 @@ NextGeneration ==
     /\ admitted' = [n \in Nodes |-> FALSE]
     /\ held' = [n \in Nodes |-> FALSE]
     /\ UNCHANGED <<fired, fireHistory, attempts, killed, finished, engineFold, hostHistory,
-                    graph, graphEver, live, log, replayPos, replayFold, replayLog, replayEnabled>>
+                    graph, graphEver, live, log, replayPos, replayFold, replayLog, replayEnabled, decision>>
 
 ReplayStep ==
     /\ replayEnabled
@@ -162,14 +168,66 @@ ReplayStep ==
     /\ replayEnabled' = replayEnabled
     /\ replayPos' = replayPos + 1
     /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts,
-                    admitted, held, killed, finished, engineFold, hostHistory, log>>
+                    admitted, held, killed, finished, engineFold, hostHistory, log, decision>>
 
 EnableReplay ==
     /\ ~replayEnabled /\ finished /\ Len(hostHistory) > 0
     /\ replayEnabled' = TRUE
     /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory,
                     attempts, admitted, held, killed, finished, engineFold, hostHistory,
-                    log, replayPos, replayFold, replayLog>>
+                    log, replayPos, replayFold, replayLog, decision>>
+
+
+BeginApproval ==
+    /\ ~finished /\ decision.state = "idle"
+    /\ decision' = [decision EXCEPT !.state = "pending", !.requestVisible = TRUE]
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held, killed,
+                    finished, engineFold, hostHistory, log, replayPos, replayFold, replayLog, replayEnabled>>
+
+AbortApprovalTxn ==
+    /\ ~finished /\ decision.state = "pending" /\ decision.requestVisible
+    /\ decision' = [decision EXCEPT !.state = "aborted", !.requestVisible = FALSE,
+                                      !.commitLost = TRUE, !.replayNeeded = TRUE]
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held, killed,
+                    finished, engineFold, hostHistory, log, replayPos, replayFold, replayLog, replayEnabled>>
+
+DeliverApproval ==
+    /\ ~finished /\ decision.commitLost /\ ~decision.answerDelivered
+    /\ decision.state \in {"aborted", "replay_wait"}
+    /\ decision' = [decision EXCEPT !.answerDelivered = TRUE, !.inbox = "approved", !.answerCount = @ + 1]
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held, killed,
+                    finished, engineFold, hostHistory, log, replayPos, replayFold, replayLog, replayEnabled>>
+
+ReplayApproval ==
+    /\ ~finished /\ decision.commitLost /\ decision.replayNeeded
+    /\ ~decision.requestVisible
+    /\ decision' = [decision EXCEPT !.requestVisible = TRUE, !.replayed = TRUE,
+                                      !.state = "replay_wait"]
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held, killed,
+                    finished, engineFold, hostHistory, log, replayPos, replayFold, replayLog, replayEnabled>>
+
+ApplyApproval ==
+    /\ ~finished /\ decision.requestVisible /\ decision.inbox = "approved"
+    /\ ~decision.approvalApplied
+    /\ decision' = [decision EXCEPT !.approvalApplied = TRUE, !.applicationCount = @ + 1,
+                                      !.replayNeeded = FALSE, !.state = "applied"]
+    /\ UNCHANGED <<generation, graph, graphEver, live, phase, tokens, forced, fired, fireHistory, attempts, admitted, held, killed,
+                    finished, engineFold, hostHistory, log, replayPos, replayFold, replayLog, replayEnabled>>
+
+DecisionExactlyOnce ==
+    /\ decision.answerCount <= 1
+    /\ decision.applicationCount <= 1
+    /\ decision.answerDelivered => decision.commitLost /\ decision.answerCount = 1
+    /\ decision.approvalApplied => decision.answerDelivered /\ decision.applicationCount = 1
+
+Witness ==
+    /\ decision.commitLost
+    /\ decision.replayed
+    /\ decision.answerDelivered
+    /\ decision.approvalApplied
+    /\ decision.answerCount = 1
+    /\ decision.applicationCount = 1
+    /\ decision.state = "applied"
 
 Next ==
     \/ \E n \in Nodes : Admit(n)
@@ -180,6 +238,7 @@ Next ==
     \/ Kill \/ Finish \/ NextGeneration \/ GrowGraph \/ EnableReplay
     \/ \E n \in Nodes : WithdrawNode(n)
     \/ ReplayStep
+    \/ BeginApproval \/ AbortApprovalTxn \/ DeliverApproval \/ ReplayApproval \/ ApplyApproval
 
 Spec == Init /\ [][Next]_vars
 
@@ -204,6 +263,7 @@ TypeOK ==
     /\ replayFold \in 0..7
     /\ replayLog \in Seq((HostEvents \X (0..7)))
     /\ replayEnabled \in BOOLEAN
+    /\ decision \in [state : {"idle", "pending", "aborted", "replay_wait", "applied"}, requestVisible : BOOLEAN, commitLost : BOOLEAN, replayNeeded : BOOLEAN, replayed : BOOLEAN, answerDelivered : BOOLEAN, approvalApplied : BOOLEAN, inbox : {"empty", "approved"}, answerCount : 0..1, applicationCount : 0..1]
 
 NodeOncePerGeneration ==
     \A n \in Nodes :
