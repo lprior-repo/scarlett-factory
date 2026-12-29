@@ -138,6 +138,19 @@ pub(super) fn scope(s: &mut State, target: Target, kill: bool, o: &mut Out) {
         }
         if kill {
             let root_kill = s.root_kill;
+            if stage == Stage::Admitting {
+                if let Some(scope) = s
+                    .live
+                    .graph()
+                    .nodes
+                    .get(index.as_usize())
+                    .map(|node| node.scope)
+                {
+                    if let Some(demand) = s.scope_demand.get_mut(scope.as_usize()) {
+                        *demand = demand.saturating_sub(1);
+                    }
+                }
+            }
             if let Some(firing) = s.firing_mut(id) {
                 firing.killed = true;
                 firing.cancelled = true;
@@ -151,11 +164,17 @@ pub(super) fn scope(s: &mut State, target: Target, kill: bool, o: &mut Out) {
                     control: Control::Kill,
                 });
             } else if stage == Stage::Waiting {
+                if !root_kill {
+                    o.commands.push(Command::Control {
+                        firing: id,
+                        control: Control::Kill,
+                    });
+                }
                 work::complete(s, id, Outcome::new(Status::Cancelled, Value::Null), o);
                 if let Some(firing) = s.firing_mut(id) {
                     firing.late_timer = if root_kill { None } else { Some(attempt) };
                 }
-            } else if stage != Stage::Running {
+            } else if stage != Stage::Running && stage != Stage::Admitting {
                 state::close(s, id);
             }
             continue;

@@ -1,6 +1,6 @@
 use scarlett_flow::{
     check,
-    engine::{Admission, Command, ErrorKind, Event, Out, Record, RunStatus, apply, start},
+    engine::{apply, start, Admission, Command, ErrorKind, Event, Out, Record, RunStatus},
     graph::{Edge, Graph, Group, Join, Node, NodeId, Scope},
     ids::{EdgeId, FiringId},
 };
@@ -140,11 +140,10 @@ fn route_condition_evaluation_error_finishes_failed_after_empty_response() -> Re
     );
     state = next;
     assert!(out.records.iter().any(|r| matches!(r, Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == FiringId::new(1))));
-    assert!(
-        out.records
-            .iter()
-            .any(|r| matches!(r, Record::Error(ErrorKind::Evaluation)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|r| matches!(r, Record::Error(ErrorKind::Evaluation))));
     assert!(out.commands.iter().any(|command| matches!(
         command,
         Command::Resolve { firing, attempt: 1, .. } if *firing == FiringId::new(2)
@@ -175,7 +174,7 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
     let sibling = Node::new("sibling");
     let mut rejected = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
     rejected.when = Some("input.value / params.divisor > 1".to_owned());
-    let mut valid = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
+    let valid = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let independent = Edge::new(EdgeId::new(2), NodeId::new(0), NodeId::new(2));
     let graph = Graph {
         nodes: vec![source, fallback, sibling],
@@ -225,7 +224,7 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
             attempt: 1,
         },
     );
-    (state, _) = apply_event(
+    let (state, out) = apply_event(
         state,
         Event::Finished {
             firing: FiringId::new(1),
@@ -236,21 +235,6 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
             ),
         },
     );
-    let (next, out) = apply_event(
-        state,
-        Event::Routed {
-            firing: FiringId::new(1),
-            attempt: 1,
-            choices: vec![scarlett_flow::engine::Choice {
-                group: 0,
-                edge: Some(EdgeId::new(1)),
-                draw: None,
-                reason: None,
-                blocked: false,
-            }],
-        },
-    );
-    state = next;
     assert_eq!(
         out.records
             .iter()
@@ -258,47 +242,63 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
             .count(),
         1
     );
-    let resolves = out
-        .commands
+    let resolve = out.commands.iter().find_map(|command| match command {
+        Command::Resolve { groups, .. } => Some(groups),
+        _ => None,
+    });
+    let Some(groups) = resolve else {
+        return Err("finished turn emitted no Resolve".to_owned());
+    };
+    assert_eq!(groups.len(), 2);
+    assert_eq!(
+        groups[0]
+            .candidates
+            .iter()
+            .map(|candidate| candidate.edge)
+            .collect::<Vec<_>>(),
+        vec![EdgeId::new(1)]
+    );
+    assert_eq!(
+        groups[1]
+            .candidates
+            .iter()
+            .map(|candidate| candidate.edge)
+            .collect::<Vec<_>>(),
+        vec![EdgeId::new(2)]
+    );
+    let (_state, out) = apply_event(
+        state,
+        Event::Routed {
+            firing: FiringId::new(1),
+            attempt: 1,
+            choices: vec![
+                scarlett_flow::engine::Choice {
+                    group: 0,
+                    edge: Some(EdgeId::new(1)),
+                    draw: None,
+                    reason: None,
+                    blocked: false,
+                },
+                scarlett_flow::engine::Choice {
+                    group: 1,
+                    edge: Some(EdgeId::new(2)),
+                    draw: None,
+                    reason: None,
+                    blocked: false,
+                },
+            ],
+        },
+    );
+    assert!(out
+        .records
         .iter()
-        .filter_map(|command| match command {
-            Command::Resolve { firing, .. } => Some(*firing),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(resolves.len(), 2);
-    let (next, first_out) = apply_event(
-        state,
-        Event::Routed {
-            firing: resolves[0],
-            attempt: 1,
-            choices: vec![],
-        },
-    );
-    state = next;
-    assert!(
-        first_out
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(1)))
-    );
-    let (_next, second_out) = apply_event(
-        state,
-        Event::Routed {
-            firing: resolves[1],
-            attempt: 1,
-            choices: vec![],
-        },
-    );
-    assert!(
-        second_out
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2)))
-    );
+        .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(1))));
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2))));
     Ok(())
 }
-
 
 #[test]
 fn first_match_stops_before_later_division_by_zero_predicate() -> Result<(), String> {
@@ -358,7 +358,7 @@ fn first_match_stops_before_later_division_by_zero_predicate() -> Result<(), Str
             attempt: 1,
         },
     );
-    (state, _) = apply_event(
+    let (state, _) = apply_event(
         state,
         Event::Finished {
             firing: FiringId::new(1),
@@ -383,9 +383,15 @@ fn first_match_stops_before_later_division_by_zero_predicate() -> Result<(), Str
             }],
         },
     );
-    state = next;
-    assert!(!out.records.iter().any(|record| matches!(record, Record::Error(ErrorKind::Evaluation))));
+    let _state = next;
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Evaluation))));
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == FiringId::new(1) && token.edge == EdgeId::new(0))));
-    assert!(!out.records.iter().any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2))));
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2))));
     Ok(())
 }

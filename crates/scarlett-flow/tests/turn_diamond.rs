@@ -395,48 +395,61 @@ fn quorum_join_ignores_third_edge_after_firing() -> Result<(), String> {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        branch_ids,
-        vec![FiringId::new(2), FiringId::new(3), FiringId::new(4)]
-    );
-    let (state, _) = run_choices(
+    assert_eq!(branch_ids, vec![FiringId::new(2), FiringId::new(3)]);
+    let (state, left_out) = run_choices(
         admit(state, FiringId::new(2)).0,
         FiringId::new(2),
         json!({"branch":2}),
         vec![choice(0, 3)],
     );
-    let (state, second_out) = run_choices(
+    assert_eq!(
+        left_out
+            .commands
+            .iter()
+            .filter(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(4)))
+            .count(),
+        1
+    );
+    let (state, right_out) = run_choices(
         admit(state, FiringId::new(3)).0,
         FiringId::new(3),
         json!({"branch":3}),
         vec![choice(0, 4)],
     );
-    assert_eq!(second_out.commands.iter().filter(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(5))).count(), 1);
-    let state = admit(state, FiringId::new(5)).0;
-    let (state, join_out) = run_choices(
-        state,
-        FiringId::new(5),
-        json!({"joined":true}),
-        vec![choice(0, 5)],
-    );
-    assert_eq!(join_out.records.iter().filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(5) && token.payload == json!({"joined":true}))).count(), 1);
-    let late = run_choices(
-        admit(state, FiringId::new(4)).0,
-        FiringId::new(4),
-        json!({"branch":4}),
-        vec![choice(0, 5)],
-    );
     assert_eq!(
-        late.1
+        right_out
             .commands
             .iter()
             .filter(|command| matches!(command, Command::Admit { .. }))
             .count(),
         0
     );
-    let state = admit(late.0, FiringId::new(6)).0;
-    let (state, out) = run_choices(state, FiringId::new(6), json!({"sink":true}), Vec::new());
-    let (state, out) = run_choices(state, FiringId::new(5), json!({"sink":true}), Vec::new());
+    let (state, join_out) = run_choices(
+        admit(state, FiringId::new(4)).0,
+        FiringId::new(4),
+        json!({"joined":true}),
+        vec![choice(0, 5)],
+    );
+    assert_eq!(
+        join_out
+            .records
+            .iter()
+            .filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(4) && token.payload == json!({"joined":true})))
+            .count(),
+        1
+    );
+    let sink = join_out
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Admit {
+                firing: Some(id),
+                attempt: 1,
+            } => Some(*id),
+            _ => None,
+        })
+        .ok_or_else(|| "missing sink firing".to_owned())?;
+    let (state, out) = run_choices(admit(state, sink).0, sink, json!({"sink":true}), Vec::new());
     assert_eq!(
         out.records
             .iter()

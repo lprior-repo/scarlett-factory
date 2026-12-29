@@ -1,6 +1,6 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, Event, Out, Outcome, Record, Status, apply, start,
+    apply, start, Admission, Command, Event, Out, Outcome, Record, Status,
 };
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::FiringId;
@@ -114,7 +114,7 @@ fn finish(
     )
 }
 
-fn proposed_edge(out: &Out) -> EdgeId {
+fn proposed_edge(out: &Out) -> Result<EdgeId, String> {
     out.commands
         .iter()
         .find_map(|command| match command {
@@ -125,7 +125,7 @@ fn proposed_edge(out: &Out) -> EdgeId {
                 .next(),
             _ => None,
         })
-        .expect("resolve command must propose an edge")
+        .ok_or_else(|| "resolve command must propose an edge".to_owned())
 }
 
 #[test]
@@ -157,9 +157,7 @@ fn empty_outer_input_expands_to_no_copies() -> Result<(), String> {
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Expanded { node, copies, .. } if *node == NodeId::new(0) => {
-                Some(copies)
-            }
+            Record::Expanded { node, copies, .. } if *node == NodeId::new(0) => Some(copies),
             _ => None,
         })
         .ok_or_else(|| format!("outer fan did not expand: {:?}", out.records))?;
@@ -232,7 +230,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
         return Err(format!("outer fan did not start copy root: {:?}", out.commands));
     }
     let (state, finished) = finish(state, outer, json!({"items": ["outer-a", "outer-b"]}));
-    let (state, out) = route(state, outer, proposed_edge(&finished).get());
+    let (state, out) = route(state, outer, proposed_edge(&finished)?.get());
     let inner = out
         .commands
         .iter()
@@ -269,7 +267,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
         ));
     }
     let (state, finished) = finish(state, inner, json!({"items": ["inner-a", "inner-b"]}));
-    let (state, out) = route(state, inner, proposed_edge(&finished).get());
+    let (state, out) = route(state, inner, proposed_edge(&finished)?.get());
     let body = inner_expanded[0][1];
     let body_firing = out
         .commands
@@ -285,7 +283,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
     let (state, body_out) = admit(state, Some(body_firing));
     if !body_out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, .. } if *firing == body_firing && *node == body)) { return Err(format!("inner body did not start: {:?}", body_out.commands)); }
     let (state, finished_body) = finish(state, body_firing, json!({"inner": true}));
-    let (_, out) = route(state, body_firing, proposed_edge(&finished_body).get());
+    let (_, out) = route(state, body_firing, proposed_edge(&finished_body)?.get());
     if out
         .commands
         .iter()

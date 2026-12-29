@@ -90,19 +90,17 @@ fn carried_count_one_allows_forced_entry_attempt() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    assert!(
-        out.commands
-            .iter()
-            .any(|command| { matches!(command, Command::Acquire(_)) })
-    );
+    assert!(out
+        .commands
+        .iter()
+        .any(|command| { matches!(command, Command::Acquire(_)) }));
     assert!(out.commands.iter().any(|command| {
         matches!(command, Command::Start { firing: actual, node, .. } if *actual == firing && *node == NodeId::new(0))
     }), "forced entry was not launched: {:?}", out.commands);
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::Budget)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Budget))));
     assert!(!state.finished());
     Ok(())
 }
@@ -121,11 +119,10 @@ fn carried_count_two_fails_budget_without_launch_or_history() -> Result<(), Stri
     );
 
     let (state, out) = start_root(state);
-    assert!(
-        out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::Budget)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Budget))));
     assert!(out.commands.iter().any(|command| {
         matches!(
             command,
@@ -135,11 +132,10 @@ fn carried_count_two_fails_budget_without_launch_or_history() -> Result<(), Stri
             }
         )
     }));
-    assert!(
-        !out.commands
-            .iter()
-            .any(|command| matches!(command, Command::Start { .. }))
-    );
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Start { .. })));
     assert!(state.completions().next().is_none());
     assert!(state.finished());
     Ok(())
@@ -156,20 +152,24 @@ fn unknown_prior_id_does_not_block_admission() -> Result<(), String> {
             attempt: 0
         }]
     );
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
 
     let (state, out) = start_root(state);
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
     assert!(out.commands.iter().any(|command| {
-        matches!(command, Command::Admit { firing: Some(_), attempt: 0 })
+        matches!(
+            command,
+            Command::Admit {
+                firing: Some(_),
+                attempt: 1
+            }
+        )
     }));
     assert!(!state.finished());
     Ok(())
@@ -186,21 +186,20 @@ fn unknown_prior_id_does_not_bypass_valid_budget_fence() -> Result<(), String> {
             attempt: 0
         }]
     );
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
 
     let (state, out) = start_root(state);
-    assert!(
-        out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::Budget)))
-    );
-    assert!(!out.commands.iter().any(|command| {
-        matches!(command, Command::Start { .. })
-    }));
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Budget))));
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| { matches!(command, Command::Start { .. }) }));
     assert!(state.finished());
     Ok(())
 }
@@ -219,12 +218,10 @@ fn ordinary_and_duplicate_start_do_not_reset_carried_counters() -> Result<(), St
             max_executions: 1,
         },
     );
-    assert!(
-        ordinary
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::InvalidEvent)))
-    );
+    assert!(ordinary
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::InvalidEvent))));
     assert!(ordinary.commands.is_empty());
 
     let (state, duplicate) = apply_event(
@@ -237,25 +234,21 @@ fn ordinary_and_duplicate_start_do_not_reset_carried_counters() -> Result<(), St
             prior_firings: BTreeMap::from([(NodeId::new(0), 0)]),
         },
     );
-    assert!(
-        duplicate
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::InvalidEvent)))
-    );
+    assert!(duplicate
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::InvalidEvent))));
     assert!(duplicate.commands.is_empty());
 
     let (state, out) = start_root(state);
-    assert!(
-        out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::Budget)))
-    );
-    assert!(
-        !out.commands
-            .iter()
-            .any(|command| matches!(command, Command::Start { .. }))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Budget))));
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Start { .. })));
     assert!(state.finished());
     Ok(())
 }

@@ -5,7 +5,7 @@ fn turn(state: State, event: Event) -> (State, Out) {
     scarlett_flow::engine::apply(state, event, Out::default())
 }
 
-fn checked_graph(finish: bool) -> scarlett_flow::CheckedGraph {
+fn checked_graph(finish: bool) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut source = Node::new("source");
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let terminal = Node::new("terminal");
@@ -16,12 +16,13 @@ fn checked_graph(finish: bool) -> scarlett_flow::CheckedGraph {
         entries: vec![NodeId::new(0)],
         finish: finish.then_some(NodeId::new(1)),
     })
-    .expect("graph must be checked")
+    .map_err(|error| format!("graph must be checked: {error:?}"))
 }
 
-fn begin(finish: bool) -> State {
+fn begin(finish: bool) -> Result<State, String> {
+    let graph = checked_graph(finish)?;
     let (state, _) = turn(
-        start(checked_graph(finish)),
+        start(graph),
         Event::Started {
             context: json!({}),
             entry: None,
@@ -52,7 +53,7 @@ fn begin(finish: bool) -> State {
             attempt: 1,
         },
     );
-    state
+    Ok(state)
 }
 
 fn failure(state: State) -> State {
@@ -68,8 +69,8 @@ fn failure(state: State) -> State {
 }
 
 #[test]
-fn designated_terminal_controls_status_on_each_live_turn() {
-    let state = begin(true);
+fn designated_terminal_controls_status_on_each_live_turn() -> Result<(), String> {
+    let state = begin(true)?;
     assert_eq!(state.status(), RunStatus::Failed);
 
     let state = failure(state);
@@ -118,21 +119,23 @@ fn designated_terminal_controls_status_on_each_live_turn() {
         },
     );
     assert_eq!(state.status(), RunStatus::Success);
+    Ok(())
 }
 
 #[test]
-fn default_finish_rule_fails_before_routing() {
-    let state = begin(false);
+fn default_finish_rule_fails_before_routing() -> Result<(), String> {
+    let state = begin(false)?;
     assert_eq!(state.status(), RunStatus::Success);
     assert!(!state.finished());
     let state = failure(state);
     assert_eq!(state.status(), RunStatus::Failed);
     assert!(!state.finished());
+    Ok(())
 }
 
 #[test]
-fn observed_status_reflects_most_recent_completion_only() {
-    let state = begin(false);
+fn observed_status_reflects_most_recent_completion_only() -> Result<(), String> {
+    let state = begin(false)?;
     let (state, _) = turn(
         state,
         Event::Finished {
@@ -181,4 +184,5 @@ fn observed_status_reflects_most_recent_completion_only() {
         },
     );
     assert_eq!(state.status(), RunStatus::Failed);
+    Ok(())
 }

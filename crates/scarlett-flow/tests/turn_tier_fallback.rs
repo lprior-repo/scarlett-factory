@@ -49,15 +49,15 @@ fn apply_event(state: State, event: Event) -> (State, Out) {
 }
 
 #[test]
-fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tier()
--> Result<(), String> {
+fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tier(
+) -> Result<(), String> {
     let (mut state, mut out) = apply_event(
         start(checked_graph()?),
         Event::Started {
             context: json!({"value": 7}),
             entry: None,
-            execution: 1,
-            max_executions: 1,
+            execution: 0,
+            max_executions: 2,
         },
     );
     assert_eq!(
@@ -137,11 +137,10 @@ fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tie
         Record::Emitted { to, token }
             if *to == NodeId::new(3) && token.edge == EdgeId::new(2) && token.payload == json!({"value": 7})
     )));
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
     assert!(out.commands.iter().any(|command| matches!(
         command,
         Command::Admit { firing: Some(firing), attempt: 1 } if *firing == FiringId::new(2)
@@ -180,10 +179,9 @@ fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tie
     assert_eq!(state.status(), RunStatus::Success);
     assert!(state.finished());
     assert!(state.errors().is_empty());
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
     Ok(())
 }

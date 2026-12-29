@@ -1,7 +1,7 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
-fn running_steps() -> (State, Out) {
+fn running_steps() -> Result<(State, Out), String> {
     let mut graph = Graph::default();
     graph.nodes = vec![Node::new("root"), Node::new("one"), Node::new("two")];
     graph.edges = vec![
@@ -15,7 +15,7 @@ fn running_steps() -> (State, Out) {
     graph.nodes[1].cancel_group = Some("one".to_owned());
     graph.nodes[2].cancel_group = Some("two".to_owned());
     graph.entries = vec![NodeId::new(0)];
-    let checked = check(graph).expect("graph must be checked");
+    let checked = check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))?;
     let (mut state, mut out) = apply(
         start(checked),
         Event::Started {
@@ -97,7 +97,7 @@ fn running_steps() -> (State, Out) {
         );
         (state, out) = apply(state, Event::StepStarted { firing, attempt: 1 }, out);
     }
-    (state, out)
+    Ok((state, out))
 }
 
 fn controls(out: &Out) -> Vec<(FiringId, Control)> {
@@ -111,8 +111,8 @@ fn controls(out: &Out) -> Vec<(FiringId, Control)> {
 }
 
 #[test]
-fn duplicate_cancel_is_quiet_but_duplicate_kill_repeats_for_running_steps() {
-    let (state, _) = running_steps();
+fn duplicate_cancel_is_quiet_but_duplicate_kill_repeats_for_running_steps() -> Result<(), String> {
+    let (state, _) = running_steps()?;
     let (state, first_cancel) = apply(state, Event::Cancel(Target::Root), Out::default());
     assert_eq!(
         controls(&first_cancel),
@@ -168,12 +168,10 @@ fn duplicate_cancel_is_quiet_but_duplicate_kill_repeats_for_running_steps() {
     );
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Cancelled);
-    assert!(
-        finished_two
-            .commands
-            .iter()
-            .any(|command| matches!(command, Command::Release(_)))
-    );
+    assert!(finished_two
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Release(_))));
     assert!(finished_two.commands.iter().any(|command| matches!(
         command,
         Command::Finish {
@@ -181,10 +179,9 @@ fn duplicate_cancel_is_quiet_but_duplicate_kill_repeats_for_running_steps() {
             ..
         }
     )));
-    assert!(
-        !finished_two
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Applied { .. } | Record::Emitted { .. }))
-    );
+    assert!(!finished_two
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Applied { .. } | Record::Emitted { .. })));
+    Ok(())
 }

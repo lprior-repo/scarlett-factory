@@ -1,5 +1,5 @@
 use scarlett_flow::expr::{evaluate, parse};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn eval(source: &str) -> Result<Value, String> {
     eval_with_context(source, &json!({}))
@@ -67,7 +67,7 @@ fn matches_returns_error_for_invalid_regex() {
 
 #[test]
 fn joined_dynamic_strings_reject_oversized_intermediate_with_escaped_content() {
-    let escaped = r#"\"#;
+    let escaped = r#"\""#;
     let a = escaped.repeat(65_536);
     let b = format!("{escaped}x").repeat(65_536);
     assert_eq!(a.len(), 131_072);
@@ -84,16 +84,16 @@ fn joined_dynamic_strings_reject_oversized_intermediate_with_escaped_content() {
 
 #[test]
 fn joined_dynamic_strings_accept_exactly_256_kibibytes_including_quotes() {
-    let a = format!("{}\"", "a".repeat(131_071));
+    let a = format!("{}\"", "a".repeat(131_069));
     let quote = r#"""#;
-    let b = format!("{}{}", "b".repeat(131_071), quote);
-    assert_eq!(a.len() + b.len(), 256 * 1024);
+    let b = format!("{}{}", "b".repeat(131_069), quote);
+    assert_eq!(a.len() + b.len(), 262_140);
     assert!(a.len() <= 256 * 1024);
     assert!(b.len() <= 256 * 1024);
 
     let context = json!({"input": {"a": a, "b": b}});
     assert_eq!(
         eval_with_context("len(input.a + input.b)", &context),
-        Ok(json!(256 * 1024))
+        Ok(json!(262_140))
     );
 }

@@ -27,10 +27,10 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         }
     };
     let count = value.len();
-    let payload = inputs
-        .iter()
-        .find(|token| !token.payload.is_null())
-        .map_or(Value::Null, |token| token.payload.clone());
+    let mut payload = inputs
+        .into_iter()
+        .find_map(|token| (!token.payload.is_null()).then_some(token.payload))
+        .unwrap_or(Value::Null);
     let remaining = crate::limits::MAX_LOG_BYTES.saturating_sub(s.log_bytes);
     if let Some(seed_bytes) = super::quota::size(&payload) {
         if seed_bytes != 0 && count > remaining / seed_bytes {
@@ -119,7 +119,11 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
                 edge: EdgeId::new(u32::MAX.saturating_sub(entry.get())),
                 from: FiringId::new(0),
                 generation,
-                payload: payload.clone(),
+                payload: if copy + 1 == count {
+                    std::mem::replace(&mut payload, Value::Null)
+                } else {
+                    payload.clone()
+                },
             },
         });
     }

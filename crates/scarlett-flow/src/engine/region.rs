@@ -15,7 +15,7 @@ fn region_nodes(
     if !live.active(start) {
         return Err(ErrorKind::Expansion);
     }
-    let Some(exit) = until else {
+    let Some(exit) = until.or(graph.finish) else {
         return Ok(vec![start]);
     };
     if exit == start || !live.active(exit) {

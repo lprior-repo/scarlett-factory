@@ -1,9 +1,12 @@
 use scarlett_flow::expr::{evaluate, parse};
 use scarlett_flow::program::Program;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn both(source: &str, context: &Value) -> (Result<Value, String>, Result<Value, String>) {
-    let expression = parse(source).unwrap();
+    let expression = match parse(source) {
+        Ok(expression) => expression,
+        Err(error) => return (Err(error.to_string()), Err(error.to_string())),
+    };
     let ast = evaluate(&expression, context);
     let bytecode = Program::compile(&expression).and_then(|program| program.evaluate(context));
     (ast, bytecode)

@@ -27,7 +27,7 @@ fn owned(mut graph: Graph) -> Graph {
 }
 
 #[test]
-fn ordinary_incoming_edge_rejects_entry_with_incoming_entry() {
+fn ordinary_incoming_edge_rejects_entry_with_incoming_entry() -> Result<(), &'static str> {
     let graph = owned(Graph {
         nodes: vec![node("entry"), node("source")],
         edges: vec![edge(0, 1, 0, false)],
@@ -35,12 +35,16 @@ fn ordinary_incoming_edge_rejects_entry_with_incoming_entry() {
         ..Graph::default()
     });
 
-    let errors = check(graph).expect_err("ordinary incoming edges must reject an entry");
+    let errors = match check(graph) {
+        Ok(_) => return Err("ordinary incoming edges must reject an entry"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "IncomingEntry"));
+    Ok(())
 }
 
 #[test]
-fn back_edge_to_entry_is_admissible() {
+fn back_edge_to_entry_is_admissible() -> Result<(), &'static str> {
     let mut entry = node("entry");
     entry.join = Join::Any;
     let graph = owned(Graph {
@@ -50,17 +54,16 @@ fn back_edge_to_entry_is_admissible() {
         ..Graph::default()
     });
 
-    let checked = check(graph).expect("a marked back edge is a valid entrance");
-    assert!(
-        checked
-            .warnings()
-            .iter()
-            .all(|issue| issue.code != "IncomingEntry")
-    );
+    let checked = check(graph).map_err(|_| "a marked back edge is a valid entrance")?;
+    assert!(checked
+        .warnings()
+        .iter()
+        .all(|issue| issue.code != "IncomingEntry"));
+    Ok(())
 }
 
 #[test]
-fn unconnected_nodes_do_not_trigger_unreachable_rejection() {
+fn unconnected_nodes_do_not_trigger_unreachable_rejection() -> Result<(), &'static str> {
     let graph = owned(Graph {
         nodes: vec![node("entry"), node("reachable"), node("unconnected")],
         edges: vec![edge(0, 0, 1, false)],
@@ -68,12 +71,13 @@ fn unconnected_nodes_do_not_trigger_unreachable_rejection() {
         ..Graph::default()
     });
 
-    let checked = check(graph).expect("ordinary unconnected nodes are admissible");
+    let checked = check(graph).map_err(|_| "ordinary unconnected nodes are admissible")?;
     assert_eq!(checked.graph().nodes.len(), 3);
+    Ok(())
 }
 
 #[test]
-fn multiple_valid_entries_are_admissible() {
+fn multiple_valid_entries_are_admissible() -> Result<(), &'static str> {
     let graph = owned(Graph {
         nodes: vec![node("first"), node("second"), node("sink")],
         edges: vec![edge(0, 0, 2, false), edge(1, 1, 2, false)],
@@ -81,15 +85,17 @@ fn multiple_valid_entries_are_admissible() {
         ..Graph::default()
     });
 
-    let checked = check(graph).expect("multiple entrances without incoming edges are valid");
+    let checked =
+        check(graph).map_err(|_| "multiple entrances without incoming edges are valid")?;
     assert_eq!(
         checked.graph().entries,
         vec![NodeId::new(0), NodeId::new(1)]
     );
+    Ok(())
 }
 
 #[test]
-fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() {
+fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() -> Result<(), &'static str> {
     let graph = owned(Graph {
         nodes: vec![node("entry"), node("sink")],
         edges: vec![edge(0, 0, 1, false)],
@@ -97,14 +103,17 @@ fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() {
         ..Graph::default()
     });
 
-    let errors = check(graph).expect_err("the repeated entry id must be rejected");
+    let errors = match check(graph) {
+        Ok(_) => return Err("the repeated entry id must be rejected"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "DuplicateEntry"));
     assert!(errors.iter().all(|issue| issue.code != "IncomingEntry"));
+    Ok(())
 }
 
-
 #[test]
-fn entry_with_empty_edge_input_is_admissible() {
+fn entry_with_empty_edge_input_is_admissible() -> Result<(), &'static str> {
     let graph = owned(Graph {
         nodes: vec![node("entry")],
         edges: vec![],
@@ -112,6 +121,7 @@ fn entry_with_empty_edge_input_is_admissible() {
         ..Graph::default()
     });
 
-    let checked = check(graph).expect("an entry with no edges is admissible");
+    let checked = check(graph).map_err(|_| "an entry with no edges is admissible")?;
     assert_eq!(checked.graph().entries, vec![NodeId::new(0)]);
+    Ok(())
 }

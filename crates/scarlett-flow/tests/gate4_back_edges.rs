@@ -126,7 +126,7 @@ fn a_bounded_loop_accepts_the_minimum_firing_limit() {
 }
 
 #[test]
-fn ordinary_loop_header_has_no_mixed_join_warning() {
+fn ordinary_loop_header_has_no_mixed_join_warning() -> Result<(), String> {
     let mut nodes = vec![node("entry"), node("outside"), node("round"), node("turn")];
     for node in &mut nodes {
         node.join = Join::Any;
@@ -140,7 +140,10 @@ fn ordinary_loop_header_has_no_mixed_join_warning() {
     ];
     let result = check(graph(nodes, edges, &[0]));
     assert!(result.is_ok(), "unexpected rejection: {result:?}");
-    let checked = result.ok().expect("checked above");
+    let checked = match result {
+        Ok(checked) => checked,
+        Err(_) => return Err("checked above".to_owned()),
+    };
 
     assert!(
         checked
@@ -150,10 +153,11 @@ fn ordinary_loop_header_has_no_mixed_join_warning() {
         "warnings: {:?}",
         checked.warnings()
     );
+    Ok(())
 }
 
 #[test]
-fn direct_loop_exit_mixed_with_outside_join_warns() {
+fn direct_loop_exit_mixed_with_outside_join_warns() -> Result<(), String> {
     let mut nodes = vec![node("entry"), node("loop"), node("exit"), node("outside")];
     for node in &mut nodes {
         node.join = Join::Any;
@@ -168,7 +172,10 @@ fn direct_loop_exit_mixed_with_outside_join_warns() {
     ];
     let result = check(graph(nodes, edges, &[0]));
     assert!(result.is_ok(), "unexpected rejection: {result:?}");
-    let checked = result.ok().expect("checked above");
+    let checked = match result {
+        Ok(checked) => checked,
+        Err(_) => return Err("checked above".to_owned()),
+    };
     assert!(
         checked
             .warnings()
@@ -177,10 +184,11 @@ fn direct_loop_exit_mixed_with_outside_join_warns() {
         "warnings: {:?}",
         checked.warnings()
     );
+    Ok(())
 }
 
 #[test]
-fn outside_parent_is_distinct_from_the_loop_component() {
+fn outside_parent_is_distinct_from_the_loop_component() -> Result<(), String> {
     let mut nodes = vec![node("parent"), node("loop"), node("child")];
     nodes[1].join = Join::Any;
     nodes[1].max_firings = 3;
@@ -189,12 +197,14 @@ fn outside_parent_is_distinct_from_the_loop_component() {
         edge(1, 1, 1, true),
         edge(2, 1, 2, false),
     ];
-    let checked = check(graph(nodes, edges, &[0])).expect("parent path does not invalidate loop");
+    let checked = match check(graph(nodes, edges, &[0])) {
+        Ok(checked) => checked,
+        Err(_) => return Err("parent path does not invalidate loop".to_owned()),
+    };
 
-    assert!(
-        checked
-            .warnings()
-            .iter()
-            .all(|issue| issue.node != Some(NodeId::new(0)))
-    );
+    assert!(checked
+        .warnings()
+        .iter()
+        .all(|issue| issue.node != Some(NodeId::new(0))));
+    Ok(())
 }

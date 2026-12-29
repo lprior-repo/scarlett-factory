@@ -1,6 +1,6 @@
 use super::{
-    Expr,
     lexer::{self, Token},
+    Expr,
 };
 
 pub(crate) fn parse(source: &str) -> Result<Expr, String> {
@@ -63,15 +63,17 @@ impl Parser {
         let mut left = self.prefix()?;
         let mut left_depth = 1usize;
         loop {
-            let op = match self.cur() {
-                Token::Op(x) if x != "not" => x.clone(),
+            let (l, r) = match self.cur() {
+                Token::Op(x) if x != "not" => binding(x),
                 _ => break,
             };
-            let (l, r) = binding(&op);
             if l < min {
                 break;
             }
-            self.take();
+            let op = match self.take() {
+                Token::Op(op) => op,
+                _ => break,
+            };
             self.depth += 1;
             if self.depth > 256 {
                 self.depth -= 1;

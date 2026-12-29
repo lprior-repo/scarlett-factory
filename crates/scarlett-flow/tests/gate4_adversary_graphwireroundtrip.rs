@@ -85,28 +85,46 @@ fn graph() -> Graph {
 }
 
 #[test]
-fn graph_wire_roundtrip_preserves_checked_meaning_and_digest() {
+fn graph_wire_roundtrip_preserves_checked_meaning_and_digest(
+) -> Result<(), Box<dyn std::error::Error>> {
     assert!(Retry::default().on_failure);
     assert!(Retry::default().on_timeout);
     assert!(Retry::default().jitter);
     let original = graph();
-    let before =
-        check(original.clone()).unwrap_or_else(|issues| panic!("fixture is valid: {issues:?}"));
-    let wire = serde_json::to_vec(&original).expect("graph serializes");
-    let decoded: Graph = serde_json::from_slice(&wire).expect("graph deserializes");
-    let after = check(decoded.clone())
-        .unwrap_or_else(|issues| panic!("roundtrip remains valid: {issues:?}"));
+    let before = match check(original.clone()) {
+        Ok(value) => value,
+        Err(issues) => {
+            return Err(std::io::Error::other(format!("fixture is valid: {issues:?}")).into())
+        }
+    };
+    let wire = serde_json::to_vec(&original)?;
+    let decoded: Graph = serde_json::from_slice(&wire)?;
+    let after = match check(decoded.clone()) {
+        Ok(value) => value,
+        Err(issues) => {
+            return Err(
+                std::io::Error::other(format!("roundtrip remains valid: {issues:?}")).into(),
+            )
+        }
+    };
     assert_eq!(decoded, original);
     assert_eq!(after.graph(), before.graph());
     assert_eq!(after.digest(), before.digest());
     assert_eq!(after.warnings(), before.warnings());
+    Ok(())
 }
 
 #[test]
-fn deserialized_corrupt_edge_reference_is_rejected() {
-    let wire = serde_json::to_vec(&graph()).unwrap();
-    let mut decoded: Graph = serde_json::from_slice(&wire).unwrap();
+fn deserialized_corrupt_edge_reference_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    let wire = serde_json::to_vec(&graph())?;
+    let mut decoded: Graph = serde_json::from_slice(&wire)?;
     decoded.nodes[2].groups[0].tiers[0].edges[0] = EdgeId::new(99);
-    let issues = check(decoded).expect_err("corrupt reference must not be accepted");
+    let issues = match check(decoded) {
+        Ok(_) => {
+            return Err(std::io::Error::other("corrupt reference must not be accepted").into())
+        }
+        Err(issues) => issues,
+    };
     assert!(issues.iter().any(|issue| issue.code == "UnknownEdge"));
+    Ok(())
 }

@@ -33,7 +33,16 @@ fn nodes(names: &[&str]) -> Vec<Node> {
 }
 
 fn warning_nodes(graph: Graph, code: &'static str) -> Vec<NodeId> {
-    let checked = check(graph).expect("back-generation fixture must be admissible");
+    let checked = check(graph).unwrap_or_else(|errors| {
+        panic!(
+            "check failed: {}",
+            errors
+                .iter()
+                .map(|issue| issue.code)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    });
     checked
         .warnings()
         .iter()

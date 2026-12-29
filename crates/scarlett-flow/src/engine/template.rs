@@ -1,4 +1,4 @@
-use super::{ErrorKind, State, env};
+use super::{env, ErrorKind, State};
 use serde_json::{Map, Value};
 use std::io::{self, Write};
 
@@ -79,7 +79,10 @@ fn render_string(
     depth: usize,
     budget: &mut Budget,
 ) -> Result<Value, ErrorKind> {
-    if !source.bytes().any(|byte| matches!(byte, b'$' | b'}' | b'\\')) {
+    if !source
+        .bytes()
+        .any(|byte| matches!(byte, b'$' | b'}' | b'\\'))
+    {
         budget.add(serialized_string_len(source)?)?;
         return Ok(Value::String(source.to_owned()));
     }
@@ -324,12 +327,12 @@ impl Write for DisplayWriter<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, ErrorKind, MAX_TEMPLATE_DEPTH, render_at};
+    use super::{render_at, Budget, ErrorKind, MAX_TEMPLATE_DEPTH};
     use crate::check::check;
-    use crate::engine::{State, Token, start};
+    use crate::engine::{start, State, Token};
     use crate::graph::{Graph, Node};
     use crate::ids::{EdgeId, FiringId, NodeId};
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     fn nested_value(levels: usize) -> Value {
         let mut value = Value::Null;

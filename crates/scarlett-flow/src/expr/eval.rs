@@ -1,4 +1,5 @@
 use serde_json::{Number, Value};
+use std::borrow::Cow;
 
 pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
     if let Some(value) = ctx.get(name) {
@@ -172,9 +173,13 @@ fn serialized_string_len(text: &str) -> Option<usize> {
 
 fn joined(left: &str, right: &str) -> Result<Value, String> {
     let serialized_len = serialized_string_len(left)
-        .and_then(|left_len| serialized_string_len(right).and_then(|right_len| {
-            left_len.checked_add(right_len).and_then(|total| total.checked_sub(2))
-        }))
+        .and_then(|left_len| {
+            serialized_string_len(right).and_then(|right_len| {
+                left_len
+                    .checked_add(right_len)
+                    .and_then(|total| total.checked_sub(2))
+            })
+        })
         .ok_or_else(|| "string result exceeds byte limit".to_string())?;
     if serialized_len > MAX_STRING_BYTES {
         return Err("string result exceeds byte limit".into());
@@ -199,13 +204,13 @@ pub(crate) fn add(a: &Value, b: &Value) -> Result<Value, String> {
     arithmetic("+", a, b)
 }
 
-fn display(value: &Value) -> String {
+fn display(value: &Value) -> Cow<'_, str> {
     match value {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::Array(_) | Value::Object(_) => value.to_string(),
+        Value::Null => Cow::Borrowed(""),
+        Value::String(text) => Cow::Borrowed(text),
+        Value::Bool(flag) => Cow::Owned(flag.to_string()),
+        Value::Number(number) => Cow::Owned(number.to_string()),
+        Value::Array(_) | Value::Object(_) => Cow::Owned(value.to_string()),
     }
 }
 

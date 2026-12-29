@@ -289,11 +289,16 @@ fn lowest_rank_excludes_evaluated_null_rank_and_uses_fallback() -> Result<(), St
     Ok(())
 }
 
-
 #[test]
 fn lowest_rank_skips_null_and_absent_tier_before_equal_rank_tier() -> Result<(), String> {
     let mut graph = Graph::default();
-    graph.nodes = vec![Node::new("choose"), Node::new("null"), Node::new("absent"), Node::new("zulu"), Node::new("alpha")];
+    graph.nodes = vec![
+        Node::new("choose"),
+        Node::new("null"),
+        Node::new("absent"),
+        Node::new("zulu"),
+        Node::new("alpha"),
+    ];
     graph.edges = vec![
         Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
         Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)),
@@ -303,31 +308,117 @@ fn lowest_rank_skips_null_and_absent_tier_before_equal_rank_tier() -> Result<(),
     graph.edges[0].rank = Some("${{ null }}".to_owned());
     graph.edges[2].rank = Some("${{ 4 }}".to_owned());
     graph.edges[3].rank = Some("${{ 4 }}".to_owned());
-    for edge in &mut graph.edges { edge.when = Some("1 == 1".to_owned()); }
-    graph.nodes[0].groups = vec![Group { tiers: vec![
-        Tier { rule: Rule::LowestRank, edges: vec![EdgeId::new(0), EdgeId::new(1)] },
-        Tier { rule: Rule::LowestRank, edges: vec![EdgeId::new(2), EdgeId::new(3)] },
-    ], fallthrough_error: false }];
+    for edge in &mut graph.edges {
+        edge.when = Some("1 == 1".to_owned());
+    }
+    graph.nodes[0].groups = vec![Group {
+        tiers: vec![
+            Tier {
+                rule: Rule::LowestRank,
+                edges: vec![EdgeId::new(0), EdgeId::new(1)],
+            },
+            Tier {
+                rule: Rule::LowestRank,
+                edges: vec![EdgeId::new(2), EdgeId::new(3)],
+            },
+        ],
+        fallthrough_error: false,
+    }];
     graph.entries = vec![NodeId::new(0)];
     let checked = check(graph).map_err(|e| format!("graph check failed: {e:?}"))?;
     let mut state = start(checked);
-    let (next, out) = apply(state, Event::Started { context: json!({}), entry: None, execution: 0, max_executions: 32 }, Out::default());
+    let (next, out) = apply(
+        state,
+        Event::Started {
+            context: json!({}),
+            entry: None,
+            execution: 0,
+            max_executions: 32,
+        },
+        Out::default(),
+    );
     state = next;
-    assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
-    let (next, _) = apply(state, Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit }, Out::default());
+    assert_eq!(
+        out.commands,
+        vec![Command::Admit {
+            firing: None,
+            attempt: 0
+        }]
+    );
+    let (next, _) = apply(
+        state,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
     state = next;
     let firing = FiringId::new(1);
-    let (next, _) = apply(state, Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit }, Out::default());
+    let (next, _) = apply(
+        state,
+        Event::Admitted {
+            firing: Some(firing),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
     state = next;
-    let (next, _) = apply(state, Event::StepStarted { firing, attempt: 1 }, Out::default());
+    let (next, _) = apply(
+        state,
+        Event::StepStarted { firing, attempt: 1 },
+        Out::default(),
+    );
     state = next;
-    let (state, out) = apply(state, Event::Finished { firing, attempt: 1, outcome: Outcome::new(Status::Success, json!({"answer": 7})) }, Out::default());
-    let Command::Resolve { groups, .. } = out.commands.first().ok_or_else(|| "missing routing command".to_owned())? else { return Err("unexpected command".to_owned()); };
-    let result = groups.first().ok_or_else(|| "missing routing group".to_owned())?;
+    let (state, out) = apply(
+        state,
+        Event::Finished {
+            firing,
+            attempt: 1,
+            outcome: Outcome::new(Status::Success, json!({"answer": 7})),
+        },
+        Out::default(),
+    );
+    let Command::Resolve { groups, .. } = out
+        .commands
+        .first()
+        .ok_or_else(|| "missing routing command".to_owned())?
+    else {
+        return Err("unexpected command".to_owned());
+    };
+    let result = groups
+        .first()
+        .ok_or_else(|| "missing routing group".to_owned())?;
     assert_eq!(result.tier, Some(1));
-    assert_eq!(result.candidates.iter().map(|c| (c.edge, c.rank)).collect::<Vec<_>>(), vec![(EdgeId::new(2), Some(4)), (EdgeId::new(3), Some(4))]);
-    let (next, routed) = apply(state, Event::Routed { firing, attempt: 1, choices: vec![Choice { group: 0, edge: Some(EdgeId::new(2)), draw: None, reason: None, blocked: false }] }, Out::default());
-    assert_eq!(next.result(NodeId::new(0)).map(|v| v.output.clone()), Some(json!({"answer": 7})));
-    assert!(routed.records.iter().any(|record| matches!(record, Record::Applied { firing: id, group: 0, edge: Some(EdgeId::new(2)) } if *id == firing)));
+    assert_eq!(
+        result
+            .candidates
+            .iter()
+            .map(|c| (c.edge, c.rank))
+            .collect::<Vec<_>>(),
+        vec![(EdgeId::new(2), Some(4)), (EdgeId::new(3), Some(4))]
+    );
+    let (next, routed) = apply(
+        state,
+        Event::Routed {
+            firing,
+            attempt: 1,
+            choices: vec![Choice {
+                group: 0,
+                edge: Some(EdgeId::new(2)),
+                draw: None,
+                reason: None,
+                blocked: false,
+            }],
+        },
+        Out::default(),
+    );
+    assert_eq!(
+        next.result(NodeId::new(0)).map(|v| v.output.clone()),
+        Some(json!({"answer": 7}))
+    );
+    assert!(routed.records.iter().any(|record| matches!(record, Record::Applied { firing: id, group: 0, edge: Some(edge) } if *edge == EdgeId::new(2) && *id == firing)));
     Ok(())
 }

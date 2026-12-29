@@ -23,19 +23,23 @@ fn pending_graph() -> Graph {
     graph
 }
 
-fn live_pending_graph() -> LiveGraph {
-    LiveGraph::new(check(pending_graph()).expect("pending graph is valid"))
+fn live_pending_graph() -> Result<LiveGraph, Box<dyn std::error::Error>> {
+    Ok(LiveGraph::new(check(pending_graph()).map_err(
+        |issues| format!("pending graph rejected: {issues:?}"),
+    )?))
 }
 
 #[test]
-fn withdrawal_preserves_original_ids_when_growth_adds_the_next_node() {
+fn withdrawal_preserves_original_ids_when_growth_adds_the_next_node(
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut graph = Graph::default();
     graph.nodes = vec![Node::new("withdrawn"), Node::new("survivor")];
     graph.nodes[1].groups = vec![Group::first(vec![EdgeId::new(0)])];
     graph.edges = vec![Edge::new(EdgeId::new(0), NodeId::new(1), NodeId::new(0))];
     graph.entries = vec![NodeId::new(1)];
     graph.finish = Some(NodeId::new(1));
-    let mut live = LiveGraph::new(check(graph).expect("two-node graph is valid"));
+    let mut live =
+        LiveGraph::new(check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))?);
 
     live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(0)],
@@ -43,18 +47,19 @@ fn withdrawal_preserves_original_ids_when_growth_adds_the_next_node() {
         edges: vec![Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2))],
         ..Growth::default()
     })
-    .expect("withdrawal and growth are valid");
+    .map_err(|issues| format!("growth rejected: {issues:?}"))?;
 
     assert!(!live.active(NodeId::new(0)));
     assert!(live.active(NodeId::new(1)));
     assert!(live.active(NodeId::new(2)));
     let incoming: Vec<_> = live.incoming(NodeId::new(2)).map(|edge| edge.id).collect();
     assert_eq!(incoming, vec![EdgeId::new(1)]);
+    Ok(())
 }
 
 #[test]
-fn invalid_growth_after_withdrawal_is_atomic() {
-    let mut live = live_pending_graph();
+fn invalid_growth_after_withdrawal_is_atomic() -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_pending_graph()?;
     let before = live.counters();
     let mut invalid = Node::new("invalid");
     invalid.condition = Some("(".to_owned());
@@ -69,17 +74,19 @@ fn invalid_growth_after_withdrawal_is_atomic() {
     assert_eq!(live.counters(), before);
     assert!(live.active(NodeId::new(1)));
     assert!(live.edge_active(EdgeId::new(1)));
+    Ok(())
 }
 
 #[test]
-fn withdrawing_middle_node_removes_incident_edges_from_active_join() {
-    let mut live = live_pending_graph();
+fn withdrawing_middle_node_removes_incident_edges_from_active_join(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_pending_graph()?;
 
     live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(1)],
         ..Growth::default()
     })
-    .expect("withdrawing a pending node is valid");
+    .map_err(|issues| format!("growth rejected: {issues:?}"))?;
 
     assert!(!live.active(NodeId::new(1)));
     assert!(!live.edge_active(EdgeId::new(0)));
@@ -87,16 +94,18 @@ fn withdrawing_middle_node_removes_incident_edges_from_active_join() {
     assert!(live.edge_active(EdgeId::new(2)));
     let incoming: Vec<_> = live.incoming(NodeId::new(3)).map(|edge| edge.id).collect();
     assert_eq!(incoming, vec![EdgeId::new(2)]);
+    Ok(())
 }
 
 #[test]
-fn withdrawals_do_not_reuse_ids_or_names_and_later_growth_keeps_counters() {
-    let mut live = live_pending_graph();
+fn withdrawals_do_not_reuse_ids_or_names_and_later_growth_keeps_counters(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_pending_graph()?;
     live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(1)],
         ..Growth::default()
     })
-    .expect("withdrawing a pending node is valid");
+    .map_err(|issues| format!("growth rejected: {issues:?}"))?;
     assert_eq!(live.counters(), (4, 3, 1));
 
     let duplicate_name = Growth {
@@ -112,15 +121,17 @@ fn withdrawals_do_not_reuse_ids_or_names_and_later_growth_keeps_counters() {
         edges: vec![Edge::new(EdgeId::new(3), NodeId::new(2), NodeId::new(4))],
         ..Growth::default()
     })
-    .expect("later growth is valid");
+    .map_err(|issues| format!("growth rejected: {issues:?}"))?;
     assert!(live.active(NodeId::new(4)));
     assert!(live.edge_active(EdgeId::new(3)));
     assert_eq!(live.counters(), (5, 4, 1));
+    Ok(())
 }
 
 #[test]
-fn withdrawing_a_bogus_node_id_is_rejected_without_mutation() {
-    let mut live = live_pending_graph();
+fn withdrawing_a_bogus_node_id_is_rejected_without_mutation(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_pending_graph()?;
     let before = live.counters();
 
     let result = live.grow(Growth {
@@ -132,4 +143,5 @@ fn withdrawing_a_bogus_node_id_is_rejected_without_mutation() {
     assert_eq!(live.counters(), before);
     assert!(live.active(NodeId::new(1)));
     assert!(live.edge_active(EdgeId::new(1)));
+    Ok(())
 }

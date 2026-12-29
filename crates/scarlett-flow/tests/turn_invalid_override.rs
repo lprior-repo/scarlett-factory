@@ -1,6 +1,6 @@
 use scarlett_flow::{
     check,
-    engine::{Admission, Command, ErrorKind, Event, Out, Record, RunStatus, apply, start},
+    engine::{apply, start, Admission, Command, ErrorKind, Event, Out, Record, RunStatus},
     graph::{Graph, Node, NodeId},
 };
 use serde_json::json;
@@ -58,11 +58,10 @@ fn invalid_forced_override_reports_load_and_admission_errors() {
         Out::default(),
     );
 
-    assert!(
-        out.records
-            .iter()
-            .any(|record| { matches!(record, Record::Error(ErrorKind::UnknownNode)) })
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|record| { matches!(record, Record::Error(ErrorKind::UnknownNode)) }));
     assert!(out.commands.iter().any(|command| {
         matches!(
             command,
@@ -72,11 +71,10 @@ fn invalid_forced_override_reports_load_and_admission_errors() {
             }
         )
     }));
-    assert!(
-        out.commands
-            .iter()
-            .all(|command| !matches!(command, Command::Start { .. }))
-    );
+    assert!(out
+        .commands
+        .iter()
+        .all(|command| !matches!(command, Command::Start { .. })));
     assert!(state.finished());
 }
 
@@ -104,11 +102,10 @@ fn valid_forced_override_admits_first_attempt_without_diagnostics() {
         Out::default(),
     );
 
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     assert!(out.commands.iter().any(|command| {
         matches!(
             command,
@@ -120,15 +117,15 @@ fn valid_forced_override_admits_first_attempt_without_diagnostics() {
     }));
 }
 
-
 #[test]
-fn invalid_forced_override_rejects_override_and_keeps_base_configuration() {
+fn invalid_forced_override_does_not_fall_back_to_base_entries() {
     let request = started(Some(NodeId::new(9)));
     let (state, out) = apply(start(checked_graph()), request, Out::default());
 
-    assert!(out.records.iter().any(|record| {
-        matches!(record, Record::Error(ErrorKind::UnknownEntryNode))
-    }));
+    assert!(out
+        .records
+        .iter()
+        .any(|record| { matches!(record, Record::Error(ErrorKind::UnknownEntryNode)) }));
     assert_eq!(
         out.commands,
         vec![Command::Admit {
@@ -147,17 +144,22 @@ fn invalid_forced_override_rejects_override_and_keeps_base_configuration() {
         Out::default(),
     );
 
-    assert!(out.records.iter().all(|record| {
-        !matches!(record, Record::Error(ErrorKind::UnknownNode))
-    }));
+    assert!(out
+        .records
+        .iter()
+        .any(|record| { matches!(record, Record::Error(ErrorKind::UnknownNode)) }));
     assert!(out.commands.iter().any(|command| {
         matches!(
             command,
-            Command::Admit {
-                firing: Some(_),
-                attempt: 1,
+            Command::Finish {
+                status: RunStatus::Failed,
+                ..
             }
         )
     }));
-    assert!(!state.finished());
+    assert!(out
+        .commands
+        .iter()
+        .all(|command| !matches!(command, Command::Start { .. })));
+    assert!(state.finished());
 }

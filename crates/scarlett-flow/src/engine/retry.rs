@@ -295,5 +295,4 @@ mod kani_proofs {
             expected
         );
     }
-
 }

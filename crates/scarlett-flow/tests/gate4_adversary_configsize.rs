@@ -28,21 +28,23 @@ fn has_payload_limit(issues: &[scarlett_flow::Issue]) -> bool {
 }
 
 #[test]
-fn config_at_exact_serialized_byte_limit_is_accepted() {
+fn config_at_exact_serialized_byte_limit_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
     let config = config_with_serialized_bytes(MAX_CONFIG_BYTES);
-    assert_eq!(serde_json::to_vec(&config).unwrap().len(), MAX_CONFIG_BYTES);
+    assert_eq!(serde_json::to_vec(&config)?.len(), MAX_CONFIG_BYTES);
 
     assert!(check(graph_with_config(config)).is_ok());
+    Ok(())
 }
 
 #[test]
-fn config_one_serialized_byte_over_limit_is_rejected() {
+fn config_one_serialized_byte_over_limit_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
     let config = config_with_serialized_bytes(MAX_CONFIG_BYTES + 1);
-    assert_eq!(
-        serde_json::to_vec(&config).unwrap().len(),
-        MAX_CONFIG_BYTES + 1
-    );
+    assert_eq!(serde_json::to_vec(&config)?.len(), MAX_CONFIG_BYTES + 1);
 
-    let issues = check(graph_with_config(config)).unwrap_err();
+    let issues = match check(graph_with_config(config)) {
+        Ok(_) => return Err("expected check to reject oversized config".into()),
+        Err(issues) => issues,
+    };
     assert!(has_payload_limit(&issues));
+    Ok(())
 }

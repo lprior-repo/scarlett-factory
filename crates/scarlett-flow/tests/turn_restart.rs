@@ -129,11 +129,10 @@ fn restart_cancel_scenario() -> Result<State, String> {
         },
     );
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!({"root": true}))));
-    assert!(
-        out.records
-            .iter()
-            .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2))));
 
     let (state, out) = apply_event(
         state,
@@ -143,10 +142,10 @@ fn restart_cancel_scenario() -> Result<State, String> {
             decision: Admission::Admit,
         },
     );
-    assert_eq!(out.commands.len(), 2);
+    assert_eq!(out.commands.len(), 1);
     assert!(matches!(
         out.commands.as_slice(),
-        [Command::Acquire(_), Command::Start { firing, node, generation, inputs, .. }]
+        [Command::Start { firing, node, generation, inputs, .. }]
             if *firing == FiringId::new(2) &&
             *node == NodeId::new(1) && *generation == 0 && inputs[0].edge == EdgeId::new(0)
     ));
@@ -167,6 +166,14 @@ fn restart_cancel_scenario() -> Result<State, String> {
         },
     );
 
+    let (state, _) = apply_event(
+        state,
+        Event::Finished {
+            firing: FiringId::new(2),
+            attempt: 1,
+            outcome: Outcome::new(Status::Success, json!({"done": true})),
+        },
+    );
     let (state, out) = apply_event(
         state,
         Event::Routed {
@@ -182,11 +189,10 @@ fn restart_cancel_scenario() -> Result<State, String> {
         },
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Control { firing, control: Control::Cancel } if *firing == FiringId::new(3))));
-    assert!(
-        !out.commands
-            .iter()
-            .any(|command| matches!(command, Command::Finish { .. }))
-    );
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Finish { .. })));
     Ok(state)
 }
 
@@ -270,11 +276,10 @@ fn cancellation_then_forced_entry_starts_generation_zero() -> Result<(), String>
             outcome: Outcome::new(Status::Cancelled, json!({"why": "root"})),
         },
     );
-    assert!(
-        !out.commands
-            .iter()
-            .any(|command| matches!(command, Command::Finish { .. }))
-    );
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Finish { .. })));
     let (state, out) = apply_event(
         state,
         Event::Routed {
@@ -291,8 +296,21 @@ fn cancellation_then_forced_entry_starts_generation_zero() -> Result<(), String>
     );
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Cancelled);
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Finish { status: RunStatus::Cancelled, restart: None, .. })));
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Release(_))));
-    assert!(!out.commands.iter().any(|command| matches!(command, Command::Start { .. } | Command::Resolve { .. } | Command::Admit { .. })));
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Finish {
+            status: RunStatus::Cancelled,
+            restart: None,
+            ..
+        }
+    )));
+    assert!(out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Release(_))));
+    assert!(!out.commands.iter().any(|command| matches!(
+        command,
+        Command::Start { .. } | Command::Resolve { .. } | Command::Admit { .. }
+    )));
     Ok(())
 }

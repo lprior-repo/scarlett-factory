@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use super::State;
 use super::protocol::{Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus};
+use super::State;
 use crate::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_PAYLOAD_BYTES};
 use serde::Serialize;
 use serde_json::Value;
@@ -335,7 +335,16 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
         out.commands.push(Command::Finish {
             status,
             restart: None,
-            never_ran: state.slots.iter().enumerate().filter_map(|(index, slot)| (slot.result.is_none() && state.live.active(crate::ids::NodeId::new(index as u32))).then_some(crate::ids::NodeId::new(index as u32))).collect(),
+            never_ran: state
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(index, slot)| {
+                    (slot.result.is_none()
+                        && state.live.active(crate::ids::NodeId::new(index as u32)))
+                    .then_some(crate::ids::NodeId::new(index as u32))
+                })
+                .collect(),
         });
     }
     state.log_count += 2;

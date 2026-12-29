@@ -1,8 +1,8 @@
 use scarlett_flow::check;
 use scarlett_flow::engine::{
-    Admission, Choice, Command, Event, Out, Outcome, State, Status, apply, start,
+    apply, start, Admission, Choice, Command, Event, Out, Outcome, State, Status,
 };
-use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Scope};
+use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Rule, Scope, Tier};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
 
@@ -285,7 +285,9 @@ fn earlier_success_survives_later_untolerated_failure() -> Result<(), String> {
         ]
     );
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| result.output.clone()),
+        state
+            .result(NodeId::new(1))
+            .map(|result| result.output.clone()),
         Some(json!("left"))
     );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Failed);
@@ -302,16 +304,22 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     let mut loop_node = Node::new("loop");
     loop_node.join = Join::Any;
     loop_node.max_firings = 2;
-    loop_node.groups = vec![Group::first(vec![EdgeId::new(0), EdgeId::new(1)])];
+    loop_node.groups = vec![Group {
+        tiers: vec![Tier {
+            rule: Rule::HighestWeight,
+            edges: vec![EdgeId::new(0), EdgeId::new(1)],
+        }],
+        fallthrough_error: false,
+    }];
     let mut back = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(0));
     back.back = true;
     back.when = Some("true".to_owned());
+    back.weight = 1;
+    let mut exit = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
+    exit.weight = 1;
     let checked = check(Graph {
         nodes: vec![loop_node, Node::new("sink")],
-        edges: vec![
-            back,
-            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1)),
-        ],
+        edges: vec![back, exit],
         scopes: vec![Scope::default()],
         entries: vec![NodeId::new(0)],
         finish: Some(NodeId::new(1)),
@@ -384,7 +392,10 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
         Event::Routed {
             firing: FiringId::new(2),
             attempt: 1,
-            choices: vec![choice(0, EdgeId::new(1).get())],
+            choices: vec![Choice {
+                reason: Some("exit to sink".to_owned()),
+                ..choice(0, EdgeId::new(1).get())
+            }],
         },
     );
     let sink = routed_second
@@ -398,6 +409,7 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
             _ => None,
         })
         .ok_or_else(|| "missing fallback firing".to_owned())?;
+    let (state, _) = admit(state, sink);
     let (state, sink_route) = finish(state, sink, "fallback");
     assert!(sink_route.commands.iter().any(|command| matches!(command, Command::Resolve { firing, groups, .. } if *firing == sink && groups.is_empty())));
     let (state, _) = apply_event(

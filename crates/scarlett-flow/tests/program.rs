@@ -1,6 +1,6 @@
-use scarlett_flow::expr::{Expr, parse};
+use scarlett_flow::expr::{parse, Expr};
 use scarlett_flow::program::Program;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn program(source: &str) -> Program {
     let expression = parse(source).unwrap_or_else(|error| panic!("parse {source:?}: {error}"));
@@ -121,7 +121,6 @@ fn compile_and_evaluation_errors_are_reported() {
     assert!(evaluate("inputs.items[-1]", &json!({"inputs": {"items": [1]}})).is_err());
 }
 
-
 const MAX_SERIALIZED_PAYLOAD: usize = 256 * 1024;
 
 fn string_with_serialized_len(length: usize) -> String {
@@ -142,10 +141,8 @@ fn string_with_serialized_len(length: usize) -> String {
 fn expression_payload_exact_limit_materializes_escaped_default() {
     let value = string_with_serialized_len(MAX_SERIALIZED_PAYLOAD);
     let context = json!({"inputs": {"value": value}});
-    assert_eq!(
-        serde_json::to_vec(&context["inputs"]["value"]).map(|bytes| bytes.len()),
-        Ok(MAX_SERIALIZED_PAYLOAD)
-    );
+    assert!(serde_json::to_vec(&context["inputs"]["value"])
+        .is_ok_and(|bytes| bytes.len() == MAX_SERIALIZED_PAYLOAD));
     assert_eq!(
         evaluate("default(inputs.missing, inputs.value)", &context),
         Ok(context["inputs"]["value"].clone())
@@ -156,10 +153,8 @@ fn expression_payload_exact_limit_materializes_escaped_default() {
 fn expression_payload_over_limit_returns_typed_error() {
     let value = string_with_serialized_len(MAX_SERIALIZED_PAYLOAD + 1);
     let context = json!({"inputs": {"value": value}});
-    assert_eq!(
-        serde_json::to_vec(&context["inputs"]["value"]).map(|bytes| bytes.len()),
-        Ok(MAX_SERIALIZED_PAYLOAD + 1)
-    );
+    assert!(serde_json::to_vec(&context["inputs"]["value"])
+        .is_ok_and(|bytes| bytes.len() == MAX_SERIALIZED_PAYLOAD + 1));
     assert!(evaluate("default(inputs.missing, inputs.value)", &context).is_err());
 }
 

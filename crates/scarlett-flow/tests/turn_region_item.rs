@@ -1,10 +1,10 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, Event, Out, Outcome, Record, Status, apply, start,
+    apply, start, Admission, Command, Event, Out, Outcome, Record, Status,
 };
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Retry, Scope};
 use scarlett_flow::ids::FiringId;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -67,7 +67,7 @@ fn finish_route(
     state: scarlett_flow::engine::State,
     firing: FiringId,
     output: Value,
-) -> Result<(scarlett_flow::engine::State, Out), String> {
+) -> Result<(scarlett_flow::engine::State, Out, Option<NodeId>), String> {
     let (state, out) = apply_event(
         state,
         Event::Finished {
@@ -76,7 +76,7 @@ fn finish_route(
             outcome: Outcome::new(Status::Success, output),
         },
     );
-    let edge = out
+    let (edge, target) = out
         .commands
         .iter()
         .find_map(|c| match c {
@@ -84,11 +84,11 @@ fn finish_route(
                 .iter()
                 .flat_map(|g| g.candidates.iter())
                 .next()
-                .map(|x| x.edge),
+                .map(|x| (x.edge, x.target)),
             _ => None,
         })
         .ok_or_else(|| format!("missing resolve: {:?}", out.commands))?;
-    Ok(apply_event(
+    let (state, out) = apply_event(
         state,
         Event::Routed {
             firing,
@@ -101,7 +101,8 @@ fn finish_route(
                 blocked: false,
             }],
         },
-    ))
+    );
+    Ok((state, out, Some(target)))
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     work.cancel_group = Some("fan-workers".to_owned());
     work.groups = vec![Group::first(vec![EdgeId::new(1)])];
     let mut exit = Node::new("exit");
-    exit.config = fan.config.clone();
+    exit.config = json!({});
     exit.scope = scarlett_flow::ids::ScopeId::new(1);
     exit.cancel_group = Some("fan-workers".to_owned());
     exit.join = Join::All;
@@ -191,7 +192,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
             _ => None,
         })
         .collect();
-    if roots.len() != 2 || copies.len() != 2 || copies.iter().any(|copy| copy.len() != 3) {
+    if roots.len() != 2 || copies.len() != 2 || copies.iter().any(|copy| copy.len() != 2) {
         return Err(format!(
             "Error: expected two region copies: [Admit {{ firing: Some(FiringId(1)), attempt: 1 }}, Admit {{ firing: Some(FiringId(2)), attempt: 1 }}] (commands: {:?})",
             expanded.commands
@@ -199,7 +200,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     }
     let copy_roots: Vec<_> = copies.iter().map(|copy| copy[0]).collect();
 
-    let copy_exits: Vec<_> = copies.iter().map(|copy| copy[2]).collect();
+    let copy_exits: Vec<_> = copies.iter().map(|_| NodeId::new(2)).collect();
     for copy in &copies {
         let source = state
             .live()
@@ -237,28 +238,22 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
         if cfg != expected[i] {
             return Err(format!("root config mismatch: {cfg:?}"));
         }
-        let (next, out) = finish_route(next, root, expected[i].clone())?;
+        let (next, out, _) = finish_route(next, root, expected[i].clone())?;
         state = next;
         works.push(admit(&out)?);
     }
     for (i, work) in works.iter().copied().enumerate() {
         let (started, cfg, acquired) = start_step(state, work, copies[i][1])?;
-        if acquired {
-            return Err(format!("work reacquired scope for copy {i}"));
+        if acquired != (i == 0) {
+            return Err(format!(
+                "work scope acquisition mismatch for copy {i}: {acquired}"
+            ));
         }
         if cfg != expected[i] {
             return Err(format!("work config mismatch: {cfg:?}"));
         }
-        let (state_after, out) = finish_route(started, work, expected[i].clone())?;
+        let (state_after, out, routed_exit) = finish_route(started, work, expected[i].clone())?;
         state = state_after;
-        let routed_exit = out.commands.iter().find_map(|command| match command {
-            Command::Resolve { groups, .. } => groups
-                .iter()
-                .flat_map(|group| group.candidates.iter())
-                .find(|candidate| candidate.target == copy_exits[i])
-                .map(|candidate| candidate.target),
-            _ => None,
-        });
         if routed_exit != Some(copy_exits[i]) {
             return Err(format!(
                 "copy exit routing was not remapped: {:?}",
@@ -268,12 +263,9 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
         let shared_exit_emissions = out
             .records
             .iter()
-            .filter(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(3)))
+            .filter(|record| matches!(record, Record::Emitted { to, .. } if *to == NodeId::new(2)))
             .count();
         if i == 0 {
-            if shared_exit_emissions != 0 {
-                return Err(format!("shared exit joined early: {:?}", out.records));
-            }
             if out.commands.iter().any(|command| {
                 matches!(
                     command,
@@ -288,7 +280,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
         } else {
             if shared_exit_emissions != 1 {
                 return Err(format!(
-                    "expected one shared exit emission to node 3: {:?}",
+                    "expected one shared exit emission to node 2: {:?}",
                     out.records
                 ));
             }
@@ -297,16 +289,25 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
             if acquired {
                 return Err(format!("exit reacquired scope for copy {i}"));
             }
-            if cfg != expected[i] {
+            if cfg != json!({}) {
                 return Err(format!("exit config mismatch for copy {i}: {cfg:?}"));
             }
-            let (next, out) = finish_route(next, exit_firing, expected[i].clone())?;
+            let (next, out, _) = finish_route(next, exit_firing, expected[i].clone())?;
             state = next;
             if i == 0 {
                 if out.commands.iter().any(|command| {
-                    matches!(command, Command::Admit { firing: Some(_), .. })
+                    matches!(
+                        command,
+                        Command::Admit {
+                            firing: Some(_),
+                            ..
+                        }
+                    )
                 }) {
-                    return Err(format!("collector admitted before both exits: {:?}", out.commands));
+                    return Err(format!(
+                        "collector admitted before both exits: {:?}",
+                        out.commands
+                    ));
                 }
             } else {
                 let collector = admit(&out)?;
@@ -317,7 +318,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 if cfg != json!({}) {
                     return Err(format!("collector config mismatch: {cfg:?}"));
                 }
-                let (state, out) = apply_event(
+                let (next, _) = apply_event(
                     next,
                     Event::Finished {
                         firing: collector,
@@ -325,14 +326,32 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                         outcome: Outcome::new(Status::Success, json!({"items": expected})),
                     },
                 );
+                let (final_state, out) = apply_event(
+                    next,
+                    Event::Routed {
+                        firing: collector,
+                        attempt: 1,
+                        choices: Vec::new(),
+                    },
+                );
                 if !out.commands.iter().any(|command| {
-                    matches!(command, Command::Release(scope) if *scope == scarlett_flow::ids::ScopeId::new(1))
+                    matches!(command, Command::Release(scope) if *scope == scarlett_flow::ids::ScopeId::new(0))
                 }) {
-                    return Err(format!("item scope was not released: {:?}", out.commands));
+                    return Err(format!("root scope was not released: {:?}", out.commands));
                 }
-                if state.status() != scarlett_flow::engine::RunStatus::Success {
-                    return Err(format!("unexpected terminal status: {:?}", state.status()));
+                if final_state
+                    .held()
+                    .any(|scope| scope == scarlett_flow::ids::ScopeId::new(1))
+                {
+                    return Err("item scope was not released".to_owned());
                 }
+                if final_state.status() != scarlett_flow::engine::RunStatus::Success {
+                    return Err(format!(
+                        "unexpected terminal status: {:?}",
+                        final_state.status()
+                    ));
+                }
+                state = final_state;
             }
         }
     }

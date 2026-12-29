@@ -395,9 +395,7 @@ impl State {
             self.open = self.open.saturating_add(1);
             match stage {
                 Stage::Running => self.running = self.running.saturating_add(1),
-                Stage::Routing => {
-                    self.pending_routes = self.pending_routes.saturating_add(1)
-                }
+                Stage::Routing => self.pending_routes = self.pending_routes.saturating_add(1),
                 Stage::Admitting | Stage::Waiting | Stage::Done => {}
             }
             if let Some(slot) = self.slots.get_mut(node.as_usize()) {

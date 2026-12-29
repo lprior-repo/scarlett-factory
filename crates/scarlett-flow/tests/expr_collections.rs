@@ -1,5 +1,5 @@
 use scarlett_flow::expr::{evaluate, parse};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn eval(source: &str, context: &Value) -> Result<Value, String> {
     let expression = parse(source)?;
@@ -91,7 +91,7 @@ fn sort_by_key_compound_mixed_values_is_exact_and_stable() {
     let context = json!({
         "params": {
             "items": [
-                {"id": "array-late", "key": ["group", 9007199254740993], "payload": "a"},
+                {"id": "array-late", "key": ["group", 9007199254740993u64], "payload": "a"},
                 {"id": "object-first", "key": {"kind": "object", "value": 1}, "payload": "b"},
                 {"id": "huge", "key": 9007199254740993u64, "payload": "c"},
                 {"id": "null", "key": null, "payload": "d"},
@@ -108,12 +108,12 @@ fn sort_by_key_compound_mixed_values_is_exact_and_stable() {
         Ok(json!([
             {"id": "null", "key": null, "payload": "d"},
             {"id": "missing", "payload": "e"},
-            {"id": "object-first", "key": {"kind": "object", "value": 1}, "payload": "b"},
-            {"id": "object-second", "key": {"value": 1, "kind": "object"}, "payload": "f"},
+            {"id": "huge", "key": 9007199254740993u64, "payload": "c"},
+            {"id": "huge-same", "key": 9007199254740993u64, "payload": "h"},
             {"id": "array-early", "key": ["group", 9007199254740992u64], "payload": "g"},
             {"id": "array-late", "key": ["group", 9007199254740993u64], "payload": "a"},
-            {"id": "huge", "key": 9007199254740993u64, "payload": "c"},
-            {"id": "huge-same", "key": 9007199254740993u64, "payload": "h"}
+            {"id": "object-first", "key": {"kind": "object", "value": 1}, "payload": "b"},
+            {"id": "object-second", "key": {"value": 1, "kind": "object"}, "payload": "f"}
         ]))
     );
 }

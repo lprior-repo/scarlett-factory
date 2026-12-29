@@ -125,11 +125,10 @@ fn oversized_started_payload_recycles_output_without_start_or_retained_data() ->
         ]
     );
     assert!(out.commands.is_empty());
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Host(Event::Started { .. })))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Host(Event::Started { .. }))));
     assert!(out.records.capacity() >= 2);
     Ok(())
 }
@@ -154,7 +153,13 @@ fn output_buffer_rejects_excess_payload_at_existing_limit() -> Result<(), String
     };
 
     let (_state, out) = apply(state, started, out);
-    assert_eq!(out.records, vec![Record::Host(Event::RejectedPayload)]);
+    assert_eq!(
+        out.records,
+        vec![
+            Record::Host(Event::RejectedPayload),
+            Record::Error(ErrorKind::Limit),
+        ]
+    );
     assert!(out.commands.is_empty());
     Ok(())
 }

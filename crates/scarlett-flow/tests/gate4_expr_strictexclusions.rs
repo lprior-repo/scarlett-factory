@@ -36,7 +36,7 @@ fn github_and_loose_comparison_functions_are_rejected_at_load() {
 }
 
 #[test]
-fn equality_is_exact_for_numbers_and_missing_strings() {
+fn equality_is_exact_for_numbers_and_missing_strings() -> Result<(), String> {
     let context = json!({"input": {"text": "1", "number": 1}});
     for source in [
         "input.number == 1",
@@ -46,8 +46,8 @@ fn equality_is_exact_for_numbers_and_missing_strings() {
         "input.missing == null",
         "input.missing != ''",
     ] {
-        let expression = parse(source).expect(source);
-        let program = Program::compile(&expression).expect(source);
+        let expression = parse(source).map_err(|error| error.to_string())?;
+        let program = Program::compile(&expression).map_err(|error| error.to_string())?;
         assert_eq!(
             evaluate(&expression, &context),
             program.evaluate(&context),
@@ -59,13 +59,14 @@ fn equality_is_exact_for_numbers_and_missing_strings() {
         ("input.number == '1'", false),
         ("input.missing == ''", false),
     ] {
-        let expression = parse(source).expect(source);
+        let expression = parse(source).map_err(|error| error.to_string())?;
         assert_eq!(
             evaluate(&expression, &context),
             Ok(json!(expected)),
             "{source}"
         );
     }
+    Ok(())
 }
 
 #[test]

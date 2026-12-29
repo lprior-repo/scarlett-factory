@@ -1,6 +1,6 @@
 use scarlett_flow::{
     check,
-    engine::{Admission, Command, ErrorKind, Event, Out, Record, RunStatus, apply, start},
+    engine::{apply, start, Admission, Command, ErrorKind, Event, Out, Record, RunStatus},
     graph::{Graph, Node, NodeId},
     ids::{EdgeId, FiringId, ScopeId},
 };
@@ -51,7 +51,11 @@ fn admission_before_start_is_recorded_and_rejected_without_starting_run() -> Res
 #[test]
 fn error_end_terminates_turn_with_error_outcome_and_no_further_steps() -> Result<(), String> {
     let state = start(checked_graph()?);
-    let (state, out) = apply(state, started(json!({"params": {"value": "input"}})), Out::default());
+    let (state, out) = apply(
+        state,
+        started(json!({"params": {"value": "input"}})),
+        Out::default(),
+    );
     let (state, out) = apply(
         state,
         Event::Admitted {
@@ -91,6 +95,15 @@ fn error_end_terminates_turn_with_error_outcome_and_no_further_steps() -> Result
         out,
     );
 
+    let (state, out) = apply(
+        state,
+        Event::Routed {
+            firing: FiringId::new(1),
+            attempt: 1,
+            choices: Vec::new(),
+        },
+        out,
+    );
     assert_eq!(state.status(), RunStatus::Failed);
     assert!(state.finished());
     assert!(out.commands.iter().any(|command| matches!(
@@ -100,7 +113,10 @@ fn error_end_terminates_turn_with_error_outcome_and_no_further_steps() -> Result
             ..
         }
     )));
-    assert!(!out.commands.iter().any(|command| matches!(command, Command::Start { .. })));
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Start { .. })));
     Ok(())
 }
 

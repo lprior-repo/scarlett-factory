@@ -1,6 +1,6 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, Event, Out, Outcome, Record, Status, apply, start,
+    apply, start, Admission, Command, Event, Out, Outcome, Record, Status,
 };
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
@@ -82,7 +82,7 @@ fn admitted_ids(out: &Out) -> Vec<FiringId> {
         .collect()
 }
 
-fn candidate_edge(out: &Out) -> EdgeId {
+fn candidate_edge(out: &Out) -> Result<EdgeId, String> {
     out.commands
         .iter()
         .find_map(|command| match command {
@@ -93,7 +93,7 @@ fn candidate_edge(out: &Out) -> EdgeId {
                 .map(|candidate| candidate.edge),
             _ => None,
         })
-        .expect("resolve candidate")
+        .ok_or_else(|| "resolve candidate".to_owned())
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
             json!({"items": [if index == 0 { "red" } else { "blue" }]}),
         );
         state = next;
-        let (next, out) = route(state, *firing, candidate_edge(&out));
+        let (next, out) = route(state, *firing, candidate_edge(&out)?);
         state = next;
         let work_firing = admitted_ids(&out)
             .into_iter()
@@ -201,7 +201,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
             json!({"branch": if index == 0 { "red" } else { "blue" }}),
         );
         state = next;
-        let (next, out) = route(state, work_firing, candidate_edge(&out));
+        let (next, out) = route(state, work_firing, candidate_edge(&out)?);
         state = next;
         exits.extend(admitted_ids(&out));
     }
@@ -236,7 +236,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
     state = started(state, exit_firing);
     let (next, out) = finished(state, exit_firing, json!({"branch": "joined"}));
     state = next;
-    let (next, out) = route(state, exit_firing, candidate_edge(&out));
+    let (next, out) = route(state, exit_firing, candidate_edge(&out)?);
     state = next;
     let downstream_firing = admitted_ids(&out)
         .into_iter()

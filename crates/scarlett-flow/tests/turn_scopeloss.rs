@@ -126,11 +126,10 @@ fn failed_scope_is_informational_before_step_started_and_all_workers_finish() ->
             },
             Out::default(),
         );
-        assert!(
-            out.commands
-                .iter()
-                .all(|command| { !matches!(command, Command::Start { .. } | Command::Acquire(_)) })
-        );
+        assert!(out
+            .commands
+            .iter()
+            .all(|command| { !matches!(command, Command::Start { .. } | Command::Acquire(_)) }));
         s = next;
     }
     assert_eq!(
@@ -218,12 +217,10 @@ fn scope_failure_after_step_started_is_log_only_and_workers_finish() -> Result<(
             },
             Out::default(),
         );
-        assert!(
-            routed_out
-                .commands
-                .iter()
-                .all(|command| { !matches!(command, Command::Start { .. } | Command::Acquire(_)) })
-        );
+        assert!(routed_out
+            .commands
+            .iter()
+            .all(|command| { !matches!(command, Command::Start { .. } | Command::Acquire(_)) }));
         if id == 1 {
             assert!(next.held().any(|scope| scope == ScopeId::new(1)));
         }
@@ -244,7 +241,10 @@ fn scope_failure_after_step_started_is_log_only_and_workers_finish() -> Result<(
         s.result(NodeId::new(2)).map(|r| r.status),
         Some(Status::Success)
     );
-    assert_eq!(s.held().filter(|scope| **scope == ScopeId::new(1)).count(), 0);
+    assert_eq!(
+        s.held().filter(|scope| *scope == ScopeId::new(1)).count(),
+        0
+    );
     assert_eq!(s.status(), RunStatus::Success);
     Ok(())
 }

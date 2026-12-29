@@ -47,11 +47,10 @@ fn admit_copy(mut state: State, id: FiringId, mut out: Out) -> (State, Out) {
         },
         out,
     );
-    assert!(
-        out.commands
-            .iter()
-            .any(|command| { matches!(command, Command::Start { firing, .. } if *firing == id) })
-    );
+    assert!(out
+        .commands
+        .iter()
+        .any(|command| { matches!(command, Command::Start { firing, .. } if *firing == id) }));
     assert!(state.held().any(|scope| scope == ScopeId::new(0)));
     (state, out)
 }
@@ -171,6 +170,20 @@ fn failing_child_propagates_failure_to_fan_group() -> Result<(), String> {
         },
         out,
     );
+    let entries: Vec<NodeId> = out
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Expanded { copies, .. } => Some(
+                copies
+                    .iter()
+                    .filter_map(|member| member.first().copied())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .ok_or_else(|| "missing expansion record".to_owned())?;
+    assert_eq!(entries.len(), 2);
     let copies: Vec<FiringId> = out
         .commands
         .iter()
@@ -221,10 +234,13 @@ fn failing_child_propagates_failure_to_fan_group() -> Result<(), String> {
         },
         out,
     );
-    let fan_result = state
-        .result(NodeId::new(0))
-        .ok_or_else(|| "missing failed fan result".to_owned())?;
-    assert_eq!(fan_result.status, Status::Failure);
+    for entry in &entries {
+        let result = state
+            .result(*entry)
+            .ok_or_else(|| "missing failed fan result".to_owned())?;
+        assert_eq!(result.status, Status::Failure);
+    }
+    assert_eq!(state.status(), RunStatus::Failed);
     Ok(())
 }
 
@@ -294,18 +310,14 @@ fn tolerated_failure_leaves_sibling_running() -> Result<(), String> {
         },
         next_out,
     );
-    assert!(
-        !out_after_first
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::FailFast(_)))
-    );
-    assert!(
-        !out_after_first
-            .commands
-            .iter()
-            .any(|command| matches!(command, Command::Control { .. }))
-    );
+    assert!(!out_after_first
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::FailFast(_))));
+    assert!(!out_after_first
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Control { .. })));
     let first_edge = out_after_first
         .commands
         .iter()
@@ -417,23 +429,17 @@ fn tolerated_failure_leaves_sibling_running() -> Result<(), String> {
     assert_eq!(sibling_result.status, Status::Success);
     assert!(final_state.errors().is_empty());
     assert_eq!(final_state.status(), RunStatus::Success);
-    assert!(
-        !final_out
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
-    assert!(
-        !final_out
-            .records
-            .iter()
-            .any(|record| matches!(record, Record::FailFast(_)))
-    );
-    assert!(
-        !final_out
-            .commands
-            .iter()
-            .any(|command| matches!(command, Command::Control { .. }))
-    );
+    assert!(!final_out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
+    assert!(!final_out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::FailFast(_))));
+    assert!(!final_out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Control { .. })));
     Ok(())
 }

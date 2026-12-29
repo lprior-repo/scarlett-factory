@@ -199,11 +199,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
         out.records[0],
         Record::Host(Event::Started { .. })
     ));
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     assert!(out.commands.iter().any(|command| matches!(
         command,
         Command::Admit {
@@ -220,11 +219,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
             decision: Admission::Admit,
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     let (state, out) = apply_event(
         state,
         Event::Admitted {
@@ -233,11 +231,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
             decision: Admission::Admit,
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     let (state, _) = apply_event(
         state,
         Event::StepStarted {
@@ -267,11 +264,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
             }],
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     let (state, out) = apply_event(
         state,
         Event::Admitted {
@@ -280,11 +276,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
             decision: Admission::Admit,
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     let (state, _) = apply_event(
         state,
         Event::StepStarted {
@@ -308,11 +303,10 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
             choices: Vec::new(),
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     assert_eq!(
         state.result(NodeId::new(1)).map(|result| result.status),
         Some(Status::Success)
@@ -383,11 +377,10 @@ fn false_expression_guard_emits_skipped_with_exact_input_payload() -> Result<(),
             }],
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     assert_eq!(
         state.result(NodeId::new(1)).map(|result| result.status),
         Some(Status::Skipped)
@@ -448,11 +441,10 @@ fn status_input_from_non_current_attempt_is_ignored() -> Result<(), String> {
             outcome: Outcome::new(Status::Failure, json!({"stale": true})),
         },
     );
-    assert!(
-        stale.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(stale
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     let (state, _) = apply_event(
         state,
         Event::Finished {
@@ -475,18 +467,17 @@ fn status_input_from_non_current_attempt_is_ignored() -> Result<(), String> {
             }],
         },
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .all(|record| !matches!(record, Record::Error(_))));
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| result.status),
+        state.result(NodeId::new(0)).map(|result| result.status),
         Some(Status::Success)
     );
     assert_eq!(
         state
-            .result(NodeId::new(1))
+            .result(NodeId::new(0))
             .map(|result| result.output.clone()),
         Some(json!({"current": true}))
     );

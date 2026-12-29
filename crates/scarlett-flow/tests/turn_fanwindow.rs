@@ -1,5 +1,5 @@
 use scarlett_flow::check::check;
-use scarlett_flow::engine::{Command, Event, Out, Record, apply, start};
+use scarlett_flow::engine::{apply, start, Command, Event, Out, Record};
 use scarlett_flow::graph::{Edge, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::json;
@@ -393,7 +393,7 @@ fn concurrently_active_copies_keep_the_same_generation() -> Result<(), String> {
         },
         Out::default(),
     );
-    let (state, _) = apply(
+    let (state, finished) = apply(
         state,
         Event::Finished {
             firing: FiringId::new(1),
@@ -405,6 +405,20 @@ fn concurrently_active_copies_keep_the_same_generation() -> Result<(), String> {
         },
         Out::default(),
     );
+    let edge = finished
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Resolve {
+                firing: id, groups, ..
+            } if *id == FiringId::new(1) => groups
+                .iter()
+                .flat_map(|group| group.candidates.iter())
+                .map(|candidate| candidate.edge)
+                .next(),
+            _ => None,
+        })
+        .ok_or_else(|| format!("copy resolve proposal missing: {:?}", finished.commands))?;
     let (state, out) = apply(
         state,
         Event::Routed {
@@ -412,7 +426,7 @@ fn concurrently_active_copies_keep_the_same_generation() -> Result<(), String> {
             attempt: 1,
             choices: vec![scarlett_flow::engine::Choice {
                 group: 0,
-                edge: Some(EdgeId::new(0)),
+                edge: Some(edge),
                 draw: None,
                 reason: None,
                 blocked: false,

@@ -23,7 +23,11 @@ impl Context<'_> {
             "input" | "token" => self
                 .tokens
                 .first()
-                .map_or(Value::Null, |token| token.payload.clone()),
+                .map(|token| token.payload.clone())
+                .filter(|payload| !payload.is_null())
+                .or_else(|| self.state.context.get("input").cloned())
+                .or_else(|| self.outcome.map(|outcome| outcome.output.clone()))
+                .unwrap_or(Value::Null),
             "inputs" => Value::Array(
                 self.tokens
                     .iter()
@@ -81,7 +85,15 @@ impl Context<'_> {
             "input" | "token" => self
                 .tokens
                 .first()
-                .and_then(|token| token.payload.get(field)),
+                .filter(|token| !token.payload.is_null())
+                .and_then(|token| token.payload.get(field))
+                .or_else(|| {
+                    self.state
+                        .context
+                        .get("input")
+                        .and_then(|value| value.get(field))
+                })
+                .or_else(|| self.outcome.and_then(|outcome| outcome.output.get(field))),
             _ => return None,
         };
         Some(value.cloned().unwrap_or(Value::Null))

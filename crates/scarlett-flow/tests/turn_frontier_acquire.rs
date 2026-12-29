@@ -1,6 +1,6 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, ErrorKind, Event, Out, Record, RunStatus, Target, apply, start,
+    apply, start, Admission, Command, ErrorKind, Event, Out, Record, RunStatus, Target,
 };
 use scarlett_flow::graph::{Graph, Node, Scope};
 use scarlett_flow::ids::{FiringId, NodeId, ScopeId};
@@ -233,11 +233,10 @@ fn overflowing_second_admission_releases_only_the_held_scope() -> Result<(), Str
             .count(),
         1
     );
-    assert!(
-        out.commands
-            .iter()
-            .all(|command| { !matches!(command, Command::Acquire(_) | Command::Start { .. }) })
-    );
+    assert!(out
+        .commands
+        .iter()
+        .all(|command| { !matches!(command, Command::Acquire(_) | Command::Start { .. }) }));
     assert_eq!(
         out.commands
             .iter()
@@ -254,19 +253,65 @@ fn overflowing_second_admission_releases_only_the_held_scope() -> Result<(), Str
     Ok(())
 }
 
-
 #[test]
 fn kill_drops_held_scope_without_acquiring_next_entry() -> Result<(), String> {
     let (mut state, _) = begin(two_entry_graph()?);
-    let (next, out) = apply(state, Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit }, Out::default());
+    let (next, out) = apply(
+        state,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
     state = next;
     assert_eq!(out.commands.len(), 2);
-    let (state, out) = apply(state, Event::Admitted { firing: Some(FiringId::new(1)), attempt: 1, decision: Admission::Admit }, Out::default());
+    let (state, out) = apply(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
     assert!(state.held().any(|scope| scope == ScopeId::new(0)));
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Acquire(scope) if *scope == ScopeId::new(0))));
+    assert!(out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Acquire(scope) if *scope == ScopeId::new(0))));
+    let (state, _) = apply(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(1),
+            attempt: 1,
+        },
+        Out::default(),
+    );
     let (state, out) = apply(state, Event::Kill(Target::Root), Out::default());
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Control { firing, control } if *firing == FiringId::new(1) && matches!(control, scarlett_flow::engine::Control::Kill))));
+    assert!(out
+        .commands
+        .iter()
+        .all(|command| !matches!(command, Command::Acquire(scope) if *scope == ScopeId::new(1))));
+    assert!(state.held().any(|scope| scope == ScopeId::new(0)));
+    let (state, finished) = apply(
+        state,
+        Event::Finished {
+            firing: FiringId::new(1),
+            attempt: 1,
+            outcome: scarlett_flow::engine::Outcome::new(
+                scarlett_flow::engine::Status::Cancelled,
+                json!(null),
+            ),
+        },
+        Out::default(),
+    );
     assert!(state.held().next().is_none());
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Release(scope) if *scope == ScopeId::new(0))));
-    assert!(out.commands.iter().all(|command| !matches!(command, Command::Acquire(scope) if *scope == ScopeId::new(1))));
+    assert!(finished
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Release(scope) if *scope == ScopeId::new(0))));
     Ok(())
 }

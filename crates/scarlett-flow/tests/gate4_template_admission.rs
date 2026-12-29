@@ -42,7 +42,7 @@ fn prefixed_multiple_interpolations_reject_an_unknown_second_root() {
 }
 
 #[test]
-fn quoted_delimiters_and_multiple_sources_compile_and_evaluate() {
+fn quoted_delimiters_and_multiple_sources_compile_and_evaluate() -> Result<(), String> {
     let mut graph = base_graph();
     let quoted = "${{ params.label + \"}}\" }}";
     let arithmetic = "${{ params.amount + 2 }}";
@@ -52,7 +52,8 @@ fn quoted_delimiters_and_multiple_sources_compile_and_evaluate() {
         "repeat": arithmetic
     });
 
-    let checked = check(graph).expect("quoted delimiters and valid sources should admit");
+    let checked =
+        check(graph).map_err(|_| "quoted delimiters and valid sources should admit".to_owned())?;
     assert_eq!(checked.programs().len(), 2);
     assert_eq!(
         checked
@@ -68,6 +69,7 @@ fn quoted_delimiters_and_multiple_sources_compile_and_evaluate() {
             .and_then(|program| program.evaluate(&json!({"params": {"amount": 40}})).ok()),
         Some(json!(42))
     );
+    Ok(())
 }
 
 #[test]
@@ -116,23 +118,27 @@ fn invalid_fanout_item_expression_is_rejected() {
 }
 
 #[test]
-fn identical_sources_are_interned_and_compiled_program_evaluates() {
+fn identical_sources_are_interned_and_compiled_program_evaluates() -> Result<(), String> {
     let mut graph = base_graph();
     let source = "${{ params.amount + 2 }}";
     graph.nodes[0].condition = Some(source.to_owned());
     graph.nodes[0].config = json!({"nested": {"value": source}});
 
-    let checked = check(graph).expect("valid expressions should admit");
+    let checked = check(graph).map_err(|_| "valid expressions should admit".to_owned())?;
     assert_eq!(checked.programs().len(), 1);
-    let program = checked.programs().get(source).expect("source is compiled");
+    let program = checked
+        .programs()
+        .get(source)
+        .ok_or_else(|| "source is compiled".to_owned())?;
     assert_eq!(
         program.evaluate(&json!({"params": {"amount": 40}})),
         Ok(json!(42))
     );
+    Ok(())
 }
 
 #[test]
-fn valid_arm_map_when_and_rank_are_compiled() {
+fn valid_arm_map_when_and_rank_are_compiled() -> Result<(), String> {
     let mut graph = base_graph();
     graph.edges[0].map = Some("${{ params.value }}".to_owned());
     graph.edges[0].when = Some("${{ params.enabled }}".to_owned());
@@ -145,7 +151,7 @@ fn valid_arm_map_when_and_rank_are_compiled() {
         fallthrough_error: false,
     }];
 
-    let checked = check(graph).expect("valid arm expressions should admit");
+    let checked = check(graph).map_err(|_| "valid arm expressions should admit".to_owned())?;
     assert_eq!(checked.programs().len(), 3);
     assert_eq!(
         checked
@@ -154,4 +160,5 @@ fn valid_arm_map_when_and_rank_are_compiled() {
             .and_then(|p| p.evaluate(&json!({"params": {"value": "mapped"}})).ok()),
         Some(json!("mapped"))
     );
+    Ok(())
 }

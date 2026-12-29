@@ -34,6 +34,27 @@ pub enum QueueError {
     },
 }
 
+impl std::fmt::Display for QueueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Full { capacity } => write!(f, "action queue full (capacity {})", capacity.get()),
+            Self::InvalidCapacity { requested, reason } => match reason {
+                InvalidQueueCapacity::Zero => {
+                    write!(f, "invalid action queue capacity {requested}: zero")
+                }
+                InvalidQueueCapacity::AboveMaximum { maximum } => {
+                    write!(
+                        f,
+                        "invalid action queue capacity {requested}: above maximum {maximum}"
+                    )
+                }
+            },
+        }
+    }
+}
+
+impl std::error::Error for QueueError {}
+
 #[derive(Debug, Clone)]
 pub struct BoundedQueue<T> {
     items: VecDeque<T>,
@@ -123,7 +144,7 @@ fn parse_capacity(capacity: usize) -> Result<QueueCapacity, QueueError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundedQueue, InvalidQueueCapacity, MAX_ACTION_QUEUE_CAPACITY, QueueError};
+    use super::{BoundedQueue, InvalidQueueCapacity, QueueError, MAX_ACTION_QUEUE_CAPACITY};
 
     #[test]
     fn capacity_is_checked() {

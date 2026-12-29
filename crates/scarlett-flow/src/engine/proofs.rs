@@ -223,7 +223,6 @@ fn proof_delivery_sequence_fences_firing_and_budget() {
     }
 }
 
-
 #[kani::proof]
 fn proof_fired_insert_contains_bounded_generations() {
     let inline: u32 = kani::any();
@@ -236,12 +235,18 @@ fn proof_fired_insert_contains_bounded_generations() {
     let mut fired = Fired::default();
     kani::assert(fired.is_empty(), "new fired set is not empty");
     fired.insert(inline);
-    kani::assert(fired.contains(&inline), "inline generation was not inserted");
+    kani::assert(
+        fired.contains(&inline),
+        "inline generation was not inserted",
+    );
     fired.insert(inline);
     kani::assert(fired.contains(&inline), "duplicate inline insert was lost");
     fired.insert(higher);
     kani::assert(fired.contains(&inline), "inline generation was lost");
-    kani::assert(fired.contains(&higher), "higher generation was not inserted");
+    kani::assert(
+        fired.contains(&higher),
+        "higher generation was not inserted",
+    );
     kani::assert(
         fired.contains(&probe) == (probe == inline || probe == higher),
         "contains reports an uninserted generation",

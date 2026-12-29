@@ -32,6 +32,11 @@ pub(super) fn started(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
 }
 
 pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outcome, o: &mut Out) {
+    if let Some(firing) = s.firing(id) {
+        if attempt == 0 && firing.attempt != 0 {
+            return;
+        }
+    }
     if !valid(s, id, attempt, o) {
         return;
     }
@@ -41,6 +46,10 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
     else {
         return;
     };
+    if stage == Stage::Waiting {
+        s.error(ErrorKind::UnexpectedRetry, o);
+        return;
+    }
     if stage != Stage::Running {
         s.error(ErrorKind::AfterFinish, o);
         return;

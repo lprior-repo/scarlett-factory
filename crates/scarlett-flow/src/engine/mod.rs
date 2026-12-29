@@ -21,9 +21,9 @@ pub use state::State;
 
 mod protocol;
 
-use crate::CheckedGraph;
 use crate::graph::*;
 use crate::ids::{FiringId, NodeId};
+use crate::CheckedGraph;
 use serde_json::Value;
 use state::{Band, Firing, Phase, Stage};
 pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
@@ -50,7 +50,14 @@ pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
                 Some(item) if item.killed => ErrorKind::UnknownDecision,
                 _ => ErrorKind::AfterFinish,
             },
-            Event::Admitted { .. } => ErrorKind::AlreadyFinished,
+            Event::Admitted { firing: None, .. } => {
+                if state.firings.is_empty() {
+                    ErrorKind::AfterFinish
+                } else {
+                    ErrorKind::AlreadyFinished
+                }
+            }
+            Event::Admitted { .. } => ErrorKind::AfterFinish,
             _ => ErrorKind::AfterFinish,
         };
         out.records.push(Record::Host(event));

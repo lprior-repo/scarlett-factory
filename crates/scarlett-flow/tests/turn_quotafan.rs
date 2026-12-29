@@ -1,8 +1,10 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus, Status, apply, start,
+    apply, start, Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus, Status,
 };
-use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
+use scarlett_flow::graph::{
+    Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope, ScopeId,
+};
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::limits::MAX_GRAPH_NODES;
 use serde_json::json;
@@ -120,19 +122,17 @@ fn fanout_growth_limit_is_atomic_and_does_not_admit_copies() -> Result<(), Strin
         },
     );
 
-    assert!(
-        out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(ErrorKind::Limit)))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(ErrorKind::Limit))));
     assert_eq!(state.errors().last(), Some(&ErrorKind::Limit));
     assert_eq!(state.live().counters(), before);
     assert_eq!(state.live().graph().nodes.len(), before_nodes);
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Expanded { .. }))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Expanded { .. })));
     assert!(!out.commands.iter().any(|command| matches!(
         command,
         Command::Admit {
@@ -154,17 +154,42 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     let items = (0..4).map(|value| json!(value)).collect::<Vec<_>>();
     let mut state = start(graph()?);
     let mut records = 0usize;
-    let (next, out) = event(state, Event::Started { context: json!({}), entry: None, execution: 1, max_executions: 1 });
+    let (next, out) = event(
+        state,
+        Event::Started {
+            context: json!({}),
+            entry: None,
+            execution: 1,
+            max_executions: 1,
+        },
+    );
     state = next;
     records += out.records.len();
-    let (next, out) = event(state, Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit });
+    let (next, out) = event(
+        state,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+    );
     state = next;
     records += out.records.len();
     let firing = match out.commands.as_slice() {
-        [Command::Admit { firing: Some(firing), attempt: 1 }] => *firing,
+        [Command::Admit {
+            firing: Some(firing),
+            attempt: 1,
+        }] => *firing,
         commands => return Err(format!("unexpected admission commands: {commands:?}")),
     };
-    let (next, out) = event(state, Event::Admitted { firing, attempt: 1, decision: Admission::Admit });
+    let (next, out) = event(
+        state,
+        Event::Admitted {
+            firing: Some(firing),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+    );
     state = next;
     records += out.records.len();
     if !out.commands.iter().any(|command| matches!(command, Command::Start { firing: actual, node, .. } if *actual == firing && *node == NodeId::new(0))) {
@@ -174,8 +199,20 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     state = next;
     records += out.records.len();
     while records + 4 <= scarlett_flow::limits::MAX_LOG_RECORDS {
-        let (next, out) = event(state, Event::Progress { firing, attempt: 1, value: json!(null) });
-        if out.records.len() != 1 || out.commands.iter().any(|command| matches!(command, Command::Finish { .. } | Command::Start { .. })) {
+        let (next, out) = event(
+            state,
+            Event::Progress {
+                firing,
+                attempt: 1,
+                value: json!(null),
+            },
+        );
+        if out.records.len() != 1
+            || out
+                .commands
+                .iter()
+                .any(|command| matches!(command, Command::Finish { .. } | Command::Start { .. }))
+        {
             return Err(format!("unexpected progress frontier output: {out:?}"));
         }
         state = next;
@@ -184,7 +221,14 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     if records != scarlett_flow::limits::MAX_LOG_RECORDS - 3 {
         return Err(format!("unexpected pre-finish record count: {records}"));
     }
-    let (next, out) = event(state, Event::Finished { firing, attempt: 1, outcome: Outcome::new(Status::Success, json!({"items": items})) });
+    let (next, out) = event(
+        state,
+        Event::Finished {
+            firing,
+            attempt: 1,
+            outcome: Outcome::new(Status::Success, json!({"items": items})),
+        },
+    );
     state = next;
     records += out.records.len();
     if out.records.len() != 1 {
@@ -192,19 +236,45 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     }
     let before = state.live().counters();
     let before_nodes = state.live().graph().nodes.len();
-    let routed = Event::Routed { firing, attempt: 1, choices: vec![scarlett_flow::engine::Choice { group: 0, edge: Some(EdgeId::new(0)), draw: None, reason: None, blocked: false }] };
+    let routed = Event::Routed {
+        firing,
+        attempt: 1,
+        choices: vec![scarlett_flow::engine::Choice {
+            group: 0,
+            edge: Some(EdgeId::new(0)),
+            draw: None,
+            reason: None,
+            blocked: false,
+        }],
+    };
     let (state, out) = event(state, routed.clone());
     if records + out.records.len() != scarlett_flow::limits::MAX_LOG_RECORDS
         || out.records.as_slice() != [Record::Host(routed), Record::Error(ErrorKind::Limit)]
         || state.live().counters() != before
         || state.live().graph().nodes.len() != before_nodes
         || !(0..3).all(|node| state.live().active(NodeId::new(node)))
-        || out.records.iter().any(|record| matches!(record, Record::Expanded { .. }))
-        || out.commands.iter().any(|command| matches!(command, Command::Admit { .. } | Command::Start { .. }))
-        || out.commands != vec![Command::Finish { status: scarlett_flow::engine::RunStatus::Failed, restart: None, never_ran: vec![NodeId::new(1), NodeId::new(2)] }]
+        || out
+            .records
+            .iter()
+            .any(|record| matches!(record, Record::Expanded { .. }))
+        || out
+            .commands
+            .iter()
+            .any(|command| matches!(command, Command::Admit { .. } | Command::Start { .. }))
+        || out.commands
+            != vec![
+                Command::Release(ScopeId::new(0)),
+                Command::Finish {
+                    status: scarlett_flow::engine::RunStatus::Failed,
+                    restart: None,
+                    never_ran: vec![NodeId::new(1), NodeId::new(2)],
+                },
+            ]
         || state.status() != scarlett_flow::engine::RunStatus::Failed
     {
-        return Err(format!("unexpected quota fallback: records={records}, out={out:?}"));
+        return Err(format!(
+            "unexpected quota fallback: records={records}, out={out:?}"
+        ));
     }
     Ok(())
 }

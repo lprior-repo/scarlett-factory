@@ -17,8 +17,10 @@ fn admitted_graph() -> Graph {
     }
 }
 
-fn live_graph() -> LiveGraph {
-    LiveGraph::new(check(admitted_graph()).expect("fixture graph is valid"))
+fn live_graph() -> Result<LiveGraph, Box<dyn std::error::Error>> {
+    Ok(LiveGraph::new(
+        check(admitted_graph()).map_err(|issues| format!("{issues:?}"))?,
+    ))
 }
 
 fn nested_growth() -> Growth {
@@ -50,11 +52,12 @@ fn nested_growth() -> Growth {
 }
 
 #[test]
-fn growth_accepts_nested_scope_subtree_and_cross_references() {
-    let mut live = live_graph();
+fn growth_accepts_nested_scope_subtree_and_cross_references(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_graph()?;
 
     live.grow(nested_growth())
-        .expect("nested scopes and their node references are valid");
+        .map_err(|issues| format!("{issues:?}"))?;
 
     assert_eq!(live.graph().scopes.len(), 3);
     assert_eq!(live.graph().scopes[1].parent, Some(ScopeId::new(0)));
@@ -68,13 +71,15 @@ fn growth_accepts_nested_scope_subtree_and_cross_references() {
     assert_eq!(live.graph().edges[3].from, NodeId::new(3));
     assert_eq!(live.graph().edges[3].to, NodeId::new(1));
     assert_eq!(live.counters(), (4, 4, 3));
+    Ok(())
 }
 
 #[test]
-fn reused_name_in_later_growth_rejects_without_partial_rebinding() {
-    let mut live = live_graph();
+fn reused_name_in_later_growth_rejects_without_partial_rebinding(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut live = live_graph()?;
     live.grow(nested_growth())
-        .expect("first growth establishes the nested subtree");
+        .map_err(|issues| format!("{issues:?}"))?;
     let before_graph = live.graph().clone();
     let before_counters = live.counters();
     let before_active = [
@@ -114,4 +119,5 @@ fn reused_name_in_later_growth_rejects_without_partial_rebinding() {
         ],
         before_active
     );
+    Ok(())
 }

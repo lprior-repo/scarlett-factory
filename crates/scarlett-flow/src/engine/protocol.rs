@@ -95,8 +95,8 @@ mod tests {
         outcome.metrics = metrics;
         outcome.original = Some(Box::new(original.clone()));
 
-        let encoded = serde_json::to_value(&outcome).expect("outcome serialization");
-        let decoded: Outcome = serde_json::from_value(encoded).expect("outcome deserialization");
+        let encoded = serde_json::to_value(&outcome)?;
+        let decoded: Outcome = serde_json::from_value(encoded)?;
 
         assert_eq!(decoded, outcome);
         assert_eq!(decoded.original, outcome.original);

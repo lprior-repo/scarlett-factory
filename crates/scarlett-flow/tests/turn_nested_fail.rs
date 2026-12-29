@@ -1,6 +1,6 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    Admission, Command, Control, Event, Out, Outcome, Record, Status, apply, start,
+    apply, start, Admission, Command, Control, Event, Out, Outcome, Record, Status,
 };
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::FiringId;
@@ -57,7 +57,7 @@ fn graph(body_tolerates_failure: bool) -> Result<scarlett_flow::CheckedGraph, St
     check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))
 }
 
-fn proposed_edge(out: &Out) -> EdgeId {
+fn proposed_edge(out: &Out) -> Result<EdgeId, String> {
     out.commands
         .iter()
         .find_map(|command| match command {
@@ -68,7 +68,7 @@ fn proposed_edge(out: &Out) -> EdgeId {
                 .next(),
             _ => None,
         })
-        .expect("resolve command must propose an edge")
+        .ok_or_else(|| "resolve command must propose an edge".to_owned())
 }
 
 fn admitted(
@@ -167,7 +167,7 @@ fn nested_body_fixtures(
             attempt: 1,
             choices: vec![scarlett_flow::engine::Choice {
                 group: 0,
-                edge: Some(proposed_edge(&finished_outer)),
+                edge: Some(proposed_edge(&finished_outer)?),
                 draw: None,
                 reason: None,
                 blocked: false,
@@ -179,12 +179,7 @@ fn nested_body_fixtures(
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Expanded {
-                node,
-                copies,
-                items,
-                ..
-            } if *node == NodeId::new(1) => Some((copies.clone(), items.clone())),
+            Record::Expanded { copies, items, .. } => Some((copies.clone(), items.clone())),
             _ => None,
         })
         .ok_or_else(|| "inner expansion missing".to_owned())?;
@@ -193,7 +188,8 @@ fn nested_body_fixtures(
     assert_ne!(inner_expansion[0], inner_expansion[1]);
     assert_ne!(inner_expansion[0][0], inner_expansion[1][0]);
     assert!(inner_expansion.iter().all(|copy| {
-        copy.iter().all(|node| expanded.iter().all(|outer| !outer.contains(node)))
+        copy.iter()
+            .all(|node| expanded.iter().all(|outer| !outer.contains(node)))
     }));
     let mut inners = routed
         .commands
@@ -225,7 +221,7 @@ fn nested_body_fixtures(
                 attempt: 1,
                 choices: vec![scarlett_flow::engine::Choice {
                     group: 0,
-                    edge: Some(proposed_edge(&inner_out)),
+                    edge: Some(proposed_edge(&inner_out)?),
                     draw: None,
                     reason: None,
                     blocked: false,
@@ -293,11 +289,10 @@ fn untolerated_nested_failure_fail_fast_once_cancels_running_sibling() -> Result
         1
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Control { firing, control: Control::Cancel } if *firing == bodies[1])));
-    assert!(
-        !out.commands
-            .iter()
-            .any(|command| matches!(command, Command::Admit { .. }))
-    );
+    assert!(!out
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Admit { .. })));
     Ok(())
 }
 
@@ -321,11 +316,10 @@ fn tolerated_nested_failure_does_not_fail_fast_or_cancel_sibling() -> Result<(),
         },
         Out::default(),
     );
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::FailFast(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::FailFast(_))));
     assert!(!out.commands.iter().any(|command| matches!(command, Command::Control { firing, control: Control::Cancel } if *firing == bodies[1])));
     Ok(())
 }

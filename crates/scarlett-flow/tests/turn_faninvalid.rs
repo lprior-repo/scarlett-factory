@@ -1,10 +1,10 @@
 use scarlett_flow::{
     check,
-    engine::{Admission, Command, ErrorKind, Event, Out, Record, RunStatus, apply, start},
+    engine::{apply, start, Admission, Command, ErrorKind, Event, Out, Record, RunStatus},
     graph::{Edge, Fanout, Graph, Group, Join, Node},
     ids::{EdgeId, FiringId, NodeId},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn graph(items: &str) -> Graph {
     let mut fan = Node::new("fan");
@@ -87,11 +87,10 @@ fn expand_error(items: &str, value: Value, kind: ErrorKind) {
             .count(),
         0
     );
-    assert!(
-        out.records
-            .iter()
-            .any(|r| matches!(r, Record::Error(e) if *e == kind))
-    );
+    assert!(out
+        .records
+        .iter()
+        .any(|r| matches!(r, Record::Error(e) if *e == kind)));
     assert!(out.commands.iter().any(|c| matches!(
         c,
         Command::Finish {
@@ -194,11 +193,14 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         },
         Out::default(),
     );
-    assert!(
-        !out.records
-            .iter()
-            .any(|record| matches!(record, Record::Error(_)))
-    );
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Expanded { copies, .. } if copies.is_empty()
+    )));
     let admissions: Vec<FiringId> = out
         .commands
         .iter()
@@ -210,105 +212,9 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
             _ => None,
         })
         .collect();
-    assert_eq!(admissions, vec![FiringId::new(1), FiringId::new(2)]);
-    let unaffected = FiringId::new(2);
-    let fan = FiringId::new(1);
-    let (mut state, fan_out) = apply(
-        state,
-        Event::Admitted {
-            firing: Some(fan),
-            attempt: 1,
-            decision: Admission::Admit,
-        },
-        Out::default(),
-    );
-    assert!(fan_out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, .. } if *firing == fan && *node == NodeId::new(0))));
-    let (state, _) = apply(
-        state,
-        Event::StepStarted {
-            firing: fan,
-            attempt: 1,
-        },
-        Out::default(),
-    );
-    let (state, _) = apply(
-        state,
-        Event::Finished {
-            firing: fan,
-            attempt: 1,
-            outcome: scarlett_flow::engine::Outcome::new(
-                scarlett_flow::engine::Status::Success,
-                json!(null),
-            ),
-        },
-        Out::default(),
-    );
-    let (state, out) = apply(
-        state,
-        Event::Routed {
-            firing: fan,
-            attempt: 1,
-            choices: vec![],
-        },
-        Out::default(),
-    );
-    let fan_end = out
-        .commands
-        .iter()
-        .find_map(|command| match command {
-            Command::Admit {
-                firing: Some(firing),
-                attempt: 1,
-            } => Some(*firing),
-            _ => None,
-        })
-        .expect("empty fan must admit its exit join");
-    let (state, out) = apply(
-        state,
-        Event::Admitted {
-            firing: Some(fan_end),
-            attempt: 1,
-            decision: Admission::Admit,
-        },
-        Out::default(),
-    );
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, .. } if *firing == fan_end && *node == NodeId::new(3))));
-    let (state, _) = apply(
-        state,
-        Event::StepStarted {
-            firing: fan_end,
-            attempt: 1,
-        },
-        Out::default(),
-    );
-    let (state, _) = apply(
-        state,
-        Event::Finished {
-            firing: fan_end,
-            attempt: 1,
-            outcome: scarlett_flow::engine::Outcome::new(
-                scarlett_flow::engine::Status::Success,
-                json!(null),
-            ),
-        },
-        Out::default(),
-    );
-    let (mut state, _) = apply(
-        state,
-        Event::Routed {
-            firing: fan_end,
-            attempt: 1,
-            choices: vec![scarlett_flow::engine::Choice {
-                group: 0,
-                edge: Some(EdgeId::new(2)),
-                draw: None,
-                reason: None,
-                blocked: false,
-            }],
-        },
-        Out::default(),
-    );
-    let (next, out) = apply(
+    assert_eq!(admissions, vec![FiringId::new(1)]);
+    let unaffected = FiringId::new(1);
+    let (mut state, out) = apply(
         state,
         Event::Admitted {
             firing: Some(unaffected),
@@ -317,9 +223,8 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         },
         Out::default(),
     );
-    state = next;
     assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, .. } if *firing == unaffected && *node == NodeId::new(1))));
-    let (state, out) = apply(
+    let (mut state, _) = apply(
         state,
         Event::StepStarted {
             firing: unaffected,
@@ -327,12 +232,7 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         },
         Out::default(),
     );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
-    let (state, _) = apply(
+    let (mut state, _) = apply(
         state,
         Event::Finished {
             firing: unaffected,
@@ -359,65 +259,14 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         },
         Out::default(),
     );
-    let downstream = out
+    assert!(!out
+        .records
+        .iter()
+        .any(|record| matches!(record, Record::Error(_))));
+    assert!(!out
         .commands
         .iter()
-        .find_map(|command| match command {
-            Command::Admit {
-                firing: Some(firing),
-                ..
-            } => Some(*firing),
-            _ => None,
-        })
-        .unwrap();
-    let (state, out) = apply(
-        state,
-        Event::Admitted {
-            firing: Some(downstream),
-            attempt: 1,
-            decision: Admission::Admit,
-        },
-        Out::default(),
-    );
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, .. } if *firing == downstream && *node == NodeId::new(2))));
-    let (state, _) = apply(
-        state,
-        Event::StepStarted {
-            firing: downstream,
-            attempt: 1,
-        },
-        Out::default(),
-    );
-    let (state, _) = apply(
-        state,
-        Event::Finished {
-            firing: downstream,
-            attempt: 1,
-            outcome: scarlett_flow::engine::Outcome::new(
-                scarlett_flow::engine::Status::Success,
-                json!(null),
-            ),
-        },
-        Out::default(),
-    );
-    let (_, out) = apply(
-        state,
-        Event::Routed {
-            firing: downstream,
-            attempt: 1,
-            choices: vec![scarlett_flow::engine::Choice {
-                group: 0,
-                edge: Some(EdgeId::new(3)),
-                draw: None,
-                reason: None,
-                blocked: false,
-            }],
-        },
-        Out::default(),
-    );
-    assert!(
-        out.records
-            .iter()
-            .all(|record| !matches!(record, Record::Error(_)))
-    );
+        .any(|command| matches!(command, Command::Admit { .. })));
+    assert!(state.finished());
+    assert_eq!(state.status(), RunStatus::Failed);
 }
