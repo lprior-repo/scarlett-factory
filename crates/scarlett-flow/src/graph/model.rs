@@ -302,6 +302,20 @@ pub struct Retry {
     pub classes: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub accept_partial: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub on_failure: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub on_timeout: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub jitter: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 const fn default_attempts() -> u32 {
@@ -338,6 +352,9 @@ impl Default for Retry {
             max_ms: 60000,
             classes: Vec::new(),
             accept_partial: false,
+            on_failure: true,
+            on_timeout: true,
+            jitter: true,
         }
     }
 }

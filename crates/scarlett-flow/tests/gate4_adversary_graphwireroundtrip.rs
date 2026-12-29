@@ -19,6 +19,9 @@ fn graph() -> Graph {
         max_ms: 500,
         classes: vec!["timeout".into()],
         accept_partial: true,
+        on_failure: false,
+        on_timeout: true,
+        jitter: false,
     };
     nodes[0].fanout = Some(Fanout {
         items: "input.items".into(),
@@ -83,6 +86,9 @@ fn graph() -> Graph {
 
 #[test]
 fn graph_wire_roundtrip_preserves_checked_meaning_and_digest() {
+    assert!(Retry::default().on_failure);
+    assert!(Retry::default().on_timeout);
+    assert!(Retry::default().jitter);
     let original = graph();
     let before =
         check(original.clone()).unwrap_or_else(|issues| panic!("fixture is valid: {issues:?}"));

@@ -28,6 +28,9 @@ fn assert_digest_changes(mutate: impl FnOnce(&mut Graph)) {
 fn retry_semantics_are_digest_inputs() {
     assert_digest_changes(|g| g.nodes[0].retry.accept_partial = true);
     assert_digest_changes(|g| g.nodes[0].retry.classes = vec!["network".to_owned()]);
+    assert_digest_changes(|g| g.nodes[0].retry.on_failure = false);
+    assert_digest_changes(|g| g.nodes[0].retry.on_timeout = false);
+    assert_digest_changes(|g| g.nodes[0].retry.jitter = false);
 }
 
 #[test]

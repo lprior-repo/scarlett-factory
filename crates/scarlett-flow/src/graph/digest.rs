@@ -213,6 +213,9 @@ impl Writer {
             self.string(class);
         }
         self.bool(retry.accept_partial);
+        self.bool(retry.on_failure);
+        self.bool(retry.on_timeout);
+        self.bool(retry.jitter);
     }
 
     fn permission(&mut self, permission: Permission) {
