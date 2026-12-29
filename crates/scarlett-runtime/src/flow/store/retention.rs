@@ -27,7 +27,12 @@ pub async fn purge(pool: &PgPool, age_ms: i64, limit: i64) -> Result<usize, sqlx
                AND r.finished_at IS NOT NULL \
                AND r.finished_at <= now() - make_interval(secs => ($1::bigint)::double precision / 1000.0) \
                AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
-               AND NOT EXISTS (SELECT 1 FROM flow.run parent WHERE parent.run_id = r.parent_run AND parent.status = 'running') \
+               AND NOT EXISTS (SELECT 1 FROM flow.run parent \
+                               WHERE parent.run_id = r.parent_run \
+                                 AND (parent.status IN ('running', 'halted') \
+                                      OR EXISTS (SELECT 1 FROM flow.scope psc \
+                                                 WHERE psc.run_id = parent.run_id \
+                                                   AND (psc.state IN ('acquiring', 'held', 'releasing') OR psc.sandbox_ref IS NOT NULL)))) \
                AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id = r.run_id AND s.state IN ('queued', 'running')) \
                AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id = r.run_id) \
                AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id = r.run_id AND (sc.state IN ('acquiring', 'held', 'releasing') OR sc.sandbox_ref IS NOT NULL)) \
@@ -44,7 +49,12 @@ pub async fn purge(pool: &PgPool, age_ms: i64, limit: i64) -> Result<usize, sqlx
              AND r.finished_at IS NOT NULL \
              AND r.finished_at <= now() - make_interval(secs => ($2::bigint)::double precision / 1000.0) \
              AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
-             AND NOT EXISTS (SELECT 1 FROM flow.run parent WHERE parent.run_id = r.parent_run AND parent.status = 'running') \
+             AND NOT EXISTS (SELECT 1 FROM flow.run parent \
+                             WHERE parent.run_id = r.parent_run \
+                               AND (parent.status IN ('running', 'halted') \
+                                    OR EXISTS (SELECT 1 FROM flow.scope psc \
+                                               WHERE psc.run_id = parent.run_id \
+                                                 AND (psc.state IN ('acquiring', 'held', 'releasing') OR psc.sandbox_ref IS NOT NULL)))) \
              AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id = r.run_id AND s.state IN ('queued', 'running')) \
              AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id = r.run_id) \
              AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id = r.run_id AND (sc.state IN ('acquiring', 'held', 'releasing') OR sc.sandbox_ref IS NOT NULL))",
