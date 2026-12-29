@@ -87,7 +87,10 @@ fn quorum_upper_bound_allows_four_routes_from_the_other_arms() {
         Group::first(vec![EdgeId::new(6)]),
     ];
     let mut b = node("b");
-    b.groups = vec![Group::first(vec![EdgeId::new(7)]), Group::first(vec![EdgeId::new(8)])];
+    b.groups = vec![
+        Group::first(vec![EdgeId::new(7)]),
+        Group::first(vec![EdgeId::new(8)]),
+    ];
     let mut c = node("c");
     c.groups = vec![Group::first(vec![EdgeId::new(9)])];
     let mut d = node("d");

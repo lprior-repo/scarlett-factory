@@ -83,9 +83,10 @@ async fn every_step_state_is_owed_without_requeue_or_state_change() -> Result<()
         assert_eq!(row.try_get::<String, _>("state")?, expected);
         assert_eq!(row.try_get::<i64, _>("claim_no")?, 0);
         assert!(row.try_get::<Option<String>, _>("claimed_by")?.is_none());
-        assert!(row
-            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
-            .is_none());
+        assert!(
+            row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
+                .is_none()
+        );
     }
     Ok(())
 }
@@ -141,17 +142,19 @@ async fn missing_key_halts_atomically_and_leaves_existing_step_untouched() -> Re
     .fetch_one(&db.pool)
     .await?;
     assert_eq!(state, "dropped");
-    assert!(steps::claim(&db.pool, "q", "m", "new-worker", 60_000)
-        .await?
-        .is_none());
+    assert!(
+        steps::claim(&db.pool, "q", "m", "new-worker", 60_000)
+            .await?
+            .is_none()
+    );
     assert!(!steps::complete(&db.pool, &late_claim, "{}").await?);
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn stale_lease_is_false_and_wrong_execution_is_error_without_interference(
-) -> Result<(), sqlx::Error> {
+async fn stale_lease_is_false_and_wrong_execution_is_error_without_interference()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run, lease) = start_and_claim(&db.pool, "fences").await?;
     let key = StepKey {
@@ -272,9 +275,10 @@ async fn mixed_owed_set_rejects_missing_without_requeue_or_loss() -> Result<(), 
         assert_eq!(row.try_get::<String, _>("repeat")?, repeat);
         assert_eq!(row.try_get::<i64, _>("claim_no")?, 0);
         assert!(row.try_get::<Option<String>, _>("claimed_by")?.is_none());
-        assert!(row
-            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
-            .is_none());
+        assert!(
+            row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
+                .is_none()
+        );
     }
     Ok(())
 }

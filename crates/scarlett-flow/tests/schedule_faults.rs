@@ -162,21 +162,43 @@ fn shrinking_delivery_failure_keeps_crash_and_timer_boundary() {
         };
         error.index == 3
             && error.message.contains("ack without delivery")
-            && candidate.iter().any(|event| matches!(event, Delivery::Timer { worker: 0, attempt: 1 }))
-            && candidate.iter().any(|event| matches!(event, Delivery::Ack { worker: 1, attempt: 1 }))
+            && candidate.iter().any(|event| {
+                matches!(
+                    event,
+                    Delivery::Timer {
+                        worker: 0,
+                        attempt: 1
+                    }
+                )
+            })
+            && candidate.iter().any(|event| {
+                matches!(
+                    event,
+                    Delivery::Ack {
+                        worker: 1,
+                        attempt: 1
+                    }
+                )
+            })
     });
     let error = replay(&shrunk.trace, Vec::new(), apply_delivery)
         .expect_err("shrinking must preserve the missing delivery failure");
     assert_eq!(error.index, 3);
     assert!(error.message.contains("ack without delivery"));
-    assert!(shrunk
-        .trace
-        .iter()
-        .any(|event| matches!(event, Delivery::Timer { worker: 0, attempt: 1 })));
-    assert!(shrunk
-        .trace
-        .iter()
-        .any(|event| matches!(event, Delivery::Ack { worker: 1, attempt: 1 })));
+    assert!(shrunk.trace.iter().any(|event| matches!(
+        event,
+        Delivery::Timer {
+            worker: 0,
+            attempt: 1
+        }
+    )));
+    assert!(shrunk.trace.iter().any(|event| matches!(
+        event,
+        Delivery::Ack {
+            worker: 1,
+            attempt: 1
+        }
+    )));
     assert!(shrunk.trace.len() < trace.len());
 }
 

@@ -87,12 +87,7 @@ fn nested_fanout_region_is_valid() {
 fn loop_back_escaping_fanout_region_is_rejected() {
     let mut graph = fanout_graph(
         vec![node("fan"), node("body"), node("exit"), node("outside")],
-        vec![
-            edge(0, 0, 1),
-            edge(1, 1, 2),
-            edge(2, 2, 3),
-            edge(3, 3, 1),
-        ],
+        vec![edge(0, 0, 1), edge(1, 1, 2), edge(2, 2, 3), edge(3, 3, 1)],
         Fanout {
             items: "input.items".into(),
             until: Some(NodeId::new(2)),

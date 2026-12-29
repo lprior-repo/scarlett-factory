@@ -45,9 +45,9 @@ pub(super) fn parse(raw: &str, count: usize) -> Result<(Vec<serde_json::Value>, 
         "file header count does not match expected {count}"
     );
 
-    let mut seen: Vec<&str> = Vec::with_capacity(count);
+    let mut seen: Vec<String> = Vec::with_capacity(count);
     let mut binaries = 0_usize;
-    let mut patches: Vec<(&str, &str)> = Vec::with_capacity(count);
+    let mut patches: Vec<(String, &str)> = Vec::with_capacity(count);
     for patch in split_patches(raw) {
         let path = parse_patch(patch, &mut seen)?;
         if path.is_binary {
@@ -113,12 +113,12 @@ fn split_patches(raw: &str) -> Vec<&str> {
     patches
 }
 
-struct Parsed<'a> {
-    name: &'a str,
+struct Parsed {
+    name: String,
     is_binary: bool,
 }
 
-fn parse_patch<'a>(patch: &'a str, seen: &mut Vec<&'a str>) -> Result<Parsed<'a>> {
+fn parse_patch(patch: &str, seen: &mut Vec<String>) -> Result<Parsed> {
     let name = header_path(patch)?;
     ensure!(name.len() <= MAX_PATH_BYTES, "path too long: {name:?}");
     ensure!(
@@ -127,12 +127,14 @@ fn parse_patch<'a>(patch: &'a str, seen: &mut Vec<&'a str>) -> Result<Parsed<'a>
         "invalid path {name:?}"
     );
     ensure!(
-        name.chars()
-            .all(|c| c == ' ' || (!c.is_control() && !c.is_whitespace())),
+        name.chars().all(valid_path_char),
         "non-printable path {name:?}"
     );
-    ensure!(!seen.contains(&name), "duplicate path {name:?}");
-    seen.push(name);
+    ensure!(
+        !seen.iter().any(|path| path == &name),
+        "duplicate path {name:?}"
+    );
+    seen.push(name.clone());
 
     // Lines after the header, without the trailing newline.
     let body = patch[..patch.len() - 1]
@@ -198,21 +200,246 @@ fn parse_patch<'a>(patch: &'a str, seen: &mut Vec<&'a str>) -> Result<Parsed<'a>
     Ok(Parsed { name, is_binary })
 }
 
-/// Extract the `b/` path from `diff --git a/<old> b/<new>`, matching the
-/// Python header regex: only the first line is considered, and the first ` b/`
-/// in it splits the two sides.
-fn header_path(patch: &str) -> Result<&str> {
-    let rest = patch
-        .strip_prefix("diff --git a/")
+/// Extract the decoded new path from a Git generated header.
+fn header_path(patch: &str) -> Result<String> {
+    let line = patch
+        .strip_prefix("diff --git ")
+        .and_then(|rest| rest.lines().next())
         .ok_or_else(|| anyhow::anyhow!("missing diff header"))?;
-    let line = rest.find('\n').map_or(rest, |end| &rest[..end]);
-    let split = line
-        .find(" b/")
-        .filter(|&i| i > 0)
-        .ok_or_else(|| anyhow::anyhow!("missing b/ path in diff header"))?;
-    let name = &line[split + 3..];
-    ensure!(!name.is_empty(), "empty b/ path in diff header");
-    Ok(name)
+    ensure!(
+        line.len() <= 2 * (MAX_PATH_BYTES * 4 + 4) + 1,
+        "diff header too long"
+    );
+    if line.starts_with('"') {
+        let (old, used) = decode_quoted_token(line)?;
+        let rest = line[used..]
+            .strip_prefix(' ')
+            .ok_or_else(|| anyhow::anyhow!("missing second path"))?;
+        let (new, end) = if rest.starts_with('"') {
+            decode_quoted_token(rest)?
+        } else {
+            (rest.as_bytes().to_vec(), rest.len())
+        };
+        ensure!(end == rest.len(), "malformed quoted path");
+        let _old = path_from_bytes(old, b'a')?;
+        return path_from_bytes(new, b'b');
+    }
+    if let Some(rest) = line.strip_prefix("a/") {
+        if let Some((old, new)) = rest.split_once(" b/") {
+            if !new.contains(" b/") {
+                ensure!(!old.is_empty() && !new.is_empty(), "empty diff path");
+                if new.starts_with('"') {
+                    let (decoded, end) = decode_quoted_token(new)?;
+                    ensure!(end == new.len(), "malformed quoted path");
+                    return path_from_bytes(decoded, b'b');
+                }
+                return Ok(new.to_owned());
+            }
+        }
+    }
+    let mut separators = line.match_indices(" b/").map(|(i, _)| i);
+    let first = separators
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("missing b/ path"))?;
+    let mut midpoint = None;
+    if let Some((left, right)) = line.split_at_checked(line.len() / 2) {
+        if let Some(pos) = left.rfind(" b/") {
+            if pos + 3 == left.len() {
+                let old = left.strip_prefix("a/");
+                let new = right.strip_prefix("b/");
+                if let (Some(old), Some(new)) = (old, new) {
+                    if old == new {
+                        midpoint = Some(new);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(path) = midpoint {
+        return Ok(path.to_owned());
+    }
+    let body = patch
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("@@ "));
+    let mut chosen = None;
+    let mut ambiguous = false;
+    for split in std::iter::once(first).chain(separators) {
+        let Some(old) = line[..split].strip_prefix("a/") else {
+            continue;
+        };
+        let Some(new) = line[split + 1..].strip_prefix("b/") else {
+            continue;
+        };
+        let matched = body
+            .clone()
+            .any(|entry| matches_line(entry, old, new, true))
+            && body
+                .clone()
+                .any(|entry| matches_line(entry, old, new, false));
+        if matched {
+            if chosen.is_some() {
+                ambiguous = true;
+            } else {
+                chosen = Some(new);
+            }
+        }
+    }
+    ensure!(!ambiguous, "ambiguous diff path");
+    chosen
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("ambiguous diff path"))
+}
+
+fn matches_line(line: &str, old: &str, new: &str, old_side: bool) -> bool {
+    if old_side {
+        line.strip_prefix("rename from ") == Some(old)
+            || line.strip_prefix("copy from ") == Some(old)
+            || line.strip_prefix("--- a/") == Some(old)
+    } else {
+        line.strip_prefix("rename to ") == Some(new)
+            || line.strip_prefix("copy to ") == Some(new)
+            || line.strip_prefix("+++ b/") == Some(new)
+    }
+}
+
+fn decode_quoted_token(input: &str) -> Result<(Vec<u8>, usize)> {
+    let bytes = input.as_bytes();
+    ensure!(bytes.first() == Some(&b'"'), "malformed quoted path");
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return Ok((out, i + 1)),
+            b'\\' => {
+                i += 1;
+                ensure!(i < bytes.len(), "unterminated escape");
+                match bytes[i] {
+                    b'"' | b'\\' => out.push(bytes[i]),
+                    b'0'..=b'7' => {
+                        ensure!(
+                            i + 2 < bytes.len()
+                                && (b'0'..=b'7').contains(&bytes[i + 1])
+                                && (b'0'..=b'7').contains(&bytes[i + 2]),
+                            "bad octal escape"
+                        );
+                        let value = (bytes[i] - b'0') as u16 * 64
+                            + (bytes[i + 1] - b'0') as u16 * 8
+                            + (bytes[i + 2] - b'0') as u16;
+                        ensure!(value <= 255, "octal overflow");
+                        out.push(value as u8);
+                        i += 2
+                    }
+                    _ => return Err(anyhow::anyhow!("unknown escape")),
+                }
+            }
+            b => out.push(b),
+        };
+        i += 1;
+    }
+    Err(anyhow::anyhow!("unterminated quoted path"))
+}
+
+fn path_from_bytes(mut bytes: Vec<u8>, prefix: u8) -> Result<String> {
+    let expected = [prefix, b'/'];
+    ensure!(bytes.starts_with(&expected), "bad path prefix");
+    bytes.drain(..2);
+    ensure!(!bytes.is_empty(), "empty path");
+    String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("path is not UTF-8"))
+}
+
+fn path_from_unquoted(side: &str, prefix: u8) -> Result<String> {
+    side.strip_prefix(&format!("{prefix}/"))
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("malformed path"))
+}
+
+fn valid_path_char(c: char) -> bool {
+    c == ' '
+        || (!c.is_control()
+            && !c.is_whitespace()
+            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2028}' | '\u{2029}'))
+}
+
+fn decode_header_side(side: &str, prefix: u8) -> Result<Option<String>> {
+    let quoted = side.starts_with('"');
+    let (decoded, rest) = if quoted {
+        decode_quoted(side)?
+    } else {
+        (side.as_bytes().to_vec(), "")
+    };
+    ensure!(rest.is_empty(), "malformed quoted path");
+    let mut path = String::from_utf8(decoded).map_err(|_| anyhow::anyhow!("path is not UTF-8"))?;
+    let expected = format!("{}/", prefix as char);
+    if !path.starts_with(&expected) {
+        return Ok(None);
+    }
+    path.drain(..2);
+    ensure!(!path.is_empty(), "empty diff path");
+    Ok(Some(path))
+}
+
+fn decode_quoted(input: &str) -> Result<(Vec<u8>, &str)> {
+    let bytes = input.as_bytes();
+    ensure!(bytes.first() == Some(&b'"'), "malformed quoted path");
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return Ok((out, &input[i + 1..])),
+            b'\\' => {
+                i += 1;
+                ensure!(i < bytes.len(), "unterminated path escape");
+                match bytes[i] {
+                    b'"' | b'\\' => out.push(bytes[i]),
+                    b'0'..=b'7' => {
+                        ensure!(
+                            i + 2 < bytes.len()
+                                && bytes[i + 1].is_ascii_digit()
+                                && bytes[i + 1] <= b'7'
+                                && bytes[i + 2].is_ascii_digit()
+                                && bytes[i + 2] <= b'7',
+                            "malformed octal path escape"
+                        );
+                        let value = (bytes[i] - b'0') as u16 * 64
+                            + (bytes[i + 1] - b'0') as u16 * 8
+                            + (bytes[i + 2] - b'0') as u16;
+                        ensure!(
+                            value <= u16::from(u8::MAX),
+                            "octal path escape overflows byte"
+                        );
+                        out.push(value as u8);
+                        i += 2;
+                    }
+                    _ => ensure!(false, "unknown path escape"),
+                }
+            }
+            byte => out.push(byte),
+        }
+        i += 1;
+    }
+    Err(anyhow::anyhow!("unterminated quoted path"))
+}
+
+fn evidence_score(body: &[&str], old: &str, new: &str) -> usize {
+    let old_ok = [
+        format!("--- a/{old}"),
+        format!("rename from {old}"),
+        format!("copy from {old}"),
+    ];
+    let new_ok = [
+        format!("+++ b/{new}"),
+        format!("rename to {new}"),
+        format!("copy to {new}"),
+    ];
+    body.iter()
+        .filter(|line| old_ok.iter().any(|prefix| *line == prefix))
+        .count()
+        + body
+            .iter()
+            .filter(|line| new_ok.iter().any(|prefix| *line == prefix))
+            .count()
 }
 
 /// Parse `-<n>[,<m>] +<n>[,<m>] @@`, mirroring the Python hunk regex. Counts
@@ -493,6 +720,21 @@ mod tests {
     #[test]
     fn unchanged_file_rejected() {
         let raw = "diff --git a/f b/f\nindex 1111111..2222222 100644\n";
+        assert!(parse(raw, 1).is_err());
+    }
+
+    #[test]
+    fn quoted_utf8_escaped_paths_preserve_identity() {
+        let raw = r##"diff --git "a/dir/na\303\251me\"q\\x b/file" "b/dir/na\303\251me\"q\\x b/file"
+Binary files "a/dir/na\303\251me\"q\\x b/file" and "b/dir/na\303\251me\"q\\x b/file" differ
+"##;
+        let (batches, _) = parse(raw, 1).unwrap();
+        assert_eq!(fragments(&batches)[0].0, "dir/naéme\"q\\x b/file");
+    }
+
+    #[test]
+    fn ambiguous_quoted_split_is_rejected() {
+        let raw = "diff --git a/x b/a b/y\nBinary files a/x and b/a b/y differ\n";
         assert!(parse(raw, 1).is_err());
     }
 

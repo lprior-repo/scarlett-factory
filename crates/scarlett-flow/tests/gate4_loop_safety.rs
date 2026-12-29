@@ -88,7 +88,11 @@ fn unmarked_subcycle_inside_marked_scc_is_rejected() {
 fn loop_node_without_finite_firing_limit_is_rejected() {
     let mut nodes = vec![node("start"), node("header"), node("body")];
     nodes[2].max_firings = 0;
-    let edges = vec![edge(0, 0, 1, false, false), edge(1, 1, 2, false, false), edge(2, 2, 1, true, false)];
+    let edges = vec![
+        edge(0, 0, 1, false, false),
+        edge(1, 1, 2, false, false),
+        edge(2, 2, 1, true, false),
+    ];
     nodes = owned(nodes, &edges);
     let result = codes(graph(nodes, edges, &[0]));
     assert!(result.contains(&"LoopBudget"), "{result:?}");
@@ -154,9 +158,22 @@ fn loop_exit_joined_with_outside_path_is_mixed_loop_join() {
     nodes = owned(nodes, &edges);
     let result = warning_codes(graph(nodes, edges, &[0]));
     assert!(result.contains(&"MixedLoopJoin"), "{result:?}");
-    assert_eq!(result.iter().filter(|code| **code == "MixedLoopJoin").count(), 1, "{result:?}");
+    assert_eq!(
+        result
+            .iter()
+            .filter(|code| **code == "MixedLoopJoin")
+            .count(),
+        1,
+        "{result:?}"
+    );
 
-    let mut nodes = vec![node("start"), node("header"), node("body"), node("join"), node("after")];
+    let mut nodes = vec![
+        node("start"),
+        node("header"),
+        node("body"),
+        node("join"),
+        node("after"),
+    ];
     nodes[1].join = Join::Any;
     nodes[2].max_firings = 3;
     nodes[3].join = Join::All;
@@ -169,5 +186,12 @@ fn loop_exit_joined_with_outside_path_is_mixed_loop_join() {
         edge(5, 3, 4, false, false),
     ];
     let warnings = warning_codes(graph(owned(nodes, &edges), edges, &[0]));
-    assert_eq!(warnings.iter().filter(|code| **code == "MixedLoopJoin").count(), 1, "{warnings:?}");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|code| **code == "MixedLoopJoin")
+            .count(),
+        1,
+        "{warnings:?}"
+    );
 }

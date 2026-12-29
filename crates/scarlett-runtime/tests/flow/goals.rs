@@ -12,7 +12,7 @@ async fn schema(pool: &PgPool) {
     for sql in [
         include_str!("fixtures/schema.sql"),
         include_str!("../../src/events/schema.sql"),
-        "CREATE TABLE audit_events (org_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
+        "CREATE TABLE audit_events (org_id text, factory_project_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
     ] {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
     }
@@ -68,7 +68,7 @@ async fn end(pool: &PgPool, id: &str, card: &str, at_ms: i64, outcome: &str) {
 
 async fn act(pool: &PgPool, actor: &str, card: &str, at_ms: i64) {
     sqlx::query(
-        "INSERT INTO audit_events VALUES ('org', $1, $2, to_timestamp($3::bigint / 1000.0))",
+        "INSERT INTO audit_events VALUES ('org', 'p1', $1, $2, to_timestamp($3::bigint / 1000.0))",
     )
     .bind(actor)
     .bind(json!([{"type": "work_item", "id": card, "name": "Card"}]))
@@ -108,6 +108,26 @@ async fn only_cards_published_without_a_person_count(pool: PgPool) {
     record_run_start(&pool, &run("other", "p2", "other"), T, None)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO audit_events VALUES ('org', 'p2', 'human', $1, to_timestamp($2::bigint / 1000.0))",
+    )
+    .bind(json!([{"type": "work_item", "id": "clean", "name": "Card"}]))
+    .bind(T + 15)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, run_id, role, attempt) \
+         VALUES ('missing-card:start', 'run_start', to_timestamp($1::bigint / 1000.0), 'org', 'p1', 'missing-card', 'work', 1), \
+                ('missing-card:publish', 'publish', to_timestamp(($1 + 1)::bigint / 1000.0), 'org', 'p1', 'missing-card', 'work', 1)",
+    )
+    .bind(T)
+    .execute(&pool)
+    .await
+    .unwrap();
+    start(&pool, "future", "future", T + 10_000_000_000).await;
+    publish(&pool, "future", "future", T + 10_000_000_001).await;
+    end(&pool, "future", "future", T + 10_000_000_002, "complete").await;
 
     let since = DateTime::from_timestamp_millis(T).unwrap();
     assert_eq!(
@@ -157,6 +177,12 @@ async fn a_publish_counts_only_once_its_run_has_a_recorded_end(pool: PgPool) {
     start(&pool, "retry-b", "retried", T + 1).await;
     publish(&pool, "retry-b", "retried", T + 5).await;
     end(&pool, "retry-b", "retried", T + 5, "complete").await;
+    publish(&pool, "prestart-a", "prestart", T - 1).await;
+    end(&pool, "prestart-a", "prestart", T - 1, "complete").await;
+    start(&pool, "prestart-b", "prestart", T).await;
+    act(&pool, "human", "prestart", T + 1).await;
+    publish(&pool, "prestart-b", "prestart", T + 2).await;
+    end(&pool, "prestart-b", "prestart", T + 2, "complete").await;
     // The same run id ending in another project must not complete this publish.
     start(&pool, "cross", "cross", T).await;
     publish(&pool, "cross", "cross", T + 1).await;
@@ -183,8 +209,8 @@ async fn a_publish_counts_only_once_its_run_has_a_recorded_end(pool: PgPool) {
             .await
             .unwrap(),
         CardPublishes {
-            started: 8,
-            published: 4,
+            started: 9,
+            published: 5,
             unaided: 4
         }
     );
@@ -195,8 +221,8 @@ async fn a_publish_counts_only_once_its_run_has_a_recorded_end(pool: PgPool) {
             .await
             .unwrap(),
         CardPublishes {
-            started: 8,
-            published: 3,
+            started: 9,
+            published: 4,
             unaided: 3
         }
     );
@@ -206,8 +232,8 @@ async fn a_publish_counts_only_once_its_run_has_a_recorded_end(pool: PgPool) {
             .await
             .unwrap(),
         CardPublishes {
-            started: 8,
-            published: 4,
+            started: 9,
+            published: 5,
             unaided: 4
         }
     );

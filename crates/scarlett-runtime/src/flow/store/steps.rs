@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::codec::unpack;
 use super::inbox::enqueue_locked;
-use super::types::{validate_json, Repeat, StepClaim, StepKey};
+use super::types::{Repeat, StepClaim, StepKey, validate_json};
 
 pub async fn claim(
     pool: &PgPool,

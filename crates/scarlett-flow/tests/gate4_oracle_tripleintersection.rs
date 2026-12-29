@@ -60,7 +60,8 @@ fn graph(join: Join, fourth_arm: bool) -> Graph {
             destination_start as u32 + destination,
             sink as u32,
         ));
-        nodes[destination_start + destination as usize].groups = vec![Group::first(vec![EdgeId::new(next)])];
+        nodes[destination_start + destination as usize].groups =
+            vec![Group::first(vec![EdgeId::new(next)])];
         next += 1;
     }
 
@@ -79,9 +80,20 @@ fn graph(join: Join, fourth_arm: bool) -> Graph {
 #[test]
 fn triple_intersection_rejects_all_and_quorum_three_but_accepts_quorum_two() {
     let all = check(graph(Join::All, false));
-    assert!(all.as_ref().err().is_some_and(|issues| issues.iter().any(|issue| issue.code == "ImpossibleJoin")), "unexpected All result: {all:?}");
+    assert!(
+        all.as_ref()
+            .err()
+            .is_some_and(|issues| issues.iter().any(|issue| issue.code == "ImpossibleJoin")),
+        "unexpected All result: {all:?}"
+    );
     let quorum3 = check(graph(Join::Quorum(3), false));
-    assert!(quorum3.as_ref().err().is_some_and(|issues| issues.iter().any(|issue| issue.code == "ImpossibleJoin")), "unexpected quorum3 result: {quorum3:?}");
+    assert!(
+        quorum3
+            .as_ref()
+            .err()
+            .is_some_and(|issues| issues.iter().any(|issue| issue.code == "ImpossibleJoin")),
+        "unexpected quorum3 result: {quorum3:?}"
+    );
     let quorum2 = check(graph(Join::Quorum(2), false));
     assert!(quorum2.is_ok(), "unexpected quorum2 result: {quorum2:?}");
 }

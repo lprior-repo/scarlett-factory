@@ -12,8 +12,8 @@ async fn started(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn child_start_rejects_foreign_and_missing_parents_without_request_state(
-) -> Result<(), sqlx::Error> {
+async fn child_start_rejects_foreign_and_missing_parents_without_request_state()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let parent_project = format!("projects-parent-{}", Uuid::new_v4());
     let child_project = format!("projects-child-{}", Uuid::new_v4());
@@ -445,12 +445,16 @@ async fn records_are_ordered_and_pages_have_exclusive_boundaries() -> Result<(),
             body: "{\"n\":3}".into()
         }]
     );
-    assert!(projects::records(&db.pool, "records", run, 0, 2, 2)
-        .await?
-        .is_empty());
-    assert!(projects::records(&db.pool, "other", run, 0, -1, 100)
-        .await?
-        .is_empty());
+    assert!(
+        projects::records(&db.pool, "records", run, 0, 2, 2)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        projects::records(&db.pool, "other", run, 0, -1, 100)
+            .await?
+            .is_empty()
+    );
     Ok(())
 }
 

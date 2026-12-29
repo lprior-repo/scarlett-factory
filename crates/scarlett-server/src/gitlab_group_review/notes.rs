@@ -40,7 +40,21 @@ fn sha(value: &str) -> bool {
 }
 
 fn printable(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+    !text.is_empty()
+        && text.chars().all(|ch| {
+            !ch.is_control()
+                && !matches!(ch, '\u{2028}' | '\u{2029}')
+                && !matches!(
+                    ch,
+                    '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+}
+
+fn finding_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    (8..=600).contains(&trimmed.chars().count())
 }
 
 /// Neutralises text quoted from reviewed code: no backtick can escape its span,
@@ -119,17 +133,20 @@ fn verdict(notes: &[Value], author: u64) -> Result<Option<Verdict>> {
             .strip_suffix('`')
             .ok_or_else(|| anyhow::anyhow!("malformed verdict header"))?;
         ensure!(sha(head), "invalid verdict head");
-        let base = lines
-            .get(3)
-            .filter(|line| line.starts_with(BASE_PREFIX))
-            .map(|line| {
-                line.strip_prefix(BASE_PREFIX)
-                    .and_then(|s| s.strip_suffix(BASE_SUFFIX))
-                    .ok_or_else(|| anyhow::anyhow!("malformed verdict base"))
-            })
-            .transpose()?;
-        if let Some(b) = base {
-            ensure!(sha(b), "invalid verdict base");
+        let mut base = None;
+        for (index, line) in lines.iter().enumerate() {
+            let declaration = line.starts_with("Local static review against base");
+            if !declaration {
+                continue;
+            }
+            ensure!(base.is_none(), "duplicate verdict base");
+            ensure!(index == 3, "misplaced verdict base");
+            let value = line
+                .strip_prefix(BASE_PREFIX)
+                .and_then(|s| s.strip_suffix(BASE_SUFFIX))
+                .ok_or_else(|| anyhow::anyhow!("malformed verdict base"))?;
+            ensure!(sha(value), "invalid verdict base");
+            base = Some(value);
         }
         found = Some((
             id(note.get("id"), "note id")?,
@@ -182,24 +199,26 @@ fn body(
                 .ok_or_else(|| anyhow::anyhow!("finding missing file"))?,
             "finding file",
         )?;
-        let evidence = inert(
-            object
-                .get("evidence")
-                .ok_or_else(|| anyhow::anyhow!("finding missing evidence"))?,
-            "finding evidence",
-        )?;
-        let impact = inert(
-            object
-                .get("impact")
-                .ok_or_else(|| anyhow::anyhow!("finding missing impact"))?,
-            "finding impact",
-        )?;
-        let evidence = evidence.trim();
-        let impact = impact.trim();
+        let evidence_value = object
+            .get("evidence")
+            .ok_or_else(|| anyhow::anyhow!("finding missing evidence"))?;
+        let impact_value = object
+            .get("impact")
+            .ok_or_else(|| anyhow::anyhow!("finding missing impact"))?;
+        let evidence_text = evidence_value
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid finding evidence"))?;
+        let impact_text = impact_value
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid finding impact"))?;
         ensure!(
-            (8..=600).contains(&evidence.len()) && (8..=600).contains(&impact.len()),
+            finding_text(evidence_text) && finding_text(impact_text),
             "finding text out of bounds"
         );
+        let evidence = inert(evidence_value, "finding evidence")?;
+        let impact = inert(impact_value, "finding impact")?;
+        let evidence = evidence.trim();
+        let impact = impact.trim();
         rendered.push(format!("- `{path}: {evidence} — {impact}`"));
     }
     let approved = review_approved!(rendered.len(), binaries);
@@ -232,16 +251,17 @@ fn body(
         );
     }
     let mut length: usize = lines.iter().map(|line| line.len() + 1).sum();
-    for (index, finding) in rendered.iter().enumerate() {
+    let finding_count = rendered.len();
+    for (index, finding) in rendered.into_iter().enumerate() {
         if length + finding.len() + 1 + OMITTED_RESERVE > MAX_BODY {
             lines.push(format!(
                 "{} further findings omitted for length.",
-                rendered.len() - index
+                finding_count - index
             ));
             break;
         }
         length += finding.len() + 1;
-        lines.push(finding.clone());
+        lines.push(finding);
     }
     let result = lines.join("\n");
     ensure!(result.len() <= MAX_BODY, "review note too large");
@@ -345,7 +365,14 @@ mod tests {
         assert!(inert(&json!(""), "x").is_err());
         assert!(inert(&json!("   "), "x").is_err());
         assert!(inert(&json!("line\nbreak"), "x").is_err());
-        assert!(inert(&json!("caf\u{e9}"), "x").is_err());
+        assert!(inert(&json!("caf\u{e9}"), "x").is_ok());
+        assert!(inert(&json!("path/\u{03bb}/file.rs"), "x").is_ok());
+        assert!(inert(&json!("line\u{2028}break"), "x").is_err());
+        assert!(inert(&json!("line\u{2029}break"), "x").is_err());
+        assert!(inert(&json!("safe\u{202e}name"), "x").is_err());
+        assert!(inert(&json!("safe\u{061c}name"), "x").is_err());
+        assert!(inert(&json!("safe\u{200e}name"), "x").is_err());
+        assert!(inert(&json!("safe\u{200f}name"), "x").is_err());
         assert!(inert(&json!(7), "x").is_err());
     }
 
@@ -449,6 +476,32 @@ mod tests {
         assert_eq!(body.matches(MARKER).count(), 1);
         assert!(!body.contains('@'));
         assert!(verdict(&[note(1, 5, &body)], 5).expect("parses").is_some());
+    }
+
+    #[test]
+    fn finding_bounds_use_trimmed_unicode_before_escaping() {
+        let body = body(
+            BASE,
+            HEAD,
+            1,
+            0,
+            &[finding("src/λ.rs", "  λλλλλλλλ  ", "  valid impact  ")],
+        )
+        .expect("trimmed character bounds accept Unicode");
+        assert!(body.contains("src/λ.rs"));
+    }
+
+    #[test]
+    fn verdict_rejects_malformed_misplaced_or_duplicate_base_lines() {
+        let header = format!("{MARKER}\n**Scarlett review: approved** for commit `{HEAD}`");
+        let malformed = format!("{header}\n\nLocal static review against base `{BASE}`oops.");
+        let misplaced = format!("{header}\nLocal static review against base `{BASE}`.\n\ntext");
+        let duplicate = format!(
+            "{header}\n\nLocal static review against base `{BASE}`.\nLocal static review against base `{BASE}`."
+        );
+        for body in [malformed, misplaced, duplicate] {
+            assert!(verdict(&[note(1, 5, &body)], 5).is_err());
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use scarlett_core::goals::{
-    CardPublishes, GoalReport, GoalsError, GoalsFile, GoalsReport, KeyResultReport, Metric,
+    CardPublishes, GoalReport, GoalsError, GoalsFile, GoalsReport, KeyResultReport,
 };
 use sqlx::PgPool;
 use tokio::io::AsyncReadExt;
@@ -27,24 +27,28 @@ pub enum GoalReadError {
 /// Audit rows and run events both name a card by its board item id. A publish
 /// only counts once the run that published has a matching recorded end before
 /// the reporting cutoff. A run with no recorded end counts as a failure.
-const CARD_PUBLISHES_SQL: &str = "WITH started AS ( \
-  SELECT work_item_id, min(at) AS at FROM scarlett.event \
-  WHERE kind = 'run_start' AND org_id = $1 AND factory_project_id = $2 \
-    AND ($4::timestamptz IS NULL OR at < $4) \
+const CARD_PUBLISHES_SQL: &str = "WITH params AS ( \
+  SELECT COALESCE($4::timestamptz, CURRENT_TIMESTAMP) AS cutoff \
+), started AS ( \
+  SELECT work_item_id, min(at) AS at FROM scarlett.event, params \
+  WHERE kind = 'run_start' AND work_item_id IS NOT NULL AND org_id = $1 AND factory_project_id = $2 \
+    AND at < params.cutoff \
   GROUP BY work_item_id HAVING min(at) >= $3 \
 ), published AS ( \
-  SELECT p.work_item_id, min(p.at) AS at FROM scarlett.event p \
+  SELECT s.work_item_id, min(p.at) AS at FROM started s \
+  JOIN scarlett.event p ON p.kind = 'publish' AND p.org_id = $1 AND p.factory_project_id = $2 \
+    AND p.work_item_id = s.work_item_id AND p.at >= s.at \
   JOIN scarlett.event e ON e.kind = 'run_end' \
     AND e.org_id = p.org_id AND e.factory_project_id = p.factory_project_id \
     AND e.work_item_id = p.work_item_id AND e.run_id = p.run_id \
     AND e.at >= p.at \
-  WHERE p.kind = 'publish' AND p.org_id = $1 AND p.factory_project_id = $2 \
-    AND ($4::timestamptz IS NULL OR (p.at < $4 AND e.at < $4)) \
-  GROUP BY p.work_item_id \
+  CROSS JOIN params \
+  WHERE p.at < params.cutoff AND e.at < params.cutoff \
+  GROUP BY s.work_item_id \
 ), cards AS ( \
   SELECT p.at IS NOT NULL AS published, EXISTS ( \
     SELECT 1 FROM audit_events a \
-    WHERE a.org_id = $1 AND a.actor_type = 'human' \
+    WHERE a.org_id = $1 AND a.factory_project_id = $2 AND a.actor_type = 'human' \
       AND a.occurred_at > s.at AND a.occurred_at <= p.at \
       AND a.targets @> jsonb_build_array(jsonb_build_object('type', 'work_item', 'id', s.work_item_id)) \
   ) AS helped \
@@ -107,13 +111,9 @@ pub(crate) async fn measure(
 ) -> Result<GoalsReport, GoalReadError> {
     let mut goals = Vec::new();
     for objective in file.for_project(project_id) {
+        let cards = card_publishes(pool, org_id, project_id, objective.since, until).await?;
         let mut key_results = Vec::with_capacity(objective.key_results.len());
         for result in &objective.key_results {
-            let cards = match result.metric {
-                Metric::CardsPublishedUnaided => {
-                    card_publishes(pool, org_id, project_id, objective.since, until).await?
-                }
-            };
             key_results.push(KeyResultReport {
                 id: result.id.clone(),
                 metric: result.metric,

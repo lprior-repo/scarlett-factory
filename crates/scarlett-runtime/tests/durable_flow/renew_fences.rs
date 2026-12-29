@@ -216,18 +216,23 @@ async fn timer_lock_fences_expired_remote_renewal_and_completion() -> Result<(),
         .bind(run_id).bind(shard_id).bind(super::pack("{\"work\":true}"))
         .execute(pool).await?;
     let renewal_claim = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000)
-        .await?.ok_or(sqlx::Error::RowNotFound)?;
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     let completion_claim = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000)
-        .await?.ok_or(sqlx::Error::RowNotFound)?;
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() + interval '500 milliseconds' WHERE run_id = $1 AND execution = 0 AND firing IN (52, 53) AND attempt = 0")
         .bind(run_id).execute(pool).await?;
     let (blocker, blocker_pid) = lock_timer(pool).await?;
     let renew_pool = pool.clone();
     let renew_claim = claim_copy(&renewal_claim);
-    let renewal = tokio::spawn(async move { steps::renew(&renew_pool, &renew_claim, 30_000).await });
+    let renewal =
+        tokio::spawn(async move { steps::renew(&renew_pool, &renew_claim, 30_000).await });
     let complete_pool = pool.clone();
     let complete_claim = claim_copy(&completion_claim);
-    let completion = tokio::spawn(async move { steps::complete(&complete_pool, &complete_claim, "{\"stale\":true}").await });
+    let completion = tokio::spawn(async move {
+        steps::complete(&complete_pool, &complete_claim, "{\"stale\":true}").await
+    });
     let waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))")
@@ -243,10 +248,23 @@ async fn timer_lock_fences_expired_remote_renewal_and_completion() -> Result<(),
         .bind(run_id).fetch_one(pool).await?;
     assert_eq!(expired, 2);
     blocker.commit().await?;
-    assert!(renewal.await.map_err(|e| sqlx::Error::Protocol(e.to_string().into()))??.is_none());
-    assert!(!completion.await.map_err(|e| sqlx::Error::Protocol(e.to_string().into()))??);
-    let inbox: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'")
-        .bind(run_id).fetch_one(pool).await?;
+    assert!(
+        renewal
+            .await
+            .map_err(|e| sqlx::Error::Protocol(e.to_string().into()))??
+            .is_none()
+    );
+    assert!(
+        !completion
+            .await
+            .map_err(|e| sqlx::Error::Protocol(e.to_string().into()))??
+    );
+    let inbox: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
     assert_eq!(inbox, 0);
     Ok(())
 }
@@ -262,16 +280,30 @@ async fn cancel_ack_refuses_expired_and_cross_owner_claims() -> Result<(), sqlx:
     sqlx::query("INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body) VALUES ($1, $2, 0, 61, 0, 'cpu', 'machine-a', 'safe', $3), ($1, $2, 0, 62, 0, 'cpu', 'machine-a', 'safe', $3)")
         .bind(run_id).bind(shard_id).bind(super::pack("{\"work\":true}"))
         .execute(pool).await?;
-    let expired = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000).await?.ok_or(sqlx::Error::RowNotFound)?;
-    let cross_owner = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000).await?.ok_or(sqlx::Error::RowNotFound)?;
+    let expired = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let cross_owner = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     sqlx::query("UPDATE flow.step SET signal = 'cancel', claim_until = CASE firing WHEN 61 THEN clock_timestamp() - interval '1 second' ELSE clock_timestamp() + interval '30 seconds' END WHERE run_id = $1 AND execution = 0 AND firing IN (61, 62) AND attempt = 0").bind(run_id).execute(pool).await?;
     let mut wrong_owner = claim_copy(&cross_owner);
     wrong_owner.owner = "worker-b".into();
     assert!(!steps::acknowledge_cancel(pool, &expired).await?);
     assert!(!steps::acknowledge_cancel(pool, &wrong_owner).await?);
-    let results: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'").bind(run_id).fetch_one(pool).await?;
+    let results: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
     assert_eq!(results, 0);
-    let states: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE run_id = $1 AND state = 'running'").bind(run_id).fetch_one(pool).await?;
+    let states: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.step WHERE run_id = $1 AND state = 'running'",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
     assert_eq!(states, 2);
     Ok(())
 }

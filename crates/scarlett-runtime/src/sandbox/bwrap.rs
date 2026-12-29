@@ -550,6 +550,8 @@ mod tests {
         let mut expected: Vec<OsString> = vec![
             "/usr/bin/bwrap".into(),
             "--unshare-all".into(),
+            "--cap-drop".into(),
+            "ALL".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
             "--clearenv".into(),

@@ -365,6 +365,13 @@ mod observability_traces;
 pub(crate) use factory_scarlett_api_schedules::{
     SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
 };
+
+pub(crate) async fn run_workflow_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
+}
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
 

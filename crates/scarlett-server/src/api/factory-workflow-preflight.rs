@@ -10,6 +10,7 @@ pub(super) enum PreflightError {
 }
 
 pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>, PreflightError> {
+    validate_opted_scarlett_workflows(config)?;
     let mut plan = scarlett_core::workflows::prepare(
         config,
         super::factory_scarlett_api_agents::registry(),
@@ -40,8 +41,18 @@ pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>
             }
         });
         if !refs.is_empty() {
-            let rows=sqlx::query_as::<_,(String,Value,Value,Value)>(r#"SELECT id,"inputSchema","outputSchema",graph FROM scarlett_workflow_definitions WHERE status='active' AND id=ANY($1)"#).bind(refs.into_iter().collect::<Vec<_>>()).fetch_all(pool).await.map_err(load_error)?;
-            for (id, input, output, graph) in rows {
+            let rows=sqlx::query_as::<_,(String,Value,Value,Value,Value)>(r#"SELECT id,"inputSchema","outputSchema",graph,COALESCE(metadata,'{}'::jsonb) FROM scarlett_workflow_definitions WHERE status='active' AND id=ANY($1)"#).bind(refs.clone().into_iter().collect::<Vec<_>>()).fetch_all(pool).await.map_err(load_error)?;
+            let found = rows
+                .iter()
+                .map(|(id, _, _, _, _)| id.as_str())
+                .collect::<HashSet<_>>();
+            if let Some(missing) = refs.iter().find(|id| !found.contains(**id)) {
+                return Err(PreflightError::Invalid(format!(
+                    "Referenced workflow \"{missing}\" is unavailable."
+                )));
+            }
+            for (id, input, output, graph, metadata) in rows {
+                validate_child_metadata(&metadata)?;
                 plan.resolve_workflow(id.clone(), input, output);
                 if let Some(graph) = graph.as_array() {
                     stored_graphs.insert(id, nested_workflow_ids(graph));
@@ -57,9 +68,14 @@ pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>
     let order = plan.finish().map_err(PreflightError::Invalid)?;
     let graphs = reachable_workflow_graphs(pool, config, &registered, stored_graphs)
         .await
-        .map_err(load_error)?;
-    if let Some(mut cycle) = circular_workflow_ids(&graphs) {
-        cycle.sort_unstable();
+        .map_err(|error| match error {
+            PreflightError::Invalid(message) => PreflightError::Invalid(message),
+            PreflightError::Storage(message) => {
+                tracing::error!(message, "workflow references unavailable");
+                PreflightError::Storage("Unable to load workflow references".to_owned())
+            }
+        })?;
+    if let Some(cycle) = scarlett_core::workflows::dependencies::circular_workflow_ids(&graphs) {
         return Err(PreflightError::Invalid(format!(
             "Dynamic workflow bundle has a circular nested-workflow dependency among: {}.",
             cycle.join(", ")
@@ -75,12 +91,7 @@ fn nested_workflow_ids(graph: &[Value]) -> Vec<String> {
         .collect()
 }
 
-async fn reachable_workflow_graphs(
-    pool: &PgPool,
-    config: &Value,
-    registered: &Value,
-    mut graphs: HashMap<String, Vec<String>>,
-) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
+fn validate_opted_scarlett_workflows(config: &Value) -> Result<(), PreflightError> {
     let definitions = config
         .get("dependencies")
         .and_then(Value::as_array)
@@ -88,29 +99,105 @@ async fn reachable_workflow_graphs(
         .flatten()
         .chain(std::iter::once(config));
     for definition in definitions {
+        match scarlett_core::workflows::engine::admit(definition)
+            .map_err(PreflightError::Invalid)?
+        {
+            scarlett_core::workflows::engine::Engine::ScarlettV1 => {
+                let graph = definition
+                    .get("graph")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        PreflightError::Invalid(
+                            "Opted-in workflow graph must be an array.".to_owned(),
+                        )
+                    })?;
+                scarlett_runtime::workflow::native::check(graph)
+                    .map_err(PreflightError::Invalid)?;
+            }
+            scarlett_core::workflows::engine::Engine::Legacy => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_child_metadata(metadata: &Value) -> Result<(), PreflightError> {
+    match scarlett_core::workflows::engine::select_engine(Some(metadata))
+        .map_err(PreflightError::Invalid)?
+    {
+        scarlett_core::workflows::engine::Engine::Legacy => Ok(()),
+        scarlett_core::workflows::engine::Engine::ScarlettV1 => Err(PreflightError::Invalid(
+            "Nested Scarlett workflows are not supported.".to_owned(),
+        )),
+    }
+}
+
+async fn reachable_workflow_graphs(
+    pool: &PgPool,
+    config: &Value,
+    registered: &Value,
+    mut graphs: HashMap<String, Vec<String>>,
+) -> Result<HashMap<String, Vec<String>>, PreflightError> {
+    let mut inline = HashMap::new();
+    for definition in config
+        .get("dependencies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(config))
+    {
         let (Some(id), Some(graph)) = (
             definition.get("id").and_then(Value::as_str),
             definition.get("graph").and_then(Value::as_array),
         ) else {
             continue;
         };
+        inline.insert(id.to_owned(), definition.clone());
         graphs.insert(id.to_owned(), nested_workflow_ids(graph));
     }
-
+    for references in graphs.values() {
+        for id in references {
+            if let Some(definition) = inline.get(id) {
+                validate_child_metadata(definition.get("metadata").unwrap_or(&Value::Null))?;
+            }
+        }
+    }
     let mut pending = graphs.values().flatten().cloned().collect::<Vec<_>>();
     let mut visited = graphs.keys().cloned().collect::<HashSet<_>>();
+    if pending.is_empty() {
+        return Ok(graphs);
+    }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| PreflightError::Storage(error.to_string()))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| PreflightError::Storage(error.to_string()))?;
     while !pending.is_empty() {
         pending.retain(|id| registered.get(id.as_str()).is_none() && visited.insert(id.clone()));
         if pending.is_empty() {
             break;
         }
-        let rows = sqlx::query_as::<_, (String, Value)>(
-            r#"SELECT id,graph FROM scarlett_workflow_definitions WHERE status='active' AND id=ANY($1)"#,
+        let requested = std::mem::take(&mut pending);
+        let rows = sqlx::query_as::<_, (String, Value, Value)>(
+            r#"SELECT id,graph,COALESCE(metadata,'{}'::jsonb) FROM scarlett_workflow_definitions WHERE status='active' AND id=ANY($1)"#,
         )
-        .bind(std::mem::take(&mut pending))
-        .fetch_all(pool)
-        .await?;
-        for (id, graph) in rows {
+        .bind(requested.clone())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|error| PreflightError::Storage(error.to_string()))?;
+        let found = rows
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect::<HashSet<_>>();
+        if let Some(missing) = requested.iter().find(|id| !found.contains(id.as_str())) {
+            return Err(PreflightError::Invalid(format!(
+                "Referenced workflow \"{missing}\" is unavailable."
+            )));
+        }
+        for (id, graph, metadata) in rows {
+            validate_child_metadata(&metadata)?;
             let references = graph
                 .as_array()
                 .map(|graph| nested_workflow_ids(graph))
@@ -119,50 +206,33 @@ async fn reachable_workflow_graphs(
             graphs.insert(id, references);
         }
     }
+    tx.commit()
+        .await
+        .map_err(|error| PreflightError::Storage(error.to_string()))?;
     Ok(graphs)
 }
 
-fn circular_workflow_ids(graphs: &HashMap<String, Vec<String>>) -> Option<Vec<String>> {
-    let mut indegrees = graphs
-        .keys()
-        .map(|id| (id.as_str(), 0usize))
-        .collect::<HashMap<_, _>>();
-    let mut children = HashMap::<&str, Vec<&str>>::with_capacity(graphs.len());
-    for (id, references) in graphs {
-        for reference in references {
-            if let Some(indegree) = indegrees.get_mut(reference.as_str()) {
-                *indegree += 1;
-                children
-                    .entry(id.as_str())
-                    .or_default()
-                    .push(reference.as_str());
-            }
-        }
-    }
+#[cfg(test)]
+mod tests {
+    use super::{PreflightError, validate_child_metadata};
+    use serde_json::json;
 
-    let mut ready = indegrees
-        .iter()
-        .filter_map(|(id, &indegree)| (indegree == 0).then_some(*id))
-        .collect::<Vec<_>>();
-    let mut visited = 0usize;
-    while let Some(id) = ready.pop() {
-        visited += 1;
-        if let Some(dependencies) = children.get(id) {
-            for dependency in dependencies {
-                if let Some(indegree) = indegrees.get_mut(dependency) {
-                    *indegree -= 1;
-                    if *indegree == 0 {
-                        ready.push(dependency);
-                    }
-                }
-            }
+    #[test]
+    fn nested_engine_admission_rejects_malformed_and_unsupported_values() {
+        for metadata in [
+            json!({"scarlettEngine": null}),
+            json!({"scarlettEngine": []}),
+            json!({"scarlettEngine": "future-v2"}),
+        ] {
+            assert!(matches!(
+                validate_child_metadata(&metadata),
+                Err(PreflightError::Invalid(_))
+            ));
         }
+        assert!(matches!(
+            validate_child_metadata(&json!({"scarlettEngine":"scarlett-v1"})),
+            Err(PreflightError::Invalid(message)) if message.contains("Nested Scarlett workflows")
+        ));
+        assert!(validate_child_metadata(&json!({})).is_ok());
     }
-    (visited < indegrees.len()).then(|| {
-        indegrees
-            .into_iter()
-            .filter(|&(_, indegree)| indegree > 0)
-            .map(|(id, _)| id.to_owned())
-            .collect()
-    })
 }

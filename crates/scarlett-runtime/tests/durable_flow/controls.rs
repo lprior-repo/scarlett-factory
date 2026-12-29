@@ -116,12 +116,19 @@ async fn negative_control_shard_owner_fence_removed_allows_old_owner_write()
             .await?;
     assert_eq!(old_write.rows_affected(), 1);
     assert_eq!(owner, "old-owner");
-    let lease = ShardLease { shard, lease_no: 1, owner: "old-owner".into() };
+    let lease = ShardLease {
+        shard,
+        lease_no: 1,
+        owner: "old-owner".into(),
+    };
     let mut tx = pool.begin().await?;
     assert!(!shard::fence(&mut tx, &lease).await?);
     tx.rollback().await?;
-    let unchanged = sqlx::query_scalar::<_, String>("SELECT lease_owner FROM flow.shard WHERE shard = $1")
-        .bind(shard).fetch_one(pool).await?;
+    let unchanged =
+        sqlx::query_scalar::<_, String>("SELECT lease_owner FROM flow.shard WHERE shard = $1")
+            .bind(shard)
+            .fetch_one(pool)
+            .await?;
     assert_eq!(unchanged, "old-owner");
     Ok(())
 }
@@ -171,8 +178,20 @@ async fn negative_control_missing_claim_fence_accepts_stale_local_result() -> Re
             .execute(pool)
             .await?;
     assert_eq!(stale.rows_affected(), 1);
-    let key = StepKey { run_id, execution: 0, firing: 11, attempt: 0 };
-    let claim = StepClaim { key, claim_no: 9, owner: "worker-a".into(), body: "{}".into(), signal: None, repeat: Repeat::Safe };
+    let key = StepKey {
+        run_id,
+        execution: 0,
+        firing: 11,
+        attempt: 0,
+    };
+    let claim = StepClaim {
+        key,
+        claim_no: 9,
+        owner: "worker-a".into(),
+        body: "{}".into(),
+        signal: None,
+        repeat: Repeat::Safe,
+    };
     let rejected = steps::complete(pool, &claim, "{}").await?;
     assert!(!rejected);
     Ok(())

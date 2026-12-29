@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashSet;
 use std::env;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -160,7 +161,10 @@ fn read_line_capped<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> io::Resul
     }
 }
 
-pub fn audit<R: BufRead>(mut reader: R) -> Result<(usize, usize), &'static str> {
+fn audit_with_seen<R: BufRead>(
+    mut reader: R,
+    seen: &mut HashSet<(String, String)>,
+) -> Result<(usize, usize), &'static str> {
     let mut line = Vec::new();
     let mut cases = 0usize;
     let mut turns = 0usize;
@@ -176,9 +180,12 @@ pub fn audit<R: BufRead>(mut reader: R) -> Result<(usize, usize), &'static str> 
             return Err("empty");
         }
         let value: Value = serde_json::from_str(text).map_err(|_| "invalid_json")?;
-        turns = turns
-            .checked_add(valid_trace(value)?)
-            .ok_or("count_overflow")?;
+        let identity = trace_identity(&value)?;
+        let turns_in_case = valid_trace(value)?;
+        if !seen.insert(identity) {
+            return Err("duplicate_trace_id");
+        }
+        turns = turns.checked_add(turns_in_case).ok_or("count_overflow")?;
         cases = cases.checked_add(1).ok_or("count_overflow")?;
     }
     if cases == 0 {
@@ -187,17 +194,22 @@ pub fn audit<R: BufRead>(mut reader: R) -> Result<(usize, usize), &'static str> 
     Ok((cases, turns))
 }
 
+pub fn audit<R: BufRead>(reader: R) -> Result<(usize, usize), &'static str> {
+    audit_with_seen(reader, &mut HashSet::new())
+}
+
 fn main() {
     let mut args = env::args().skip(1);
     let mut cases = 0usize;
     let mut turns = 0usize;
     let mut had_file = false;
+    let mut seen = HashSet::new();
     for path in args.by_ref() {
         had_file = true;
         let result = File::open(path)
             .map(BufReader::new)
             .map_err(|_| "io")
-            .and_then(audit);
+            .and_then(|reader| audit_with_seen(reader, &mut seen));
         match result {
             Ok((file_cases, file_turns)) => {
                 cases = match cases.checked_add(file_cases) {
@@ -231,3 +243,34 @@ fn main() {
 #[cfg(test)]
 #[path = "audit_turns/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod duplicate_trace_tests {
+    use super::audit;
+    use std::io::Cursor;
+
+    fn trace(id: &str, kind: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","family":"unit","kind":"{kind}","input":{{"graph":{{"start":"end"}},"host_inputs":[{{"kind":"Start"}}]}},"expected":{{"responses":[{{"records":[{{"event":"HostInput"}}],"commands":[],"state":{{"nodes":{{}},"kv":{{}},"held_scopes":[],"errors":[],"status":"success","finished":true}}}}],"terminal_status":"success"}}}}"#
+        )
+    }
+
+    #[test]
+    fn rejects_duplicate_trace_ids_in_one_input() {
+        let input = format!("{}\n{}\n", trace("same", "run"), trace("same", "run"));
+        assert_eq!(audit(Cursor::new(input)).unwrap_err(), "duplicate_trace_id");
+    }
+
+    #[test]
+    fn keeps_ids_distinct_across_kinds() {
+        let input = format!("{}\n{}\n", trace("same", "run"), trace("same", "fanout"));
+        assert_eq!(audit(Cursor::new(input)).unwrap(), (2, 2));
+    }
+}
+
+fn trace_identity(value: &Value) -> Result<(String, String), &'static str> {
+    let trace = value.as_object().ok_or("malformed_trace")?;
+    let id = object_field(trace, "id")?.as_str().ok_or("wrong_field")?;
+    let kind = object_field(trace, "kind")?.as_str().ok_or("wrong_kind")?;
+    Ok((id.to_owned(), kind.to_owned()))
+}

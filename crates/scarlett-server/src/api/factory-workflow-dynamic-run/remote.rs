@@ -55,6 +55,32 @@ fn entry_at<'a>(graph: &'a Value, path: &[usize]) -> Option<&'a Value> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LegacyGraphError {
+    Forbidden,
+    Pinned,
+    NoGraph,
+    NotFound,
+}
+
+fn legacy_graph_decision(
+    row: Option<(bool, Option<Value>, Option<Value>)>,
+) -> Result<Value, LegacyGraphError> {
+    let Some((authorized, graph, engine)) = row else {
+        return Err(LegacyGraphError::NotFound);
+    };
+    if !authorized {
+        return Err(LegacyGraphError::Forbidden);
+    }
+    if engine.is_some() {
+        return Err(LegacyGraphError::Pinned);
+    }
+    match graph {
+        Some(graph) if graph.is_array() => Ok(graph),
+        _ => Err(LegacyGraphError::NoGraph),
+    }
+}
+
 async fn authorized_graph(
     services: &Services<'_>,
     workflow: &str,
@@ -62,28 +88,36 @@ async fn authorized_graph(
     user: &str,
 ) -> Result<Value, Response> {
     let headers = services.headers;
-    let row = sqlx::query_as::<_, (bool, Option<Value>)>(
+    let row = sqlx::query_as::<_, (bool, Option<Value>, Option<Value>)>(
         "SELECT (\"resourceId\" IS NULL OR \"resourceId\" = $3), \
-         CASE WHEN (\"resourceId\" IS NULL OR \"resourceId\" = $3) THEN header->'serializedStepGraph' END \
+         CASE WHEN (\"resourceId\" IS NULL OR \"resourceId\" = $3) THEN header->'serializedStepGraph' END, \
+         CASE WHEN (\"resourceId\" IS NULL OR \"resourceId\" = $3) THEN header->'scarlettEngine' END \
          FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2"
     ).bind(workflow).bind(run).bind(user).fetch_optional(&services.storage.pool).await;
     match row {
-        Ok(Some((true, Some(graph)))) if graph.is_array() => Ok(graph),
-        Ok(Some((false, _))) => Err(error(
-            StatusCode::FORBIDDEN,
-            "Workflow run access denied",
-            headers,
-        )),
-        Ok(Some(_)) => Err(error(
-            StatusCode::CONFLICT,
-            "Workflow run has no stored graph",
-            headers,
-        )),
-        Ok(None) => Err(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
+        Ok(row) => match legacy_graph_decision(row) {
+            Ok(graph) => Ok(graph),
+            Err(LegacyGraphError::Forbidden) => Err(error(
+                StatusCode::FORBIDDEN,
+                "Workflow run access denied",
+                headers,
+            )),
+            Err(LegacyGraphError::Pinned) => Err(error(
+                StatusCode::CONFLICT,
+                "Workflow run uses a pinned workflow engine",
+                headers,
+            )),
+            Err(LegacyGraphError::NoGraph) => Err(error(
+                StatusCode::CONFLICT,
+                "Workflow run has no stored graph",
+                headers,
+            )),
+            Err(LegacyGraphError::NotFound) => Err(error(
+                StatusCode::NOT_FOUND,
+                "Workflow run not found",
+                headers,
+            )),
+        },
         Err(cause) => {
             tracing::warn!(%cause, "Could not read workflow step graph");
             Err(error(
@@ -215,5 +249,45 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     match execute(&services, workflow, run, &auth.user_id, step).await {
         Ok(result) => native_json(StatusCode::OK, result, headers),
         Err(response) => response,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LegacyGraphError, legacy_graph_decision};
+    use serde_json::json;
+
+    #[test]
+    fn legacy_graph_keeps_snapshot_without_engine_marker() {
+        assert_eq!(
+            legacy_graph_decision(Some((true, Some(json!([])), None))).unwrap(),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn legacy_graph_rejects_known_and_unknown_engine_markers() {
+        for marker in ["scarlett-v1", "future-v2"] {
+            assert_eq!(
+                legacy_graph_decision(Some((true, Some(json!([])), Some(json!(marker))))),
+                Err(LegacyGraphError::Pinned)
+            );
+        }
+    }
+
+    #[test]
+    fn nested_parent_pinned_engine_blocks_legacy_resolution() {
+        assert_eq!(
+            legacy_graph_decision(Some((true, Some(json!([])), Some(json!("scarlett-v1"))))),
+            Err(LegacyGraphError::Pinned)
+        );
+    }
+
+    #[test]
+    fn ownership_is_checked_before_engine_marker() {
+        assert_eq!(
+            legacy_graph_decision(Some((false, None, Some(json!("scarlett-v1"))))),
+            Err(LegacyGraphError::Forbidden)
+        );
     }
 }

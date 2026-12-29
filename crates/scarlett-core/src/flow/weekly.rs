@@ -1,4 +1,4 @@
-use super::{Board, Card, PhaseKind, Run, RunEnd, active_time, resolve};
+use super::{Board, Card, PhaseKind, PreparedFlow, Run, RunEnd, active_time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -27,9 +27,10 @@ pub fn waits(
             by_card.entry(&run.card_id).or_default().push(run);
         }
     }
+    let prepared = PreparedFlow::new(boards, cards, runs);
     let mut totals = BTreeMap::<(&str, &str), i64>::new();
     let mut excluded = 0;
-    for card in cards {
+    for (card_index, card) in cards.iter().enumerate() {
         let Some(board) = boards.iter().find(|b| b.key == card.board) else {
             continue;
         };
@@ -37,7 +38,7 @@ pub fn waits(
         let mut covered = BTreeMap::new();
         let cutoff = lost_at.get(card.id.as_str()).copied().unwrap_or(to);
         let mut incomplete = false;
-        for stay in resolve(board, card, to) {
+        for stay in prepared.resolve_card(card_index, to) {
             let Some(phase) = board.phases.get(stay.phase) else {
                 continue;
             };
