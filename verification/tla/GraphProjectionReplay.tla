@@ -1,0 +1,222 @@
+---- MODULE GraphProjectionReplay ----
+EXTENDS Naturals, Sequences, FiniteSets, TLC
+
+Nodes == 1..3
+Edges == 1..2
+Steps == 0..5
+Ops == {"add_node", "add_edge", "withdraw_node"}
+
+VARIABLES log, step, projectionValid, nodeCounter, edgeCounter,
+          activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
+          incoming, crashed, recovered, rejectionCount, retryCount,
+          retryReady, terminal
+
+vars == <<log, step, projectionValid, nodeCounter, edgeCounter,
+           activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
+           incoming, crashed, recovered, rejectionCount, retryCount,
+           retryReady, terminal>>
+
+EmptyProjection == [nodeCounter |-> 1,
+                    edgeCounter |-> 0,
+                    activeNodes |-> {1},
+                    withdrawnNodes |-> {},
+                    activeEdges |-> {},
+                    withdrawnEdges |-> {},
+                    incoming |-> [n \in Nodes |-> {}]]
+
+EventFor(s) == CASE s = 1 -> [op |-> "add_node", id |-> 2, src |-> 0, dst |-> 0]
+                    [] s = 2 -> [op |-> "add_edge", id |-> 1, src |-> 1, dst |-> 2]
+                    [] s = 3 -> [op |-> "withdraw_node", id |-> 2, src |-> 0, dst |-> 0]
+                    [] s = 4 -> [op |-> "add_node", id |-> 3, src |-> 0, dst |-> 0]
+                    [] s = 5 -> [op |-> "add_edge", id |-> 2, src |-> 1, dst |-> 3]
+
+ApplyEvent(p, e) ==
+    IF e.op = "add_node"
+    THEN [p EXCEPT !.nodeCounter = e.id,
+                    !.activeNodes = @ \cup {e.id}]
+    ELSE IF e.op = "add_edge"
+    THEN [p EXCEPT !.edgeCounter = e.id,
+                    !.activeEdges = @ \cup {e.id},
+                    !.incoming[e.dst] = @ \cup {e.id}]
+    ELSE [p EXCEPT !.withdrawnNodes = @ \cup {e.id},
+                    !.activeNodes = @ \ {e.id}]
+
+Replay0 == EmptyProjection
+Replay1 == ApplyEvent(Replay0, log[1])
+Replay2 == ApplyEvent(Replay1, log[2])
+Replay3 == ApplyEvent(Replay2, log[3])
+Replay4 == ApplyEvent(Replay3, log[4])
+Replay5 == ApplyEvent(Replay4, log[5])
+
+ReplayedProjection == CASE Len(log) = 0 -> Replay0
+                         [] Len(log) = 1 -> Replay1
+                         [] Len(log) = 2 -> Replay2
+                         [] Len(log) = 3 -> Replay3
+                         [] Len(log) = 4 -> Replay4
+                         [] Len(log) = 5 -> Replay5
+
+CurrentProjection == [nodeCounter |-> nodeCounter,
+                      edgeCounter |-> edgeCounter,
+                      activeNodes |-> activeNodes,
+                      withdrawnNodes |-> withdrawnNodes,
+                      activeEdges |-> activeEdges,
+                      withdrawnEdges |-> withdrawnEdges,
+                      incoming |-> incoming]
+
+Init ==
+    /\ log = <<>>
+    /\ step = 0
+    /\ projectionValid = TRUE
+    /\ nodeCounter = 1
+    /\ edgeCounter = 0
+    /\ activeNodes = {1}
+    /\ withdrawnNodes = {}
+    /\ activeEdges = {}
+    /\ withdrawnEdges = {}
+    /\ incoming = [n \in Nodes |-> {}]
+    /\ crashed = FALSE
+    /\ recovered = FALSE
+    /\ rejectionCount = 0
+    /\ retryCount = 0
+    /\ retryReady = FALSE
+    /\ terminal = FALSE
+
+RejectBadInput ==
+    /\ ~crashed /\ ~terminal /\ step < 5
+    /\ ~retryReady /\ rejectionCount < 5
+    /\ rejectionCount' = rejectionCount + 1
+    /\ retryReady' = TRUE
+    /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
+                   activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
+                   incoming, crashed, recovered, retryCount, terminal>>
+
+RetryRejectedInput ==
+    /\ ~crashed /\ ~terminal /\ step < 5
+    /\ retryReady /\ retryCount < 5
+    /\ retryCount' = retryCount + 1
+    /\ retryReady' = FALSE
+    /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
+                   activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
+                   incoming, crashed, recovered, rejectionCount, terminal>>
+
+ApplyGoodInput ==
+    /\ ~crashed /\ ~terminal /\ step < 5
+    /\ ~retryReady
+    /\ LET e == EventFor(step + 1) IN
+       /\ log' = Append(log, e)
+       /\ step' = step + 1
+       /\ nodeCounter' = ApplyEvent(CurrentProjection, e).nodeCounter
+       /\ edgeCounter' = ApplyEvent(CurrentProjection, e).edgeCounter
+       /\ activeNodes' = ApplyEvent(CurrentProjection, e).activeNodes
+       /\ withdrawnNodes' = ApplyEvent(CurrentProjection, e).withdrawnNodes
+       /\ activeEdges' = ApplyEvent(CurrentProjection, e).activeEdges
+       /\ withdrawnEdges' = ApplyEvent(CurrentProjection, e).withdrawnEdges
+       /\ incoming' = ApplyEvent(CurrentProjection, e).incoming
+    /\ projectionValid' = TRUE
+    /\ recovered' = recovered
+    /\ UNCHANGED <<crashed, rejectionCount, retryCount, retryReady, terminal>>
+
+CrashAtPrefix ==
+    /\ ~crashed /\ ~terminal /\ step <= 5
+    /\ crashed' = TRUE
+    /\ projectionValid' = FALSE
+    /\ recovered' = FALSE
+    /\ UNCHANGED <<log, step, nodeCounter, edgeCounter, activeNodes,
+                   withdrawnNodes, activeEdges, withdrawnEdges, incoming,
+                   rejectionCount, retryCount, retryReady, terminal>>
+
+Recover ==
+    /\ crashed
+    /\ crashed' = FALSE
+    /\ recovered' = TRUE
+    /\ projectionValid' = TRUE
+    /\ nodeCounter' = ReplayedProjection.nodeCounter
+    /\ edgeCounter' = ReplayedProjection.edgeCounter
+    /\ activeNodes' = ReplayedProjection.activeNodes
+    /\ withdrawnNodes' = ReplayedProjection.withdrawnNodes
+    /\ activeEdges' = ReplayedProjection.activeEdges
+    /\ withdrawnEdges' = ReplayedProjection.withdrawnEdges
+    /\ incoming' = ReplayedProjection.incoming
+    /\ UNCHANGED <<log, step, rejectionCount, retryCount, retryReady, terminal>>
+
+Finish ==
+    /\ ~crashed /\ ~terminal /\ step = 5 /\ ~retryReady
+    /\ terminal' = TRUE
+    /\ UNCHANGED <<log, step, projectionValid, nodeCounter, edgeCounter,
+                   activeNodes, withdrawnNodes, activeEdges, withdrawnEdges,
+                   incoming, crashed, recovered, rejectionCount, retryCount,
+                   retryReady>>
+
+TerminalStutter ==
+    /\ terminal
+    /\ UNCHANGED vars
+
+Next ==
+    \/ RejectBadInput
+    \/ RetryRejectedInput
+    \/ ApplyGoodInput
+    \/ CrashAtPrefix
+    \/ Recover
+    \/ Finish
+    \/ TerminalStutter
+
+Spec == Init /\ [][Next]_vars
+LiveSpec == Spec /\ WF_vars(Recover) /\ WF_vars(RetryRejectedInput)
+
+TypeOK ==
+    /\ log \in Seq([op : Ops, id : 1..3, src : 0..3, dst : 0..3])
+    /\ Len(log) <= 5
+    /\ step \in Steps
+    /\ projectionValid \in BOOLEAN
+    /\ nodeCounter \in 1..3
+    /\ edgeCounter \in 0..2
+    /\ activeNodes \subseteq Nodes
+    /\ withdrawnNodes \subseteq Nodes
+    /\ activeEdges \subseteq Edges
+    /\ withdrawnEdges \subseteq Edges
+    /\ incoming \in [Nodes -> SUBSET Edges]
+    /\ crashed \in BOOLEAN /\ recovered \in BOOLEAN
+    /\ rejectionCount \in 0..5
+    /\ retryCount \in 0..5
+    /\ retryReady \in BOOLEAN /\ terminal \in BOOLEAN
+
+ProjectionMatchesLog ==
+    projectionValid => CurrentProjection = ReplayedProjection
+
+CountersMatchSets ==
+    /\ nodeCounter = Cardinality(activeNodes \cup withdrawnNodes)
+    /\ edgeCounter = Cardinality(activeEdges \cup withdrawnEdges)
+
+DisjointGraphSets ==
+    /\ activeNodes \cap withdrawnNodes = {}
+    /\ activeEdges \cap withdrawnEdges = {}
+
+IncomingViewConsistent ==
+    /\ \A n \in Nodes : incoming[n] \subseteq activeEdges \cup withdrawnEdges
+    /\ \A e \in activeEdges : \E n \in Nodes : e \in incoming[n]
+
+RejectedInputsAreRetried ==
+    /\ rejectionCount >= retryCount
+    /\ retryReady => retryCount < rejectionCount
+
+RetryProgress == []((retryReady) => <>~retryReady)
+
+RecoveryRebuildsDeterministically ==
+    /\ crashed => ~projectionValid
+    /\ (recovered /\ projectionValid) => ProjectionMatchesLog
+
+SuffixAfterRecovery ==
+    recovered /\ step > 3 => Len(log) = step
+
+TerminalIsStable == terminal => step = 5 /\ ~crashed
+
+THEOREM Spec => []TypeOK
+THEOREM Spec => []ProjectionMatchesLog
+THEOREM Spec => []CountersMatchSets
+THEOREM Spec => []DisjointGraphSets
+THEOREM Spec => []IncomingViewConsistent
+THEOREM Spec => []RejectedInputsAreRetried
+THEOREM Spec => []RecoveryRebuildsDeterministically
+THEOREM Spec => []SuffixAfterRecovery
+THEOREM Spec => []TerminalIsStable
+====
