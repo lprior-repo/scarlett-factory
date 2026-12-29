@@ -193,7 +193,7 @@ async fn mixed_projects_commit_exactly_once_across_all_dimensions() -> Result<()
         assert_eq!(inbox::pending(pool, lease).await?.len(), 0);
     }
     let commits: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT recorded_at) FROM flow.record WHERE run_id = ANY($1::uuid[])",
+        "SELECT count(DISTINCT xmin::text) FROM flow.record WHERE run_id = ANY($1::uuid[])",
     )
     .bind(vec![run_a, run_b])
     .fetch_one(pool)
@@ -278,7 +278,7 @@ async fn five_hundred_twelve_runs_commit_once_across_two_live_shards() -> Result
         assert_eq!(inbox::pending(pool, lease).await?.len(), 0);
     }
     let commits: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT recorded_at) FROM flow.record WHERE run_id = ANY($1::uuid[])",
+        "SELECT count(DISTINCT xmin::text) FROM flow.record WHERE run_id = ANY($1::uuid[])",
     )
     .bind(&expected)
     .fetch_one(pool)

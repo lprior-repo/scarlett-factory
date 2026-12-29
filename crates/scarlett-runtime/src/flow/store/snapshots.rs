@@ -201,13 +201,21 @@ pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx
             WITH record_window AS (
                 SELECT first_seq,
                        lag(CAST(first_seq AS numeric) + count) OVER (ORDER BY first_seq) AS prior_end,
-                       CAST(first_seq AS numeric) + count AS end_seq
+                       CAST(first_seq AS numeric) + count AS end_seq,
+                       CASE WHEN octet_length(body) >= 64 THEN
+                           encode(substring(body FROM 61 FOR 4), 'hex') =
+                           lpad(to_hex(count & 255), 2, '0') ||
+                           lpad(to_hex((count >> 8) & 255), 2, '0') ||
+                           lpad(to_hex((count >> 16) & 255), 2, '0') ||
+                           lpad(to_hex((count >> 24) & 255), 2, '0')
+                       ELSE false END AS body_valid
                 FROM flow.record
                 WHERE run_id = $1 AND execution = $2
             ), record_cover AS (
                 SELECT count(*) AS record_count,
                        min(first_seq) AS first_seq,
                        bool_and(prior_end IS NULL OR CAST(first_seq AS numeric) = prior_end) AS contiguous,
+                       bool_and(body_valid) AS bodies_valid,
                        max(end_seq) AS end_seq
                 FROM record_window
             ), candidate AS (
@@ -243,6 +251,7 @@ pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx
                OR (
                     c.run_next_seq > 0
                     AND rc.record_count > 0
+                    AND rc.bodies_valid
                     AND rc.first_seq = 0
                     AND rc.contiguous
                     AND rc.end_seq = CAST(c.run_next_seq AS numeric)

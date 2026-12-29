@@ -115,6 +115,38 @@ async fn cold_recovery_rejects_extra_record_at_exact_snapshot_frontier() -> Resu
 
 #[tokio::test]
 #[ignore]
+async fn snapshot_frontier_rejects_replaced_and_truncated_frames() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = save_snapshot(pool, "identity-replaced-frame", "snapshot-owner", 1, b"exact-state-at-500", "{\"seq\":499}").await?;
+    let lease = current_lease(pool, run_id, "snapshot-owner").await?;
+    assert_eq!(lease.next_seq, 500);
+
+    let control = snapshots::load(pool, &lease).await?.ok_or_else(|| sqlx::Error::Protocol("control snapshot was not loaded".into()))?;
+    assert_eq!(control.next_seq, 500);
+    assert_eq!(control.state, b"exact-state-at-500");
+    let recovered = recovery::load(pool, &lease).await?;
+    assert_eq!(recovered.snapshot, Some(b"exact-state-at-500".to_vec()));
+    assert_eq!(recovered.next_seq, 500);
+    assert!(recovered.tail.is_empty());
+
+    let replacement_records = (0..499).map(|_| Record { origin: "engine".into(), body: "{\"seq\":499}".into() }).collect::<Vec<_>>();
+    let replacement = codec::encode(&replacement_records).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    sqlx::query("UPDATE flow.record SET count = $2, body = $3 WHERE run_id = $1")
+        .bind(run_id).bind(499_i32).bind(&replacement).execute(pool).await?;
+
+    assert!(snapshots::load(pool, &lease).await?.is_none());
+    assert!(recovery::load(pool, &lease).await.is_err());
+
+    sqlx::query("UPDATE flow.record SET body = $2 WHERE run_id = $1")
+        .bind(run_id).bind(&replacement[..replacement.len() - 1]).execute(pool).await?;
+    assert!(snapshots::load(pool, &lease).await?.is_none());
+    assert!(recovery::load(pool, &lease).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph(
 ) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
