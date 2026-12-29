@@ -6,6 +6,7 @@ use crate::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_PAYLOAD_BYTES};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::{self, Write};
+use std::rc::Rc;
 
 const MAX_DEPTH: usize = 64;
 const HOST_WRAPPER_BYTES: usize = b"{\"Host\":}".len();
@@ -79,9 +80,9 @@ pub(super) fn size<T: Serialize>(value: &T) -> Option<usize> {
 }
 fn values_ok(event: &Event) -> bool {
     match event {
-        Event::Started { context, .. }
-        | Event::StartedWithCounts { context, .. }
-        | Event::Progress { value: context, .. } => value_depth(context, 0),
+        Event::Started { context, .. } => value_depth(context, 0),
+        Event::StartedWithCounts { context, .. } => value_depth(context, 0),
+        Event::Progress { value, .. } => value_depth(value, 0),
         Event::Admitted {
             decision: Admission::Skip(outcome),
             ..
@@ -115,9 +116,17 @@ enum Drain {
 pub(super) fn discard(event: Event) {
     let mut pending = Vec::new();
     match event {
-        Event::Started { context, .. }
-        | Event::StartedWithCounts { context, .. }
-        | Event::Progress { value: context, .. } => pending.push(Drain::Value(context)),
+        Event::Started { context, .. } => {
+            if let Ok(value) = Rc::try_unwrap(context) {
+                pending.push(Drain::Value(value));
+            }
+        }
+        Event::StartedWithCounts { context, .. } => {
+            if let Ok(value) = Rc::try_unwrap(context) {
+                pending.push(Drain::Value(value));
+            }
+        }
+        Event::Progress { value, .. } => pending.push(Drain::Value(value)),
         Event::Admitted {
             decision: Admission::Skip(outcome),
             ..
@@ -158,7 +167,9 @@ pub(super) fn discard(event: Event) {
                 } = outcome;
                 pending.push(Drain::Kv(kv.into_iter()));
                 pending.push(Drain::Object(metrics.into_iter()));
-                pending.push(Drain::Value(output));
+                if let Ok(value) = Rc::try_unwrap(output) {
+                    pending.push(Drain::Value(value));
+                }
                 if let Some(original) = original {
                     pending.push(Drain::Outcome(*original));
                 }

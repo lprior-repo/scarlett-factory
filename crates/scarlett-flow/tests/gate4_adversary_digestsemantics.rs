@@ -21,9 +21,8 @@ fn digest(graph: Graph) -> Result<[u8; 32], scarlett_flow::check::Issue> {
 fn assert_digest_changes(
     mutate: impl FnOnce(&mut Graph),
 ) -> Result<(), scarlett_flow::check::Issue> {
-    let baseline = graph();
-    let expected = digest(baseline.clone())?;
-    let mut changed = baseline;
+    let expected = digest(graph())?;
+    let mut changed = graph();
     mutate(&mut changed);
     assert_ne!(expected, digest(changed)?);
     Ok(())

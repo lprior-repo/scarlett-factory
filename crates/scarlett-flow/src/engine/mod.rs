@@ -25,6 +25,7 @@ use crate::graph::*;
 use crate::ids::{FiringId, NodeId};
 use crate::CheckedGraph;
 use serde_json::Value;
+use std::rc::Rc;
 use state::{Band, Firing, Phase, Stage};
 pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
     out.records.clear();
@@ -96,7 +97,12 @@ fn dispatch(state: &mut State, record: Record, out: &mut Out) {
         Record::Emitted { to, token } => {
             out.records.push(Record::Emitted {
                 to,
-                token: token.clone(),
+                token: Token {
+                    edge: token.edge,
+                    from: token.from,
+                    generation: token.generation,
+                    payload: Rc::clone(&token.payload),
+                },
             });
             tokens::arrive(state, to, token, out);
         }
@@ -142,7 +148,7 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             max_executions,
         } => admit::begin(
             state,
-            context.clone(),
+            Rc::clone(context),
             *entry,
             *execution,
             *max_executions,
@@ -157,7 +163,7 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             prior_firings,
         } => admit::begin(
             state,
-            context.clone(),
+            Rc::clone(context),
             *entry,
             *execution,
             *max_executions,
@@ -168,23 +174,23 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             firing,
             attempt,
             decision,
-        } => admit::decide(state, *firing, *attempt, decision.clone(), out),
+        } => admit::decide(state, *firing, *attempt, decision.to_owned(), out),
         Event::StepStarted { firing, attempt } => work::started(state, *firing, *attempt, out),
         Event::Progress { .. } | Event::Acquired(_) | Event::ScopeFailed(_) => {}
         Event::Finished {
             firing,
             attempt,
             outcome,
-        } => work::finished(state, *firing, *attempt, outcome.clone(), out),
+        } => work::finished(state, *firing, *attempt, outcome.to_owned(), out),
         Event::Routed {
             firing,
             attempt,
             choices,
         } => routing::resolve(state, *firing, *attempt, choices, out),
         Event::Elapsed { firing, attempt } => work::elapsed(state, *firing, *attempt, out),
-        Event::Cancel(target) => stop::scope(state, target.clone(), false, out),
-        Event::Kill(target) => stop::scope(state, target.clone(), true, out),
-        Event::Deliver { firing, value } => stop::deliver(state, *firing, value.clone(), out),
+        Event::Cancel(target) => stop::scope(state, target.to_owned(), false, out),
+        Event::Kill(target) => stop::scope(state, target.to_owned(), true, out),
+        Event::Deliver { firing, value } => stop::deliver(state, *firing, value.to_owned(), out),
         Event::RejectedPayload => {}
     }
 }

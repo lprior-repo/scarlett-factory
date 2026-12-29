@@ -1,13 +1,13 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 fn entry_token() -> Token {
     Token {
         edge: EdgeId::new(u32::MAX),
         from: FiringId::new(0),
         generation: 0,
-        payload: Value::Null,
+        payload: Rc::new(Value::Null),
     }
 }
 
@@ -19,7 +19,7 @@ fn start_at(firing: FiringId, attempt: u32) -> Command {
         generation: 0,
         scope: ScopeId::new(0),
         inputs: vec![entry_token()],
-        config: json!({}),
+        config: Rc::new(json!({})),
     }
 }
 
@@ -45,6 +45,12 @@ fn failure(attempt: u32) -> Outcome {
     outcome
 }
 
+fn success(attempt: u32) -> Outcome {
+    let mut outcome = Outcome::new(Status::Success, json!({"attempt": attempt, "value": "done"}));
+    outcome.kv.insert("final".to_owned(), json!("yes"));
+    outcome
+}
+
 fn step(state: State, event: Event) -> (State, Out) {
     apply(state, event, Out::default())
 }
@@ -63,8 +69,9 @@ fn exhausted_retry_cycle_terminates_with_terminal_failure() -> Result<(), String
     let firing = FiringId::new(1);
     let node = NodeId::new(0);
 
+    let started_context = Rc::new(json!({"request": "r1"}));
     let started = Event::Started {
-        context: json!({"request": "r1"}),
+        context: Rc::clone(&started_context),
         entry: None,
         execution: 1,
         max_executions: 1,
@@ -136,7 +143,7 @@ fn exhausted_retry_cycle_terminates_with_terminal_failure() -> Result<(), String
         state.result(node),
         Some(&NodeResult {
             status: Status::Failure,
-            output: json!({"attempt": 2}),
+            output: Rc::new(json!({"attempt": 2})),
             generation: 0,
             attempts: 2,
         })
@@ -181,14 +188,19 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
     let firing = FiringId::new(1);
     let node = NodeId::new(0);
 
-    let started = Event::Started {
-        context: json!({"request": "r1"}),
+    let started_context = Rc::new(json!({"request": "r1"}));
+    let (state, out) = step(start(checked), Event::Started {
+        context: Rc::clone(&started_context),
         entry: None,
         execution: 1,
         max_executions: 1,
-    };
-    let (state, out) = step(start(checked), started.clone());
-    assert_eq!(out.records, vec![Record::Host(started)]);
+    });
+    assert_eq!(out.records, vec![Record::Host(Event::Started {
+        context: Rc::clone(&started_context),
+        entry: None,
+        execution: 1,
+        max_executions: 1,
+    })]);
     assert_eq!(
         out.commands,
         vec![Command::Admit {
@@ -243,13 +255,12 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
     assert!(state.result(node).is_none());
 
     let (state, _) = step(state, Event::StepStarted { firing, attempt: 1 });
-    let outcome = failure(1);
     let (state, out) = step(
         state,
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: outcome.clone(),
+            outcome: failure(1),
         },
     );
     assert_eq!(
@@ -257,7 +268,7 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 1,
-            outcome,
+            outcome: failure(1),
         })]
     );
     assert_eq!(
@@ -294,13 +305,12 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
     assert!(state.result(node).is_none());
 
     let (state, _) = step(state, Event::StepStarted { firing, attempt: 2 });
-    let outcome = failure(2);
     let (state, out) = step(
         state,
         Event::Finished {
             firing,
             attempt: 2,
-            outcome: outcome.clone(),
+            outcome: failure(2),
         },
     );
     assert_eq!(
@@ -308,7 +318,7 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 2,
-            outcome,
+            outcome: failure(2),
         })]
     );
     assert_eq!(
@@ -344,14 +354,12 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
     assert!(state.kv().is_empty());
 
     let (state, _) = step(state, Event::StepStarted { firing, attempt: 3 });
-    let mut success = Outcome::new(Status::Success, json!({"attempt": 3, "value": "done"}));
-    success.kv.insert("final".to_owned(), json!("yes"));
     let (state, out) = step(
         state,
         Event::Finished {
             firing,
             attempt: 3,
-            outcome: success.clone(),
+            outcome: success(3),
         },
     );
     assert_eq!(
@@ -359,7 +367,7 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 3,
-            outcome: success,
+            outcome: success(3),
         })]
     );
     assert_eq!(
@@ -375,7 +383,7 @@ fn two_failures_then_success_waits_readmits_and_hides_intermediate_kv() -> Resul
         state.result(node),
         Some(&NodeResult {
             status: Status::Success,
-            output: json!({"attempt": 3, "value": "done"}),
+            output: Rc::new(json!({"attempt": 3, "value": "done"})),
             generation: 0,
             attempts: 3,
         })

@@ -2,6 +2,7 @@ use super::*;
 use crate::graph::{Edge, Group, Growth, Node};
 use crate::limits::Limits;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 fn region_nodes(
     live: &LiveGraph,
@@ -170,21 +171,21 @@ pub(super) fn piece(
             let node = Node {
                 name: format!("{}#{}", source.name, copy),
                 scope: source.scope,
-                kind: source.kind.clone(),
-                config: source.config.clone(),
+                kind: source.kind.to_owned(),
+                config: Rc::clone(&source.config),
                 join: source.join,
-                condition: source.condition.clone(),
+                condition: source.condition.as_ref().map(String::from),
                 max_firings: source.max_firings,
                 timeout_ms: source.timeout_ms,
-                retry: source.retry.clone(),
+                retry: source.retry.to_owned(),
                 groups: Vec::new(),
                 fanout: (*old != start)
                     .then(|| source.fanout.as_ref())
                     .flatten()
-                    .cloned(),
+                    .map(|fanout| fanout.to_owned()),
                 run_on_cancel: source.run_on_cancel,
                 tolerates_failure: source.tolerates_failure,
-                cancel_group: source.cancel_group.clone(),
+                cancel_group: source.cancel_group.as_ref().map(String::from),
                 splice: source.splice,
             };
             map.insert(*old, new_id);
@@ -202,7 +203,17 @@ pub(super) fn piece(
             let to = map.get(&edge.to).copied().unwrap_or(edge.to);
             let offset = u32::try_from(growth.edges.len()).map_err(|_| ErrorKind::Limit)?;
             let id = EdgeId::new(edge_base.checked_add(offset).ok_or(ErrorKind::Limit)?);
-            let mut next = (*edge).clone();
+            let mut next = Edge {
+                id: edge.id,
+                from: edge.from,
+                to: edge.to,
+                when: edge.when.as_ref().map(String::from),
+                map: edge.map.as_ref().map(String::from),
+                back: edge.back,
+                restart: edge.restart,
+                weight: edge.weight,
+                rank: edge.rank.as_ref().map(String::from),
+            };
             next.id = id;
             next.from = from;
             next.to = to;

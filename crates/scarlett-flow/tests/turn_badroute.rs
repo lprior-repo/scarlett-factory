@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(rule: Rule) -> Graph {
     let mut graph = Graph {
@@ -31,7 +32,7 @@ fn awaiting_route(rule: Rule) -> Result<State, Vec<scarlett_flow::Issue>> {
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({"request":"bad-route"}),
+            context: Rc::new(json!({"request":"bad-route"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -89,7 +90,16 @@ fn route(state: State, choices: Vec<Choice>) -> (State, Out) {
 }
 
 fn bad_route(rule: Rule, choices: Vec<Choice>) {
-    let expected = choices.clone();
+    let expected = choices
+        .iter()
+        .map(|choice| Choice {
+            group: choice.group,
+            edge: choice.edge,
+            draw: choice.draw,
+            reason: choice.reason.as_deref().map(str::to_owned),
+            blocked: choice.blocked,
+        })
+        .collect();
     let state = match awaiting_route(rule) {
         Ok(state) => state,
         Err(issues) => {
@@ -180,7 +190,7 @@ fn bad_route(rule: Rule, choices: Vec<Choice>) {
             edge: EdgeId::new(0),
             from: FiringId::new(1),
             generation: 0,
-            payload: json!({"value":7}),
+            payload: Rc::new(json!({"value":7})),
         },
     }));
     assert!(out
