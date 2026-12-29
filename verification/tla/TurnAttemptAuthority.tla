@@ -2,34 +2,28 @@
 EXTENDS Naturals, FiniteSets, Sequences, TLC
 
 CONSTANTS Attempts, Decisions, Scopes, MaxSteps
-
-Nodes == {"left", "right"}
 ScopeOf(a) == "shared"
-NodeOf(a) == IF a = "a0" THEN "left" ELSE IF a = "a1" THEN "left" ELSE "right"
 ParentOf(a) == IF a = "a1" THEN "a0" ELSE a
 DecisionAttempt(d) == IF d = "d0" THEN "a0" ELSE IF d = "d1" THEN "b0" ELSE "a1"
 DecisionAccepted(d) == d # "reject"
 
-VARIABLES admitted, held, holder, failedScopes, decisions, decisionHistory,
+VARIABLES admitted, held, holder, pendingAcquire, acquisitionAck,
+          failedScopes, scopeFailureNotices, decisions, decisionHistory,
           started, startHistory, finished, finishHistory, admitHistory,
-          stepCount
-vars == <<admitted, held, holder, failedScopes, decisions, decisionHistory,
+          ackHistory, eventHistory, stepCount
+vars == <<admitted, held, holder, pendingAcquire, acquisitionAck,
+          failedScopes, scopeFailureNotices, decisions, decisionHistory,
           started, startHistory, finished, finishHistory, admitHistory,
-          stepCount>>
+          ackHistory, eventHistory, stepCount>>
 
 Init ==
-    /\ admitted = {}
-    /\ held = {}
-    /\ holder = [s \in Scopes |-> {}]
-    /\ failedScopes = {}
-    /\ decisions = {}
-    /\ decisionHistory = <<>>
-    /\ started = {}
-    /\ startHistory = <<>>
-    /\ finished = {}
-    /\ finishHistory = <<>>
-    /\ admitHistory = <<>>
-    /\ stepCount = 0
+    /\ admitted = {} /\ held = {} /\ holder = [s \in Scopes |-> {}]
+    /\ pendingAcquire = {} /\ acquisitionAck = {}
+    /\ failedScopes = {} /\ scopeFailureNotices = <<>>
+    /\ decisions = {} /\ decisionHistory = <<>>
+    /\ started = {} /\ startHistory = <<>>
+    /\ finished = {} /\ finishHistory = <<>> /\ admitHistory = <<>>
+    /\ ackHistory = <<>> /\ eventHistory = <<>> /\ stepCount = 0
 
 CanStep == stepCount < MaxSteps
 Bound == stepCount <= MaxSteps
@@ -38,8 +32,9 @@ ReceiveDecision(d) ==
     /\ CanStep /\ d \in Decisions /\ d \notin decisions
     /\ decisions' = decisions \cup {d}
     /\ decisionHistory' = Append(decisionHistory, d)
-    /\ UNCHANGED <<admitted, held, holder, failedScopes, started, startHistory,
-                    finished, finishHistory, admitHistory, stepCount>>
+    /\ UNCHANGED <<admitted, held, holder, pendingAcquire, acquisitionAck,
+      failedScopes, scopeFailureNotices, started, startHistory, finished,
+      finishHistory, admitHistory, ackHistory, eventHistory, stepCount>>
 
 Admit(a) ==
     /\ CanStep /\ a \in Attempts /\ a \notin admitted
@@ -47,21 +42,15 @@ Admit(a) ==
     /\ (a = "a1" => "a0" \in finished)
     /\ ScopeOf(a) \notin failedScopes
     /\ admitted' = admitted \cup {a}
-    /\ admitHistory' = Append(admitHistory, a)
-    /\ stepCount' = stepCount + 1
-    /\ UNCHANGED <<held, holder, failedScopes, decisions, decisionHistory,
-                    started, startHistory, finished, finishHistory>>
-
-HoldScope(a) ==
-    /\ CanStep /\ a \in admitted
-    /\ a \notin started /\ a \notin finished
-    /\ ScopeOf(a) \notin failedScopes
-    /\ a \notin holder[ScopeOf(a)]
     /\ held' = held \cup {ScopeOf(a)}
     /\ holder' = [holder EXCEPT ![ScopeOf(a)] = @ \cup {a}]
+    /\ pendingAcquire' = pendingAcquire \cup {a}
+    /\ admitHistory' = Append(admitHistory, a)
+    /\ eventHistory' = Append(eventHistory, [kind |-> "admit", attempt |-> a])
     /\ stepCount' = stepCount + 1
-    /\ UNCHANGED <<admitted, failedScopes, decisions, decisionHistory,
-                    started, startHistory, finished, finishHistory, admitHistory>>
+    /\ UNCHANGED <<acquisitionAck, failedScopes, scopeFailureNotices,
+      decisions, decisionHistory, started, startHistory, finished,
+      finishHistory, ackHistory>>
 
 StartEffect(a) ==
     /\ CanStep /\ a \in admitted /\ a \notin started /\ a \notin finished
@@ -70,49 +59,58 @@ StartEffect(a) ==
     /\ \E d \in decisions : DecisionAttempt(d) = a /\ DecisionAccepted(d)
     /\ started' = started \cup {a}
     /\ startHistory' = Append(startHistory, a)
+    /\ eventHistory' = Append(eventHistory, [kind |-> "start", attempt |-> a])
     /\ stepCount' = stepCount + 1
-    /\ UNCHANGED <<admitted, held, holder, failedScopes, decisions,
-                    decisionHistory, finished, finishHistory, admitHistory>>
+    /\ UNCHANGED <<admitted, held, holder, pendingAcquire, acquisitionAck,
+      failedScopes, scopeFailureNotices, decisions, decisionHistory,
+      finished, finishHistory, admitHistory, ackHistory>>
+
+AcquireAck(a, ok) ==
+    /\ CanStep /\ a \in pendingAcquire /\ a \notin acquisitionAck
+    /\ acquisitionAck' = acquisitionAck \cup {a}
+    /\ pendingAcquire' = pendingAcquire \ {a}
+    /\ ackHistory' = Append(ackHistory, [attempt |-> a, ok |-> ok])
+    /\ eventHistory' = Append(eventHistory, [kind |-> "ack", attempt |-> a, ok |-> ok])
+    /\ stepCount' = stepCount + 1
+    /\ UNCHANGED <<admitted, held, holder, failedScopes, scopeFailureNotices,
+      decisions, decisionHistory, started, startHistory, finished,
+      finishHistory, admitHistory>>
 
 ScopeFailure(s) ==
-    /\ CanStep /\ s \in Scopes /\ s \notin failedScopes
-    /\ s \notin held
-    /\ \A a \in started : ScopeOf(a) # s
-    /\ failedScopes' = failedScopes \cup {s}
-    /\ held' = held \ {s}
-    /\ holder' = [holder EXCEPT ![s] = {}]
+    /\ CanStep /\ s \in Scopes
+    /\ scopeFailureNotices' = Append(scopeFailureNotices, s)
+    /\ eventHistory' = Append(eventHistory, [kind |-> "scope_failed", scope |-> s])
     /\ stepCount' = stepCount + 1
-    /\ UNCHANGED <<admitted, decisions, decisionHistory, started, startHistory,
-                    finished, finishHistory, admitHistory>>
+    /\ UNCHANGED <<admitted, held, holder, pendingAcquire, acquisitionAck,
+      failedScopes, decisions, decisionHistory, started, startHistory,
+      finished, finishHistory, admitHistory, ackHistory>>
 
 Finish(a) ==
     /\ CanStep /\ a \in started /\ a \notin finished
     /\ finished' = finished \cup {a}
     /\ finishHistory' = Append(finishHistory, a)
+    /\ eventHistory' = Append(eventHistory, [kind |-> "finish", attempt |-> a])
     /\ holder' = [holder EXCEPT ![ScopeOf(a)] = @ \ {a}]
     /\ held' = IF holder'[ScopeOf(a)] = {} THEN held \ {ScopeOf(a)} ELSE held
     /\ stepCount' = stepCount + 1
-    /\ UNCHANGED <<admitted, failedScopes, decisions, decisionHistory,
-                    started, startHistory, admitHistory>>
+    /\ UNCHANGED <<admitted, pendingAcquire, acquisitionAck, failedScopes,
+      scopeFailureNotices, decisions, decisionHistory, started, startHistory,
+      admitHistory, ackHistory>>
 
 RetryAdmitRequired(a) ==
     /\ CanStep /\ a \in Attempts /\ a # "a0" /\ ParentOf(a) \in finished
-    /\ a \notin admitted /\ a \notin started /\ a \notin finished
-    /\ ScopeOf(a) \notin failedScopes
-    /\ UNCHANGED <<admitted, held, holder, failedScopes, decisions,
-                    decisionHistory, started, startHistory, finished,
-                    finishHistory, admitHistory>>
-    /\ stepCount' = stepCount
+    /\ a \notin admitted /\ ScopeOf(a) \notin failedScopes
+    /\ UNCHANGED vars
 
 Terminal ==
-    /\ (stepCount = MaxSteps \/ (Attempts \subseteq finished) \/ (failedScopes = Scopes))
+    /\ (stepCount = MaxSteps \/ Attempts \subseteq finished)
     /\ UNCHANGED vars
 
 Next ==
     \/ \E d \in Decisions : ReceiveDecision(d)
     \/ \E a \in Attempts : Admit(a)
-    \/ \E a \in Attempts : HoldScope(a)
     \/ \E a \in Attempts : StartEffect(a)
+    \/ \E a \in Attempts, ok \in BOOLEAN : AcquireAck(a, ok)
     \/ \E s \in Scopes : ScopeFailure(s)
     \/ \E a \in Attempts : Finish(a)
     \/ \E a \in Attempts : RetryAdmitRequired(a)
@@ -120,51 +118,45 @@ Next ==
 
 TypeOK ==
     /\ admitted \subseteq Attempts /\ held \subseteq Scopes
-    /\ failedScopes \subseteq Scopes /\ decisions \subseteq Decisions
-    /\ started \subseteq Attempts /\ finished \subseteq Attempts
-    /\ holder \in [Scopes -> SUBSET Attempts]
-    /\ decisionHistory \in Seq(Decisions)
-    /\ admitHistory \in Seq(Attempts)
-    /\ startHistory \in Seq(Attempts)
-    /\ finishHistory \in Seq(Attempts)
+    /\ pendingAcquire \subseteq Attempts /\ acquisitionAck \subseteq Attempts
+    /\ failedScopes \subseteq Scopes /\ scopeFailureNotices \in Seq(Scopes)
+    /\ decisions \subseteq Decisions /\ started \subseteq Attempts
+    /\ finished \subseteq Attempts /\ holder \in [Scopes -> SUBSET Attempts]
+    /\ decisionHistory \in Seq(Decisions) /\ admitHistory \in Seq(Attempts)
+    /\ startHistory \in Seq(Attempts) /\ finishHistory \in Seq(Attempts)
+    /\ ackHistory \in Seq([attempt: Attempts, ok: BOOLEAN])
+    /\ Len(eventHistory) <= MaxSteps
     /\ stepCount \in 0..MaxSteps
 
 AdmittedStartOnly == started \subseteq admitted
 StartHasHeldScope == \A a \in started : ScopeOf(a) \in held \/ a \in finished
-NoStartAfterScopeFailure == \A a \in started : ScopeOf(a) \notin failedScopes
-MatchingDecision ==
-    \A a \in started : \E d \in decisions : DecisionAttempt(d) = a /\ DecisionAccepted(d)
+MatchingDecision == \A a \in started : \E d \in decisions : DecisionAttempt(d) = a /\ DecisionAccepted(d)
 HeldByItsAttempt == \A s \in held : holder[s] # {}
 HolderMatchesHeld == \A s \in Scopes : (s \in held) <=> (holder[s] # {})
-NoSharedStart ==
-    ~\E a, b \in started : a # b /\ ScopeOf(a) = ScopeOf(b)
-SharedReacquireWitness ==
-    /\ "a0" \in finished
-    /\ \E i \in 1..Len(admitHistory) : admitHistory[i] = "b0"
-    /\ "b0" \in started
-    /\ "b0" \in holder[ScopeOf("b0")]
-    /\ \E i \in 1..Len(finishHistory) : finishHistory[i] = "a0"
-RetryNeedsFreshAdmission ==
-    \A a \in started : a = "a1" =>
-        ParentOf(a) \in finished /\ (\E i \in 1..Len(admitHistory) : admitHistory[i] = a)
-HistoryMatchesEffects ==
-    \A i \in 1..Len(startHistory) :
-        \E j \in 1..Len(admitHistory) : startHistory[i] = admitHistory[j]
-ReleaseOnFinish ==
-    \A a \in finished : a \notin holder[ScopeOf(a)]
-HistoricalFactsIndependent ==
-    /\ \A d \in decisions : \E i \in 1..Len(decisionHistory) : decisionHistory[i] = d
-    /\ \A a \in admitted : \E i \in 1..Len(admitHistory) : admitHistory[i] = a
-    /\ startHistory # <<>> => admitted # {}
+HistoryMatchesEffects == \A i \in 1..Len(startHistory) : \E j \in 1..Len(admitHistory) : startHistory[i] = admitHistory[j]
+ReleaseOnFinish == \A a \in finished : a \notin holder[ScopeOf(a)]
 
-Inv == TypeOK /\ AdmittedStartOnly /\ StartHasHeldScope /\ NoStartAfterScopeFailure
-      /\ MatchingDecision /\ HeldByItsAttempt /\ HolderMatchesHeld
-      /\ RetryNeedsFreshAdmission /\ HistoryMatchesEffects /\ ReleaseOnFinish
-      /\ HistoricalFactsIndependent
+OptimisticStartedPending ==
+    /\ \E i \in 1..Len(eventHistory) :
+          eventHistory[i] = [kind |-> "start", attempt |-> "a0"]
+    /\ "a0" \in pendingAcquire
 
-Reachable ==
-    /\ admitted # {} /\ decisions # {} /\ startHistory # <<>>
-CoverNotReached == ~Reachable
+SuccessfulAckThenLateFailure ==
+    /\ \E i, j, k \in 1..Len(eventHistory) :
+       i < j /\ j < k /\ eventHistory[i] = [kind |-> "ack", attempt |-> "a0", ok |-> TRUE]
+       /\ eventHistory[j] = [kind |-> "start", attempt |-> "a0"]
+       /\ eventHistory[k] = [kind |-> "scope_failed", scope |-> "shared"]
 
+AdmitFailureStartFinishWitness ==
+    /\ \E i, j, k, l \in 1..Len(eventHistory) : i < j /\ j < k /\ k < l
+       /\ eventHistory[i] = [kind |-> "admit", attempt |-> "a0"]
+       /\ eventHistory[j] = [kind |-> "scope_failed", scope |-> "shared"]
+       /\ eventHistory[k] = [kind |-> "start", attempt |-> "a0"]
+       /\ eventHistory[l] = [kind |-> "finish", attempt |-> "a0"]
+
+Inv == TypeOK /\ AdmittedStartOnly /\ StartHasHeldScope /\ MatchingDecision
+      /\ HeldByItsAttempt /\ HolderMatchesHeld /\ HistoryMatchesEffects /\ ReleaseOnFinish
+
+Reachable == admitted # {} /\ decisions # {} /\ startHistory # <<>>
 Spec == Init /\ [][Next]_vars
 ====

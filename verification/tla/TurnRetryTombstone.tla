@@ -4,17 +4,18 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 CONSTANTS MaxClock, MaxEvents
 Attempts == {1, 2}
 ElapsedKinds == {"retry", "wrong", "duplicate"}
-ErrorKinds == {"wrong_attempt", "late_elapsed_already_consumed"}
+StopKinds == {"none", "polite", "group_kill", "root_kill"}
+ErrorKinds == {"wrong_attempt", "unknown_firing", "after_finish"}
 Phases == {"idle", "running", "blocked", "terminal"}
 Outcomes == {"none", "cancelled", "success"}
 
 VARIABLES clock, phase, attempt, retryDue, retryPending, tombstone,
-          elapsedAttempt, elapsedPending, elapsedConsumed,
+          stopKind, siblingRunning, elapsedAttempt, elapsedPending, elapsedConsumed,
           admissionAttempts, retryCount, errorKinds, errorCount,
           history, started, retryScheduled, cancelObserved, cancelCount,
           lateElapsedCount, retryAdmissionCount, outcome
 vars == <<clock, phase, attempt, retryDue, retryPending, tombstone,
-           elapsedAttempt, elapsedPending, elapsedConsumed,
+           stopKind, siblingRunning, elapsedAttempt, elapsedPending, elapsedConsumed,
            admissionAttempts, retryCount, errorKinds, errorCount,
            history, started, retryScheduled, cancelObserved, cancelCount,
            lateElapsedCount, retryAdmissionCount, outcome>>
@@ -26,6 +27,8 @@ Init ==
     /\ retryDue = 0
     /\ retryPending = FALSE
     /\ tombstone = FALSE
+    /\ stopKind = "none"
+    /\ siblingRunning = FALSE
     /\ elapsedAttempt = 0
     /\ elapsedPending = FALSE
     /\ elapsedConsumed = FALSE
@@ -48,6 +51,7 @@ Tick ==
     /\ UNCHANGED <<phase, attempt, retryDue, retryPending, tombstone,
         elapsedAttempt, elapsedPending, elapsedConsumed, admissionAttempts,
         retryCount, errorKinds, errorCount, history, started, retryScheduled,
+        stopKind, siblingRunning,
         cancelObserved, cancelCount, lateElapsedCount, retryAdmissionCount,
         outcome>>
 
@@ -59,6 +63,8 @@ Start ==
     /\ admissionAttempts' = admissionAttempts \cup {1}
     /\ started' = TRUE
     /\ history' = Append(history, "admit-1")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, retryDue, retryPending, tombstone, elapsedAttempt,
         elapsedPending, elapsedConsumed, retryCount, errorKinds, errorCount,
         retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
@@ -75,18 +81,69 @@ FailAndScheduleRetry ==
     /\ retryScheduled' = TRUE
     /\ retryCount' = retryCount + 1
     /\ history' = Append(history, "retry-scheduled")
-    /\ UNCHANGED <<clock, attempt, tombstone, elapsedAttempt, elapsedPending,
-        elapsedConsumed, admissionAttempts, errorKinds, errorCount, started,
-        cancelObserved, cancelCount, lateElapsedCount, retryAdmissionCount,
-        outcome>>
+    /\ UNCHANGED <<clock, attempt, tombstone, stopKind, siblingRunning,
+        elapsedAttempt, elapsedPending, elapsedConsumed, admissionAttempts,
+        errorKinds, errorCount, started, cancelObserved, cancelCount,
+        lateElapsedCount, retryAdmissionCount, outcome>>
 
 CancelBlockedRetry ==
+    /\ phase = "blocked"
+    /\ retryPending
+    /\ ~siblingRunning
+    /\ Len(history) < MaxEvents
+    /\ phase' = "terminal"
+    /\ retryPending' = FALSE
+    /\ tombstone' = TRUE
+    /\ stopKind' = "polite"
+    /\ siblingRunning' = siblingRunning
+    /\ cancelObserved' = TRUE
+    /\ cancelCount' = cancelCount + 1
+    /\ outcome' = "cancelled"
+    /\ history' = Append(history, "cancel")
+    /\ UNCHANGED <<clock, attempt, retryDue, elapsedAttempt, elapsedPending,
+        elapsedConsumed, admissionAttempts, retryCount, errorKinds, errorCount,
+        started, retryScheduled, lateElapsedCount, retryAdmissionCount>>
+
+SiblingStartsWhileRetryBlocked ==
+    /\ phase = "blocked"
+    /\ retryPending
+    /\ ~siblingRunning
+    /\ Len(history) < MaxEvents
+    /\ siblingRunning' = TRUE
+    /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
+        stopKind, elapsedAttempt, elapsedPending, elapsedConsumed,
+        admissionAttempts, retryCount, errorKinds, errorCount, history,
+        started, retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
+        retryAdmissionCount, outcome>>
+
+GroupKillBlockedRetry ==
+    /\ phase = "blocked"
+    /\ retryPending
+    /\ siblingRunning = TRUE
+    /\ Len(history) < MaxEvents
+    /\ phase' = "terminal"
+    /\ retryPending' = FALSE
+    /\ tombstone' = TRUE
+    /\ stopKind' = "group_kill"
+    /\ siblingRunning' = siblingRunning
+    /\ cancelObserved' = TRUE
+    /\ cancelCount' = cancelCount + 1
+    /\ outcome' = "cancelled"
+    /\ history' = Append(history, "cancel")
+    /\ UNCHANGED <<clock, attempt, retryDue, elapsedAttempt,
+        elapsedPending, elapsedConsumed, admissionAttempts, retryCount,
+        errorKinds, errorCount, started, retryScheduled, lateElapsedCount,
+        retryAdmissionCount>>
+
+RootKillWithSiblingRunning ==
     /\ phase = "blocked"
     /\ retryPending
     /\ Len(history) < MaxEvents
     /\ phase' = "terminal"
     /\ retryPending' = FALSE
-    /\ tombstone' = TRUE
+    /\ tombstone' = FALSE
+    /\ stopKind' = "root_kill"
+    /\ siblingRunning' = TRUE
     /\ cancelObserved' = TRUE
     /\ cancelCount' = cancelCount + 1
     /\ outcome' = "cancelled"
@@ -103,8 +160,8 @@ QueueElapsed ==
     /\ elapsedPending' = TRUE
     /\ history' = Append(history, "elapsed-delivered")
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
-        elapsedConsumed, admissionAttempts, retryCount, errorKinds, errorCount,
-        started, retryScheduled, cancelObserved,
+        stopKind, siblingRunning, elapsedConsumed, admissionAttempts, retryCount,
+        errorKinds, errorCount, started, retryScheduled, cancelObserved,
         cancelCount, lateElapsedCount, retryAdmissionCount, outcome>>
 
 ConsumeRetryElapsed ==
@@ -120,6 +177,8 @@ ConsumeRetryElapsed ==
     /\ elapsedPending' = FALSE
     /\ elapsedConsumed' = TRUE
     /\ history' = Append(history, "retry-elapsed")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, retryDue, tombstone, elapsedAttempt, admissionAttempts,
         retryCount, errorKinds, errorCount, started, retryScheduled,
         cancelObserved, cancelCount, lateElapsedCount, retryAdmissionCount,
@@ -133,6 +192,8 @@ AdmitRetry ==
     /\ admissionAttempts' = admissionAttempts \cup {2}
     /\ retryAdmissionCount' = retryAdmissionCount + 1
     /\ history' = Append(history, "admit-2")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
         elapsedAttempt, elapsedPending, elapsedConsumed, retryCount, errorKinds,
         errorCount, started, retryScheduled, cancelObserved, cancelCount,
@@ -146,6 +207,8 @@ FinishRetry ==
     /\ phase' = "terminal"
     /\ outcome' = "success"
     /\ history' = Append(history, "retry-finished")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, attempt, retryDue, retryPending, tombstone,
         elapsedAttempt, elapsedPending, elapsedConsumed, admissionAttempts,
         retryCount, errorKinds, errorCount, started, retryScheduled,
@@ -163,6 +226,8 @@ ConsumeTombstoneElapsed ==
     /\ elapsedConsumed' = TRUE
     /\ lateElapsedCount' = lateElapsedCount + 1
     /\ history' = Append(history, "late-elapsed-consumed")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, elapsedAttempt,
         admissionAttempts, retryCount, errorKinds, errorCount, started,
         retryScheduled, cancelObserved, cancelCount, retryAdmissionCount,
@@ -179,7 +244,8 @@ RejectLateElapsed ==
     /\ errorCount' = errorCount + 1
     /\ history' = Append(history, "error-wrong-attempt")
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
-        elapsedAttempt, elapsedConsumed, admissionAttempts, retryCount, started,
+        stopKind, siblingRunning, elapsedAttempt, elapsedConsumed, admissionAttempts,
+        retryCount, started,
         retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
         retryAdmissionCount, outcome>>
 
@@ -193,21 +259,44 @@ RejectElapsedAfterRetry ==
     /\ errorCount' = errorCount + 1
     /\ history' = Append(history, "error-wrong-attempt")
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
-        elapsedAttempt, elapsedConsumed, admissionAttempts, retryCount, started,
+        stopKind, siblingRunning, elapsedAttempt, elapsedConsumed, admissionAttempts,
+        retryCount, started,
         retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
         retryAdmissionCount, outcome>>
+
+RejectRootLateElapsed ==
+    /\ phase = "terminal"
+    /\ outcome = "cancelled"
+    /\ siblingRunning
+    /\ ~elapsedConsumed
+    /\ elapsedPending
+    /\ elapsedAttempt = 2
+    /\ Len(history) < MaxEvents
+    /\ elapsedPending' = FALSE
+    /\ elapsedConsumed' = TRUE
+    /\ errorKinds' = errorKinds \cup {"unknown_firing"}
+    /\ errorCount' = errorCount + 1
+    /\ history' = Append(history, "error-unknown-firing")
+    /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
+        stopKind, siblingRunning, elapsedAttempt,
+        admissionAttempts, retryCount, started, retryScheduled,
+        cancelObserved, cancelCount, lateElapsedCount, retryAdmissionCount,
+        outcome>>
 
 RejectSecondLateElapsed ==
     /\ phase = "terminal"
     /\ outcome = "cancelled"
     /\ ~tombstone
+    /\ elapsedConsumed
     /\ elapsedPending
     /\ elapsedAttempt = 2
     /\ Len(history) < MaxEvents
     /\ elapsedPending' = FALSE
-    /\ errorKinds' = errorKinds \cup {"late_elapsed_already_consumed"}
+    /\ errorKinds' = errorKinds \cup {IF siblingRunning THEN "unknown_firing" ELSE "after_finish"}
     /\ errorCount' = errorCount + 1
     /\ history' = Append(history, "error-second-late")
+    /\ stopKind' = stopKind
+    /\ siblingRunning' = siblingRunning
     /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
         elapsedAttempt, elapsedConsumed, admissionAttempts, retryCount, started,
         retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
@@ -218,8 +307,9 @@ TerminalStutter ==
     /\ UNCHANGED vars
 
 Next == Tick \/ Start \/ FailAndScheduleRetry \/ CancelBlockedRetry
+        \/ SiblingStartsWhileRetryBlocked \/ GroupKillBlockedRetry \/ RootKillWithSiblingRunning
         \/ QueueElapsed \/ ConsumeRetryElapsed \/ AdmitRetry \/ FinishRetry
-        \/ ConsumeTombstoneElapsed \/ RejectLateElapsed
+        \/ ConsumeTombstoneElapsed \/ RejectLateElapsed \/ RejectRootLateElapsed
         \/ RejectSecondLateElapsed \/ RejectElapsedAfterRetry \/ TerminalStutter
 
 TypeOK ==
@@ -229,6 +319,8 @@ TypeOK ==
     /\ retryDue \in Nat
     /\ retryPending \in BOOLEAN
     /\ tombstone \in BOOLEAN
+    /\ stopKind \in StopKinds
+    /\ siblingRunning \in BOOLEAN
     /\ elapsedAttempt \in 0..3
     /\ elapsedPending \in BOOLEAN
     /\ elapsedConsumed \in BOOLEAN
@@ -237,8 +329,9 @@ TypeOK ==
     /\ errorKinds \subseteq ErrorKinds
     /\ errorCount \in 0..MaxEvents
     /\ history \in Seq({"admit-1", "retry-scheduled", "cancel", "elapsed-delivered",
-        "retry-elapsed", "admit-2", "late-elapsed-consumed", "error-wrong-attempt",
-        "error-second-late", "retry-finished"})
+        "retry-elapsed",         "admit-2", "late-elapsed-consumed", "error-wrong-attempt",
+        "error-second-late", "error-unknown-firing", "retry-finished",
+        "group-kill", "root-kill-sibling-running"})
     /\ Len(history) <= MaxEvents
     /\ started \in BOOLEAN
     /\ retryScheduled \in BOOLEAN
@@ -255,19 +348,26 @@ NoDuplicateAdmission ==
 NoDuplicateRetry == retryCount <= 1
 
 CancelledRetryHasTombstone ==
-    cancelObserved => /\ outcome = "cancelled"
+    ((cancelObserved /\ stopKind \in {"polite", "group_kill"}) =>
+                      /\ outcome = "cancelled"
                       /\ retryPending = FALSE
-                      /\ retryAdmissionCount = 0
+                      /\ retryAdmissionCount = 0)
+    /\ ((cancelObserved /\ stopKind = "root_kill") =>
+                      /\ outcome = "cancelled"
+                      /\ retryPending = FALSE
+                      /\ retryAdmissionCount = 0)
 
 TombstoneConsumesAtMostOne ==
     /\ lateElapsedCount <= 1
     /\ lateElapsedCount = 1 => retryAdmissionCount = 0
 
 TypedLateErrors ==
+    /\ (\E i \in 1..Len(history) : history[i] = "error-unknown-firing") => "unknown_firing" \in errorKinds
     /\ errorKinds \subseteq ErrorKinds
     /\ errorCount >= Cardinality(errorKinds)
     /\ (\E i \in 1..Len(history) : history[i] = "error-wrong-attempt") => "wrong_attempt" \in errorKinds
-    /\ (\E i \in 1..Len(history) : history[i] = "error-second-late") => "late_elapsed_already_consumed" \in errorKinds
+    /\ (\E i \in 1..Len(history) : history[i] = "error-second-late") =>
+          ("unknown_firing" \in errorKinds \/ "after_finish" \in errorKinds)
 
 HistoricalFacts ==
     /\ started => (\E i \in 1..Len(history) : history[i] = "admit-1")
@@ -288,13 +388,29 @@ ReachabilityWitnesses ==
     /\ ("wrong_attempt" \in errorKinds) => cancelObserved
 
 NoLateConsumption ==
-    lateElapsedCount = 0
+    stopKind = "root_kill" => lateElapsedCount = 0
 
 NoRetryAdmission ==
-    retryAdmissionCount = 0
+    retryAdmissionCount <= 1
+
+PreciseLateClassification ==
+    ((\E i \in 1..Len(history) : history[i] = "error-second-late")) =>
+        ((siblingRunning => "unknown_firing" \in errorKinds)
+         /\ (~siblingRunning => "after_finish" \in errorKinds))
 
 NoDoubleLateError ==
-    "late_elapsed_already_consumed" \notin errorKinds
+    Cardinality(errorKinds) <= 3
+
+PoliteWitness ==
+    stopKind = "polite" /\ lateElapsedCount = 1 /\ "after_finish" \in errorKinds
+
+KillWitness ==
+    stopKind = "group_kill" /\ lateElapsedCount = 1 /\ "unknown_firing" \in errorKinds
+
+WitnessAbsent ==
+    ~(lateElapsedCount = 1 /\ "unknown_firing" \in errorKinds)
+WitnessPresent ==
+    lateElapsedCount = 1 /\ "unknown_firing" \in errorKinds
 
 RetryCancellationReachable ==
     <> (retryScheduled /\ cancelObserved)

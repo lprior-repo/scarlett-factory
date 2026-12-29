@@ -1,201 +1,175 @@
 ---- MODULE FlowBudget ----
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Runs, Budget, ExternalSpend, MaxPrice, MaxAttempts, MaxWrites, MaxConflicts
-Phases == {"snapshot", "local", "write", "ack", "lost", "rollback", "recompute", "done"}
+CONSTANTS Projects, Txns, UnitCost, ExternalSpend, MaxVersion, MaxBudget, BudgetA, BudgetB
+Phases == {"idle", "pending", "rollback", "done", "lost"}
+AllMembers == {"m1", "m2", "m3", "m4", "m5", "m6", "m7"}
+Demand(t, p) == CASE t = "t1" /\ p = "a" -> 2
+                  [] t = "t2" /\ p = "a" -> 2
+                  [] t = "t3" /\ p = "b" -> 1
+                  [] t = "t4" /\ p = "a" -> 1
+                  [] t = "t4" /\ p = "b" -> 1
+                  [] OTHER -> 0
+Touched(t) == {p \in Projects : Demand(t, p) > 0}
+CommittedMembers(p) == {m \in AllMembers : FALSE}
 
-VARIABLES phase, snapRemaining, snapVersion, snapPrice, localRemaining, attempts,
-          remaining, version, price, accepted, ackKnown, writes, conflicts,
-          legacySpent, effects, conflictEvidence
-vars == <<phase, snapRemaining, snapVersion, snapPrice, localRemaining, attempts,
-           remaining, version, price, accepted, ackKnown, writes, conflicts,
-           legacySpent, effects, conflictEvidence>>
+VARIABLES phase, snapRemaining, snapVersion, pending, remaining, version,
+          accepted, rolledBack, ackLost, replayRejected, legacySpent,
+          legacySpentTotal, rollbackReason
+vars == <<phase, snapRemaining, snapVersion, pending, remaining, version,
+           accepted, rolledBack, ackLost, replayRejected, legacySpent,
+           legacySpentTotal, rollbackReason>>
 
 Init ==
-    /\ Runs # {} /\ Budget \in Nat /\ ExternalSpend \in Nat
-    /\ MaxPrice \in Nat /\ MaxAttempts \in Nat /\ MaxWrites \in Nat
-    /\ MaxConflicts \in Nat /\ Budget > 0 /\ ExternalSpend <= Budget
-    /\ MaxPrice > 0 /\ MaxAttempts > 0 /\ MaxWrites >= Budget
-    /\ MaxConflicts >= Cardinality(Runs)
-    /\ phase = [r \in Runs |-> "snapshot"]
-    /\ snapRemaining = [r \in Runs |-> Budget]
-    /\ snapVersion = [r \in Runs |-> 0]
-    /\ snapPrice = [r \in Runs |-> 1]
-    /\ localRemaining = [r \in Runs |-> Budget]
-    /\ attempts = [r \in Runs |-> 0]
-    /\ remaining = Budget /\ version = 0 /\ price = 1
-    /\ accepted = [r \in Runs |-> FALSE]
-    /\ ackKnown = [r \in Runs |-> FALSE]
-    /\ writes = 0 /\ conflicts = 0 /\ legacySpent = 0
-    /\ effects = {} /\ conflictEvidence = [r \in Runs |-> FALSE]
+    /\ Projects # {} /\ Txns # {}
+    /\ Projects = {"a", "b"} /\ Txns = {"t1", "t2", "t3", "t4"}
+    /\ UnitCost \in Nat /\ UnitCost > 0 /\ ExternalSpend \in Nat
+    /\ MaxVersion \in Nat /\ MaxBudget \in Nat
+    /\ BudgetA > 0 /\ BudgetB > 0 /\ BudgetA <= MaxBudget /\ BudgetB <= MaxBudget
+    /\ phase = [t \in Txns |-> "idle"]
+    /\ snapRemaining = [t \in Txns |-> [p \in Projects |-> IF p = "a" THEN BudgetA ELSE BudgetB]]
+    /\ snapVersion = [t \in Txns |-> [p \in Projects |-> 0]]
+    /\ pending = [t \in Txns |-> [p \in Projects |-> 0]]
+    /\ remaining = [p \in Projects |-> IF p = "a" THEN BudgetA ELSE BudgetB]
+    /\ version = [p \in Projects |-> 0]
+    /\ accepted = {} /\ rolledBack = {} /\ ackLost = {} /\ replayRejected = {}
+    /\ legacySpent = [p \in Projects |-> 0] /\ legacySpentTotal = 0
+    /\ rollbackReason = [t \in Txns |-> "none"]
 
-Snapshot(r) ==
-    /\ phase[r] = "snapshot"
-    /\ snapRemaining' = [snapRemaining EXCEPT ![r] = remaining]
-    /\ snapVersion' = [snapVersion EXCEPT ![r] = version]
-    /\ snapPrice' = [snapPrice EXCEPT ![r] = price]
-    /\ localRemaining' = [localRemaining EXCEPT ![r] = remaining]
-    /\ phase' = [phase EXCEPT ![r] = "local"]
-    /\ UNCHANGED <<attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
+Snapshot(t) ==
+    /\ phase[t] = "idle"
+    /\ snapRemaining' = [snapRemaining EXCEPT ![t] = remaining]
+    /\ snapVersion' = [snapVersion EXCEPT ![t] = version]
+    /\ phase' = [phase EXCEPT ![t] = "pending"]
+    /\ UNCHANGED <<pending, remaining, version, accepted, rolledBack, ackLost,
+                   replayRejected, legacySpent, legacySpentTotal, rollbackReason>>
 
-LegacySpend ==
-    /\ legacySpent < ExternalSpend /\ remaining > 0 /\ price < MaxPrice
-    /\ remaining' = remaining - 1 /\ legacySpent' = legacySpent + 1
-    /\ price' = price + 1
-    /\ UNCHANGED <<phase, snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, version, accepted, ackKnown, writes, conflicts,
-                   effects, conflictEvidence>>
+ReserveBatch(t) ==
+    /\ phase[t] = "pending" /\ pending[t] = [p \in Projects |-> 0]
+    /\ pending' = [pending EXCEPT ![t] = [p \in Projects |-> Demand(t, p)]]
+    /\ UNCHANGED <<phase, snapRemaining, snapVersion, remaining, version,
+                   accepted, rolledBack, ackLost, replayRejected, legacySpent,
+                   legacySpentTotal, rollbackReason>>
 
-LocalAdmit(r) ==
-    /\ phase[r] = "local" /\ localRemaining[r] > 0
-    /\ attempts[r] < MaxAttempts
-    /\ localRemaining' = [localRemaining EXCEPT ![r] = @ - 1]
-    /\ attempts' = [attempts EXCEPT ![r] = @ + 1]
-    /\ phase' = [phase EXCEPT ![r] = "write"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, remaining, version,
-                   price, accepted, ackKnown, writes, conflicts, legacySpent,
-                   effects, conflictEvidence>>
+LegacySpend(p) ==
+    /\ legacySpentTotal < ExternalSpend /\ remaining[p] > 0
+    /\ legacySpent' = [legacySpent EXCEPT ![p] = @ + 1]
+    /\ legacySpentTotal' = legacySpentTotal + 1
+    /\ remaining' = [remaining EXCEPT ![p] = @ - 1]
+    /\ version' = [version EXCEPT ![p] = @ + 1]
+    /\ UNCHANGED <<phase, snapRemaining, snapVersion, pending, accepted,
+                   rolledBack, ackLost, replayRejected, rollbackReason>>
 
-NoLocalBudget(r) ==
-    /\ phase[r] = "local" /\ localRemaining[r] = 0
-    /\ phase' = [phase EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
+SaveBatch(t) ==
+    /\ phase[t] = "pending" /\ pending[t] # [p \in Projects |-> 0]
+    /\ \A p \in Touched(t) : snapVersion[t][p] = version[p]
+    /\ \A p \in Touched(t) : remaining[p] >= pending[t][p]
+    /\ remaining' = [p \in Projects |-> remaining[p] - pending[t][p]]
+    /\ version' = [p \in Projects |-> version[p] + IF pending[t][p] > 0 THEN 1 ELSE 0]
+    /\ accepted' = accepted \cup {t}
+    /\ phase' = [phase EXCEPT ![t] = "done"]
+    /\ UNCHANGED <<snapRemaining, snapVersion, pending, rolledBack, ackLost,
+                   replayRejected, legacySpent, legacySpentTotal, rollbackReason>>
 
-Exhausted(r) ==
-    /\ phase[r] = "local" /\ attempts[r] = MaxAttempts
-    /\ phase' = [phase EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
+RejectBatch(t) ==
+    /\ phase[t] = "pending" /\ pending[t] # [p \in Projects |-> 0]
+    /\ \/ ~\A p \in Touched(t) : snapVersion[t][p] = version[p]
+       \/ ~\A p \in Touched(t) : remaining[p] >= pending[t][p]
+    /\ phase' = [phase EXCEPT ![t] = "rollback"]
+    /\ rollbackReason' = [rollbackReason EXCEPT ![t] =
+          IF ~\A p \in Touched(t) : snapVersion[t][p] = version[p]
+          THEN "stale-fence" ELSE "overlimit"]
+    /\ UNCHANGED <<snapRemaining, snapVersion, pending, remaining, version,
+                   accepted, rolledBack, ackLost, replayRejected,
+                   legacySpent, legacySpentTotal>>
 
-WriteSuccess(r) ==
-    /\ phase[r] = "write" /\ snapVersion[r] = version /\ snapPrice[r] = price
-    /\ remaining > 0 /\ ~accepted[r]
-    /\ remaining' = remaining - 1 /\ version' = version + 1
-    /\ accepted' = [accepted EXCEPT ![r] = TRUE]
-    /\ writes' = writes + 1 /\ effects' = effects \cup {r}
-    /\ phase' = [phase EXCEPT ![r] = "ack"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, price, ackKnown, conflicts, legacySpent,
-                   conflictEvidence>>
+Rollback(t) ==
+    /\ phase[t] = "rollback"
+    /\ rolledBack' = rolledBack \cup {t}
+    /\ phase' = [phase EXCEPT ![t] = "done"]
+    /\ UNCHANGED <<snapRemaining, snapVersion, pending, remaining, version,
+                   accepted, ackLost, replayRejected, legacySpent,
+                   legacySpentTotal, rollbackReason>>
 
-WriteConflict(r) ==
-    /\ phase[r] = "write"
-    /\ (snapVersion[r] # version \/ snapPrice[r] # price)
-    /\ conflicts < MaxConflicts
-    /\ conflictEvidence' = [conflictEvidence EXCEPT ![r] = TRUE]
-    /\ phase' = [phase EXCEPT ![r] = "rollback"] /\ conflicts' = conflicts + 1
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, ackKnown,
-                   writes, legacySpent, effects>>
+LoseAck(t) ==
+    /\ phase[t] = "done" /\ t \in accepted /\ t \notin ackLost
+    /\ ackLost' = ackLost \cup {t} /\ phase' = [phase EXCEPT ![t] = "lost"]
+    /\ UNCHANGED <<snapRemaining, snapVersion, pending, remaining, version,
+                   accepted, rolledBack, replayRejected, legacySpent,
+                   legacySpentTotal, rollbackReason>>
 
-WriteAbandon(r) ==
-    /\ phase[r] = "write"
-    /\ attempts[r] = MaxAttempts
-    /\ (snapVersion[r] # version \/ snapPrice[r] # price)
-    /\ phase' = [phase EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
+RejectReplay(t) ==
+    /\ phase[t] = "lost" /\ t \in accepted
+    /\ replayRejected' = replayRejected \cup {t}
+    /\ phase' = [phase EXCEPT ![t] = "done"]
+    /\ UNCHANGED <<snapRemaining, snapVersion, pending, remaining, version,
+                   accepted, rolledBack, ackLost, legacySpent, legacySpentTotal,
+                   rollbackReason>>
 
-Rollback(r) ==
-    /\ phase[r] = "rollback"
-    /\ localRemaining' = [localRemaining EXCEPT ![r] = snapRemaining[r]]
-    /\ phase' = [phase EXCEPT ![r] = "recompute"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, attempts, remaining,
-                   version, price, accepted, ackKnown, writes, conflicts,
-                   legacySpent, effects, conflictEvidence>>
-
-Recompute(r) ==
-    /\ phase[r] = "recompute"
-    /\ snapRemaining' = [snapRemaining EXCEPT ![r] = remaining]
-    /\ snapVersion' = [snapVersion EXCEPT ![r] = version]
-    /\ snapPrice' = [snapPrice EXCEPT ![r] = price]
-    /\ localRemaining' = [localRemaining EXCEPT ![r] = remaining]
-    /\ phase' = [phase EXCEPT ![r] = "local"]
-    /\ UNCHANGED <<attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
-
-AckDelivered(r) ==
-    /\ phase[r] = "ack" /\ ackKnown' = [ackKnown EXCEPT ![r] = TRUE]
-    /\ phase' = [phase EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, writes,
-                   conflicts, legacySpent, effects, conflictEvidence>>
-
-AckLost(r) ==
-    /\ phase[r] = "ack" /\ phase' = [phase EXCEPT ![r] = "lost"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, ackKnown,
-                   writes, conflicts, legacySpent, effects, conflictEvidence>>
-
-Reconcile(r) ==
-    /\ phase[r] = "lost" /\ accepted[r]
-    /\ ackKnown' = [ackKnown EXCEPT ![r] = TRUE]
-    /\ phase' = [phase EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<snapRemaining, snapVersion, snapPrice, localRemaining,
-                   attempts, remaining, version, price, accepted, writes,
-                   conflicts, legacySpent, effects, conflictEvidence>>
-
-Terminal == /\ \A r \in Runs : phase[r] = "done" /\ UNCHANGED vars
+Terminal == /\ \A t \in Txns : phase[t] = "done" /\ UNCHANGED vars
 
 Next ==
-    \/ LegacySpend
-    \/ \E r \in Runs : Snapshot(r)
-    \/ \E r \in Runs : LocalAdmit(r)
-    \/ \E r \in Runs : NoLocalBudget(r)
-    \/ \E r \in Runs : Exhausted(r)
-    \/ \E r \in Runs : WriteSuccess(r)
-    \/ \E r \in Runs : WriteConflict(r)
-    \/ \E r \in Runs : WriteAbandon(r)
-    \/ \E r \in Runs : Rollback(r)
-    \/ \E r \in Runs : Recompute(r)
-    \/ \E r \in Runs : AckDelivered(r)
-    \/ \E r \in Runs : AckLost(r)
-    \/ \E r \in Runs : Reconcile(r)
+    \/ \E t \in Txns : Snapshot(t)
+    \/ \E t \in Txns : ReserveBatch(t)
+    \/ \E p \in Projects : LegacySpend(p)
+    \/ \E t \in Txns : SaveBatch(t)
+    \/ \E t \in Txns : RejectBatch(t)
+    \/ \E t \in Txns : Rollback(t)
+    \/ \E t \in Txns : LoseAck(t)
+    \/ \E t \in Txns : RejectReplay(t)
     \/ Terminal
 
 TypeOK ==
-    /\ phase \in [Runs -> Phases] /\ snapRemaining \in [Runs -> 0..Budget]
-    /\ snapVersion \in [Runs -> 0..MaxWrites]
-    /\ snapPrice \in [Runs -> 1..MaxPrice]
-    /\ localRemaining \in [Runs -> 0..Budget]
-    /\ attempts \in [Runs -> 0..MaxAttempts]
-    /\ remaining \in 0..Budget /\ version \in 0..MaxWrites
-    /\ price \in 1..MaxPrice /\ accepted \in [Runs -> BOOLEAN]
-    /\ ackKnown \in [Runs -> BOOLEAN] /\ writes \in 0..MaxWrites
-    /\ conflicts \in 0..MaxConflicts /\ legacySpent \in 0..ExternalSpend
-    /\ effects \subseteq Runs /\ conflictEvidence \in [Runs -> BOOLEAN]
+    /\ phase \in [Txns -> Phases]
+    /\ snapRemaining \in [Txns -> [Projects -> 0..MaxBudget]]
+    /\ snapVersion \in [Txns -> [Projects -> 0..MaxVersion]]
+    /\ pending \in [Txns -> [Projects -> 0..MaxBudget]]
+    /\ remaining \in [Projects -> 0..MaxBudget]
+    /\ version \in [Projects -> 0..MaxVersion]
+    /\ accepted \subseteq Txns /\ rolledBack \subseteq Txns
+    /\ ackLost \subseteq accepted /\ replayRejected \subseteq ackLost
+    /\ accepted \cap rolledBack = {}
+    /\ legacySpent \in [Projects -> 0..ExternalSpend]
+    /\ legacySpentTotal \in 0..ExternalSpend
+    /\ rollbackReason \in [Txns -> {"none", "stale-fence", "overlimit"}]
 
-MoneyConservation ==
-    remaining + legacySpent + Cardinality({r \in Runs : accepted[r]}) = Budget
-NoDuplicateAcceptance == writes = Cardinality({r \in Runs : accepted[r]})
-NoEffectRelease == effects = {r \in Runs : accepted[r]}
-ConflictEvidence == \A r \in Runs : conflictEvidence[r] => conflicts > 0
-NoStaleWrite == \A r \in Runs : phase[r] = "write" => ~accepted[r]
-LocalBounds == \A r \in Runs : localRemaining[r] <= snapRemaining[r]
-AckConsistency == \A r \in Runs : ackKnown[r] => accepted[r]
-ExactLimits == /\ writes <= MaxWrites /\ conflicts <= MaxConflicts
-                 /\ \A r \in Runs : attempts[r] <= MaxAttempts
-Safety == /\ TypeOK /\ MoneyConservation /\ NoDuplicateAcceptance
-         /\ NoEffectRelease /\ ConflictEvidence /\ NoStaleWrite
-         /\ LocalBounds /\ AckConsistency /\ ExactLimits
-AllDone == \A r \in Runs : phase[r] = "done"
-Fair == /\ \A r \in Runs : WF_vars(Snapshot(r))
-        /\ \A r \in Runs : WF_vars(LocalAdmit(r))
-        /\ \A r \in Runs : WF_vars(NoLocalBudget(r))
-        /\ \A r \in Runs : WF_vars(Exhausted(r))
-        /\ \A r \in Runs : WF_vars(WriteSuccess(r))
-        /\ \A r \in Runs : WF_vars(WriteConflict(r))
-        /\ \A r \in Runs : WF_vars(WriteAbandon(r))
-        /\ \A r \in Runs : WF_vars(Rollback(r))
-        /\ \A r \in Runs : WF_vars(Recompute(r))
-        /\ \A r \in Runs : WF_vars(AckDelivered(r))
-        /\ \A r \in Runs : WF_vars(AckLost(r))
-        /\ \A r \in Runs : WF_vars(Reconcile(r))
+Conservation ==
+    \A p \in Projects : remaining[p] + legacySpent[p] <= IF p = "a" THEN BudgetA ELSE BudgetB
+AcceptedDemand(p) ==
+    (IF "t1" \in accepted THEN Demand("t1", p) ELSE 0) +
+    (IF "t2" \in accepted THEN Demand("t2", p) ELSE 0) +
+    (IF "t3" \in accepted THEN Demand("t3", p) ELSE 0) +
+    (IF "t4" \in accepted THEN Demand("t4", p) ELSE 0)
+ExactConservation ==
+    \A p \in Projects : remaining[p] + legacySpent[p] + AcceptedDemand(p) =
+        IF p = "a" THEN BudgetA ELSE BudgetB
+NoPartialBatch ==
+    \A t \in accepted : \A p \in Projects : remaining[p] <= snapRemaining[t][p]
+NoOverlimit == \A p \in Projects : remaining[p] >= 0
+RollbackHasCause ==
+    \A t \in rolledBack : rollbackReason[t] \in {"stale-fence", "overlimit"}
+ReplayProtected == replayRejected \subseteq ackLost
+VersionFence ==
+    \A t \in accepted : \A p \in Touched(t) : version[p] > snapVersion[t][p]
+Safety == /\ TypeOK /\ Conservation /\ ExactConservation /\ NoPartialBatch /\ NoOverlimit
+         /\ RollbackHasCause /\ ReplayProtected /\ VersionFence
+AnyCommit == accepted # {}
+AnyRollback == rolledBack # {}
+CrossProjectCommit == \E t \in accepted : Cardinality(Touched(t)) = 2
+CombinedOverlimitRollback ==
+    \E t \in rolledBack : rollbackReason[t] = "overlimit" /\ Cardinality({p \in Projects : Demand(t, p) > 0}) = 1
+StaleFenceRollback ==
+    \E t \in rolledBack : rollbackReason[t] = "stale-fence"
+AnyReplayRejected == replayRejected # {}
+AllDone == \A t \in Txns : phase[t] = "done"
+Fair ==
+    /\ \A t \in Txns : WF_vars(Snapshot(t))
+    /\ \A t \in Txns : WF_vars(ReserveBatch(t))
+    /\ \A t \in Txns : WF_vars(SaveBatch(t))
+    /\ \A t \in Txns : WF_vars(RejectBatch(t))
+    /\ \A t \in Txns : WF_vars(Rollback(t))
+    /\ \A t \in Txns : WF_vars(LoseAck(t))
+    /\ \A t \in Txns : WF_vars(RejectReplay(t))
 Spec == Init /\ [][Next]_vars /\ Fair
 Termination == <>AllDone
 ====
