@@ -4,7 +4,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Budget, MaxGeneration, MaxAttempts, MaxRecords, Inputs
 
 Nodes == {0, 1}
-RecordKinds == {"ordinary", "attempt", "fire", "back_a", "back_b", "exhausted"}
+RecordKinds == {"ordinary", "attempt", "fire", "back_a", "back_b", "exhausted", "budget_error"}
 Edges == {"back_a", "back_b"}
 Phases == {"at0", "at1", "back_pending", "done"}
 
@@ -29,11 +29,9 @@ AppendExhaustionRecord == /\ Len(records) < MaxRecords
                          /\ records' = Append(records, "exhausted")
 
 Ordinary == /\ phase = "at0"
-            /\ budgetUsed[0] < Budget
             /\ AppendRecord("ordinary")
             /\ phase' = "at1"
-            /\ budgetUsed' = [budgetUsed EXCEPT ![0] = @ + 1]
-            /\ UNCHANGED <<input, generation, attempts, fired, node1Firings, reentry, exhausted>>
+            /\ UNCHANGED <<input, generation, attempts, fired, node1Firings, reentry, exhausted, budgetUsed>>
 
 Attempt == /\ phase = "at1"
           /\ input = "bad"
@@ -68,8 +66,31 @@ FireBad == /\ phase = "at1"
            /\ attempts' = 0
            /\ UNCHANGED <<input, generation, reentry, exhausted>>
 
+FireForced == /\ phase = "at1"
+              /\ input = "forced"
+              /\ generation \notin fired
+              /\ AppendRecord("fire")
+              /\ phase' = "back_pending"
+              /\ fired' = fired \cup {generation}
+              /\ budgetUsed' = [budgetUsed EXCEPT ![1] =
+                    IF @ < Budget THEN @ + 1 ELSE @]
+              /\ node1Firings' = node1Firings +
+                    IF budgetUsed[1] < Budget THEN 1 ELSE 0
+              /\ attempts' = 0
+              /\ UNCHANGED <<input, generation, reentry, exhausted>>
+
+BudgetExhausted == /\ phase = "at1"
+                   /\ input = "good"
+                   /\ generation \notin fired
+                   /\ budgetUsed[1] = Budget
+                   /\ AppendRecord("budget_error")
+                   /\ phase' = "done"
+                   /\ fired' = fired \cup {generation}
+                   /\ UNCHANGED <<input, generation, budgetUsed, attempts,
+                                      node1Firings, reentry, exhausted>>
+
 BackA == /\ phase = "back_pending"
-         /\ input = "good"
+         /\ input \in {"good", "forced"}
          /\ generation < MaxGeneration
          /\ AppendRecord("back_a")
          /\ phase' = "at0"
@@ -78,7 +99,7 @@ BackA == /\ phase = "back_pending"
          /\ UNCHANGED <<input, budgetUsed, attempts, fired, node1Firings, exhausted>>
 
 BackB == /\ phase = "back_pending"
-         /\ input = "good"
+         /\ input \in {"good", "forced"}
          /\ generation < MaxGeneration
          /\ AppendRecord("back_b")
          /\ phase' = "at0"
@@ -98,7 +119,7 @@ Exhaust == /\ ~exhausted
 Terminal == /\ phase = "done"
            /\ UNCHANGED vars
 
-Next == Ordinary \/ Attempt \/ FireGood \/ FireBad \/ BackA \/ BackB \/ Exhaust \/ Terminal
+Next == Ordinary \/ Attempt \/ FireGood \/ FireBad \/ FireForced \/ BudgetExhausted \/ BackA \/ BackB \/ Exhaust \/ Terminal
 
 TypeOK == /\ input \in Inputs
          /\ phase \in Phases
@@ -122,6 +143,9 @@ GenerationInvariant == /\ generation <= MaxGeneration
                       /\ reentry \in (Edges \cup {"none"})
 
 ExhaustionInvariant == exhausted => phase = "done"
+
+ChargeDoesNotExceedConsumed ==
+    node1Firings <= Cardinality(fired)
 
 ExhaustionProgress == []((phase = "back_pending" /\ generation = MaxGeneration)
                          => <>exhausted)
