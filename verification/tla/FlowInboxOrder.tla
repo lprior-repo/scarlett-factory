@@ -88,7 +88,6 @@ Ack(i) ==
   /\ ownerTurn = i
   /\ delivered
   /\ i \in records
-  /\ i = Oldest(committed \ applied)
   /\ applied' = applied \cup {i}
   /\ ownerTurn' = NONE
   /\ delivered' = FALSE
@@ -101,6 +100,19 @@ RejectStaleAck(i) ==
   /\ i # ownerTurn
   /\ UNCHANGED <<nextId, inboxId, txState, committed, records, applied,
                  ownerTurn, delivered>>
+
+AckTwoBeforeOneWitness ==
+  /\ MaxId >= 3
+  /\ committed = {1, 2}
+  /\ applied = {2}
+  /\ ownerTurn = NONE
+
+ReReadOneWitness ==
+  /\ MaxId >= 3
+  /\ committed = {1, 2}
+  /\ applied = {2}
+  /\ ownerTurn = 1
+  /\ delivered = FALSE
 
 Terminal ==
   /\ committed = applied
