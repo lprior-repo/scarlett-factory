@@ -373,7 +373,7 @@ fn browser_mutation_allowed(request: &Request) -> bool {
     }
     request
         .headers()
-        .get("sec-fetch-site")
+        .get("Sec-Fetch-Site")
         .and_then(|value| value.to_str().ok())
         .is_none_or(|site| matches!(site, "same-origin" | "none"))
         && request.headers().get_all(header::ORIGIN).iter().count() <= 1
