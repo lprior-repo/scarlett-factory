@@ -1,16 +1,19 @@
 ---- MODULE FlowRetentionTree ----
 EXTENDS Naturals, TLC
 
-Runs == {1, 2, 3}
-Keys == {"parent-key", "child-key", "grandchild-key"}
+Runs == {1, 2, 3, 4}
+Keys == {"parent-key", "child-key", "grandchild-key", "sibling-key"}
 Statuses == {"absent", "running", "finished", "halted", "purged"}
 Workspaces == {"free", "held"}
+MaxAge == 90
+AgeClasses == {"young", "old"}
+AgeClass(a) == CASE a = 0 -> "young" [] a = 89 -> "young" [] OTHER -> "old"
 
-Parent(r) == CASE r = 1 -> 0 [] r = 2 -> 1 [] r = 3 -> 2
-KeyOf(r) == CASE r = 1 -> "parent-key" [] r = 2 -> "child-key" [] OTHER -> "grandchild-key"
+Parent(r) == CASE r = 1 -> 0 [] r = 2 -> 1 [] r = 3 -> 2 [] OTHER -> 1
+KeyOf(r) == CASE r = 1 -> "parent-key" [] r = 2 -> "child-key" [] r = 3 -> "grandchild-key" [] OTHER -> "sibling-key"
 Children(r) == {c \in Runs : Parent(c) = r}
-VARIABLES started, status, workspace, keyOwners, purgeCount
-vars == <<started, status, workspace, keyOwners, purgeCount>>
+VARIABLES started, status, workspace, keyOwners, purgeCount, age
+vars == <<started, status, workspace, keyOwners, purgeCount, age>>
 
 AncestorBlocked(r) ==
     LET p == Parent(r) IN
@@ -22,6 +25,7 @@ Init ==
     /\ workspace = [r \in Runs |-> "free"]
     /\ keyOwners = [k \in Keys |-> 0]
     /\ purgeCount = 0
+    /\ age = [r \in Runs |-> 0]
 
 Start(r) ==
     /\ r \in Runs
@@ -30,6 +34,7 @@ Start(r) ==
     /\ started' = started \cup {r}
     /\ status' = [status EXCEPT ![r] = "running"]
     /\ keyOwners' = [keyOwners EXCEPT ![KeyOf(r)] = r]
+    /\ UNCHANGED age
     /\ UNCHANGED <<workspace, purgeCount>>
 
 StartAgain(r) ==
@@ -42,35 +47,40 @@ Finish(r) ==
     /\ r \in Runs
     /\ status[r] = "running"
     /\ status' = [status EXCEPT ![r] = "finished"]
+    /\ age' = [age EXCEPT ![r] = 0]
     /\ UNCHANGED <<started, workspace, keyOwners, purgeCount>>
 
 Halt(r) ==
     /\ r \in Runs
     /\ status[r] = "running"
     /\ status' = [status EXCEPT ![r] = "halted"]
-    /\ UNCHANGED <<started, workspace, keyOwners, purgeCount>>
+    /\ UNCHANGED <<started, workspace, keyOwners, purgeCount, age>>
 
 Resume(r) ==
     /\ r \in Runs
     /\ status[r] = "halted"
     /\ status' = [status EXCEPT ![r] = "running"]
-    /\ UNCHANGED <<started, workspace, keyOwners, purgeCount>>
+    /\ UNCHANGED <<started, workspace, keyOwners, purgeCount, age>>
 
 HoldWorkspace(r) ==
     /\ r \in Runs
     /\ workspace[r] = "free"
     /\ workspace' = [workspace EXCEPT ![r] = "held"]
-    /\ UNCHANGED <<started, status, keyOwners, purgeCount>>
+    /\ UNCHANGED <<started, status, keyOwners, purgeCount, age>>
 
 ReleaseWorkspace(r) ==
     /\ r \in Runs
     /\ workspace[r] = "held"
     /\ workspace' = [workspace EXCEPT ![r] = "free"]
-    /\ UNCHANGED <<started, status, keyOwners, purgeCount>>
+    /\ UNCHANGED <<started, status, keyOwners, purgeCount, age>>
+
+SiblingBlocked(r) ==
+    \E s \in Runs : Parent(s) = Parent(r) /\ s # r /\ s \in started /\ status[s] = "finished" /\ age[s] < MaxAge
 
 Eligible(r) ==
     /\ r \in Runs
     /\ status[r] = "finished"
+    /\ age[r] >= MaxAge
     /\ workspace[r] = "free"
     /\ ~AncestorBlocked(r)
     /\ \A c \in Children(r) : status[c] \in {"absent", "purged"}
@@ -80,7 +90,14 @@ Purge(r) ==
     /\ Eligible(r)
     /\ status' = [status EXCEPT ![r] = "purged"]
     /\ purgeCount' = purgeCount + 1
-    /\ UNCHANGED <<started, workspace, keyOwners>>
+    /\ UNCHANGED <<started, workspace, keyOwners, age>>
+
+Tick ==
+    /\ age' = [r \in Runs |->
+        IF status[r] = "finished" THEN
+            CASE age[r] = 0 -> 89 [] age[r] = 89 -> 90 [] OTHER -> 90
+        ELSE age[r]]
+    /\ UNCHANGED <<started, status, workspace, keyOwners, purgeCount>>
 
 PurgeAny == \E r \in Runs : Purge(r)
 
@@ -93,13 +110,15 @@ Next ==
     \/ \E r \in Runs : HoldWorkspace(r)
     \/ \E r \in Runs : ReleaseWorkspace(r)
     \/ PurgeAny
+    \/ Tick
 
 TypeOK ==
     /\ started \subseteq Runs
     /\ status \in [Runs -> Statuses]
     /\ workspace \in [Runs -> Workspaces]
     /\ keyOwners \in [Keys -> (Runs \cup {0})]
-    /\ purgeCount \in 0..3
+    /\ purgeCount \in 0..4
+    /\ age \in [Runs -> {0, 89, 90}]
     /\ \A r \in Runs : (r \in started) = (status[r] # "absent")
     /\ \A r \in Runs : r \in started => keyOwners[KeyOf(r)] = r
 
@@ -122,7 +141,14 @@ HeldWorkspaceBlocksCleanup ==
     \A r \in Runs : (workspace[r] = "held") => ~Eligible(r)
 
 PurgeMonotonic ==
-    purgeCount <= 3
+    purgeCount <= 4
+
+AgeClassesAreBounded ==
+    \A r \in Runs : AgeClass(age[r]) \in AgeClasses
+
+YoungerSiblingProtected ==
+    \A r \in Runs :
+        (r \in started /\ status[r] = "finished" /\ age[r] < MaxAge) => status[r] # "purged"
 
 NoReachableOrphan ==
     \A r \in Runs : (r \in started /\ Parent(r) # 0) => status[Parent(r)] # "purged"

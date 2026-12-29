@@ -1,15 +1,15 @@
 ---- MODULE GraphLiveJoin ----
 EXTENDS FiniteSets, TLC, Naturals
 
-CONSTANTS Edges, JoinKinds, MaxRejects
+CONSTANTS Edges, JoinKinds, MaxRejects, MaxGenerations
 
 VARIABLES active, withdrawn, tokens, joinKind, quorum, fired, forced, fireCount,
-          fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
-          added, removed, delivered, rejected
+          generation, fireTotal, fireGenerations, fireActive, fireDelivered,
+          fireJoin, fireQuorum, fireForced, added, removed, delivered, rejected
 
 vars == <<active, withdrawn, tokens, joinKind, quorum, fired, forced, fireCount,
-          fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
-          added, removed, delivered, rejected>>
+          generation, fireTotal, fireGenerations, fireActive, fireDelivered,
+          fireJoin, fireQuorum, fireForced, added, removed, delivered, rejected>>
 
 TypeOK ==
     /\ active \subseteq Edges
@@ -21,6 +21,10 @@ TypeOK ==
     /\ fired \in BOOLEAN
     /\ forced \in BOOLEAN
     /\ fireCount \in 0..1
+    /\ generation \in 0..MaxGenerations
+    /\ fireTotal \in 0..(MaxGenerations + 1)
+    /\ fireGenerations \subseteq 0..MaxGenerations
+    /\ fireCount = IF generation \in fireGenerations THEN 1 ELSE 0
     /\ fireActive \subseteq Edges
     /\ fireDelivered \subseteq Edges
     /\ fireJoin \in JoinKinds
@@ -40,6 +44,9 @@ Init ==
     /\ fired = FALSE
     /\ forced = FALSE
     /\ fireCount = 0
+    /\ generation = 0
+    /\ fireTotal = 0
+    /\ fireGenerations = {}
     /\ fireActive = {}
     /\ fireDelivered = {}
     /\ fireJoin = "all"
@@ -61,7 +68,8 @@ AddEdge(e) ==
     /\ active' = active \cup {e}
     /\ added' = added \cup {e}
     /\ UNCHANGED <<withdrawn, tokens, joinKind, quorum, fired, forced,
-                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    generation, fireTotal, fireGenerations, fireCount,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     removed, delivered, rejected>>
 
 WithdrawEdge(e) ==
@@ -69,7 +77,8 @@ WithdrawEdge(e) ==
     /\ active' = active \ {e}
     /\ withdrawn' = withdrawn \cup {e}
     /\ removed' = removed \cup {e}
-    /\ UNCHANGED <<tokens, joinKind, quorum, fired, forced, fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+    /\ UNCHANGED <<tokens, joinKind, quorum, fired, forced, generation, fireTotal, fireGenerations,
+                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     added, delivered, rejected>>
 
 Deliver(e) ==
@@ -79,7 +88,8 @@ Deliver(e) ==
     /\ tokens' = tokens \cup {e}
     /\ delivered' = delivered \cup {e}
     /\ UNCHANGED <<active, withdrawn, joinKind, quorum, fired, forced,
-                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    generation, fireTotal, fireGenerations, fireCount,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     added, removed, rejected>>
 
 ForceEntry ==
@@ -87,7 +97,8 @@ ForceEntry ==
     /\ ~forced
     /\ forced' = TRUE
     /\ UNCHANGED <<active, withdrawn, tokens, joinKind, quorum, fired,
-                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    generation, fireTotal, fireGenerations, fireCount,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     added, removed, delivered, rejected>>
 
 Fire ==
@@ -95,6 +106,9 @@ Fire ==
     /\ (forced \/ JoinMet)
     /\ fired' = TRUE
     /\ fireCount' = 1
+    /\ generation' = generation
+    /\ fireTotal' = fireTotal + 1
+    /\ fireGenerations' = fireGenerations \cup {generation}
     /\ fireActive' = active
     /\ fireDelivered' = delivered
     /\ fireJoin' = joinKind
@@ -103,12 +117,26 @@ Fire ==
     /\ UNCHANGED <<active, withdrawn, tokens, joinKind, quorum, forced,
                     added, removed, delivered, rejected>>
 
+NewGeneration ==
+    /\ fired
+    /\ generation < MaxGenerations
+    /\ generation' = generation + 1
+    /\ fired' = FALSE
+    /\ forced' = FALSE
+    /\ fireCount' = 0
+    /\ tokens' = {}
+    /\ delivered' = {}
+    /\ UNCHANGED <<active, withdrawn, joinKind, quorum, fireTotal, fireGenerations,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    added, removed, rejected>>
+
 RejectDuplicate(e) ==
     /\ rejected < MaxRejects
     /\ (e \in tokens \/ fired)
     /\ rejected' = rejected + 1
     /\ UNCHANGED <<active, withdrawn, tokens, joinKind, quorum, fired, forced,
-                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    generation, fireTotal, fireGenerations, fireCount,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     added, removed, delivered>>
 
 RejectInactive(e) ==
@@ -116,24 +144,25 @@ RejectInactive(e) ==
     /\ e \notin active
     /\ rejected' = rejected + 1
     /\ UNCHANGED <<active, withdrawn, tokens, joinKind, quorum, fired, forced,
-                    fireCount, fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
+                    generation, fireTotal, fireGenerations, fireCount,
+                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
                     added, removed, delivered>>
 
 SetJoin(k) ==
     /\ k \in JoinKinds
     /\ ~fired
     /\ joinKind' = k
-    /\ UNCHANGED <<active, withdrawn, tokens, quorum, fired, forced, fireCount,
-                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
-                    added, removed, delivered, rejected>>
+    /\ UNCHANGED <<active, withdrawn, tokens, quorum, fired, forced, generation,
+                    fireTotal, fireGenerations, fireCount, fireActive, fireDelivered,
+                    fireJoin, fireQuorum, fireForced, added, removed, delivered, rejected>>
 
 SetQuorum(q) ==
     /\ q \in 1..Cardinality(Edges)
     /\ ~fired
     /\ quorum' = q
-    /\ UNCHANGED <<active, withdrawn, tokens, joinKind, fired, forced, fireCount,
-                    fireActive, fireDelivered, fireJoin, fireQuorum, fireForced,
-                    added, removed, delivered, rejected>>
+    /\ UNCHANGED <<active, withdrawn, tokens, joinKind, fired, forced, generation,
+                    fireTotal, fireGenerations, fireCount, fireActive, fireDelivered,
+                    fireJoin, fireQuorum, fireForced, added, removed, delivered, rejected>>
 
 TerminalStutter ==
     /\ fired
@@ -146,6 +175,7 @@ Next ==
     \/ \E e \in Edges : Deliver(e)
     \/ ForceEntry
     \/ Fire
+    \/ NewGeneration
     \/ \E e \in Edges : RejectDuplicate(e)
     \/ \E e \in Edges : RejectInactive(e)
     \/ \E k \in JoinKinds : SetJoin(k)
@@ -153,6 +183,8 @@ Next ==
     \/ TerminalStutter
 
 NoDoubleFire == fireCount <= 1 /\ fired = (fireCount = 1)
+NoOldGenerationRefire == Cardinality(fireGenerations) = fireTotal
+NewGenerationEvidence == generation <= MaxGenerations
 DistinctActiveInputs == Cardinality(tokens \cap active) <= Cardinality(active)
 WithdrawnInputsWait == tokens \cap withdrawn = delivered \cap withdrawn
 FireEvidence ==
@@ -166,6 +198,8 @@ MonotonicWithdrawal == withdrawn \subseteq removed
 
 Inv == /\ TypeOK
       /\ NoDoubleFire
+      /\ NoOldGenerationRefire
+      /\ NewGenerationEvidence
       /\ DistinctActiveInputs
       /\ WithdrawnInputsWait
       /\ LivePredecessorsOnly

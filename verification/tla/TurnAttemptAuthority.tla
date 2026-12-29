@@ -140,9 +140,10 @@ NoSharedStart ==
     ~\E a, b \in started : a # b /\ ScopeOf(a) = ScopeOf(b)
 SharedReacquireWitness ==
     /\ "a0" \in finished
+    /\ \E i \in 1..Len(admitHistory) : admitHistory[i] = "b0"
     /\ "b0" \in started
-    /\ "b0" \in admitHistory
     /\ "b0" \in holder[ScopeOf("b0")]
+    /\ \E i \in 1..Len(finishHistory) : finishHistory[i] = "a0"
 RetryNeedsFreshAdmission ==
     \A a \in started : a = "a1" =>
         ParentOf(a) \in finished /\ (\E i \in 1..Len(admitHistory) : admitHistory[i] = a)
