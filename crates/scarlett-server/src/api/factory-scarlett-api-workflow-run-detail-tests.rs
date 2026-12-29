@@ -7,7 +7,6 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
-    workflow_append::{WorkflowAppendRequest, append_workflow_run_entries},
     workflow_history_import::{
         WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
     },
@@ -107,24 +106,25 @@ async fn append_changes(pool: &PgPool, workflow: &str, run: &str) -> TestResult 
         {"op":"delete","path":["obsolete"]},
         {"op":"set","path":["journal"],"value":true}
     ]);
-    append_workflow_run_entries(
-        pool,
-        WorkflowAppendRequest {
-            workflow_name: workflow,
-            run_id: run,
-            header: None,
-            steps: &Map::new(),
-            step_patches: &step_patches,
-            state: None,
-            state_patch: Some(&state_patch),
-            request_context: None,
-            start_state_seq: None,
-            expected_status: None,
-            fence: None,
-        },
+    sqlx::query(
+        r#"
+        WITH run AS (
+            UPDATE public.scarlett_workflow_runs SET "lastSeq" = "lastSeq" + 2,
+                "statePatchCount" = "statePatchCount" + 1,
+                "statePatchBytes" = "statePatchBytes" + octet_length($4::jsonb::text)
+            WHERE workflow_name = $1 AND run_id = $2 RETURNING "lastSeq"
+        )
+        INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+        SELECT $1, $2, run."lastSeq" - 1, 'step-patch', 'build', $3::jsonb FROM run
+        UNION ALL SELECT $1, $2, run."lastSeq", 'state-patch', NULL, $4::jsonb FROM run
+    "#,
     )
-    .await?
-    .ok_or("patches not written")?;
+    .bind(workflow)
+    .bind(run)
+    .bind(sqlx::types::Json(&step_patches["build"]))
+    .bind(sqlx::types::Json(&state_patch))
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

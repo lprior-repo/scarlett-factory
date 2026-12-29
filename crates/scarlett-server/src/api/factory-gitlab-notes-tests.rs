@@ -157,13 +157,13 @@ async fn closed_merge_request_head_is_none() -> TestResult {
 async fn creates_note_when_none_exists() -> TestResult {
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![json!([note(1, "someone", "unrelated", false)])],
     )
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "verdict body")
+        .upsert_note(PROJECT, IID, MARKER, "verdict body", "head")
         .await?;
     let writes = server.writes();
     assert_eq!(writes.len(), 1);
@@ -179,7 +179,7 @@ async fn creates_note_when_none_exists() -> TestResult {
 async fn updates_own_note_when_body_differs() -> TestResult {
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![json!([note(
             42,
             "reviewbot",
@@ -190,7 +190,7 @@ async fn updates_own_note_when_body_differs() -> TestResult {
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "new body")
+        .upsert_note(PROJECT, IID, MARKER, "new body", "head")
         .await?;
     let writes = server.writes();
     assert_eq!(writes.len(), 1);
@@ -207,7 +207,7 @@ async fn updates_own_note_when_body_differs() -> TestResult {
 async fn equal_body_sends_no_write() -> TestResult {
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![json!([note(
             42,
             "reviewbot",
@@ -218,7 +218,7 @@ async fn equal_body_sends_no_write() -> TestResult {
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, &format!("{MARKER}\napprove"))
+        .upsert_note(PROJECT, IID, MARKER, &format!("{MARKER}\napprove"), "head")
         .await?;
     assert!(server.writes().is_empty());
     Ok(())
@@ -228,7 +228,7 @@ async fn equal_body_sends_no_write() -> TestResult {
 async fn strangers_note_with_marker_is_not_edited() -> TestResult {
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![json!([
             note(5, "someoneelse", format!("{MARKER} takeover"), false),
             note(6, "other", format!("{MARKER} again"), false)
@@ -237,7 +237,7 @@ async fn strangers_note_with_marker_is_not_edited() -> TestResult {
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "ours")
+        .upsert_note(PROJECT, IID, MARKER, "ours", "head")
         .await?;
     let writes = server.writes();
     assert_eq!(writes.len(), 1);
@@ -249,7 +249,7 @@ async fn strangers_note_with_marker_is_not_edited() -> TestResult {
 async fn system_note_with_marker_is_ignored() -> TestResult {
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![json!([note(
             5,
             "reviewbot",
@@ -260,7 +260,7 @@ async fn system_note_with_marker_is_ignored() -> TestResult {
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "ours")
+        .upsert_note(PROJECT, IID, MARKER, "ours", "head")
         .await?;
     let writes = server.writes();
     assert_eq!(writes.len(), 1);
@@ -275,7 +275,7 @@ async fn note_on_second_page_is_updated() -> TestResult {
         .collect();
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![
             Value::Array(page_one),
             json!([note(200, "reviewbot", format!("{MARKER} old"), false)]),
@@ -285,7 +285,7 @@ async fn note_on_second_page_is_updated() -> TestResult {
     .await?;
     server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "updated")
+        .upsert_note(PROJECT, IID, MARKER, "updated", "head")
         .await?;
     let writes = server.writes();
     assert_eq!(writes.len(), 1);
@@ -303,13 +303,13 @@ async fn full_pages_without_our_note_refuse_to_post() -> TestResult {
     );
     let server = serve(
         Server::default(),
-        json!({"state": "opened"}),
+        json!({"state": "opened", "sha":"head"}),
         vec![page; 20],
     )
     .await?;
     let result = server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "body")
+        .upsert_note(PROJECT, IID, MARKER, "body", "head")
         .await;
     assert!(result.is_err());
     assert!(server.writes().is_empty());
@@ -318,13 +318,18 @@ async fn full_pages_without_our_note_refuse_to_post() -> TestResult {
 
 #[tokio::test]
 async fn notes_listing_failure_sends_no_write() -> TestResult {
-    let server = serve(Server::default(), json!({"state": "opened"}), vec![]).await?;
+    let server = serve(
+        Server::default(),
+        json!({"state": "opened", "sha":"head"}),
+        vec![],
+    )
+    .await?;
     *server.server.notes_status.lock().unwrap() = Some(500);
     let result = server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "body")
+        .upsert_note(PROJECT, IID, MARKER, "body", "head")
         .await
-        .map(|()| ())
+        .map(|_| ())
         .map_err(|error| error.clone());
     assert!(result.is_err());
     assert!(server.writes().is_empty());
@@ -344,7 +349,9 @@ async fn username_lookup_failure_sends_no_write() -> TestResult {
     });
     let client = DirectGitLab::new(&format!("http://{address}"), "fixture-token")
         .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-    let result = client.upsert_note(PROJECT, IID, MARKER, "body").await;
+    let result = client
+        .upsert_note(PROJECT, IID, MARKER, "body", "head")
+        .await;
     task.abort();
     assert!(result.is_err());
     Ok(())
@@ -352,11 +359,16 @@ async fn username_lookup_failure_sends_no_write() -> TestResult {
 
 #[tokio::test]
 async fn error_messages_never_contain_the_token() -> TestResult {
-    let server = serve(Server::default(), json!({"state": "opened"}), vec![]).await?;
+    let server = serve(
+        Server::default(),
+        json!({"state": "opened", "sha":"head"}),
+        vec![],
+    )
+    .await?;
     *server.server.notes_status.lock().unwrap() = Some(401);
     let error = server
         .client
-        .upsert_note(PROJECT, IID, MARKER, "body")
+        .upsert_note(PROJECT, IID, MARKER, "body", "head")
         .await
         .expect_err("401 listing must fail");
     assert!(!error.contains("fixture-token"));

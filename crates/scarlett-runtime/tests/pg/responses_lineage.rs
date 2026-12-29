@@ -7,7 +7,6 @@ use scarlett_runtime::pg::responses_lineage::{
     ensure_schema_in, get_in, lock_in, previous_in, turn_in,
 };
 use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
-use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resource_id};
 use sqlx::PgPool;
 
 fn ddl() -> String {
@@ -263,10 +262,12 @@ async fn transfer_changes_authority_without_rewriting_native_content() -> TestRe
             ..row("root", "assistant")
         };
         raw::save_messages(&pool, &[edited]).await?;
-        assert_eq!(
-            update_thread_resource_id(&pool, "thread", "other").await?,
-            ThreadTransfer::Moved,
-        );
+        sqlx::raw_sql(
+            r#"UPDATE public.scarlett_threads SET "resourceId" = 'other' WHERE id = 'thread';
+               UPDATE public.scarlett_messages SET "resourceId" = 'other' WHERE thread_id = 'thread'"#,
+        )
+        .execute(&pool)
+        .await?;
 
         let mut tx = pool.begin().await?;
         assert!(matches!(

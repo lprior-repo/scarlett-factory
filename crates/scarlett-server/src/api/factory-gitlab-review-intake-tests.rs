@@ -181,6 +181,20 @@ async fn a_draft_waits_for_a_person_until_a_push_after_it_is_ready() -> TestResu
     .await?;
     assert_eq!(reviews(&lab).await?, ["succeeded", "proposed"]);
 
+    // A delayed ready notification for the previous head cannot promote this draft.
+    deliver(
+        &lab,
+        Push {
+            action: "update",
+            head: FIRST,
+            minute: 3,
+            ..OPENED
+        },
+    )
+    .await?;
+    assert_eq!(card(&lab).await?.1["pullRequestHeadSha"], SECOND);
+    assert_eq!(reviews(&lab).await?, ["succeeded", "proposed"]);
+
     deliver(
         &lab,
         Push {

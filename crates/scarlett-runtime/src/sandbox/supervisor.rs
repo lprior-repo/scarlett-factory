@@ -42,8 +42,17 @@ struct SlotPool {
 
 #[derive(Debug)]
 struct SlotGuard {
-    _file: fs::File,
+    file: fs::File,
     _index: usize,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        // A child being spawned holds a copy of the descriptor until it execs,
+        // so closing ours alone can leave the slot taken. Closing still releases
+        // it if the unlock fails.
+        let _ = rustix_fs::flock(&self.file, FlockOperation::Unlock);
+    }
 }
 
 impl SlotPool {
@@ -127,7 +136,7 @@ impl SlotPool {
             match rustix_fs::flock(&descriptor, FlockOperation::NonBlockingLockExclusive) {
                 Ok(()) => {
                     return Ok(Some(SlotGuard {
-                        _file: fs::File::from(descriptor),
+                        file: fs::File::from(descriptor),
                         _index: index,
                     }));
                 }
@@ -474,6 +483,7 @@ async fn run_with_toolchain_store(
         JobToolchain::OlderData(_) => Stdio::null(),
     };
     command
+        .kill_on_drop(true)
         .env_clear()
         .current_dir(&temp_root)
         .process_group(0)

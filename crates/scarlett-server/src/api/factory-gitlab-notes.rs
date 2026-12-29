@@ -12,6 +12,15 @@ impl DirectGitLab {
         project: &str,
         iid: u64,
     ) -> Result<Option<String>, String> {
+        self.native_review_head(project, iid, None).await
+    }
+
+    pub(in crate::units) async fn native_review_head(
+        &self,
+        project: &str,
+        iid: u64,
+        group: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let mr = self
             .read_required_project(project, &["merge_requests", &iid.to_string()], &[])
             .await
@@ -19,6 +28,21 @@ impl DirectGitLab {
         let Some(mr) = mr else {
             return Err(format!("GitLab merge request {iid} returned no body"));
         };
+        // The card may have no URL, or an out-of-date one after a transfer.
+        if group.is_some() && self.serves("gitlab.com") {
+            let url = mr["web_url"]
+                .as_str()
+                .and_then(|raw| url::Url::parse(raw).ok())
+                .filter(|url| url.host_str() == Some("gitlab.com"))
+                .ok_or_else(|| "GitLab merge request missing canonical URL".to_owned())?;
+            if crate::gitlab_group_review::covers(
+                group,
+                "gitlab.com",
+                url.path().trim_start_matches('/'),
+            ) {
+                return Ok(None);
+            }
+        }
         match mr.get("state").and_then(Value::as_str) {
             Some("opened") => Ok(Some(
                 mr.get("sha")
@@ -42,23 +66,38 @@ impl DirectGitLab {
         iid: u64,
         marker: &str,
         body: &str,
-    ) -> Result<(), String> {
+        reviewed_head: &str,
+    ) -> Result<bool, String> {
         let username = self.current_username().await.ok_or_else(|| {
             "GitLab token user lookup failed; refusing to post a review note".to_owned()
         })?;
-        match self.find_own_note(project, iid, marker, &username).await? {
-            Some((note_id, existing)) => {
-                if existing == body {
-                    return Ok(());
-                }
-                self.write_note(project, iid, Some(note_id), &json!({"body": body}))
-                    .await
-            }
-            None => {
-                self.write_note(project, iid, None, &json!({"body": body}))
-                    .await
-            }
+        let existing = self.find_own_note(project, iid, marker, &username).await?;
+        // A push can arrive while we page through the discussion. Recheck at
+        // the write boundary, including when reconciling an uncertain write.
+        let current = |sha: &str| sha.eq_ignore_ascii_case(reviewed_head);
+        if !self
+            .merge_request_head(project, iid)
+            .await?
+            .as_deref()
+            .is_some_and(current)
+        {
+            return Ok(false);
         }
+        if existing.as_ref().is_some_and(|(_, text)| text == body) {
+            return Ok(true);
+        }
+        self.write_note(
+            project,
+            iid,
+            existing.map(|(id, _)| id),
+            &json!({"body": body}),
+        )
+        .await?;
+        Ok(self
+            .merge_request_head(project, iid)
+            .await?
+            .as_deref()
+            .is_some_and(current))
     }
 
     /// Pages through the MR notes for a non-system note containing `marker`
@@ -144,6 +183,7 @@ impl DirectGitLab {
         }
         let payload = serde_json::to_vec(payload)
             .map_err(|_| "GitLab review note payload could not be encoded".to_owned())?;
+        let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
         let response = self
             .client
             .request(
@@ -162,6 +202,13 @@ impl DirectGitLab {
             .await
             .map_err(|error| fetch_message(&error, "fetch failed").to_owned())?;
         let status = response.status();
+        permit.observe(
+            status.as_u16(),
+            response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+        );
         let mut response = response;
         let bytes = match bounded_body(&mut response).await {
             Ok(bytes) => bytes,

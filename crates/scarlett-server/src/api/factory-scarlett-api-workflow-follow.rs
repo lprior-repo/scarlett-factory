@@ -476,7 +476,6 @@ mod tests {
     use futures_util::StreamExt;
     use replay_db_rs::{ReplayDb, ToolPaths};
     use scarlett_runtime::pg::{
-        workflow_header_writes::update_workflow_run_header,
         workflow_run_checkpoints::{
             WorkflowRunCheckpointRequest, write_workflow_run_checkpoint_in_tx,
         },
@@ -487,6 +486,26 @@ mod tests {
     use tokio::{sync::Notify, time::timeout};
 
     use super::*;
+
+    /// Merges a header patch into a run that is still running, as a writer would.
+    async fn finish_running_run(
+        pool: &sqlx::PgPool,
+        run_id: &str,
+        patch: Map<String, serde_json::Value>,
+    ) -> Result<Option<()>, sqlx::Error> {
+        let updated = sqlx::query(
+            r#"UPDATE public.scarlett_workflow_runs
+               SET header = header::jsonb || $3::jsonb, status = COALESCE($3::jsonb ->> 'status', status),
+                   "updatedAt" = statement_timestamp(), "updatedAtZ" = statement_timestamp()
+               WHERE workflow_name = $1 AND run_id = $2 AND status = 'running'"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(sqlx::types::Json(patch))
+        .execute(pool)
+        .await?;
+        Ok((updated.rows_affected() == 1).then_some(()))
+    }
 
     const WORKFLOW: &str = "code-agent-input-processor";
     const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -648,13 +667,10 @@ mod tests {
         assert_eq!(types(&frames(&repeat)?), ["step-result"]);
         assert_eq!(frames(&repeat)?[0]["payload"]["stepCallId"], call_id);
 
-        let changed = update_workflow_run_header(
+        let changed = finish_running_run(
             &pool,
-            WORKFLOW,
             run_id,
-            &Map::from_iter([("status".to_owned(), json!("success"))]),
-            Some(&["running"]),
-            None,
+            Map::from_iter([("status".to_owned(), json!("success"))]),
         )
         .await?;
         assert!(changed.is_some());
@@ -696,16 +712,13 @@ mod tests {
             .ok_or("observer missed committed step result")??;
         assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
 
-        update_workflow_run_header(
+        finish_running_run(
             &pool,
-            WORKFLOW,
             run_id,
-            &Map::from_iter([
+            Map::from_iter([
                 ("status".to_owned(), json!("success")),
                 ("result".to_owned(), json!({"value":42})),
             ]),
-            Some(&["running"]),
-            None,
         )
         .await?
         .ok_or("terminal workflow status was not committed")?;
@@ -740,13 +753,10 @@ mod tests {
             .ok_or("offset incorrectly skipped a future live result")??;
         assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
 
-        update_workflow_run_header(
+        finish_running_run(
             &pool,
-            WORKFLOW,
             run_id,
-            &Map::from_iter([("status".to_owned(), json!("success"))]),
-            Some(&["running"]),
-            None,
+            Map::from_iter([("status".to_owned(), json!("success"))]),
         )
         .await?
         .ok_or("terminal workflow status was not committed")?;
