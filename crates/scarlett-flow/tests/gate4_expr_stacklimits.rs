@@ -1,4 +1,5 @@
 use scarlett_flow::expr::{evaluate, parse};
+use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use scarlett_flow::program::Program;
 use serde_json::{Value, json};
 
@@ -108,6 +109,58 @@ fn illegal_structure_fails_gracefully_without_accepting_valid_neighbor() {
             "expected rejection for {source:?}"
         );
     }
+}
+
+#[test]
+fn operand_spill_preserves_order_values_and_budget_errors() {
+    assert_eq!(
+        program_evaluate("[1, 2, 3, 4, 5, 6, 7, 8, 9]"),
+        Ok(json!([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+    );
+    assert_eq!(
+        program_evaluate("{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9}"),
+        Ok(json!({"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9}))
+    );
+    assert_eq!(
+        program_evaluate("concat([1, 2, 3, 4, 5], [6, 7, 8, 9, 10])"),
+        Ok(json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+    );
+    let large = "x".repeat(MAX_PAYLOAD_BYTES);
+    let context = json!({"inputs": {"value": large}});
+    let expression =
+        parse("[inputs.value, inputs.value, inputs.value, inputs.value, inputs.value]")
+            .unwrap_or_else(|error| panic!("parse: {error}"));
+    assert_eq!(
+        evaluate(&expression, &context),
+        Err("expression live value limit exceeded".to_owned())
+    );
+    assert_eq!(
+        Program::compile(&expression)
+            .unwrap_or_else(|error| panic!("compile: {error}"))
+            .evaluate(&context),
+        Err("expression live value limit exceeded".to_owned())
+    );
+    let branch = parse("[false && inputs.value, true || inputs.value]")
+        .unwrap_or_else(|error| panic!("parse: {error}"));
+    assert_eq!(evaluate(&branch, &context), Ok(json!([false, true])));
+}
+
+#[test]
+fn arbitrary_precision_operand_over_payload_is_rejected_after_live_budget() {
+    let digits = "7".repeat(MAX_PAYLOAD_BYTES + 1);
+    let context: Value = serde_json::from_str(&format!("{{\"inputs\":{{\"value\":{digits}}}}}"))
+        .unwrap_or_else(|error| panic!("context: {error}"));
+    let expression = parse("inputs.value").unwrap_or_else(|error| panic!("parse: {error}"));
+    assert_eq!(
+        evaluate(&expression, &context),
+        Err("expression output exceeds byte limit".to_owned())
+    );
+    assert_eq!(
+        Program::compile(&expression)
+            .unwrap_or_else(|error| panic!("compile: {error}"))
+            .evaluate(&context),
+        Err("expression output exceeds byte limit".to_owned())
+    );
 }
 
 #[test]

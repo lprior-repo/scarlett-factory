@@ -192,7 +192,9 @@ fn display(value: &Value) -> String {
 pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
     let na = number_value(a)?;
     let nb = number_value(b)?;
-    if let (Some(x), Some(y)) = (na.as_i64(), nb.as_i64()) {
+    let na_i64 = na.as_i64();
+    let nb_i64 = nb.as_i64();
+    if let (Some(x), Some(y)) = (na_i64, nb_i64) {
         let z = match op {
             "+" => x.checked_add(y),
             "-" => x.checked_sub(y),
@@ -214,7 +216,13 @@ pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String
         .ok_or_else(|| "integer overflow".to_string())?;
         return Ok(Value::Number(z.into()));
     }
-    if let (Some(x), Some(y)) = (integer_value(na), integer_value(nb)) {
+    let na_integer = na_i64
+        .map(i128::from)
+        .or_else(|| na.as_u64().map(i128::from));
+    let nb_integer = nb_i64
+        .map(i128::from)
+        .or_else(|| nb.as_u64().map(i128::from));
+    if let (Some(x), Some(y)) = (na_integer, nb_integer) {
         let z = match op {
             "+" => x.checked_add(y),
             "-" => x.checked_sub(y),
@@ -276,12 +284,16 @@ pub(crate) fn exact_equal(a: &Value, b: &Value) -> bool {
 }
 
 fn exact_number_equal(left: &Number, right: &Number) -> bool {
-    match (left.as_i64(), right.as_i64()) {
+    let left_i64 = left.as_i64();
+    let right_i64 = right.as_i64();
+    match (left_i64, right_i64) {
         (Some(a), Some(b)) => return a == b,
         (Some(_), None) | (None, Some(_)) => return false,
         (None, None) => {}
     }
-    match (left.as_u64(), right.as_u64()) {
+    let left_u64 = left.as_u64();
+    let right_u64 = right.as_u64();
+    match (left_u64, right_u64) {
         (Some(a), Some(b)) => return a == b,
         (Some(_), None) | (None, Some(_)) => return false,
         (None, None) => {}
@@ -294,11 +306,6 @@ fn exact_number_equal(left: &Number, right: &Number) -> bool {
 pub(crate) fn compare(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
     let ordering = if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
         x.partial_cmp(y)
-    } else if let (Some(x), Some(y)) = (
-        a.as_number().and_then(integer_value),
-        b.as_number().and_then(integer_value),
-    ) {
-        x.partial_cmp(&y)
     } else if a.is_number() && b.is_number() {
         a.as_number()
             .and_then(|x| b.as_number().and_then(|y| numeric_compare(x, y)))

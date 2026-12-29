@@ -1,5 +1,6 @@
 use crate::expr::{Expr, eval, functions, valid_name};
 use crate::limits::MAX_PAYLOAD_BYTES;
+use arrayvec::ArrayVec;
 use serde_json::{Map, Value};
 use std::io::{self, Write};
 
@@ -42,70 +43,98 @@ impl Program {
     }
 
     pub(crate) fn evaluate_with(&self, resolve: impl Fn(&str) -> Value) -> Result<Value, String> {
-        let mut stack = Vec::new();
+        self.evaluate_projected(resolve, |_, _| None)
+    }
+
+    pub(crate) fn evaluate_projected(
+        &self,
+        resolve: impl Fn(&str) -> Value,
+        project: impl Fn(&str, &str) -> Option<Value>,
+    ) -> Result<Value, String> {
+        let mut stack = SmallStack::new();
+        let mut sizes = SmallStack::new();
         let mut live_bytes = 0usize;
         let mut ip = 0usize;
         while ip < self.ops.len() {
             match &self.ops[ip] {
-                Instr::Const(v) => push_checked(&mut stack, v.clone(), &mut live_bytes)?,
-                Instr::Name(n) => push_checked(&mut stack, resolve(n), &mut live_bytes)?,
+                Instr::Const(v) => {
+                    push_checked(&mut stack, &mut sizes, v.clone(), &mut live_bytes)?
+                }
+                Instr::Name(n) => {
+                    if let Some(Instr::Field(field)) = self.ops.get(ip + 1) {
+                        if let Some(value) = project(n, field) {
+                            push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?;
+                            ip += 2;
+                            continue;
+                        }
+                    }
+                    push_checked(&mut stack, &mut sizes, resolve(n), &mut live_bytes)?;
+                }
                 Instr::Field(field) => {
-                    let base = pop_checked(&mut stack, &mut live_bytes)?;
+                    let base = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     push_checked(
                         &mut stack,
+                        &mut sizes,
                         base.get(field).cloned().unwrap_or(Value::Null),
                         &mut live_bytes,
                     )?;
                 }
                 Instr::Index => {
-                    let index = pop_checked(&mut stack, &mut live_bytes)?;
-                    let base = pop_checked(&mut stack, &mut live_bytes)?;
+                    let index = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                    let base = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     push_checked(
                         &mut stack,
+                        &mut sizes,
                         eval::index_value(&base, &index)?,
                         &mut live_bytes,
                     )?;
                 }
                 Instr::Unary(op) => {
-                    let v = pop_checked(&mut stack, &mut live_bytes)?;
-                    push_checked(&mut stack, eval::unary(op, &v)?, &mut live_bytes)?;
-                }
-                Instr::Truthy => {
-                    let v = pop_checked(&mut stack, &mut live_bytes)?;
+                    let v = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     push_checked(
                         &mut stack,
+                        &mut sizes,
+                        eval::unary(op, &v)?,
+                        &mut live_bytes,
+                    )?;
+                }
+                Instr::Truthy => {
+                    let v = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                    push_checked(
+                        &mut stack,
+                        &mut sizes,
                         Value::Bool(functions::truthy(&v)),
                         &mut live_bytes,
                     )?;
                 }
                 Instr::Binary(op) => {
-                    let b = pop_checked(&mut stack, &mut live_bytes)?;
-                    let a = pop_checked(&mut stack, &mut live_bytes)?;
-                    push_checked(&mut stack, binary(op, a, b)?, &mut live_bytes)?;
+                    let b = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                    let a = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                    push_checked(&mut stack, &mut sizes, binary(op, a, b)?, &mut live_bytes)?;
                 }
                 Instr::Call(name, n) => {
                     if *n > stack.len() {
                         return Err("expression stack underflow".into());
                     }
                     let start = stack.len() - *n;
-                    let value = functions::call(name, &stack[start..], &resolve)?;
+                    let value = functions::call(name, &stack.as_slice()[start..], &resolve)?;
                     while stack.len() > start {
-                        pop_checked(&mut stack, &mut live_bytes)?;
+                        pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     }
-                    push_checked(&mut stack, value, &mut live_bytes)?;
+                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?;
                 }
                 Instr::JumpIfFalse(target) => {
-                    let v = pop_checked(&mut stack, &mut live_bytes)?;
+                    let v = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     if !functions::truthy(&v) {
-                        push_checked(&mut stack, Value::Bool(false), &mut live_bytes)?;
+                        push_checked(&mut stack, &mut sizes, Value::Bool(false), &mut live_bytes)?;
                         ip = *target;
                         continue;
                     }
                 }
                 Instr::JumpIfTrue(target) => {
-                    let v = pop_checked(&mut stack, &mut live_bytes)?;
+                    let v = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     if functions::truthy(&v) {
-                        push_checked(&mut stack, Value::Bool(true), &mut live_bytes)?;
+                        push_checked(&mut stack, &mut sizes, Value::Bool(true), &mut live_bytes)?;
                         ip = *target;
                         continue;
                     }
@@ -115,29 +144,34 @@ impl Program {
                         ip = *target;
                         continue;
                     }
-                    pop_checked(&mut stack, &mut live_bytes)?;
+                    pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                 }
                 Instr::MakeList(n) => {
                     if *n > stack.len() {
                         return Err("expression stack underflow".into());
                     }
                     let start = stack.len() - *n;
-                    bounded_values(&stack[start..], &[])?;
-                    let values = stack.split_off(start);
-                    stack.push(Value::Array(values));
+                    bounded_values(&stack.as_slice()[start..], &[])?;
+                    let values = stack.split_off(start).into_vec();
+                    let reclaimed = sizes.split_off(start).into_vec().into_iter().sum::<usize>();
+                    live_bytes = live_bytes.saturating_sub(reclaimed);
+                    let value = Value::Array(values);
+                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?;
                 }
                 Instr::MakeObject(keys) => {
                     if keys.len() > stack.len() {
                         return Err("expression stack underflow".into());
                     }
                     let start = stack.len() - keys.len();
-                    bounded_values(&stack[start..], keys)?;
-                    let vals = stack.split_off(start);
+                    bounded_values(&stack.as_slice()[start..], keys)?;
+                    let vals = stack.split_off(start).into_vec();
+                    let reclaimed = sizes.split_off(start).into_vec().into_iter().sum::<usize>();
+                    live_bytes = live_bytes.saturating_sub(reclaimed);
                     let mut map = Map::new();
                     for (k, v) in keys.iter().zip(vals) {
                         map.insert(k.clone(), v);
                     }
-                    stack.push(Value::Object(map));
+                    push_checked(&mut stack, &mut sizes, Value::Object(map), &mut live_bytes)?;
                 }
             }
             ip += 1;
@@ -170,12 +204,39 @@ fn bounded_values(values: &[Value], keys: &[String]) -> Result<(), String> {
 }
 
 fn json_size(value: &Value) -> Result<usize, String> {
+    let scalar = match value {
+        Value::Null => Some(4),
+        Value::Bool(true) => Some(4),
+        Value::Bool(false) => Some(5),
+        Value::Number(number) => number
+            .as_i64()
+            .map(decimal_len_i64)
+            .or_else(|| number.as_u64().map(decimal_len_u64)),
+        Value::String(text) if text.is_empty() => Some(2),
+        _ => None,
+    };
+    if let Some(size) = scalar {
+        return Ok(size);
+    }
     let mut writer = CountingWriter {
         count: 0,
         limit: MAX_LIVE_BYTES,
     };
     serde_json::to_writer(&mut writer, value).map_err(|error| error.to_string())?;
     Ok(writer.count)
+}
+
+fn decimal_len_i64(value: i64) -> usize {
+    decimal_len_u64(value.unsigned_abs()) + usize::from(value < 0)
+}
+
+fn decimal_len_u64(mut value: u64) -> usize {
+    let mut len = 1;
+    while value >= 10 {
+        value /= 10;
+        len += 1;
+    }
+    len
 }
 
 fn bounded_result(value: Value) -> Result<Value, String> {
@@ -191,6 +252,128 @@ fn bounded_result(value: Value) -> Result<Value, String> {
         Err("expression output exceeds byte limit".into())
     } else {
         Ok(value)
+    }
+}
+
+const INLINE_STACK_CAP: usize = 8;
+
+struct SmallStack<T> {
+    inline: ArrayVec<T, INLINE_STACK_CAP>,
+    spill: Option<Vec<T>>,
+}
+
+impl<T> SmallStack<T> {
+    fn new() -> Self {
+        Self {
+            inline: ArrayVec::new(),
+            spill: None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.spill.as_ref().map_or(self.inline.len(), Vec::len)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn as_slice(&self) -> &[T] {
+        self.spill.as_deref().unwrap_or(&self.inline)
+    }
+
+    fn last(&self) -> Option<&T> {
+        self.as_slice().last()
+    }
+
+    fn push(&mut self, value: T) {
+        if let Some(spill) = self.spill.as_mut() {
+            spill.push(value);
+        } else if self.inline.len() < INLINE_STACK_CAP {
+            self.inline.push(value);
+        } else {
+            let mut spill = Vec::with_capacity(INLINE_STACK_CAP * 2);
+            spill.extend(self.inline.drain(..));
+            spill.push(value);
+            self.spill = Some(spill);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        let value = if let Some(spill) = self.spill.as_mut() {
+            spill.pop()
+        } else {
+            self.inline.pop()
+        };
+        self.refill_inline();
+        value
+    }
+
+    fn split_off(&mut self, at: usize) -> Self {
+        if let Some(spill) = self.spill.take() {
+            if at == 0 {
+                self.inline = ArrayVec::new();
+                return Self::from_vec(spill);
+            }
+            if at == spill.len() {
+                self.spill = Some(spill);
+                self.refill_inline();
+                return Self::new();
+            }
+            let mut tail = spill;
+            let prefix = tail.split_off(at);
+            self.spill = if tail.len() > INLINE_STACK_CAP {
+                Some(tail)
+            } else {
+                self.inline = tail.into_iter().collect();
+                None
+            };
+            Self::from_vec(prefix)
+        } else {
+            let tail = self.inline.drain(at..).collect();
+            Self {
+                inline: tail,
+                spill: None,
+            }
+        }
+    }
+
+    fn refill_inline(&mut self) {
+        let Some(mut spill) = self.spill.take() else {
+            return;
+        };
+        if spill.len() <= INLINE_STACK_CAP {
+            self.inline = spill.drain(..).collect();
+        } else {
+            self.spill = Some(spill);
+        }
+    }
+
+    fn from_vec(mut values: Vec<T>) -> Self {
+        if values.len() <= INLINE_STACK_CAP {
+            Self {
+                inline: values.drain(..).collect(),
+                spill: None,
+            }
+        } else {
+            Self {
+                inline: ArrayVec::new(),
+                spill: Some(values),
+            }
+        }
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        match self.spill {
+            Some(spill) => spill,
+            None => self.inline.into_iter().collect(),
+        }
+    }
+}
+
+impl<T> Default for SmallStack<T> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -214,7 +397,8 @@ impl Write for CountingWriter {
 }
 
 fn push_checked(
-    stack: &mut Vec<Value>,
+    stack: &mut SmallStack<Value>,
+    sizes: &mut SmallStack<usize>,
     value: Value,
     live_bytes: &mut usize,
 ) -> Result<(), String> {
@@ -225,16 +409,25 @@ fn push_checked(
     }
     *live_bytes = next;
     stack.push(value);
+    sizes.push(size);
     Ok(())
 }
 
-fn pop_checked(stack: &mut Vec<Value>, live_bytes: &mut usize) -> Result<Value, String> {
+fn pop_checked(
+    stack: &mut SmallStack<Value>,
+    sizes: &mut SmallStack<usize>,
+    live_bytes: &mut usize,
+) -> Result<Value, String> {
     let value = stack
         .pop()
         .ok_or_else(|| "expression stack underflow".to_string())?;
-    *live_bytes = live_bytes.saturating_sub(json_size(&value)?);
+    let size = sizes
+        .pop()
+        .ok_or_else(|| "expression stack underflow".to_string())?;
+    *live_bytes = live_bytes.saturating_sub(size);
     Ok(value)
 }
+
 fn binary(op: &str, a: Value, b: Value) -> Result<Value, String> {
     match op {
         "==" => Ok(Value::Bool(eval::exact_equal(&a, &b))),
@@ -371,5 +564,129 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             push(ops, Instr::MakeObject(keys));
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PAYLOAD_BYTES, Program};
+    use crate::expr::Expr;
+    use serde_json::json;
+
+    #[test]
+    fn projected_field_matches_fallback() {
+        let expression = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
+        let program =
+            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
+        let expected = program
+            .evaluate_with(|_| json!({"value": 7}))
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let actual = program
+            .evaluate_projected(
+                |_| panic!("unrequested name resolution"),
+                |name, field| (name == "input" && field == "value").then_some(json!(7)),
+            )
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        assert_eq!(actual, expected);
+        let fallback = program
+            .evaluate_projected(|_| json!({"value": 7}), |_, _| None)
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        assert_eq!(fallback, expected);
+    }
+
+    #[test]
+    fn projected_field_preserves_short_circuit() {
+        let expression = Expr::Binary(
+            "&&".to_owned(),
+            Box::new(Expr::Literal(json!(false))),
+            Box::new(Expr::Field(
+                Box::new(Expr::Name("input".to_owned())),
+                "value".to_owned(),
+            )),
+        );
+        let program =
+            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
+        let value = program
+            .evaluate_projected(
+                |_| panic!("short circuit resolved an unrequested name"),
+                |_, _| panic!("short circuit projected an unrequested field"),
+            )
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        assert_eq!(value, json!(false));
+    }
+
+    #[test]
+    fn nested_lists_do_not_double_count_child_bytes() {
+        let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
+        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let leaf = Expr::List(vec![projected, Expr::Name("params".to_owned())]);
+        let expression = (0..40).fold(leaf, |value, _| Expr::List(vec![value]));
+        let program =
+            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
+        let value = program
+            .evaluate_projected(
+                |name| {
+                    (name == "params")
+                        .then_some(resolver_data.clone())
+                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
+                },
+                |name, field| {
+                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
+                },
+            )
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        assert!(value.is_array());
+        let mut leaf = &value;
+        for _ in 0..40 {
+            leaf = leaf
+                .get(0)
+                .unwrap_or_else(|| panic!("missing nested list value"));
+        }
+        assert_eq!(leaf.get(0), Some(&json!("x".repeat(16 * 1024))));
+        assert_eq!(leaf.get(1), Some(&resolver_data));
+        let bytes =
+            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
+        assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
+    }
+
+    #[test]
+    fn nested_objects_do_not_double_count_child_bytes() {
+        let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
+        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let leaf = Expr::Object(vec![
+            ("projected".to_owned(), projected),
+            ("resolved".to_owned(), Expr::Name("params".to_owned())),
+        ]);
+        let expression = (0..40).fold(leaf, |value, index| {
+            Expr::Object(vec![(format!("k{index}"), value)])
+        });
+        let program =
+            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
+        let value = program
+            .evaluate_projected(
+                |name| {
+                    (name == "params")
+                        .then_some(resolver_data.clone())
+                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
+                },
+                |name, field| {
+                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
+                },
+            )
+            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        assert!(value.is_object());
+        let mut leaf = &value;
+        for index in (0..40).rev() {
+            leaf = leaf
+                .get(format!("k{index}"))
+                .unwrap_or_else(|| panic!("missing nested object value"));
+        }
+        assert_eq!(leaf.get("projected"), Some(&json!("x".repeat(16 * 1024))));
+        assert_eq!(leaf.get("resolved"), Some(&resolver_data));
+        let bytes =
+            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
+        assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
     }
 }
