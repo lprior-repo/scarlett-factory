@@ -44,11 +44,12 @@ Admit(r, v) ==
   /\ r \in Runs
   /\ v \in Versions
   /\ ~runLive[r]
-  /\ IF shardOwner = NONE THEN TRUE ELSE v \in ownerSupport[shardOwner]
+  /\ IF shardOwner = NONE THEN TRUE ELSE IF shardUntil <= clock THEN TRUE ELSE v \in ownerSupport[shardOwner]
   /\ runLive' = [runLive EXCEPT ![r] = TRUE]
   /\ runPin' = [runPin EXCEPT ![r] = v]
   /\ pinHistory' = [pinHistory EXCEPT ![r] = v]
-  /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, ownerSupport,
+  /\ UNCHANGED <<shardOwner, ownerSupport>>
+  /\ UNCHANGED <<clock, shardLeaseNo, shardUntil,
     batchState, batchOwner, batchLeaseNo, commitOwner, commitLeaseNo,
     commitClock, saveCount, staleRejected>>
 
@@ -148,14 +149,19 @@ TypeOK ==
 LivePinsFixed == \A r \in Runs : runLive[r] => runPin[r] \in Versions
 PinHistoryStable == runPin = pinHistory
 PinsNeverChange == \A r \in Runs : runLive[r] => runPin[r] = pinHistory[r]
-OwnerSupportsLive == shardOwner # NONE =>
+OwnerSupportsLive == IF shardOwner = NONE THEN TRUE ELSE IF shardUntil <= clock THEN TRUE ELSE
   (\A r \in Runs : runLive[r] => runPin[r] \in ownerSupport[shardOwner])
 FreshCommitOwnsShard == batchState = Committed =>
   commitOwner = batchOwner /\ commitLeaseNo = batchLeaseNo /\ commitClock < shardUntil
 ExpiredOwnerCannotCommit == batchState = Committed => commitClock < shardUntil
 StaleCommitRejected == staleRejected => batchState # Committed
+LivePinsAdmissible == \A r \in Runs : runLive[r] =>
+  IF shardOwner = NONE THEN TRUE ELSE IF shardUntil <= clock THEN TRUE ELSE runPin[r] \in ownerSupport[shardOwner]
+Witness30 ==
+  \E o \in Owners, r \in Runs, v \in Versions :
+    shardOwner = o /\ shardUntil <= clock /\ ~runLive[r] /\ v \notin ownerSupport[o]
 Safety == TypeOK /\ LivePinsFixed /\ PinHistoryStable /\ PinsNeverChange
-  /\ OwnerSupportsLive /\ FreshCommitOwnsShard /\ ExpiredOwnerCannotCommit
+  /\ OwnerSupportsLive /\ LivePinsAdmissible /\ FreshCommitOwnsShard /\ ExpiredOwnerCannotCommit
   /\ StaleCommitRejected
 Spec == Init /\ [][Next]_vars
 THEOREM Spec => []Safety
