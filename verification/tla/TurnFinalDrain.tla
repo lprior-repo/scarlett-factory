@@ -7,17 +7,19 @@ Admissions == {"admission-a", "admission-b"}
 Routes == {"route-a", "route-b"}
 PromptGroups == {"prompt-a"}
 CopyStates == {"waiting", "parked", "running", "done", "killed"}
+WorkerStates == {"running", "draining", "drained"}
+MaxHistory == 16
 Phases == {"live", "draining", "final"}
 
-VARIABLES phase, killed, promptGroupKilled, held, releaseList,
-          copyState, joinMet, admissions, admissionAnswers,
+VARIABLES phase, killed, promptGroupKilled, held, releaseList, scopeFailed,
+          workerState, copyState, joinMet, admissions, admissionAnswers,
           routeRequests, routeAnswers, startedBeforeKill,
           heldBeforeKill, parkedBeforeKill, joinWasUnmet,
           finalWasBlocked, releaseCount, history, lateRequest, lateRejected,
           lateAccepted, unknownAnswers, survivingRequests
 
-vars == <<phase, killed, promptGroupKilled, held, releaseList,
-           copyState, joinMet, admissions, admissionAnswers,
+vars == <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed,
+           workerState, copyState, joinMet, admissions, admissionAnswers,
            routeRequests, routeAnswers, startedBeforeKill,
            heldBeforeKill, parkedBeforeKill, joinWasUnmet,
            finalWasBlocked, releaseCount, history, lateRequest, lateRejected,
@@ -29,6 +31,8 @@ Init ==
     /\ promptGroupKilled = {}
     /\ held = {}
     /\ releaseList = <<>>
+    /\ scopeFailed = FALSE
+    /\ workerState = "running"
     /\ copyState = [c \in Copies |-> IF c = "copy-a" THEN "waiting" ELSE "parked"]
     /\ joinMet = [c \in Copies |-> FALSE]
     /\ admissions = {"admission-a"}
@@ -49,6 +53,7 @@ Init ==
     /\ survivingRequests = {}
 
 StartAdmission ==
+    /\ Len(history) < MaxHistory
     /\ phase = "live" /\ ~killed
     /\ "admission-a" \in admissions
     /\ "admission-a" \in admissionAnswers
@@ -58,8 +63,8 @@ StartAdmission ==
     /\ held' = {"scope-a"}
     /\ admissions' = admissions \ {"admission-a"}
     /\ history' = Append(Append(history, "started"), "scope-held")
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, releaseList,
-                    copyState, joinMet, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, releaseList, scopeFailed,
+                    workerState, copyState, joinMet, admissionAnswers,
                     routeRequests, routeAnswers, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
                     releaseCount, lateRequest, lateRejected, lateAccepted,
@@ -69,29 +74,31 @@ RememberStarted ==
     /\ FALSE
     /\ startedBeforeKill' = TRUE
     /\ history' = Append(history, "started")
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed,
+                    workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
                     releaseCount, lateRequest, lateRejected, lateAccepted,
                     unknownAnswers, survivingRequests>>
 
 RememberHeld ==
+    /\ Len(history) < MaxHistory
     /\ phase = "live" /\ startedBeforeKill /\ ~heldBeforeKill
     /\ heldBeforeKill' = TRUE
     /\ history' = Append(history, "scope-held")
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed,
+                    workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
                     releaseCount, lateRequest, lateRejected, lateAccepted,
                     unknownAnswers, survivingRequests>>
 
 RememberParked ==
+    /\ Len(history) < MaxHistory
     /\ phase = "live" /\ heldBeforeKill /\ ~parkedBeforeKill
     /\ parkedBeforeKill' = TRUE
     /\ history' = Append(history, "parked")
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState,
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, joinWasUnmet, finalWasBlocked,
@@ -99,20 +106,23 @@ RememberParked ==
                     unknownAnswers, survivingRequests>>
 
 RememberUnmetJoin ==
+    /\ Len(history) < MaxHistory
     /\ phase = "live" /\ parkedBeforeKill /\ ~joinWasUnmet
     /\ joinWasUnmet' = TRUE
     /\ history' = Append(history, "join-unmet")
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, finalWasBlocked,
                     releaseCount, lateRequest, lateRejected, lateAccepted,
                     unknownAnswers, survivingRequests>>
 
 PromptGroupKill ==
+    /\ Len(history) < MaxHistory
     /\ phase = "live" /\ ~killed
     /\ startedBeforeKill /\ heldBeforeKill /\ parkedBeforeKill /\ joinWasUnmet
     /\ killed' = TRUE
+    /\ workerState' = "draining"
+    /\ scopeFailed' = TRUE
     /\ promptGroupKilled' = PromptGroups
     /\ phase' = "draining"
     /\ copyState' = [copyState EXCEPT !["copy-a"] = "killed", !["copy-b"] = "killed"]
@@ -142,8 +152,7 @@ AnswerAdmission(a) ==
     /\ lateRequest' = lateRequest
     /\ lateRejected' = lateRejected
     /\ lateAccepted' = lateAccepted
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, routeRequests,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, routeRequests,
                     routeAnswers, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
                     releaseCount, history, lateRequest, lateRejected, lateAccepted,
@@ -155,8 +164,7 @@ AnswerRoute(r) ==
     /\ lateRequest' = lateRequest
     /\ lateRejected' = lateRejected
     /\ lateAccepted' = lateAccepted
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet, finalWasBlocked,
                     releaseCount, history, lateRequest, lateRejected, lateAccepted,
@@ -169,8 +177,7 @@ WithdrawAdmission(a) ==
     /\ lateRequest' = lateRequest
     /\ lateRejected' = lateRejected
     /\ lateAccepted' = lateAccepted
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, routeRequests, routeAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, routeRequests, routeAnswers,
                     startedBeforeKill, heldBeforeKill, parkedBeforeKill,
                     joinWasUnmet, finalWasBlocked, releaseCount, history,
                     lateRequest, lateRejected, lateAccepted,
@@ -183,15 +190,25 @@ WithdrawRoute(r) ==
     /\ lateRequest' = lateRequest
     /\ lateRejected' = lateRejected
     /\ lateAccepted' = lateAccepted
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     startedBeforeKill, heldBeforeKill, parkedBeforeKill,
                     joinWasUnmet, finalWasBlocked, releaseCount, history,
                     lateRequest, lateRejected, lateAccepted,
                     unknownAnswers, survivingRequests>>
 
+DrainWorker ==
+    /\ phase = "draining" /\ killed
+    /\ workerState = "draining"
+    /\ workerState' = "drained"
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed,
+                    copyState, joinMet, admissions, admissionAnswers, routeRequests,
+                    routeAnswers, startedBeforeKill, heldBeforeKill, parkedBeforeKill,
+                    joinWasUnmet, finalWasBlocked, releaseCount, history, lateRequest,
+                    lateRejected, lateAccepted, unknownAnswers, survivingRequests>>
+
 MaterializeRelease(s) ==
     /\ phase = "draining" /\ killed
+    /\ workerState = "drained"
     /\ s \in held
     /\ releaseList' = Append(releaseList, s)
     /\ held' = held \ {s}
@@ -199,7 +216,7 @@ MaterializeRelease(s) ==
     /\ lateRequest' = lateRequest
     /\ lateRejected' = lateRejected
     /\ lateAccepted' = lateAccepted
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, copyState, joinMet,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, scopeFailed, workerState, copyState, joinMet,
                     admissions, admissionAnswers, routeRequests,
                     routeAnswers, startedBeforeKill, heldBeforeKill,
                     parkedBeforeKill, joinWasUnmet,
@@ -207,7 +224,8 @@ MaterializeRelease(s) ==
                     unknownAnswers, survivingRequests>>
 
 CanFinalize ==
-    held = {} /\ admissions = {} /\ routeRequests = {}
+    workerState = "drained"
+    /\ held = {} /\ admissions = {} /\ routeRequests = {}
     /\ \A c \in Copies : copyState[c] \in {"killed", "done"}
 
 AttemptFinal ==
@@ -216,7 +234,7 @@ AttemptFinal ==
     /\ phase' = "final"
     /\ finalWasBlocked' = finalWasBlocked
     /\ finalWasBlocked' = IF phase' = "draining" THEN TRUE ELSE finalWasBlocked
-    /\ UNCHANGED <<killed, promptGroupKilled, held, releaseList, releaseCount,
+    /\ UNCHANGED <<killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, releaseCount,
                     copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet, history,
@@ -226,8 +244,7 @@ AttemptFinal ==
 LateStartRequest ==
     /\ ~lateRequest
     /\ lateRequest' = TRUE
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
@@ -237,8 +254,7 @@ LateStartReject ==
     /\ lateRequest /\ phase \in {"draining", "final"}
     /\ lateRejected' = TRUE
     /\ lateRequest' = FALSE
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
@@ -248,8 +264,7 @@ LateStartAccept ==
     /\ lateRequest /\ phase = "live" /\ ~killed
     /\ lateAccepted' = TRUE
     /\ lateRequest' = FALSE
-    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList,
-                    copyState, joinMet, admissions, admissionAnswers,
+    /\ UNCHANGED <<phase, killed, promptGroupKilled, held, releaseList, scopeFailed, workerState, copyState, joinMet, admissions, admissionAnswers,
                     routeRequests, routeAnswers, startedBeforeKill,
                     heldBeforeKill, parkedBeforeKill, joinWasUnmet,
                     finalWasBlocked, releaseCount, history,
@@ -267,6 +282,7 @@ Next == PromptGroupKill
     \/ (\E a \in Admissions : WithdrawAdmission(a))
     \/ (\E r \in Routes : WithdrawRoute(r))
     \/ (\E s \in Scopes : MaterializeRelease(s))
+    \/ DrainWorker
     \/ StartAdmission
     \/ RememberHeld
     \/ RememberParked
@@ -283,12 +299,14 @@ TypeOK ==
     /\ promptGroupKilled \subseteq PromptGroups
     /\ held \subseteq Scopes
     /\ releaseList \in Seq(Scopes)
+    /\ workerState \in WorkerStates
     /\ copyState \in [Copies -> CopyStates]
     /\ joinMet \in [Copies -> BOOLEAN]
     /\ admissions \subseteq Admissions
     /\ admissionAnswers \subseteq Admissions
     /\ routeRequests \subseteq Routes
     /\ routeAnswers \subseteq Routes
+    /\ scopeFailed \in BOOLEAN
     /\ releaseCount = Len(releaseList)
 
 ScopesReleasedAtFinal == phase = "final" => held = {}
@@ -298,10 +316,11 @@ NoRunningOrParkedAtFinal == phase = "final" =>
 NoStartAfterKill == killed => ~lateAccepted
 NoLateHold == phase = "final" => held = {}
 NoLateRejected == lateRejected
+BoundedHistory == Len(history) <= MaxHistory
 ReleaseListMatchesHeld == phase = "final" =>
     /\ held = {}
     /\ releaseList = <<"scope-a">>
-FinalRequiresDrain == phase = "final" => killed /\ releaseCount > 0
+FinalRequiresDrain == phase = "final" => killed /\ workerState = "drained" /\ releaseCount > 0
 NotStartedYet == ~startedBeforeKill /\ phase = "live"
 
 HistoricalEvidence ==
@@ -328,6 +347,7 @@ Spec == Init /\ [][Next]_vars
     /\ WF_vars(RememberUnmetJoinStep)
     /\ WF_vars(KillStep)
     /\ WF_vars(ReleaseStep)
+    /\ WF_vars(DrainWorker)
     /\ WF_vars(WithdrawAdmissionStep)
     /\ WF_vars(WithdrawRouteStep)
     /\ WF_vars(AnswerAdmissionStep)
