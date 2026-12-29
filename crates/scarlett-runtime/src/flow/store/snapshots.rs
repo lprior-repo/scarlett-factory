@@ -198,7 +198,19 @@ async fn save_batch_with_totals(
 pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx::Error> {
     let row = sqlx::query(
         r#"
-            WITH candidate AS (
+            WITH record_window AS (
+                SELECT first_seq,
+                       lag(CAST(first_seq AS numeric) + count) OVER (ORDER BY first_seq) AS prior_end,
+                       CAST(first_seq AS numeric) + count AS end_seq
+                FROM flow.record
+                WHERE run_id = $1 AND execution = $2
+            ), record_cover AS (
+                SELECT count(*) AS record_count,
+                       min(first_seq) AS first_seq,
+                       bool_and(prior_end IS NULL OR CAST(first_seq AS numeric) = prior_end) AS contiguous,
+                       max(end_seq) AS end_seq
+                FROM record_window
+            ), candidate AS (
                 SELECT s.next_seq, s.log_bytes, s.engine_version, s.state, s.checksum,
                        r.graph_digest, r.next_seq AS run_next_seq
                 FROM flow.snapshot AS s
@@ -224,48 +236,16 @@ pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx
                       )
                   )
             )
-            SELECT *
+            SELECT c.*
             FROM candidate AS c
-            WHERE c.run_next_seq = 0
+            CROSS JOIN record_cover AS rc
+            WHERE (c.run_next_seq = 0 AND rc.record_count = 0)
                OR (
-                    EXISTS (
-                        SELECT 1 FROM flow.record AS f
-                        WHERE f.run_id = $1 AND f.execution = $2 AND f.first_seq = 0
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM flow.record AS f
-                        WHERE f.run_id = $1 AND f.execution = $2 AND f.first_seq >= c.run_next_seq
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1
-                        FROM flow.record AS a
-                        JOIN flow.record AS b
-                          ON b.run_id = a.run_id
-                         AND b.execution = a.execution
-                         AND b.first_seq > a.first_seq
-                         AND a.first_seq + a.count > b.first_seq
-                        WHERE a.run_id = $1 AND a.execution = $2
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1
-                        FROM flow.record AS a
-                        WHERE a.run_id = $1
-                          AND a.execution = $2
-                          AND a.first_seq + a.count < c.run_next_seq
-                          AND NOT EXISTS (
-                              SELECT 1
-                              FROM flow.record AS b
-                              WHERE b.run_id = a.run_id
-                                AND b.execution = a.execution
-                                AND b.first_seq = a.first_seq + a.count
-                          )
-                    )
-                    AND EXISTS (
-                        SELECT 1 FROM flow.record AS f
-                        WHERE f.run_id = $1
-                          AND f.execution = $2
-                          AND f.first_seq + f.count = c.run_next_seq
-                    )
+                    c.run_next_seq > 0
+                    AND rc.record_count > 0
+                    AND rc.first_seq = 0
+                    AND rc.contiguous
+                    AND rc.end_seq = CAST(c.run_next_seq AS numeric)
                )
             ORDER BY c.next_seq DESC
             LIMIT 1

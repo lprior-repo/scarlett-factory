@@ -1,4 +1,7 @@
-use scarlett_runtime::flow::store::{codec, history, runs, types::Record};
+use scarlett_runtime::flow::store::{
+    codec, history, runs, snapshots, turn,
+    types::{Record, Save},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -49,8 +52,50 @@ fn record(origin: &str, body: &str) -> Record {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn history_and_tail_reject_overlapping_batches_and_preserve_control()
--> Result<(), sqlx::Error> {
+async fn snapshot_load_rejects_max_first_seq_without_numeric_overflow() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = prepared_run(pool, "snapshot-max-first-seq").await?;
+    let lease = super::lease(pool, run_id, "snapshot-max-first-seq").await?;
+    let records = (0..500).map(|_| record("engine", "{}")).collect();
+    assert!(
+        turn::save(
+            pool,
+            &lease,
+            &Save {
+                records,
+                snapshot: Some(b"snapshot-state".to_vec()),
+                ..Save::default()
+            }
+        )
+        .await?
+    );
+    let lease = super::lease(pool, run_id, "snapshot-max-first-seq").await?;
+    assert!(snapshots::load(pool, &lease).await?.is_some());
+
+    insert_batch(
+        pool,
+        run_id,
+        i64::MAX,
+        &[record("engine", "{\"malformed\":true}")],
+    )
+    .await?;
+
+    match snapshots::load(pool, &lease).await {
+        Ok(None) => {}
+        Ok(Some(_)) => panic!("snapshot remained usable with an overflowing record"),
+        Err(sqlx::Error::Database(error)) => {
+            assert_ne!(error.code().as_deref(), Some("22003"));
+        }
+        Err(_) => {}
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn history_and_tail_reject_overlapping_batches_and_preserve_control(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let control = prepared_run(pool, "overlap-control").await?;
@@ -92,8 +137,8 @@ async fn history_and_tail_reject_overlapping_batches_and_preserve_control()
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn history_and_tail_reject_batch_count_beyond_next_seq_and_preserve_control()
--> Result<(), sqlx::Error> {
+async fn history_and_tail_reject_batch_count_beyond_next_seq_and_preserve_control(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let control = prepared_run(pool, "count-control").await?;
@@ -134,8 +179,8 @@ async fn history_and_tail_reject_batch_count_beyond_next_seq_and_preserve_contro
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn tail_accepts_valid_middle_page_and_rejects_overlapping_predecessor()
--> Result<(), sqlx::Error> {
+async fn tail_accepts_valid_middle_page_and_rejects_overlapping_predecessor(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let control = prepared_run(pool, "middle-control").await?;
@@ -195,8 +240,8 @@ async fn tail_and_load_reject_valid_body_with_wrong_log_bytes() -> Result<(), sq
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn tail_rejects_corrupt_trailing_frame_after_initial_frame_would_finish()
--> Result<(), sqlx::Error> {
+async fn tail_rejects_corrupt_trailing_frame_after_initial_frame_would_finish(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run = prepared_run(pool, "trailing-frame-overlap").await?;

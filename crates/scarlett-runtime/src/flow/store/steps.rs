@@ -45,7 +45,7 @@ pub async fn claim(
         if updated.rows_affected() != 1 {
             if pinned {
                 tx.rollback().await?;
-                return Ok(None);
+                tx = pool.begin().await?;
             }
             continue;
         }

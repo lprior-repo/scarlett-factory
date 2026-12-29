@@ -10,7 +10,7 @@ const PAGE_SIZE: i64 = 64;
 
 pub async fn load(pool: &PgPool, lease: &Lease) -> Result<(String, Vec<Record>), sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease).await?;
+    let run = run_row(&mut tx, lease, false).await?;
     let digest: Vec<u8> = run.try_get("graph_digest")?;
     let execution: i32 = run.try_get("execution")?;
     let next_seq: i64 = run.try_get("next_seq")?;
@@ -37,7 +37,7 @@ pub async fn load(pool: &PgPool, lease: &Lease) -> Result<(String, Vec<Record>),
 
 pub async fn tail(pool: &PgPool, lease: &Lease, from_seq: i64) -> Result<Vec<Record>, sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease).await?;
+    let run = run_row(&mut tx, lease, false).await?;
     let digest: Vec<u8> = run.try_get("graph_digest")?;
     let execution: i32 = run.try_get("execution")?;
     let next_seq: i64 = run.try_get("next_seq")?;
@@ -61,7 +61,7 @@ pub async fn tail(pool: &PgPool, lease: &Lease, from_seq: i64) -> Result<Vec<Rec
         .await?
         .ok_or_else(|| corrupt("record gap"))?;
     let initial_first: i64 = initial.try_get("first_seq")?;
-    let overlap: Option<i64> = sqlx::query_scalar::<_, i64>("SELECT 1 FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq < $3 AND first_seq + count > $3 LIMIT 1")
+    let overlap: Option<i64> = sqlx::query_scalar::<_, i64>("SELECT 1 FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq < $3 AND CAST(first_seq AS numeric) + count > CAST($3 AS numeric) LIMIT 1")
         .bind(lease.run_id).bind(execution).bind(initial_first)
         .fetch_optional(&mut *tx).await?;
     if overlap.is_some() {
@@ -89,12 +89,13 @@ pub(super) async fn recovery_tail(
     prefix_bytes: i64,
 ) -> Result<Vec<Record>, sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease).await?;
+    let run = run_row(&mut tx, lease, true).await?;
     let digest: Vec<u8> = run.try_get("graph_digest")?;
     let execution: i32 = run.try_get("execution")?;
     let next_seq: i64 = run.try_get("next_seq")?;
     let log_bytes: i64 = run.try_get("log_bytes")?;
     fence(&run, lease, execution, next_seq, log_bytes, &digest)?;
+    verify_graph_digest(&run)?;
     validate_run_bounds(next_seq, log_bytes)?;
     if !(0..=next_seq).contains(&from_seq) || !(0..=log_bytes).contains(&prefix_bytes) {
         return Err(corrupt("record bounds"));
@@ -117,7 +118,7 @@ pub(super) async fn recovery_tail(
         .map(|row| row.try_get("first_seq"))
         .transpose()?
         .ok_or_else(|| corrupt("record gap"))?;
-    let overlap: Option<i64> = sqlx::query_scalar::<_, i64>("SELECT 1 FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq < $3 AND first_seq + count > $3 LIMIT 1")
+    let overlap: Option<i64> = sqlx::query_scalar::<_, i64>("SELECT 1 FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq < $3 AND CAST(first_seq AS numeric) + count > CAST($3 AS numeric) LIMIT 1")
         .bind(lease.run_id).bind(execution).bind(initial_first)
         .fetch_optional(&mut *tx).await?;
     if overlap.is_some() {
@@ -185,17 +186,33 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Er
 async fn run_row(
     tx: &mut Transaction<'_, Postgres>,
     lease: &Lease,
+    verify_graph: bool,
 ) -> Result<sqlx::postgres::PgRow, sqlx::Error> {
-    sqlx::query(
-        "SELECT r.graph_digest, r.shard, r.execution, r.next_seq, r.log_bytes,
-       s.lease_no, s.lease_owner, s.lease_until > clock_timestamp() AS live,
-       r.engine_version, r.status
- FROM flow.run r JOIN flow.shard s ON s.shard = r.shard WHERE r.run_id = $1",
-    )
-    .bind(lease.run_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| corrupt("missing run"))
+    let query = if verify_graph {
+        sqlx::query(
+            "SELECT r.graph_digest, r.shard, r.execution, r.next_seq, r.log_bytes, s.lease_no, s.lease_owner, s.lease_until > clock_timestamp() AS live, r.engine_version, r.status, g.digest IS NOT NULL AS graph_present, sha256(g.body) = r.graph_digest AS graph_digest_matches FROM flow.run r JOIN flow.shard s ON s.shard = r.shard LEFT JOIN flow.graph g ON g.digest = r.graph_digest WHERE r.run_id = $1",
+        )
+    } else {
+        sqlx::query(
+            "SELECT r.graph_digest, r.shard, r.execution, r.next_seq, r.log_bytes, s.lease_no, s.lease_owner, s.lease_until > clock_timestamp() AS live, r.engine_version, r.status FROM flow.run r JOIN flow.shard s ON s.shard = r.shard WHERE r.run_id = $1",
+        )
+    };
+    query
+        .bind(lease.run_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| corrupt("missing run"))
+}
+fn verify_graph_digest(row: &sqlx::postgres::PgRow) -> Result<(), sqlx::Error> {
+    let present: bool = row.try_get("graph_present")?;
+    if !present {
+        return Err(corrupt("missing graph"));
+    }
+    let matches: Option<bool> = row.try_get("graph_digest_matches")?;
+    if matches != Some(true) {
+        return Err(corrupt("graph digest mismatch"));
+    }
+    Ok(())
 }
 
 async fn page_records(

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use scarlett_runtime::flow::store::{
-    group, inbox, runs, shard, turn,
+    budget, group, inbox, runs, shard, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::{PgPool, Row};
@@ -38,12 +38,12 @@ async fn message(
         .ok_or_else(|| sqlx::Error::Protocol("missing inbox".into()))
 }
 
-fn save(message: i64) -> Save {
+fn save_for(message: i64, reserve: i64) -> Save {
     Save {
         applied: vec![message],
         records: vec![Record {
             origin: "host".into(),
-            body: "{\"reserved\":5}".into(),
+            body: format!("{{\"reserved\":{reserve}}}"),
         }],
         steps: vec![QueuedStep {
             firing: 1,
@@ -53,7 +53,7 @@ fn save(message: i64) -> Save {
             machine: "machine-a".into(),
             repeat: Repeat::Safe,
         }],
-        reserve: 5,
+        reserve,
         snapshot: None,
         ..Save::default()
     }
@@ -93,11 +93,11 @@ async fn concurrent_turns_race_for_last_allowance_and_loser_rolls_back() -> Resu
     let (result_a, result_b) = tokio::join!(
         async {
             barrier_a.wait().await;
-            turn::save(pool, &lease_a, &save(message_a)).await
+            turn::save(pool, &lease_a, &save_for(message_a, 5)).await
         },
         async {
             barrier_b.wait().await;
-            turn::save(pool, &lease_b, &save(message_b)).await
+            turn::save(pool, &lease_b, &save_for(message_b, 5)).await
         }
     );
     let (winner, loser) = match (result_a, result_b) {
@@ -139,7 +139,7 @@ async fn conflicted_turn_retries_after_revised_balance() -> Result<(), sqlx::Err
     let shard_lease = owner(pool, "retry-budget").await?;
     let lease = view(pool, &shard_lease, run_id).await?;
     let message_id = message(pool, &shard_lease, run_id).await?;
-    let save_value = save(message_id);
+    let save_value = save_for(message_id, 5);
     assert!(turn::save(pool, &lease, &save_value).await.is_err());
     assert_eq!(count(pool, "record", run_id).await?, 0);
     sqlx::query("UPDATE flow.budget SET ceiling = 5 WHERE project_id = 'retry-budget'")
@@ -167,8 +167,8 @@ async fn grouped_same_project_budget_conflict_saves_one_and_refreshes_one()
     let shard_lease = owner(pool, project).await?;
     let lease_a = view(pool, &shard_lease, run_a).await?;
     let lease_b = view(pool, &shard_lease, run_b).await?;
-    let save_a = save(message(pool, &shard_lease, run_a).await?);
-    let save_b = save(message(pool, &shard_lease, run_b).await?);
+    let save_a = save_for(message(pool, &shard_lease, run_a).await?, 5);
+    let save_b = save_for(message(pool, &shard_lease, run_b).await?, 5);
     let result = group::commit(pool, &[(&lease_a, &save_a), (&lease_b, &save_b)]).await?;
     assert_eq!(result.saved.len(), 1);
     assert_eq!(result.refresh.len(), 1);
@@ -209,6 +209,62 @@ async fn grouped_same_project_budget_conflict_saves_one_and_refreshes_one()
 
 #[tokio::test]
 #[ignore]
+async fn project_reservation_refreshes_stale_group_owner_after_legacy_reservation()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "legacy-owner-budget";
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0)")
+        .bind(project)
+        .execute(pool)
+        .await?;
+    let legacy_run = start(pool, project, "legacy").await?;
+    let owner_run = start(pool, project, "owner").await?;
+    let shard_lease = owner(pool, project).await?;
+    let stale_owner_lease = view(pool, &shard_lease, owner_run).await?;
+    let legacy_lease = view(pool, &shard_lease, legacy_run).await?;
+    let legacy_save = save_for(message(pool, &shard_lease, legacy_run).await?, 5);
+    assert!(turn::save(pool, &legacy_lease, &legacy_save).await?);
+    assert_eq!(count(pool, "record", legacy_run).await?, 1);
+    assert_eq!(count(pool, "step", legacy_run).await?, 1);
+    let reserved =
+        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = $1")
+            .bind(project)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(reserved, 5);
+    let stale_save = save_for(message(pool, &shard_lease, owner_run).await?, 6);
+    let stale_result = group::commit(pool, &[(&stale_owner_lease, &stale_save)]).await?;
+    assert!(stale_result.saved.is_empty());
+    assert_eq!(stale_result.refresh, vec![owner_run]);
+    assert_eq!(count(pool, "record", owner_run).await?, 0);
+    assert_eq!(count(pool, "step", owner_run).await?, 0);
+    assert_eq!(count(pool, "inbox", owner_run).await?, 1);
+    let refreshed = view(pool, &shard_lease, owner_run).await?;
+    let affordable_reserve = budget::remaining(pool, project)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("missing budget".into()))?;
+    assert_eq!(affordable_reserve, 5);
+    let affordable = save_for(
+        message(pool, &shard_lease, owner_run).await?,
+        affordable_reserve,
+    );
+    let committed = group::commit(pool, &[(&refreshed, &affordable)]).await?;
+    assert_eq!(committed.saved, vec![owner_run]);
+    assert_eq!(count(pool, "record", owner_run).await?, 1);
+    assert_eq!(count(pool, "step", owner_run).await?, 1);
+    assert_eq!(count(pool, "inbox", owner_run).await?, 1);
+    let reserved_after =
+        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = $1")
+            .bind(project)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(reserved_after, 10);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn lost_ack_second_submission_does_not_reserve_again() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -221,7 +277,7 @@ async fn lost_ack_second_submission_does_not_reserve_again() -> Result<(), sqlx:
     let shard_lease = owner(pool, "ack-budget").await?;
     let lease = view(pool, &shard_lease, run_id).await?;
     let message_id = message(pool, &shard_lease, run_id).await?;
-    let save_value = save(message_id);
+    let save_value = save_for(message_id, 5);
     assert!(turn::save(pool, &lease, &save_value).await?);
     assert!(!turn::save(pool, &lease, &save_value).await?);
     assert_eq!(count(pool, "record", run_id).await?, 1);

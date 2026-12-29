@@ -155,7 +155,8 @@ CREATE TABLE IF NOT EXISTS flow.timer (
     PRIMARY KEY (run_id, execution, firing, attempt, kind)
 );
 
-CREATE INDEX IF NOT EXISTS timer_shard ON flow.timer (shard);
+CREATE INDEX IF NOT EXISTS timer_shard_due
+    ON flow.timer (shard, due_at, run_id, execution, firing, attempt, kind);
 
 CREATE TABLE IF NOT EXISTS flow.scope (
     run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,

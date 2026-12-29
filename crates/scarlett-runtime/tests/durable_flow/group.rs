@@ -210,6 +210,94 @@ async fn mixed_projects_commit_exactly_once_across_all_dimensions() -> Result<()
 
 #[tokio::test]
 #[ignore]
+async fn five_hundred_twelve_runs_commit_once_across_two_live_shards() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (project_a, project_b) = distinct_projects(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10000, 0), ($2, 10000, 0)").bind(&project_a).bind(&project_b).execute(pool).await?;
+    let seed_a = start(pool, &project_a, "bulk-0").await?;
+    let seed_b = start(pool, &project_b, "bulk-0").await?;
+    let lease_a = leased(pool, seed_a, "bulk-owner-a").await?;
+    let lease_b = leased(pool, seed_b, "bulk-owner-b").await?;
+    let mut projects = Vec::with_capacity(510);
+    let mut keys = Vec::with_capacity(510);
+    for index in 1..256 {
+        projects.push(project_a.clone());
+        keys.push(format!("bulk-{index}"));
+    }
+    for index in 1..256 {
+        projects.push(project_b.clone());
+        keys.push(format!("bulk-{index}"));
+    }
+    let ids: Vec<Uuid> = (0..510).map(|_| Uuid::new_v4()).collect();
+    sqlx::query("INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version) SELECT v.run_id, v.shard, v.project_id, v.start_key, r.graph_digest, 1 FROM UNNEST(CAST($1 AS uuid[]), CAST($2 AS smallint[]), CAST($3 AS text[]), CAST($4 AS text[])) AS v(run_id, shard, project_id, start_key) JOIN flow.run r ON r.run_id = $5").bind(&ids).bind(&[lease_a.shard; 255].into_iter().chain([lease_b.shard; 255]).collect::<Vec<_>>()).bind(&projects).bind(&keys).bind(seed_a).execute(pool).await?;
+    let body = codec::pack("{\"input\":1}")?;
+    sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) SELECT r.shard, r.run_id, 'start', $2 FROM flow.run r WHERE r.run_id = ANY($1::uuid[])").bind(&ids).bind(body).execute(pool).await?;
+    let mut run_ids = vec![seed_a, seed_b];
+    run_ids.extend(ids);
+    let mut leases = Vec::with_capacity(512);
+    let mut saves = Vec::with_capacity(512);
+    for run_id in &run_ids {
+        let template =
+            if sqlx::query_scalar::<_, i16>("SELECT shard FROM flow.run WHERE run_id = $1")
+                .bind(run_id)
+                .fetch_one(pool)
+                .await?
+                == lease_a.shard
+            {
+                &lease_a
+            } else {
+                &lease_b
+            };
+        leases.push(Lease {
+            shard: template.shard,
+            run_id: *run_id,
+            execution: 0,
+            next_seq: 0,
+            lease_no: template.lease_no,
+            owner: template.owner.clone(),
+            digest: template.digest.clone(),
+            version: 1,
+        });
+    }
+    for lease in &leases {
+        saves.push(rich_save(pending_id(pool, lease).await?));
+    }
+    let refs: Vec<(&Lease, &Save)> = leases.iter().zip(&saves).collect();
+    let result = group::commit(pool, &refs).await?;
+    let mut expected = run_ids;
+    expected.sort_unstable();
+    let mut actual = result.saved.clone();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert_eq!(result.commits, 1);
+    for lease in &leases {
+        let values = dimensions(pool, lease.run_id).await?;
+        assert_eq!(values.0, 1);
+        assert_eq!(values.6, 1);
+        assert_eq!(inbox::pending(pool, lease).await?.len(), 0);
+    }
+    let commits: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT recorded_at) FROM flow.record WHERE run_id = ANY($1::uuid[])",
+    )
+    .bind(&expected)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(commits, 1);
+    let oversized: Vec<(&Lease, &Save)> = refs
+        .iter()
+        .copied()
+        .chain(std::iter::once(refs[0]))
+        .collect();
+    let error = group::commit(pool, &oversized)
+        .await
+        .expect_err("513 runs must be refused");
+    assert!(matches!(error, sqlx::Error::Protocol(message) if message == "invalid group size"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn sparse_writer_submit_commits_while_sender_stays_open_and_shutdown_drains()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;

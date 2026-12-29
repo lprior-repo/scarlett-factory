@@ -102,8 +102,8 @@ async fn state(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn takeover_recovers_all_repeat_policies_and_rejects_stale_completion()
--> Result<(), sqlx::Error> {
+async fn takeover_recovers_all_repeat_policies_and_rejects_stale_completion(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, old) = run(pool, "all-policies").await?;
@@ -161,8 +161,8 @@ async fn takeover_recovers_all_repeat_policies_and_rejects_stale_completion()
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn takeover_stops_at_five_tries_and_leaves_remote_expiry_to_sweeper()
--> Result<(), sqlx::Error> {
+async fn takeover_stops_at_five_tries_and_leaves_remote_expiry_to_sweeper(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, old) = run(pool, "five-tries").await?;
@@ -202,8 +202,8 @@ async fn takeover_stops_at_five_tries_and_leaves_remote_expiry_to_sweeper()
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn takeover_check_first_crosses_remote_fifth_claim_without_duplicate_effects()
--> Result<(), sqlx::Error> {
+async fn takeover_check_first_crosses_remote_fifth_claim_without_duplicate_effects(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, old) = run(pool, "check-first-handoff").await?;
@@ -320,8 +320,8 @@ async fn repeated_takeover_rejects_stale_local_completions() -> Result<(), sqlx:
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn takeover_never_loss_clears_timers_and_safe_loss_preserves_deadline()
--> Result<(), sqlx::Error> {
+async fn takeover_never_loss_clears_timers_and_safe_loss_preserves_deadline(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, old) = run(pool, "timer-loss").await?;
@@ -364,5 +364,82 @@ async fn takeover_never_loss_clears_timers_and_safe_loss_preserves_deadline()
     .fetch_one(pool)
     .await?;
     assert_eq!(result_count, 1);
+    Ok(())
+}
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn takeover_deadline_dominance_preserves_due_claims_and_fences_never(
+) -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (run_id, old) = run(pool, "deadline-dominance").await?;
+    insert_local(pool, run_id, old.shard, 20, Repeat::Safe, old.lease_no, 7).await?;
+    insert_local(
+        pool,
+        run_id,
+        old.shard,
+        21,
+        Repeat::CheckFirst,
+        old.lease_no,
+        8,
+    )
+    .await?;
+    insert_local(pool, run_id, old.shard, 22, Repeat::Never, old.lease_no, 1).await?;
+    sqlx::query("INSERT INTO flow.timer (run_id, execution, firing, attempt, kind, shard, due_at) VALUES ($1, 0, 20, 0, 'timeout', $2, TIMESTAMPTZ '2000-01-01 00:00:00+00'), ($1, 0, 21, 0, 'cancel_grace', $2, TIMESTAMPTZ '2000-01-02 00:00:00+00'), ($1, 0, 22, 0, 'timeout', $2, TIMESTAMPTZ '2999-01-01 00:00:00+00')").bind(run_id).bind(old.shard).execute(pool).await?;
+    super::expire(pool, old.shard).await?;
+    let current = super::lease(pool, run_id, "owner-b").await?;
+    let current = ShardLease {
+        shard: current.shard,
+        lease_no: current.lease_no,
+        owner: current.owner,
+    };
+    assert_eq!(takeover::recover(pool, &current, 16).await?, 1);
+    assert_eq!(
+        state(pool, run_id, 20).await?,
+        ("running".into(), 7, Some(old.lease_no))
+    );
+    assert_eq!(
+        state(pool, run_id, 21).await?,
+        ("running".into(), 8, Some(old.lease_no))
+    );
+    assert_eq!(state(pool, run_id, 22).await?, ("done".into(), 1, None));
+    let due_kinds: Vec<String> = sqlx::query_scalar(
+        "SELECT kind FROM flow.timer WHERE run_id = $1 AND firing IN (20, 21) ORDER BY firing",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(due_kinds, vec!["timeout", "cancel_grace"]);
+    let future_timers: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id = $1 AND firing = 22")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(future_timers, 0);
+    let due_results: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key IN ('step:0:20:0', 'step:0:21:0')").bind(run_id).fetch_one(pool).await?;
+    assert_eq!(due_results, 0);
+    let result_body: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:22:0'",
+    )
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await?;
+    let result_body =
+        result_body.ok_or_else(|| sqlx::Error::Protocol("missing uncertain result".into()))?;
+    assert!(super::unpack(&result_body).contains("uncertain"));
+    let stale = StepClaim {
+        key: StepKey {
+            run_id,
+            execution: 0,
+            firing: 22,
+            attempt: 0,
+        },
+        claim_no: 1,
+        owner: "owner-a".into(),
+        body: "{\"value\":true}".into(),
+        signal: None,
+        repeat: Repeat::Never,
+    };
+    assert!(!steps::complete(pool, &stale, "{\"late\":true}").await?);
     Ok(())
 }

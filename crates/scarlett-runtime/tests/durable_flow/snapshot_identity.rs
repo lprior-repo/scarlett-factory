@@ -115,8 +115,51 @@ async fn cold_recovery_rejects_extra_record_at_exact_snapshot_frontier() -> Resu
 
 #[tokio::test]
 #[ignore]
-async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot()
--> Result<(), sqlx::Error> {
+async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph(
+) -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = save_snapshot(
+        pool,
+        "identity-compiled-graph",
+        "snapshot-owner",
+        1,
+        b"exact-state-at-500",
+        "{\"seq\":499}",
+    )
+    .await?;
+    let lease = current_lease(pool, run_id, "snapshot-owner").await?;
+    assert_eq!(lease.next_seq, 500);
+
+    let cold = recovery::load(pool, &lease).await?;
+    assert_eq!(
+        cold.snapshot.as_deref(),
+        Some(b"exact-state-at-500".as_slice())
+    );
+    assert_eq!(cold.next_seq, 500);
+    assert!(cold.tail.is_empty());
+
+    let digest: Vec<u8> = sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(pool)
+        .await?;
+    sqlx::query("UPDATE flow.graph SET body = $2 WHERE digest = $1")
+        .bind(&digest)
+        .bind(vec![1_u8])
+        .execute(pool)
+        .await?;
+
+    assert!(matches!(
+        recovery::load(pool, &lease).await,
+        Err(sqlx::Error::Protocol(message)) if message == "graph digest mismatch"
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let owner = "snapshot-owner";
@@ -187,8 +230,8 @@ async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
 
 #[tokio::test]
 #[ignore]
-async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order()
--> Result<(), sqlx::Error> {
+async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"z":1,"a":2.00,"nested":{"b":true,"a":null}}"#;
@@ -236,8 +279,8 @@ async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_
 
 #[tokio::test]
 #[ignore]
-async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available()
--> Result<(), sqlx::Error> {
+async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"first":1,"second":[3,2,1]}"#;
@@ -267,8 +310,8 @@ async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_
 
 #[tokio::test]
 #[ignore]
-async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history()
--> Result<(), sqlx::Error> {
+async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"stable":true,"items":[1,2,3]}"#;

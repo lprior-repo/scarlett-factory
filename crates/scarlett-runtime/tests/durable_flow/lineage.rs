@@ -90,6 +90,34 @@ async fn purge_protects_finished_ancestors_from_live_descendants() -> Result<(),
         .fetch_one(pool)
         .await?;
     assert_eq!(count, 3);
+    let graph_digest: Vec<u8> = sqlx::query_scalar(
+        "SELECT graph_digest FROM flow.run WHERE run_id = $1",
+    )
+    .bind(parent)
+    .fetch_one(pool)
+    .await?;
+
+    finish_after(pool, grandchild, "success", "1 minute").await?;
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
+    finish_after(pool, grandchild, "success", "2 days").await?;
+
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
+        .bind(vec![parent, child, grandchild])
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(count, 0);
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(graph_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
     Ok(())
 }
 

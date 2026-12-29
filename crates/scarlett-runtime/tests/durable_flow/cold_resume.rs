@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::types::{Lease, QueuedStep, Record, Repeat, Save, StepKey};
-use scarlett_runtime::flow::store::{codec, inbox, reconcile, shard, steps, turn};
+use scarlett_runtime::flow::store::{codec, inbox, reconcile, recovery, shard, steps, turn};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -155,6 +155,52 @@ async fn cold_resume_replays_once_and_fences_ack_loss() -> Result<(), sqlx::Erro
     .fetch_one(pool)
     .await?;
     assert_eq!(inbox_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn cold_recovery_rejects_corrupt_graph_without_snapshot() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (run, lease, _, _) = start(pool, "graph-corruption").await?;
+    let original: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.graph WHERE digest = (SELECT graph_digest FROM flow.run WHERE run_id = $1)",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+
+    let intact = recovery::load(pool, &lease).await?;
+    assert!(intact.snapshot.is_none());
+    assert_eq!(intact.next_seq, 0);
+    assert!(intact.tail.is_empty());
+
+    sqlx::query(
+        "UPDATE flow.graph SET body = set_byte(body, 0, get_byte(body, 0) # 1)
+         WHERE digest = (SELECT graph_digest FROM flow.run WHERE run_id = $1)",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    match recovery::load(pool, &lease).await {
+        Err(sqlx::Error::Protocol(message)) => assert_eq!(message, "graph digest mismatch"),
+        Err(error) => panic!("unexpected recovery error: {error}"),
+        Ok(_) => panic!("corrupt graph was accepted"),
+    }
+
+    sqlx::query(
+        "UPDATE flow.graph SET body = $1
+         WHERE digest = (SELECT graph_digest FROM flow.run WHERE run_id = $2)",
+    )
+    .bind(original)
+    .bind(run)
+    .execute(pool)
+    .await?;
+    let restored = recovery::load(pool, &lease).await?;
+    assert!(restored.snapshot.is_none());
+    assert_eq!(restored.next_seq, 0);
+    assert!(restored.tail.is_empty());
     Ok(())
 }
 
