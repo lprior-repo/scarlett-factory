@@ -1,4 +1,7 @@
-use scarlett_runtime::flow::store::{expiry, inbox, runs, shard, steps, timers, types::Repeat};
+use scarlett_runtime::flow::store::{
+    expiry, inbox, runs, shard, steps, timers,
+    types::{Repeat, StepClaim, StepKey},
+};
 use sqlx::{PgPool, Row, types::Uuid};
 
 async fn queued(
@@ -156,12 +159,11 @@ async fn safe_expiry_preserves_timeout_until_due() -> Result<(), sqlx::Error> {
         ..Default::default()
     };
     assert!(scarlett_runtime::flow::store::turn::save(pool, &lease, &save).await?);
-    let records: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM flow.record WHERE run_id = $1 AND execution = 0",
-    )
-    .bind(run_id)
-    .fetch_one(pool)
-    .await?;
+    let records: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.record WHERE run_id = $1 AND execution = 0")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
     assert_eq!(records, 1);
     assert!(timers::due(pool, &shard_lease, 10).await?.is_empty());
     assert!(!steps::complete(pool, &second, r#"{"late":true}"#).await?);
@@ -330,5 +332,81 @@ async fn check_first_fifth_loss_settles_worker_lost_once() -> Result<(), sqlx::E
     let body = super::unpack(&rows[0]);
     assert!(body.contains("worker_lost"));
     assert!(!body.contains("uncertain"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn never_remote_dispatch_at_fifth_claim_is_uncertain_and_safe_is_worker_lost()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let never = queued(pool, "never-remote-fifth", 5, Repeat::Never).await?;
+    let safe = queued(pool, "safe-remote-fifth", 6, Repeat::Safe).await?;
+    for (run_id, firing) in [(never, 5_i64), (safe, 6_i64)] {
+        sqlx::query(
+            "UPDATE flow.step
+             SET state = 'running', claim_no = 5, claimed_by = 'remote-worker',
+                 claim_until = clock_timestamp() - interval '1 second'
+             WHERE run_id = $1 AND execution = 0 AND firing = $2 AND attempt = 0",
+        )
+        .bind(run_id)
+        .bind(firing)
+        .execute(pool)
+        .await?;
+    }
+
+    assert_eq!(expiry::sweep(pool, 10).await?, 2);
+    assert_eq!(expiry::sweep(pool, 10).await?, 0);
+
+    for (run_id, firing, repeat) in [(never, 5_i64, "never"), (safe, 6_i64, "safe")] {
+        let row = sqlx::query("SELECT state, claim_no, repeat FROM flow.step WHERE run_id = $1 AND execution = 0 AND firing = $2 AND attempt = 0")
+            .bind(run_id)
+            .bind(firing)
+            .fetch_one(pool)
+            .await?;
+        assert_eq!(row.try_get::<String, _>("state")?, "done");
+        assert_eq!(row.try_get::<i64, _>("claim_no")?, 5);
+        assert_eq!(row.try_get::<String, _>("repeat")?, repeat);
+    }
+
+    assert!(
+        steps::claim(pool, "repeat", "machine-a", "next-worker", 60_000)
+            .await?
+            .is_none()
+    );
+    for (run_id, firing, expected, repeat) in [
+        (never, 5_i64, "uncertain", Repeat::Never),
+        (safe, 6_i64, "worker_lost", Repeat::Safe),
+    ] {
+        let rows: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+                .bind(run_id)
+                .bind(format!("step:0:{firing}:0"))
+                .fetch_all(pool)
+                .await?;
+        assert_eq!(rows.len(), 1);
+        let body = super::unpack(&rows[0]);
+        assert!(body.contains(expected));
+        assert!(!body.contains(if expected == "uncertain" {
+            "worker_lost"
+        } else {
+            "uncertain"
+        }));
+        let claim = StepClaim {
+            key: StepKey {
+                run_id,
+                execution: 0,
+                firing,
+                attempt: 0,
+            },
+            claim_no: 5,
+            owner: "remote-worker".into(),
+            body: "{\"input\":true}".into(),
+            signal: None,
+            repeat,
+        };
+        assert!(!steps::complete(pool, &claim, r#"{"late":true}"#).await?);
+    }
     Ok(())
 }

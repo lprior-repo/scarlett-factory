@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use scarlett_runtime::flow::store::{retention, runs, shard};
+use scarlett_runtime::flow::store::{
+    codec, inbox, retention, runs, shard, turn,
+    types::{Record, Save},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -42,8 +45,8 @@ async fn finish_after(pool: &PgPool, id: Uuid, status: &str, age: &str) -> Resul
 
 #[tokio::test]
 #[ignore]
-async fn purge_retries_finished_lineage_until_parent_child_grandchild_are_gone(
-) -> Result<(), sqlx::Error> {
+async fn purge_retries_finished_lineage_until_parent_child_grandchild_are_gone()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("lineage-chain-{}", Uuid::new_v4());
@@ -57,11 +60,13 @@ async fn purge_retries_finished_lineage_until_parent_child_grandchild_are_gone(
 
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 3);
     for id in [parent, child, grandchild] {
-        assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-            .bind(id)
-            .fetch_optional(pool)
-            .await?
-            .is_none());
+        assert!(
+            sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+                .is_none()
+        );
     }
     Ok(())
 }
@@ -159,8 +164,8 @@ async fn purge_protects_expired_child_while_parent_is_running() -> Result<(), sq
 
 #[tokio::test]
 #[ignore]
-async fn repeated_start_returns_same_child_and_finished_parent_cannot_spawn(
-) -> Result<(), sqlx::Error> {
+async fn repeated_start_returns_same_child_and_finished_parent_cannot_spawn()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("lineage-repeat-{}", Uuid::new_v4());
@@ -169,9 +174,11 @@ async fn repeated_start_returns_same_child_and_finished_parent_cannot_spawn(
     let child = run(pool, &project, "child", Some(parent)).await?;
     assert_eq!(run(pool, &project, "child", Some(parent)).await?, child);
     finish(pool, parent, "success").await?;
-    assert!(run(pool, &project, "new-child", Some(parent))
-        .await
-        .is_err());
+    assert!(
+        run(pool, &project, "new-child", Some(parent))
+            .await
+            .is_err()
+    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE project_id = $1")
         .bind(&project)
         .fetch_one(pool)
@@ -203,8 +210,8 @@ async fn purge_removes_aged_lineage_bottom_up_after_parent_finishes() -> Result<
 
 #[tokio::test]
 #[ignore]
-async fn duplicate_start_with_changed_parent_keeps_parent_pin_and_single_inbox(
-) -> Result<(), sqlx::Error> {
+async fn duplicate_start_with_changed_parent_keeps_parent_pin_and_single_inbox()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("lineage-duplicate-parent-{}", Uuid::new_v4());
@@ -221,12 +228,16 @@ async fn duplicate_start_with_changed_parent_keeps_parent_pin_and_single_inbox(
         run(pool, &project, "grandchild", Some(child)).await?,
         grandchild
     );
-    assert!(run(pool, &project, "grandchild", Some(parent_b))
-        .await
-        .is_err());
-    assert!(run(pool, &project, "grandchild", Some(parent_a))
-        .await
-        .is_err());
+    assert!(
+        run(pool, &project, "grandchild", Some(parent_b))
+            .await
+            .is_err()
+    );
+    assert!(
+        run(pool, &project, "grandchild", Some(parent_a))
+            .await
+            .is_err()
+    );
 
     let child_parent: Option<Uuid> =
         sqlx::query_scalar("SELECT parent_run FROM flow.run WHERE run_id = $1")
@@ -259,8 +270,8 @@ async fn duplicate_start_with_changed_parent_keeps_parent_pin_and_single_inbox(
 
 #[tokio::test]
 #[ignore]
-async fn ninety_day_retention_cleans_expired_lineage_without_deleting_live_runs(
-) -> Result<(), sqlx::Error> {
+async fn ninety_day_retention_cleans_expired_lineage_without_deleting_live_runs()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("lineage-90-day-{}", Uuid::new_v4());
@@ -298,5 +309,184 @@ async fn ninety_day_retention_cleans_expired_lineage_without_deleting_live_runs(
             .fetch_one(pool)
             .await?;
     assert_eq!(remaining_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn turn_save_wakes_parent_once_for_each_child_terminal_status() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    for status in ["success", "failed", "cancelled"] {
+        let project = format!("lineage-wake-{status}-{}", Uuid::new_v4());
+        let parent = run(pool, &project, "parent", None).await?;
+        let child = run(pool, &project, "child", Some(parent)).await?;
+        let lease = super::lease(pool, child, "lineage-wake-owner").await?;
+        let pending = inbox::pending(pool, &lease).await?;
+        let start = pending
+            .first()
+            .ok_or_else(|| sqlx::Error::Protocol("missing child start arrival".into()))?;
+        let save = Save {
+            applied: vec![start.id],
+            records: vec![Record {
+                origin: "host".into(),
+                body: format!("{{\"event\":\"finish-{status}\"}}"),
+            }],
+            finish: Some((status.to_owned(), "{}".into())),
+            ..Save::default()
+        };
+        assert!(turn::save(pool, &lease, &save).await?);
+        let row: Option<(String, Vec<u8>)> = sqlx::query_as(
+            "SELECT dedupe_key, body FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'child:%'",
+        )
+        .bind(parent)
+        .fetch_optional(pool)
+        .await?;
+        let (key, body) = row.ok_or_else(|| sqlx::Error::Protocol("missing parent wake".into()))?;
+        assert_eq!(key, format!("child:{child}"));
+        assert_eq!(
+            codec::unpack(&body)?,
+            format!(
+                "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}"
+            )
+        );
+        assert!(inbox::send(pool, parent, &key, "{}").await.is_err());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2"
+            )
+            .bind(parent)
+            .bind(format!("child:{child}"))
+            .fetch_one(pool)
+            .await?,
+            1
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn rolled_back_finish_with_unapplied_child_inbox_does_not_wake_parent()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = format!("lineage-wake-rollback-{}", Uuid::new_v4());
+
+    let parent = run(pool, &project, "parent", None).await?;
+    let child = run(pool, &project, "child", Some(parent)).await?;
+    assert!(inbox::send(pool, child, "answer", "{\"value\":1}").await?);
+    let lease = super::lease(pool, child, "lineage-wake-rollback-owner").await?;
+    let pending = inbox::pending(pool, &lease).await?;
+    let start = pending
+        .first()
+        .ok_or_else(|| sqlx::Error::Protocol("missing child start arrival".into()))?;
+    let save = Save {
+        applied: vec![start.id],
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"event\":\"rollback\"}".into(),
+        }],
+        finish: Some(("success".into(), "{}".into())),
+        ..Save::default()
+    };
+    assert!(turn::save(pool, &lease, &save).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'child:%'"
+        )
+        .bind(parent)
+        .fetch_one(pool)
+        .await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn concurrent_cross_parent_terminal_saves_wake_each_parent_once() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = format!("lineage-cross-parent-race-{}", Uuid::new_v4());
+    let shard_id = shard::for_project(&project);
+    let owner = String::from("cross-parent");
+    let parent_p = run(pool, &project, "p", None).await?;
+    let parent_q = run(pool, &project, "q", None).await?;
+    let child_p = run(pool, &project, "child-p", Some(parent_p)).await?;
+    let child_q = run(pool, &project, "child-q", Some(parent_q)).await?;
+    let shard_lease = shard::claim(pool, shard_id, &owner, &[1], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("shard unavailable".into()))?;
+    let lease_p = runs::view(pool, &shard_lease, parent_p)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("missing p lease".into()))?;
+    let lease_q = runs::view(pool, &shard_lease, parent_q)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("missing q lease".into()))?;
+    let lease_child_p = runs::view(pool, &shard_lease, child_p)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("missing child p lease".into()))?;
+    let lease_child_q = runs::view(pool, &shard_lease, child_q)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("missing child q lease".into()))?;
+    let starts = |id: Uuid| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+    };
+    let p_start = starts(parent_p).await?;
+    let q_start = starts(parent_q).await?;
+    let cp_start = starts(child_p).await?;
+    let cq_start = starts(child_q).await?;
+    let parent_save = |id| Save {
+        applied: vec![id],
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{}".into(),
+        }],
+        ..Save::default()
+    };
+    let terminal_save = |id| Save {
+        applied: vec![id],
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{}".into(),
+        }],
+        finish: Some(("success".into(), "{}".into())),
+        ..Save::default()
+    };
+    let a = parent_save(p_start);
+    let b = parent_save(q_start);
+    let ca = terminal_save(cp_start);
+    let cb = terminal_save(cq_start);
+    let gate = tokio::sync::Barrier::new(2);
+    let (ra, rb) = tokio::join!(
+        async {
+            gate.wait().await;
+            turn::save_batch(pool, &[(&lease_p, &a), (&lease_child_q, &cb)]).await
+        },
+        async {
+            gate.wait().await;
+            turn::save_batch(pool, &[(&lease_q, &b), (&lease_child_p, &ca)]).await
+        }
+    );
+    assert!(ra?);
+    assert!(rb?);
+    for (parent, child) in [(parent_p, child_p), (parent_q, child_q)] {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2"
+            )
+            .bind(parent)
+            .bind(format!("child:{child}"))
+            .fetch_one(pool)
+            .await?,
+            1
+        );
+    }
     Ok(())
 }

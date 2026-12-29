@@ -10,6 +10,72 @@ async fn started(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::
     runs::start(pool, project, key, "{}", 1, "{}", None).await
 }
 
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn child_start_rejects_foreign_and_missing_parents_without_request_state(
+) -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let parent_project = format!("projects-parent-{}", Uuid::new_v4());
+    let child_project = format!("projects-child-{}", Uuid::new_v4());
+    let parent = started(&db.pool, &parent_project, "parent").await?;
+    let graph_count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.graph")
+        .fetch_one(&db.pool)
+        .await?;
+    let foreign = runs::start(
+        &db.pool,
+        &child_project,
+        "foreign-parent",
+        "{}",
+        1,
+        "{}",
+        Some(parent),
+    )
+    .await
+    .expect_err("foreign parent must fail");
+    let missing = runs::start(
+        &db.pool,
+        &child_project,
+        "missing-parent",
+        "{}",
+        1,
+        "{}",
+        Some(Uuid::new_v4()),
+    )
+    .await
+    .expect_err("missing parent must fail");
+    assert!(matches!(foreign, sqlx::Error::Protocol(_)));
+    assert!(matches!(missing, sqlx::Error::Protocol(_)));
+    let request_runs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE project_id = $1")
+            .bind(&child_project)
+            .fetch_one(&db.pool)
+            .await?;
+    let request_inbox: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox i JOIN flow.run r ON r.run_id = i.run_id WHERE r.project_id = $1").bind(&child_project).fetch_one(&db.pool).await?;
+    let graph_count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.graph")
+        .fetch_one(&db.pool)
+        .await?;
+    assert_eq!(request_runs, 0);
+    assert_eq!(request_inbox, 0);
+    assert_eq!(graph_count_after, graph_count_before);
+    let child = runs::start(
+        &db.pool,
+        &parent_project,
+        "same-project-child",
+        "{}",
+        1,
+        "{}",
+        Some(parent),
+    )
+    .await?;
+    let child_parent: Option<Uuid> =
+        sqlx::query_scalar("SELECT parent_run FROM flow.run WHERE run_id = $1")
+            .bind(child)
+            .fetch_one(&db.pool)
+            .await?;
+    assert_eq!(child_parent, Some(parent));
+    Ok(())
+}
+
 async fn append(pool: &PgPool, run: Uuid, records: Vec<Record>) -> Result<(), sqlx::Error> {
     let lease = super::lease(pool, run, "projects-test-worker").await?;
     let saved = turn::save(
@@ -38,7 +104,10 @@ async fn finish(pool: &PgPool, run: Uuid, result: &str) -> Result<(), sqlx::Erro
         &lease,
         &Save {
             applied,
-            records: vec![Record { origin: "engine".into(), body: result.into() }],
+            records: vec![Record {
+                origin: "engine".into(),
+                body: result.into(),
+            }],
             finish: Some(("success".into(), result.into())),
             ..Save::default()
         },
@@ -205,7 +274,8 @@ async fn send_is_project_scoped_and_preserves_exact_json() -> Result<(), sqlx::E
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(reserved, 0);
-    let row = sqlx::query("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'notice'")
+    let row =
+        sqlx::query("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'notice'")
             .bind(first)
             .fetch_one(&db.pool)
             .await?;
@@ -267,16 +337,12 @@ async fn records_are_ordered_and_pages_have_exclusive_boundaries() -> Result<(),
             body: "{\"n\":3}".into()
         }]
     );
-    assert!(
-        projects::records(&db.pool, "records", run, 0, 2, 2)
-            .await?
-            .is_empty()
-    );
-    assert!(
-        projects::records(&db.pool, "other", run, 0, -1, 100)
-            .await?
-            .is_empty()
-    );
+    assert!(projects::records(&db.pool, "records", run, 0, 2, 2)
+        .await?
+        .is_empty());
+    assert!(projects::records(&db.pool, "other", run, 0, -1, 100)
+        .await?
+        .is_empty());
     Ok(())
 }
 

@@ -211,6 +211,75 @@ async fn claims_are_isolated_by_queue() -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore]
+async fn due_control_timers_are_skipped_before_pinned_then_free_selection()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (due_timeout_run, due_timeout_key) = queued_step(&db.pool, "cpu", 1).await?;
+    let (due_cancel_run, due_cancel_key) = queued_step(&db.pool, "cpu", 2).await?;
+    let (future_free_run, future_free_key) = queued_step(&db.pool, "cpu", 3).await?;
+    let (_, healthy_key) = queued_step(&db.pool, "cpu", 4).await?;
+
+    sqlx::query("UPDATE flow.step SET machine = '' WHERE run_id = $1")
+        .bind(future_free_run)
+        .execute(&db.pool)
+        .await?;
+    for (key, kind, offset) in [
+        (&due_timeout_key, "timeout", "-1 second"),
+        (&due_cancel_key, "cancel_grace", "-1 second"),
+        (&future_free_key, "timeout", "+1 hour"),
+    ] {
+        sqlx::query(
+            "INSERT INTO flow.timer (run_id, execution, firing, attempt, kind, shard, due_at)
+             SELECT $1, s.execution, s.firing, s.attempt, $2, s.shard,
+                    clock_timestamp() + $3::interval
+             FROM flow.step s
+             WHERE s.run_id = $1 AND s.execution = $4 AND s.firing = $5 AND s.attempt = $6",
+        )
+        .bind(key.run_id)
+        .bind(kind)
+        .bind(offset)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .execute(&db.pool)
+        .await?;
+    }
+
+    let pinned = steps::claim(&db.pool, "cpu", "machine-a", "pinned-worker", 60_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("healthy pinned claim missing".into()))?;
+    assert_eq!(pinned.key, healthy_key);
+    assert_eq!(pinned.claim_no, 1);
+
+    let free = steps::claim(&db.pool, "cpu", "machine-b", "free-worker", 60_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("future free claim missing".into()))?;
+    assert_eq!(free.key, future_free_key);
+    assert_eq!(free.claim_no, 1);
+
+    for (run_id, key) in [
+        (due_timeout_run, due_timeout_key),
+        (due_cancel_run, due_cancel_key),
+    ] {
+        let claim_no: i64 = sqlx::query_scalar(
+            "SELECT claim_no FROM flow.step
+             WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
+        )
+        .bind(run_id)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .fetch_one(&db.pool)
+        .await?;
+        assert_eq!(claim_no, 0);
+    }
+    assert!(steps::complete(&db.pool, &pinned, "{\"ok\":true}").await?);
+    assert!(steps::complete(&db.pool, &free, "{\"ok\":true}").await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn five_failed_claims_settle_once_without_sixth_external_run() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run_id, key) = queued_step(&db.pool, "model", 7).await?;

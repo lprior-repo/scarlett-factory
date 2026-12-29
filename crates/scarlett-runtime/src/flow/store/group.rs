@@ -81,6 +81,7 @@ fn deterministic(error: &sqlx::Error) -> bool {
             | "duplicate step signal"
             | "duplicate completion"
             | "invalid completion claim"
+            | "inbox dedupe collision"
     ) || message.starts_with("invalid JSON")
         || message.starts_with("JSON payload exceeds")
 }

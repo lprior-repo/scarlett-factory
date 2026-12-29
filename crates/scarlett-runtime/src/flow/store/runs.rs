@@ -65,11 +65,13 @@ pub async fn start_compiled(
         return Err(sqlx::Error::Protocol("unsupported engine version".into()));
     }
     if let Some(parent_id) = parent {
-        let parent_status: Option<String> =
-            sqlx::query_scalar("SELECT status FROM flow.run WHERE run_id = $1 FOR SHARE")
-                .bind(parent_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let parent_status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM flow.run WHERE run_id = $1 AND project_id = $2 FOR SHARE",
+        )
+        .bind(parent_id)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?;
         if parent_status.as_deref() != Some("running") {
             return Err(sqlx::Error::Protocol("terminal parent".into()));
         }
@@ -78,11 +80,33 @@ pub async fn start_compiled(
             return Err(sqlx::Error::Protocol("parent depth limit".into()));
         }
     }
-    sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING").bind(digest.as_slice()).bind(source).bind(compiled).execute(&mut *tx).await?;
-    sqlx::query("SELECT digest FROM flow.graph WHERE digest = $1 FOR KEY SHARE")
-        .bind(digest.as_slice())
-        .fetch_one(&mut *tx)
-        .await?;
+    let mut graph_pinned = false;
+    for _ in 0..2 {
+        if sqlx::query("SELECT digest FROM flow.graph WHERE digest = $1 FOR KEY SHARE")
+            .bind(digest.as_slice())
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some()
+        {
+            graph_pinned = true;
+            break;
+        }
+        let inserted_graph = sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING")
+            .bind(digest.as_slice())
+            .bind(source)
+            .bind(compiled)
+            .execute(&mut *tx)
+            .await?;
+        if inserted_graph.rows_affected() > 0 {
+            graph_pinned = true;
+            break;
+        }
+    }
+    if !graph_pinned {
+        return Err(sqlx::Error::Protocol(
+            "graph unavailable during start".into(),
+        ));
+    }
     let run_id = Uuid::new_v4();
     let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING").bind(run_id).bind(shard_id).bind(project).bind(key).bind(digest.as_slice()).bind(version).bind(parent).execute(&mut *tx).await?;
     if inserted.rows_affected() == 0 {

@@ -1,5 +1,6 @@
 use scarlett_runtime::flow::store::{retention, runs};
 use sqlx::PgPool;
+use tokio::time::{Duration, timeout};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -251,5 +252,105 @@ async fn purge_keeps_run_with_workspace_pending_release() -> Result<(), sqlx::Er
         .execute(pool)
         .await?;
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn purge_skips_locked_orphan_graph_and_removes_it_after_release() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let held = run_graph(
+        pool,
+        "retention-graph-lock",
+        "held",
+        r#"{"nodes":["held"]}"#,
+    )
+    .await?;
+    let unrelated = run_graph(
+        pool,
+        "retention-graph-lock",
+        "unrelated",
+        r#"{"nodes":["unrelated"]}"#,
+    )
+    .await?;
+    let referenced = run_graph(
+        pool,
+        "retention-graph-lock",
+        "referenced",
+        r#"{"nodes":["referenced"]}"#,
+    )
+    .await?;
+    finish(pool, held, "success", "2 days").await?;
+    finish(pool, unrelated, "success", "2 days").await?;
+    let held_digest: Vec<u8> =
+        sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+            .bind(held)
+            .fetch_one(pool)
+            .await?;
+    let unrelated_digest: Vec<u8> =
+        sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+            .bind(unrelated)
+            .fetch_one(pool)
+            .await?;
+    let referenced_digest: Vec<u8> =
+        sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+            .bind(referenced)
+            .fetch_one(pool)
+            .await?;
+    sqlx::query("DELETE FROM flow.run WHERE run_id IN ($1, $2)")
+        .bind(held)
+        .bind(unrelated)
+        .execute(pool)
+        .await?;
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT digest FROM flow.graph WHERE digest = $1 FOR KEY SHARE")
+        .bind(&held_digest)
+        .fetch_one(&mut *holder)
+        .await?;
+    let removed = timeout(
+        Duration::from_secs(2),
+        retention::purge(pool, 60 * 60 * 1000, 100),
+    )
+    .await
+    .expect("purge must stay bounded")?;
+    assert_eq!(removed, 0);
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(&held_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_some()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(&unrelated_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(&referenced_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_some()
+    );
+    holder.commit().await?;
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 0);
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(&held_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(&referenced_digest)
+            .fetch_optional(pool)
+            .await?
+            .is_some()
+    );
     Ok(())
 }

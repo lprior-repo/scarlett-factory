@@ -59,9 +59,28 @@ pub async fn purge(pool: &PgPool, age_ms: i64, limit: i64) -> Result<usize, sqlx
         }
         deleted += 1;
     }
-    sqlx::query("DELETE FROM flow.graph g WHERE NOT EXISTS (SELECT 1 FROM flow.run r WHERE r.graph_digest = g.digest)")
+    let graph_rows = sqlx::query(
+        "SELECT g.digest FROM flow.graph g \
+         WHERE NOT EXISTS (SELECT 1 FROM flow.run r WHERE r.graph_digest = g.digest) \
+         ORDER BY g.digest ASC LIMIT $1 FOR UPDATE OF g SKIP LOCKED",
+    )
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !graph_rows.is_empty() {
+        let graph_digests = graph_rows
+            .into_iter()
+            .map(|row| row.try_get::<Vec<u8>, _>("digest"))
+            .collect::<Result<Vec<_>, _>>()?;
+        sqlx::query(
+            "DELETE FROM flow.graph g \
+             WHERE g.digest = ANY($1::bytea[]) \
+               AND NOT EXISTS (SELECT 1 FROM flow.run r WHERE r.graph_digest = g.digest)",
+        )
+        .bind(graph_digests)
         .execute(&mut *tx)
         .await?;
+    }
     tx.commit().await?;
     Ok(deleted)
 }

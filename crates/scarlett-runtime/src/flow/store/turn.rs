@@ -130,6 +130,31 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    let terminal: Vec<uuid::Uuid> = batch
+        .iter()
+        .filter_map(|(lease, save)| save.finish.as_ref().map(|_| lease.run_id))
+        .collect();
+    if !terminal.is_empty() {
+        sqlx::query(
+            r#"WITH ids AS (
+                SELECT run_id FROM unnest($1::uuid[]) AS input(run_id)
+                UNION
+                SELECT p.run_id
+                FROM flow.run c
+                JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id
+                WHERE c.run_id = ANY($2::uuid[]) AND p.status = 'running'
+            )
+            SELECT r.run_id
+            FROM flow.run r
+            JOIN ids ON ids.run_id = r.run_id
+            ORDER BY r.run_id
+            FOR NO KEY UPDATE OF r"#,
+        )
+        .bind(&run_ids)
+        .bind(&terminal)
+        .fetch_all(&mut *tx)
+        .await?;
+    }
     let mut rec_run = Vec::with_capacity(batch.len());
     let mut rec_exec = Vec::with_capacity(batch.len());
     let mut rec_first = Vec::with_capacity(batch.len());

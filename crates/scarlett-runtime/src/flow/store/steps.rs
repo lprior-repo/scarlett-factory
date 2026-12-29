@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::codec::unpack;
 use super::inbox::enqueue_locked;
-use super::types::{Repeat, StepClaim, StepKey, validate_json};
+use super::types::{validate_json, Repeat, StepClaim, StepKey};
 
 pub async fn claim(
     pool: &PgPool,
@@ -24,20 +24,14 @@ pub async fn claim(
              FROM flow.step s JOIN flow.run r ON r.run_id=s.run_id AND r.execution=s.execution
              WHERE r.status='running' AND s.queue=$1 AND s.queue <> 'wait'
                AND (s.queue <> 'local_lease' OR (s.local_lease IS NULL AND s.claim_no > 0))
-               AND s.state='queued' AND (( $2 AND s.machine=$3) OR (NOT $2 AND s.machine=''))
+               AND s.state='queued' AND s.machine=$2
                AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
              ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt
              LIMIT 1 FOR UPDATE OF s SKIP LOCKED",
         )
-        .bind(queue).bind(pinned).bind(machine)
+        .bind(queue).bind(if pinned { machine } else { "" })
         .fetch_optional(&mut *tx).await?;
         let Some(row) = row else { continue };
-        let due = sqlx::query("SELECT 1 FROM flow.timer WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND kind IN ('timeout','cancel_grace') AND due_at <= clock_timestamp()")
-            .bind(row.try_get::<Uuid,_>("run_id")?).bind(row.try_get::<i32,_>("execution")?).bind(row.try_get::<i64,_>("firing")?).bind(row.try_get::<i32,_>("attempt")?)
-            .fetch_optional(&mut *tx).await?;
-        if due.is_some() {
-            continue;
-        }
         let run_id: Uuid = row.try_get("run_id")?;
         let execution: i32 = row.try_get("execution")?;
         let firing: i64 = row.try_get("firing")?;
@@ -46,8 +40,15 @@ pub async fn claim(
             .try_get::<i64, _>("claim_no")?
             .checked_add(1)
             .ok_or_else(|| sqlx::Error::Protocol("claim generation overflow".into()))?;
-        sqlx::query("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4")
+        let updated = sqlx::query("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp())")
             .bind(run_id).bind(execution).bind(firing).bind(attempt).bind(claim_no).bind(owner).bind(ttl_ms).execute(&mut *tx).await?;
+        if updated.rows_affected() != 1 {
+            if pinned {
+                tx.rollback().await?;
+                return Ok(None);
+            }
+            continue;
+        }
         let result = StepClaim {
             key: StepKey {
                 run_id,

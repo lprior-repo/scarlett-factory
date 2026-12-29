@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    group, runs, shard,
+    codec, group, inbox, runs, shard,
     types::{Lease, QueuedStep, Record, Repeat, Save},
     writer::{Receipt, Writer},
 };
@@ -71,7 +71,14 @@ async fn duplicate_retry_timers_halt_only_poisoned_run_without_partial_effects()
         assert_eq!(row.try_get::<i64, _>("records")?, records);
         assert_eq!(row.try_get::<i64, _>("timers")?, timers);
     }
-    assert!(sqlx::query_scalar::<_, bool>("SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1").bind(good_lease.shard).fetch_one(&db.pool).await?);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1"
+        )
+        .bind(good_lease.shard)
+        .fetch_one(&db.pool)
+        .await?
+    );
     Ok(())
 }
 
@@ -119,7 +126,14 @@ async fn duplicate_dispatched_steps_halt_only_poisoned_run_without_partial_effec
         assert_eq!(row.try_get::<i64, _>("records")?, records);
         assert_eq!(row.try_get::<i64, _>("steps")?, steps);
     }
-    assert!(sqlx::query_scalar::<_, bool>("SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1").bind(good_lease.shard).fetch_one(&db.pool).await?);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1"
+        )
+        .bind(good_lease.shard)
+        .fetch_one(&db.pool)
+        .await?
+    );
     Ok(())
 }
 
@@ -208,6 +222,96 @@ async fn expired_group_is_stale_and_never_halted() -> Result<(), sqlx::Error> {
     assert!(r.saved.is_empty());
     assert!(r.halted.is_empty());
     assert_eq!(r.stale, vec![id]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn external_child_dedupe_collision_halts_only_child() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let project = "external-child-parent";
+    let parent = runs::start(&db.pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = runs::start(&db.pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let (sibling, sibling_lease) = run(&db.pool, "external-child-sibling", "sibling").await?;
+    let child_lease = super::lease(&db.pool, child, "external-child").await?;
+    let child_start = inbox::pending(&db.pool, &child_lease)
+        .await?
+        .first()
+        .ok_or_else(|| sqlx::Error::Protocol("missing child start inbox".into()))?
+        .id;
+    let key = format!("child:{child}");
+    let reserved = codec::pack("{\"reserved\":true}")?;
+    sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) VALUES ($1, $2, $3, $4)")
+        .bind(shard::for_project(project))
+        .bind(parent)
+        .bind(&key)
+        .bind(&reserved)
+        .execute(&db.pool)
+        .await?;
+    assert!(
+        inbox::send(&db.pool, parent, &key, "{\"forged\":true}")
+            .await
+            .is_err()
+    );
+    let before = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT body FROM flow.inbox WHERE run_id=$1 AND dedupe_key=$2",
+    )
+    .bind(parent)
+    .bind(&key)
+    .fetch_one(&db.pool)
+    .await?;
+    let terminal = Save {
+        applied: vec![child_start],
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"child\":true}".into(),
+        }],
+        finish: Some(("success".into(), "{}".into())),
+        ..Save::default()
+    };
+    let result = group::commit(
+        &db.pool,
+        &[
+            (&child_lease, &terminal),
+            (&sibling_lease, &save("{\"healthy\":true}")),
+        ],
+    )
+    .await?;
+    assert_eq!(result.halted, vec![child]);
+    assert_eq!(result.saved, vec![sibling]);
+    assert_eq!(result.commits, 2);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM flow.run WHERE run_id=$1")
+            .bind(child)
+            .fetch_one(&db.pool)
+            .await?,
+        "halted"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id=$1")
+            .bind(sibling)
+            .fetch_one(&db.pool)
+            .await?,
+        1
+    );
+    let after = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT body FROM flow.inbox WHERE run_id=$1 AND dedupe_key=$2",
+    )
+    .bind(parent)
+    .bind(&key)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(after, before);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM flow.inbox WHERE run_id=$1 AND dedupe_key=$2"
+        )
+        .bind(parent)
+        .bind(&key)
+        .fetch_one(&db.pool)
+        .await?,
+        1
+    );
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, runs, steps, turn,
+    inbox, projects, runs, steps, turn,
     types::{Lease, Record, Save, ShardLease},
 };
 use sqlx::PgPool;
@@ -121,6 +121,24 @@ async fn public_internal_step_key_cannot_consume_worker_result() -> Result<(), s
         .map(|(_, message)| message.body.as_str())
         .collect();
     assert_eq!(messages, vec!["{}", "{\"worker\":true}"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn reserved_start_key_is_rejected_without_replacing_start_event() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "reserved-start-key").await?;
+    let inbox_rejected = inbox::send(&db.pool, run, "start", "{\"spoofed\":true}").await;
+    assert!(matches!(inbox_rejected, Err(sqlx::Error::Protocol(_))));
+    let projects_rejected =
+        projects::send(&db.pool, "inbox-tests", run, "start", "{\"spoofed\":true}").await;
+    assert!(matches!(projects_rejected, Err(sqlx::Error::Protocol(_))));
+    assert!(inbox::send(&db.pool, run, "start-extra", "{\"ok\":true}").await?);
+    let pending = inbox::pending(&db.pool, &lease).await?;
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].body, "{}");
+    assert_eq!(pending[1].body, "{\"ok\":true}");
     Ok(())
 }
 

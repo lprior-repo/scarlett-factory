@@ -27,7 +27,13 @@ pub(super) async fn enqueue_locked(
 }
 
 pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
-    if key.is_empty() || key.len() > 1024 || key.starts_with("step:") || key.starts_with("scope:") {
+    if key.is_empty()
+        || key.len() > 1024
+        || key == "start"
+        || key.starts_with("step:")
+        || key.starts_with("scope:")
+        || key.starts_with("child:")
+    {
         return Err(sqlx::Error::Protocol("invalid external dedupe key".into()));
     }
     Ok(())
@@ -68,7 +74,27 @@ pub(super) async fn apply_batch(
         .iter()
         .filter_map(|(l, s)| s.finish.as_ref().map(|_| l.run_id))
         .collect();
-    if !terminal.is_empty() && sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? { return Err(sqlx::Error::Protocol("terminal save has unapplied inbox messages".into())); }
+    if !terminal.is_empty() {
+        if sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? { return Err(sqlx::Error::Protocol("terminal save has unapplied inbox messages".into())); }
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>("SELECT p.run_id, c.run_id, c.status FROM flow.run c JOIN flow.run p ON p.run_id=c.parent_run AND p.project_id=c.project_id WHERE c.run_id=ANY($1::uuid[]) AND c.status IN ('success','failed','cancelled') AND p.status='running' AND p.run_id <> ALL($1::uuid[]) ORDER BY p.run_id, c.run_id FOR SHARE OF p").bind(&terminal).fetch_all(&mut **tx).await?;
+        for (parent, child, status) in rows {
+            let body = format!(
+                "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}"
+            );
+            if !enqueue_locked(tx, parent, &format!("child:{child}"), &body).await? {
+                let existing = sqlx::query_scalar::<_, Vec<u8>>(
+                    "SELECT body FROM flow.inbox WHERE run_id=$1 AND dedupe_key=$2",
+                )
+                .bind(parent)
+                .bind(format!("child:{child}"))
+                .fetch_one(&mut **tx)
+                .await?;
+                if existing != pack(&body)? {
+                    return Err(sqlx::Error::Protocol("inbox dedupe collision".into()));
+                }
+            }
+        }
+    }
     Ok(())
 }
 

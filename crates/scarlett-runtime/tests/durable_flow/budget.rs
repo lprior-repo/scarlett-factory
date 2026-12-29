@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use scarlett_runtime::flow::store::{
-    inbox, runs, shard, turn,
+    group, inbox, runs, shard, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::{PgPool, Row};
@@ -148,6 +148,62 @@ async fn conflicted_turn_retries_after_revised_balance() -> Result<(), sqlx::Err
     assert!(turn::save(pool, &lease, &save_value).await?);
     assert_eq!(count(pool, "record", run_id).await?, 1);
     assert_eq!(count(pool, "step", run_id).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn grouped_same_project_budget_conflict_saves_one_and_refreshes_one()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "group-budget-split";
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 5, 0)")
+        .bind(project)
+        .execute(pool)
+        .await?;
+    let run_a = start(pool, project, "a").await?;
+    let run_b = start(pool, project, "b").await?;
+    let shard_lease = owner(pool, project).await?;
+    let lease_a = view(pool, &shard_lease, run_a).await?;
+    let lease_b = view(pool, &shard_lease, run_b).await?;
+    let save_a = save(message(pool, &shard_lease, run_a).await?);
+    let save_b = save(message(pool, &shard_lease, run_b).await?);
+    let result = group::commit(pool, &[(&lease_a, &save_a), (&lease_b, &save_b)]).await?;
+    assert_eq!(result.saved.len(), 1);
+    assert_eq!(result.refresh.len(), 1);
+    assert!(result.saved.contains(&run_a));
+    assert!(result.refresh.contains(&run_b));
+    assert_eq!(count(pool, "record", run_a).await?, 1);
+    assert_eq!(count(pool, "step", run_a).await?, 1);
+    assert_eq!(count(pool, "inbox", run_a).await?, 1);
+    assert_eq!(count(pool, "record", run_b).await?, 0);
+    assert_eq!(count(pool, "step", run_b).await?, 0);
+    assert_eq!(count(pool, "inbox", run_b).await?, 1);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT applied_at IS NOT NULL FROM flow.inbox WHERE run_id = $1",
+        )
+        .bind(run_a)
+        .fetch_one(pool)
+        .await?
+    );
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT applied_at IS NOT NULL FROM flow.inbox WHERE run_id = $1",
+        )
+        .bind(run_b)
+        .fetch_one(pool)
+        .await?
+    );
+    assert_eq!(inbox::pending(pool, &lease_b).await?.len(), 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = $1")
+            .bind(project)
+            .fetch_one(pool)
+            .await?,
+        5
+    );
     Ok(())
 }
 

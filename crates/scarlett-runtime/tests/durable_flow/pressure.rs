@@ -382,3 +382,97 @@ async fn same_shard_batch_commits_before_dropped_receipt_expires_authority()
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn same_shard_split_writer_preserves_committed_prefix_after_lease_revocation()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "pressure-same-shard-split";
+    let first_id = start_for(pool, project, "first").await?;
+    let stale_id = start_for(pool, project, "stale").await?;
+    let fault_id = start_for(pool, project, "fault").await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+        .bind(project)
+        .execute(pool)
+        .await?;
+    let first_lease = super::lease(pool, first_id, "pressure-split-owner").await?;
+    let old_lease = super::lease(pool, first_id, "pressure-split-owner").await?;
+    let stale_lease = super::lease(pool, stale_id, "pressure-split-owner").await?;
+    let fault_lease = super::lease(pool, fault_id, "pressure-split-owner").await?;
+    assert_eq!(first_lease.shard, stale_lease.shard);
+    assert_eq!(first_lease.shard, fault_lease.shard);
+    let first_message = pending_id(pool, &first_lease).await?;
+    let stale_message = pending_id(pool, &stale_lease).await?;
+    let fault_message = pending_id(pool, &fault_lease).await?;
+    let old_lease = Lease {
+        next_seq: 1,
+        ..old_lease
+    };
+    let stale_lease = Lease {
+        next_seq: stale_lease.next_seq + 1,
+        ..stale_lease
+    };
+    let trigger = format!(
+        "CREATE FUNCTION flow.test_pressure_split_fault() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF EXISTS (SELECT 1 FROM new_rows WHERE run_id = '{fault_id}') THEN RAISE EXCEPTION 'forced transient fault' USING ERRCODE = '40001'; END IF; RETURN NULL; END $fn$"
+    );
+    sqlx::query(&trigger).execute(pool).await?;
+    sqlx::query("CREATE TRIGGER test_pressure_split_fault AFTER INSERT ON flow.record REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION flow.test_pressure_split_fault()")
+        .execute(pool)
+        .await?;
+    let (writer, handle) = Writer::spawn(pool.clone(), 8);
+    let (first, stale, fault) = tokio::join! {
+        biased;
+        writer.submit(first_lease, paid_save(first_message, "{\"first\":true}")),
+        writer.submit(stale_lease, save(stale_message, "{\"stale\":true}")),
+        writer.submit(fault_lease, save(fault_message, "{\"fault\":true}")),
+    };
+    assert!(matches!(first, Ok(Receipt::Stale)));
+    assert!(matches!(stale, Ok(Receipt::Stale)));
+    let fault_error = fault.expect_err("fault submission unexpectedly succeeded");
+    assert!(fault_error.to_string().contains("forced transient fault"));
+    assert_eq!(
+        writer.submit(old_lease, Save::default()).await?,
+        Receipt::Stale
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id = $1")
+            .bind(first_id)
+            .fetch_one(pool)
+            .await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.step WHERE run_id = $1")
+            .bind(first_id)
+            .fetch_one(pool)
+            .await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id = $1")
+            .bind(stale_id)
+            .fetch_one(pool)
+            .await?,
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id = $1")
+            .bind(fault_id)
+            .fetch_one(pool)
+            .await?,
+        0
+    );
+    drop(writer);
+    handle
+        .await
+        .map_err(|error| sqlx::Error::Protocol(format!("writer join failed: {error}")))?;
+    sqlx::query("DROP TRIGGER test_pressure_split_fault ON flow.record")
+        .execute(pool)
+        .await?;
+    sqlx::query("DROP FUNCTION flow.test_pressure_split_fault()")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
