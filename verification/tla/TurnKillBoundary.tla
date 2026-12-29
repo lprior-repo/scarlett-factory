@@ -22,13 +22,13 @@ parent == [s \in Scopes |->
 
 VARIABLES scopeState, workState, decision, routeState, routeGate,
           branchGrown, nestedGrown, branchCanceled, cleanupStarted,
-          forcedKill, lateSeen, siblingFinished, siblingRouted,
+          forcedKill, lateSeen, killAckSeen, siblingFinished, siblingRouted,
           startCount, descendantStartCount, routeCount, descendantRouteCount,
           killStartCount, killDescendantStartCount,
           killRouteCount, killDescendantRouteCount
 vars == <<scopeState, workState, decision, routeState, routeGate,
            branchGrown, nestedGrown, branchCanceled, cleanupStarted,
-           forcedKill, lateSeen, siblingFinished, siblingRouted,
+           forcedKill, lateSeen, killAckSeen, siblingFinished, siblingRouted,
            startCount, descendantStartCount, routeCount, descendantRouteCount,
            killStartCount, killDescendantStartCount,
            killRouteCount, killDescendantRouteCount>>
@@ -46,6 +46,7 @@ Init ==
     /\ cleanupStarted = FALSE
     /\ forcedKill = FALSE
     /\ lateSeen = FALSE
+    /\ killAckSeen = FALSE
     /\ siblingFinished = FALSE
     /\ siblingRouted = FALSE
     /\ startCount = 0 /\ descendantStartCount = 0
@@ -64,9 +65,8 @@ GrowBranch ==
     /\ scopeState' = [scopeState EXCEPT !["branch"] = "active"]
     /\ decision' = [decision EXCEPT !["branchStep"] = "pending"]
     /\ branchGrown' = TRUE
-    /\ UNCHANGED <<workState, routeState, routeGate, nestedGrown, branchCanceled,
-                    cleanupStarted, forcedKill, lateSeen, siblingFinished,
-                    siblingRouted, startCount, descendantStartCount,
+    /\ UNCHANGED <<workState, routeState, routeGate,                     nestedGrown, branchCanceled, cleanupStarted, forcedKill,
+                    lateSeen, killAckSeen, siblingFinished, siblingRouted, startCount, descendantStartCount,
                     routeCount, descendantRouteCount, killStartCount,
                     killDescendantStartCount, killRouteCount,
                     killDescendantRouteCount>>
@@ -78,8 +78,7 @@ GrowNested ==
     /\ decision' = [decision EXCEPT !["nestedStep"] = "pending"]
     /\ nestedGrown' = TRUE
     /\ UNCHANGED <<workState, routeState, routeGate, branchGrown, branchCanceled,
-                    cleanupStarted, forcedKill, lateSeen, siblingFinished,
-                    siblingRouted, startCount, descendantStartCount,
+                    cleanupStarted, forcedKill, lateSeen,                     killAckSeen, siblingFinished, siblingRouted, startCount, descendantStartCount,
                     routeCount, descendantRouteCount, killStartCount,
                     killDescendantStartCount, killRouteCount,
                     killDescendantRouteCount>>
@@ -92,8 +91,8 @@ Admit(w) ==
     /\ workState' = [workState EXCEPT ![w] = "admitted"]
     /\ decision' = [decision EXCEPT ![w] = "accepted"]
     /\ UNCHANGED <<scopeState, routeState, routeGate, branchGrown, nestedGrown,
-                    branchCanceled, cleanupStarted, forcedKill, lateSeen,
-                    siblingFinished, siblingRouted, startCount, descendantStartCount,
+                    branchCanceled, cleanupStarted, forcedKill,
+                    lateSeen, killAckSeen, siblingFinished, siblingRouted, startCount, descendantStartCount,
                     routeCount, descendantRouteCount, killStartCount,
                     killDescendantStartCount, killRouteCount,
                     killDescendantRouteCount>>
@@ -111,7 +110,7 @@ Start(w) ==
           IF scopeOf[w] \in Descendants THEN 1 ELSE 0
     /\ UNCHANGED <<scopeState, decision, routeState, routeGate, branchGrown,
                     nestedGrown, branchCanceled, forcedKill,
-                    lateSeen, siblingFinished, siblingRouted,
+                    lateSeen, killAckSeen, siblingFinished, siblingRouted,
                     routeCount, descendantRouteCount,
                     killStartCount, killDescendantStartCount,
                     killRouteCount, killDescendantRouteCount>>
@@ -120,6 +119,8 @@ Finish(w) ==
     /\ w \in Work /\ workState[w] = "running"
     /\ workState' = [workState EXCEPT ![w] = "done"]
     /\ siblingFinished' = (siblingFinished \/ w = "siblingStep")
+    /\ killAckSeen' = IF forcedKill /\ scopeOf[w] \in Descendants
+                      THEN TRUE ELSE killAckSeen
     /\ UNCHANGED <<scopeState, decision, routeState, routeGate, branchGrown,
                     nestedGrown, branchCanceled, cleanupStarted, forcedKill,
                     lateSeen, siblingRouted, startCount, descendantStartCount,
@@ -138,7 +139,7 @@ Route(w) ==
           IF scopeOf[w] \in Descendants THEN 1 ELSE 0
     /\ UNCHANGED <<scopeState, workState, decision, routeGate, branchGrown,
                     nestedGrown, branchCanceled, cleanupStarted, forcedKill,
-                    lateSeen, siblingFinished, startCount, descendantStartCount,
+                    lateSeen, killAckSeen, siblingFinished, startCount, descendantStartCount,
                     killStartCount, killDescendantStartCount,
                     killRouteCount, killDescendantRouteCount>>
 
@@ -152,14 +153,11 @@ CancelBranch ==
           !["nestedStep"] = IF workState["nestedStep"] \in {"idle", "admitted"}
                               THEN "cancelled" ELSE @]
     /\ decision' = [decision EXCEPT
-          !["branchStep"] = IF decision["branchStep"] = "pending"
-                              THEN "withdrawn" ELSE @,
-          !["nestedStep"] = IF decision["nestedStep"] = "pending"
-                              THEN "withdrawn" ELSE @]
+          !["branchStep"] = decision["branchStep"],
+          !["nestedStep"] = decision["nestedStep"]]
     /\ branchCanceled' = TRUE
     /\ UNCHANGED <<routeState, routeGate, branchGrown, nestedGrown,
-                    cleanupStarted, forcedKill, lateSeen, siblingFinished,
-                    siblingRouted, startCount, descendantStartCount,
+                    cleanupStarted, forcedKill, lateSeen,                     killAckSeen, siblingFinished, siblingRouted, startCount, descendantStartCount,
                     routeCount, descendantRouteCount, killStartCount,
                     killDescendantStartCount, killRouteCount,
                     killDescendantRouteCount>>
@@ -172,7 +170,9 @@ KillBranch ==
           !["nested"] = IF nestedGrown THEN "killed" ELSE @]
     /\ workState' = [w \in Work |->
           IF scopeOf[w] \in Descendants
-          THEN IF Terminal(w) THEN workState[w] ELSE "dropped"
+          THEN IF workState[w] = "running" \/ Terminal(w)
+               THEN workState[w]
+               ELSE "dropped"
           ELSE workState[w]]
     /\ decision' = [w \in Work |->
           IF scopeOf[w] \in Descendants /\ decision[w] = "pending"
@@ -185,7 +185,7 @@ KillBranch ==
     /\ killRouteCount' = routeCount
     /\ killDescendantRouteCount' = descendantRouteCount
     /\ UNCHANGED <<routeState, branchGrown, nestedGrown, branchCanceled,
-                    cleanupStarted, lateSeen, siblingFinished, siblingRouted,
+                    cleanupStarted, lateSeen, killAckSeen, siblingFinished, siblingRouted,
                     startCount, descendantStartCount, routeCount, descendantRouteCount>>
 
 LateAnswer ==
@@ -196,7 +196,7 @@ LateAnswer ==
     /\ lateSeen' = TRUE
     /\ UNCHANGED <<scopeState, workState, routeState, routeGate, branchGrown,
                     nestedGrown, branchCanceled, cleanupStarted, forcedKill,
-                    siblingFinished, siblingRouted, startCount, descendantStartCount,
+                    killAckSeen, siblingFinished, siblingRouted, startCount, descendantStartCount,
                     routeCount, descendantRouteCount, killStartCount,
                     killDescendantStartCount, killRouteCount,
                     killDescendantRouteCount>>
@@ -208,9 +208,9 @@ Release ==
           ELSE scopeState[s]]
     /\ UNCHANGED <<workState, decision, routeState, routeGate, branchGrown,
                     nestedGrown, branchCanceled, cleanupStarted, forcedKill,
-                    lateSeen, siblingFinished, siblingRouted,
-                    startCount, descendantStartCount, routeCount, descendantRouteCount,
-                    killStartCount, killDescendantStartCount,
+                    lateSeen, killAckSeen, siblingFinished, siblingRouted,
+                    startCount, descendantStartCount,
+                    routeCount, descendantRouteCount, killStartCount, killDescendantStartCount,
                     killRouteCount, killDescendantRouteCount>>
 
 TerminalStutter ==
@@ -238,7 +238,7 @@ TypeOK ==
     /\ routeGate \in [Work -> BOOLEAN]
     /\ branchGrown \in BOOLEAN /\ nestedGrown \in BOOLEAN
     /\ branchCanceled \in BOOLEAN /\ cleanupStarted \in BOOLEAN
-    /\ forcedKill \in BOOLEAN /\ lateSeen \in BOOLEAN
+    /\ forcedKill \in BOOLEAN /\ lateSeen \in BOOLEAN /\ killAckSeen \in BOOLEAN
     /\ siblingFinished \in BOOLEAN /\ siblingRouted \in BOOLEAN
     /\ startCount \in Nat /\ routeCount \in Nat
     /\ descendantStartCount \in Nat /\ descendantRouteCount \in Nat
@@ -252,17 +252,25 @@ HistoryFacts ==
     /\ forcedKill => cleanupStarted /\ branchCanceled
     /\ siblingRouted => siblingFinished
     /\ lateSeen => branchCanceled
+    /\ (forcedKill /\ killAckSeen =>
+          \E w \in Work : scopeOf[w] \in Descendants /\ workState[w] = "done")
     /\ (scopeState["branch"] = "killed" =>
           descendantStartCount = killDescendantStartCount
           /\ descendantRouteCount = killDescendantRouteCount)
     /\ (nestedGrown /\ scopeState["nested"] = "killed" =>
           descendantRouteCount = killDescendantRouteCount)
+    /\ (killAckSeen => forcedKill)
+
+NoPendingAtKill ==
+    ~(ENABLED KillBranch /\
+      (\E w \in Work : scopeOf[w] \in Descendants /\ decision[w] = "pending"))
 
 KilledBoundary ==
     /\ \A s \in Descendants : scopeState[s] = "killed" =>
           \A w \in Work : scopeOf[w] = s =>
-              workState[w] \notin {"admitted", "running"} /\ ~routeGate[w]
-    /\ \A w \in Work : workState[w] = "running" => Live(scopeOf[w])
+              workState[w] \notin {"admitted"} /\ ~routeGate[w]
+    /\ \A w \in Work : workState[w] = "running" =>
+          scopeState[scopeOf[w]] \in {"active", "canceling", "killed"}
 
 WithdrawalBoundary ==
     \A w \in {"branchStep", "nestedStep"} :
@@ -273,7 +281,7 @@ SiblingIsolation ==
     siblingFinished /\ scopeState["sibling"] = "active" =>
       workState["siblingStep"] = "done"
 
-ScenarioReached == nestedGrown /\ forcedKill /\ lateSeen /\ siblingRouted
+ScenarioReached == nestedGrown /\ forcedKill /\ killAckSeen /\ lateSeen /\ siblingRouted
 NotReached == ~ScenarioReached
 
 Spec == Init /\ [][Next]_vars
