@@ -220,10 +220,10 @@ async fn page_records(
             None => {
                 let query = match cursor {
                     Some(_) => sqlx::query(
-                        "SELECT first_seq, count, CASE WHEN octet_length(body) <= $5 THEN body ELSE NULL END AS body FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq > $3 ORDER BY first_seq ASC LIMIT $4",
+                        "SELECT first_seq, count, CASE WHEN SUM(octet_length(body)) OVER (ORDER BY first_seq ROWS UNBOUNDED PRECEDING) <= $5 THEN body ELSE NULL END AS body FROM (SELECT first_seq, count, body FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq > $3 ORDER BY first_seq ASC LIMIT $4) page ORDER BY first_seq ASC",
                     ),
                     None => sqlx::query(
-                        "SELECT first_seq, count, CASE WHEN octet_length(body) <= $4 THEN body ELSE NULL END AS body FROM flow.record WHERE run_id = $1 AND execution = $2 ORDER BY first_seq ASC LIMIT $3",
+                        "SELECT first_seq, count, CASE WHEN SUM(octet_length(body)) OVER (ORDER BY first_seq ROWS UNBOUNDED PRECEDING) <= $4 THEN body ELSE NULL END AS body FROM (SELECT first_seq, count, body FROM flow.record WHERE run_id = $1 AND execution = $2 ORDER BY first_seq ASC LIMIT $3) page ORDER BY first_seq ASC",
                     ),
                 };
                 let rows = match cursor {
