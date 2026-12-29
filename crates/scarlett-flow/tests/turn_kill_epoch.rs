@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     scarlett_flow::engine::apply(state, event, Out::default())
@@ -27,7 +28,7 @@ fn kill_admitted_retry_before_ack_preserves_failure_and_finishes_cancelled() -> 
     let (state, out) = apply_event(
         start(retry_graph()?),
         Event::Started {
-            context: json!({"request":"kill-epoch"}),
+            context: Rc::new(json!({"request":"kill-epoch"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -125,7 +126,7 @@ fn kill_admitted_retry_before_ack_preserves_failure_and_finishes_cancelled() -> 
     assert!(acknowledged.commands.is_empty());
 
     let final_output = json!({"attempt":2,"value":"preserved"});
-    let final_outcome = Outcome::new(Status::Failure, final_output.clone());
+    let final_outcome = Outcome::new(Status::Failure, final_output);
     let (state, finished) = apply_event(
         state,
         Event::Finished {
@@ -138,7 +139,7 @@ fn kill_admitted_retry_before_ack_preserves_failure_and_finishes_cancelled() -> 
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Failure,
-            output: final_output,
+            output: Rc::new(json!({"attempt":2,"value":"preserved"})),
             generation: 0,
             attempts: 2,
         })
@@ -166,7 +167,7 @@ fn kill_advances_epoch_so_older_admissions_are_stale() -> Result<(), String> {
     let (state, out) = apply_event(
         start(retry_graph()?),
         Event::Started {
-            context: json!({"request":"kill-epoch-stale-admission"}),
+            context: Rc::new(json!({"request":"kill-epoch-stale-admission"})),
             entry: None,
             execution: 1,
             max_executions: 1,

@@ -3,6 +3,7 @@ use scarlett_flow::engine::{self, Admission, Choice, Command, Event, Outcome, St
 use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId};
 use scarlett_flow::ids::{EdgeId, FiringId, ScopeId};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 type TestResult = Result<(), String>;
 
@@ -26,7 +27,7 @@ fn graph(config: Value) -> Graph {
     ];
     graph.nodes[1].groups = vec![Group::first(vec![EdgeId::new(1)])];
     graph.nodes[2].groups = vec![Group::first(vec![EdgeId::new(3)])];
-    graph.nodes[3].config = config;
+    graph.nodes[3].config = Rc::new(config);
     graph.entries = vec![NodeId::new(0)];
     graph.finish = Some(NodeId::new(3));
     graph
@@ -39,7 +40,7 @@ fn fixture(config: Value) -> Result<engine::State, String> {
 }
 
 fn kv_outcome(value: Value) -> Outcome {
-    let mut outcome = Outcome::new(Status::Success, value.clone());
+    let mut outcome = Outcome::new(Status::Success, value.to_owned());
     outcome.kv.insert("shared".to_owned(), value);
     outcome
 }
@@ -48,7 +49,7 @@ fn start(state: engine::State, out: engine::Out) -> (engine::State, engine::Out)
     engine::apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -188,7 +189,7 @@ fn fan_root(state: engine::State, out: engine::Out) -> (engine::State, engine::O
 fn join_start_config(
     state: engine::State,
     out: engine::Out,
-) -> Result<(engine::State, Value), String> {
+) -> Result<(engine::State, Rc<Value>), String> {
     let (state, out) = admit(state, out, FiringId::new(4), 1);
     let starts: Vec<&Command> = out
         .commands
@@ -224,17 +225,17 @@ fn join_start_config(
                 edge: EdgeId::new(1),
                 from: FiringId::new(2),
                 generation: 0,
-                payload: json!("left")
+                payload: Rc::new(json!("left"))
             },
             Token {
                 edge: EdgeId::new(3),
                 from: FiringId::new(3),
                 generation: 0,
-                payload: json!("right")
+                payload: Rc::new(json!("right"))
             },
         ]
     );
-    Ok((state, config.clone()))
+    Ok((state, Rc::clone(config)))
 }
 
 #[test]
@@ -267,7 +268,7 @@ fn downstream_config_sees_the_last_parallel_write_in_completion_order() -> TestR
         }]
     );
     let (state, config) = join_start_config(state, out)?;
-    assert_eq!(config, json!({"value": "left"}));
+    assert_eq!(&*config, &json!({"value": "left"}));
     assert_eq!(state.kv().get("shared"), Some(&json!("left")));
     Ok(())
 }
@@ -293,8 +294,8 @@ fn nested_interpolations_render_the_same_last_write_in_every_position() -> TestR
     );
     let (_state, rendered) = join_start_config(state, out)?;
     assert_eq!(
-        rendered,
-        json!({
+        &*rendered,
+        &json!({
             "outer": {
                 "message": "before right / right after",
                 "again": ["right", "right"],
@@ -318,6 +319,6 @@ fn empty_downstream_config_is_preserved_after_parallel_writes() -> TestResult {
         }]
     );
     let (_state, rendered) = join_start_config(state, out)?;
-    assert_eq!(rendered, json!({}));
+    assert_eq!(&*rendered, &json!({}));
     Ok(())
 }

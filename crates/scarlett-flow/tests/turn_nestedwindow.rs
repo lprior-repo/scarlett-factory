@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn nested_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut outer = Node::new("outer");
@@ -134,7 +135,7 @@ fn empty_outer_input_expands_to_no_copies() -> Result<(), String> {
     let (state, started) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"outer": [], "inner": ["inner-a"]}}),
+            context: Rc::new(json!({"params": {"outer": [], "inner": ["inner-a"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -173,7 +174,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
     let (state, started) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"outer": ["outer-a", "outer-b"], "inner": ["inner-a", "inner-b"]}}),
+            context: Rc::new(json!({"params": {"outer": ["outer-a", "outer-b"], "inner": ["inner-a", "inner-b"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,

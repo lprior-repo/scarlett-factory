@@ -113,7 +113,7 @@ fn bounded_forward_dags_match_region_admission() {
 #[test]
 fn unrelated_dead_ends_do_not_change_canonical_region_result() {
     let base = graph((1 << 0) | (1 << 4) | (1 << 7) | (1 << 9));
-    let mut variant = base.clone();
+    let mut variant = graph((1 << 0) | (1 << 4) | (1 << 7) | (1 << 9));
     variant.nodes.push(Node::new("unrelated"));
     variant.nodes.push(Node::new("dead_end"));
     variant.edges.push(edge(variant.edges.len(), 6, 7));

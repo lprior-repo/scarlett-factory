@@ -1,6 +1,7 @@
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::{check, engine::*, graph::*};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -13,7 +14,7 @@ fn started() -> Result<(State, Out), String> {
     Ok(apply(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request": "x"}),
+            context: Rc::new(json!({"request": "x"})),
             entry: None,
             execution: 1,
             max_executions: 1,

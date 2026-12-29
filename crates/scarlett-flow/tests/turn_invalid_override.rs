@@ -4,6 +4,7 @@ use scarlett_flow::{
     graph::{Graph, Node, NodeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> scarlett_flow::CheckedGraph {
     let graph = Graph {
@@ -21,7 +22,7 @@ fn checked_graph() -> scarlett_flow::CheckedGraph {
 
 fn started(entry: Option<NodeId>) -> Event {
     Event::Started {
-        context: json!({"request": "override"}),
+        context: Rc::new(json!({"request": "override"})),
         entry,
         execution: 1,
         max_executions: 1,

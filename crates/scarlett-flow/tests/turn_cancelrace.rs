@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     scarlett_flow::engine::apply(state, event, Out::default())
@@ -32,7 +33,7 @@ fn running_with_pending() -> Result<(State, FiringId, FiringId), String> {
     let (state, _) = apply_event(
         start(sibling_graph()?),
         Event::Started {
-            context: json!({"case": "cancel-race"}),
+            context: Rc::new(json!({"case": "cancel-race"})),
             entry: None,
             execution: 1,
             max_executions: 1,

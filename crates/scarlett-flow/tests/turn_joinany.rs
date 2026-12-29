@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Join, Node};
 use scarlett_flow::ids::{EdgeId, FiringId, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut left = Node::new("left");
@@ -79,7 +80,7 @@ fn any_join_fires_on_first_edge_drops_late_edge_and_routes_outcome() -> Result<(
     let state = apply(
         state,
         Event::Started {
-            context: json!({"run":"join-any"}),
+            context: Rc::new(json!({"run":"join-any"})),
             entry: None,
             execution: 1,
             max_executions: 32,
@@ -105,7 +106,7 @@ fn any_join_fires_on_first_edge_drops_late_edge_and_routes_outcome() -> Result<(
         Record::Emitted { to, token } if *to == NodeId::new(2)
             && token.edge == EdgeId::new(0)
             && token.from == FiringId::new(1)
-            && token.payload == json!({"branch":"left"})
+            && *token.payload == json!({"branch":"left"})
     )));
     assert!(left_out.commands.iter().any(|command| matches!(
         command,
@@ -119,7 +120,7 @@ fn any_join_fires_on_first_edge_drops_late_edge_and_routes_outcome() -> Result<(
         Record::Emitted { to, token } if *to == NodeId::new(2)
             && token.edge == EdgeId::new(1)
             && token.from == FiringId::new(2)
-            && token.payload == json!({"branch":"right"})
+            && *token.payload == json!({"branch":"right"})
     )));
     assert!(!right_out.commands.iter().any(|command| matches!(
         command,
@@ -133,7 +134,7 @@ fn any_join_fires_on_first_edge_drops_late_edge_and_routes_outcome() -> Result<(
         Record::Emitted { to, token } if *to == NodeId::new(3)
             && token.edge == EdgeId::new(2)
             && token.from == FiringId::new(3)
-            && token.payload == json!({"joined":true})
+            && *token.payload == json!({"joined":true})
     )));
     assert!(joined_out.commands.iter().any(|command| matches!(
         command,
@@ -150,7 +151,7 @@ fn any_join_fires_when_right_branch_completes_first_and_drops_late_left_edge() -
     let state = apply(
         state,
         Event::Started {
-            context: json!({"run":"join-any"}),
+            context: Rc::new(json!({"run":"join-any"})),
             entry: None,
             execution: 1,
             max_executions: 32,
@@ -176,7 +177,7 @@ fn any_join_fires_when_right_branch_completes_first_and_drops_late_left_edge() -
         Record::Emitted { to, token } if *to == NodeId::new(2)
             && token.edge == EdgeId::new(1)
             && token.from == FiringId::new(2)
-            && token.payload == json!({"branch":"right"})
+            && *token.payload == json!({"branch":"right"})
     )));
     assert!(right_out.commands.iter().any(|command| matches!(
         command,
@@ -190,7 +191,7 @@ fn any_join_fires_when_right_branch_completes_first_and_drops_late_left_edge() -
         Record::Emitted { to, token } if *to == NodeId::new(2)
             && token.edge == EdgeId::new(0)
             && token.from == FiringId::new(1)
-            && token.payload == json!({"branch":"left"})
+            && *token.payload == json!({"branch":"left"})
     )));
     assert!(!left_out.commands.iter().any(|command| matches!(
         command,
@@ -204,7 +205,7 @@ fn any_join_fires_when_right_branch_completes_first_and_drops_late_left_edge() -
         Record::Emitted { to, token } if *to == NodeId::new(3)
             && token.edge == EdgeId::new(2)
             && token.from == FiringId::new(3)
-            && token.payload == json!({"joined":true})
+            && *token.payload == json!({"joined":true})
     )));
     assert!(joined_out.commands.iter().any(|command| matches!(
         command,

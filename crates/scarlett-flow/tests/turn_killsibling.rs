@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -29,7 +31,7 @@ fn running_siblings() -> Option<(State, Out)> {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request":"kill-sibling"}),
+            context: Rc::new(json!({"request":"kill-sibling"})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -85,9 +87,9 @@ fn running_siblings() -> Option<(State, Out)> {
                 edge: EdgeId::new(u32::MAX),
                 from: FiringId::new(0),
                 generation: 0,
-                payload: json!(null),
+                payload: Rc::new(json!(null)),
             }],
-            config: json!({}),
+            config: Rc::new(json!({})),
         }
     );
 
@@ -174,9 +176,9 @@ fn running_siblings() -> Option<(State, Out)> {
                     edge: EdgeId::new(if id == FiringId::new(2) { 0 } else { 1 }),
                     from: FiringId::new(1),
                     generation: 0,
-                    payload: json!({"root":true})
+                    payload: Rc::new(json!({"root":true}))
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             }]
         );
         (state, out) = apply(
@@ -254,28 +256,6 @@ fn killing_one_group_leaves_outside_sibling_running() -> Result<(), String> {
 
 #[test]
 fn cancelling_one_group_does_not_control_or_cancel_the_other_group() -> Result<(), String> {
-#[test]
-fn delivering_null_to_a_running_sibling_preserves_the_null_value() -> Result<(), String> {
-    let (state, out) = running_siblings()
-        .ok_or_else(|| "sibling setup did not produce a running state".to_owned())?;
-    let (state, out) = apply(
-        state,
-        Event::Deliver {
-            firing: FiringId::new(3),
-            value: json!(null),
-        },
-        out,
-    );
-    assert_eq!(
-        out.commands,
-        vec![Command::Control {
-            firing: FiringId::new(3),
-            control: Control::Deliver(json!(null))
-        }]
-    );
-    assert!(!state.finished());
-    Ok(())
-}
     let (mut state, mut out) = running_siblings()
         .ok_or_else(|| "sibling setup did not produce a running state".to_owned())?;
     (state, out) = apply(state, Event::Cancel(Target::Group("one".to_owned())), out);

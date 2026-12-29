@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked(weights: [u32; 2]) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -25,7 +26,7 @@ fn route(weights: [u32; 2], edge: u32, draw: u64) -> Result<Out, String> {
     let (mut state, out) = apply(
         start(checked(weights)?),
         Event::Started {
-            context: json!({"input": "ok"}),
+            context: Rc::new(json!({"input": "ok"})),
             entry: None,
             execution: 0,
             max_executions: 32,

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut root = Node::new("root");
@@ -35,7 +36,7 @@ fn running() -> Result<State, String> {
     let (state, out) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"request":"branch-groups"}),
+            context: Rc::new(json!({"request":"branch-groups"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -209,7 +210,7 @@ fn first_ties_keep_declaration_order_inside_each_parallel_group() -> Result<(), 
                     edge: EdgeId::new(0),
                     from: FiringId::new(1),
                     generation: 0,
-                    payload: json!({"value":7})
+                    payload: Rc::new(json!({"value":7}))
                 }
             },
             Record::Emitted {
@@ -218,7 +219,7 @@ fn first_ties_keep_declaration_order_inside_each_parallel_group() -> Result<(), 
                     edge: EdgeId::new(2),
                     from: FiringId::new(1),
                     generation: 0,
-                    payload: json!({"value":7})
+                    payload: Rc::new(json!({"value":7}))
                 }
             },
         ]

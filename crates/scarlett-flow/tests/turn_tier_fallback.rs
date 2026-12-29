@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut source = Node::new("source");
@@ -54,7 +55,7 @@ fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tie
     let (mut state, mut out) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"value": 7}),
+            context: Rc::new(json!({"value": 7})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -135,7 +136,7 @@ fn null_rank_tier_falls_through_with_original_input_and_stops_before_failing_tie
     assert!(out.records.iter().any(|record| matches!(
         record,
         Record::Emitted { to, token }
-            if *to == NodeId::new(3) && token.edge == EdgeId::new(2) && token.payload == json!({"value": 7})
+            if *to == NodeId::new(3) && token.edge == EdgeId::new(2) && *token.payload == json!({"value": 7})
     )));
     assert!(!out
         .records

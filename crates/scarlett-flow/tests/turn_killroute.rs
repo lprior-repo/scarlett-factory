@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> scarlett_flow::CheckedGraph {
     let mut graph = Graph::default();
@@ -20,7 +21,7 @@ fn open_route() -> (State, Out) {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request":"kill-route"}),
+            context: Rc::new(json!({"request":"kill-route"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -195,7 +196,7 @@ fn cancelled_root_keeps_open_route_valid() {
     } if *to == NodeId::new(1)
         && token.from == FiringId::new(1)
         && token.edge == EdgeId::new(0)
-        && token.payload == json!({"answer":42})))
+        && &*token.payload == &json!({"answer":42})))
     );
     assert!(
         !routed

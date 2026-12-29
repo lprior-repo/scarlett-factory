@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(map: &str) -> Result<CheckedGraph, String> {
     let mut source = Node::new("source");
@@ -24,7 +25,7 @@ fn source_routed(map: &str, outcome: Outcome) -> Result<(State, Out), String> {
     let (state, _) = apply(
         start(graph(map)?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -94,7 +95,7 @@ fn after_step_map_passes_status_generation_and_kv_transformation() -> Result<(),
         "${{ {value: output, status: status, generation: generation, bump: kv.bump} }}",
         outcome,
     )?;
-    assert!(out.records.iter().any(|r| matches!(r, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!({"value":41,"status":"failure","generation":0,"bump":7}))));
+    assert!(out.records.iter().any(|r| matches!(r, Record::Emitted { to, token } if *to == NodeId::new(1) && *token.payload == json!({"value":41,"status":"failure","generation":0,"bump":7}))));
     assert!(out.commands.iter().any(
         |c| matches!(c, Command::Admit { firing: Some(id), attempt: 1 } if *id == FiringId::new(2))
     ));
@@ -106,7 +107,7 @@ fn after_step_map_passes_status_generation_and_kv_transformation() -> Result<(),
             decision: Admission::Admit,
         },
     );
-    assert!(out.commands.iter().any(|c| matches!(c, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && inputs[0].payload == json!({"value":41,"status":"failure","generation":0,"bump":7}))));
+    assert!(out.commands.iter().any(|c| matches!(c, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && *inputs[0].payload == json!({"value":41,"status":"failure","generation":0,"bump":7}))));
     Ok(())
 }
 
@@ -120,7 +121,7 @@ fn after_step_map_valid_constant_null_emits_null_without_evaluation_error() -> R
             .count(),
         0
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!(null))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && *token.payload == json!(null))));
     let (_, out) = apply(
         state,
         Event::Admitted {
@@ -129,7 +130,7 @@ fn after_step_map_valid_constant_null_emits_null_without_evaluation_error() -> R
             decision: Admission::Admit,
         },
     );
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, attempt, inputs, .. } if *firing == FiringId::new(2) && *attempt == 1 && inputs[0].payload == json!(null))));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, attempt, inputs, .. } if *firing == FiringId::new(2) && *attempt == 1 && *inputs[0].payload == json!(null))));
     Ok(())
 }
 
@@ -143,7 +144,7 @@ fn after_step_map_evaluation_error_emits_null_and_admits_downstream() -> Result<
             .count(),
         1
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!(null))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && *token.payload == json!(null))));
     let (_, out) = apply(
         state,
         Event::Admitted {
@@ -152,6 +153,6 @@ fn after_step_map_evaluation_error_emits_null_and_admits_downstream() -> Result<
             decision: Admission::Admit,
         },
     );
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && inputs[0].payload == json!(null))));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && *inputs[0].payload == json!(null))));
     Ok(())
 }

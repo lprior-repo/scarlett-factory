@@ -1,17 +1,18 @@
 use scarlett_flow::{check, engine, engine::*, graph::*, ids::*};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut root = Node::new("root");
     let mut build = Node::new("build");
     let mut inspect = Node::new("inspect");
-    inspect.config = json!({
+    inspect.config = Rc::new(json!({
         "dynamic_status": "${{ nodes[input.key].status }}",
         "literal_output": "${{ nodes[\"build\"].output }}",
         "whole_nodes": "${{ nodes }}",
         "unknown": "${{ nodes.missing.status }}",
         "computed_kv": "${{ kv[token.key] }}"
-    });
+    }));
     root.groups = vec![Group::first(vec![EdgeId::new(0)])];
     build.groups = vec![Group::first(vec![EdgeId::new(1)])];
     Graph {
@@ -83,7 +84,7 @@ fn dynamic_node_index_and_projected_values_match_real_engine_state() -> Result<(
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"key": "params-node", "kv_key": "params-kv"}}),
+            context: Rc::new(json!({"params": {"key": "params-node", "kv_key": "params-kv"}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -113,14 +114,14 @@ fn dynamic_node_index_and_projected_values_match_real_engine_state() -> Result<(
     let (state, out) = admit(state, FiringId::new(3));
     let config = out
         .commands
-        .iter()
+        .into_iter()
         .find_map(|command| match command {
             Command::Start {
                 firing,
                 node,
                 config,
                 ..
-            } if *firing == FiringId::new(3) && *node == NodeId::new(2) => Some(config.clone()),
+            } if firing == FiringId::new(3) && node == NodeId::new(2) => Some(config),
             _ => None,
         })
         .ok_or_else(|| "inspect start command missing".to_owned())?;
@@ -159,7 +160,7 @@ fn dynamic_index_picks_indexed_child_only() -> Result<(), String> {
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"key": "params-node", "kv_key": "params-kv"}}),
+            context: Rc::new(json!({"params": {"key": "params-node", "kv_key": "params-kv"}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -200,6 +201,7 @@ fn dynamic_index_picks_indexed_child_only() -> Result<(), String> {
             _ => None,
         })
         .ok_or_else(|| "inspect start command missing".to_owned())?;
+    let config = &**config;
 
     assert_eq!(config["dynamic_status"], json!("success"));
     assert_eq!(config["computed_kv"], json!("from-root-kv"));

@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Graph, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let graph = Graph {
@@ -19,7 +20,7 @@ fn admitted() -> Result<(State, Out), String> {
     let (state, _) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"request":"stop"}),
+            context: Rc::new(json!({"request":"stop"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -179,7 +180,7 @@ fn killed_scope_never_routes_a_late_success() -> Result<(), String> {
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Success,
-            output: json!({"answer": 42}),
+            output: Rc::new(json!({"answer": 42})),
             generation: 0,
             attempts: 1,
         })

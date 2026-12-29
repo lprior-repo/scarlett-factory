@@ -50,7 +50,7 @@ fn expected_mismatch(trace: &[Event]) -> Option<usize> {
 
 fn enumerate(length: usize, prefix: &mut Vec<Event>, output: &mut Vec<Vec<Event>>) {
     if prefix.len() == length {
-        output.push(prefix.clone());
+        output.push(prefix.iter().copied().collect());
         return;
     }
     for event in [Event::Begin, Event::Crash, Event::Commit, Event::Noise(7)] {

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(condition: Option<&str>) -> Graph {
     let mut source = Node::new("source");
@@ -49,7 +50,7 @@ fn failure_input_wins_over_skipped_and_success_inputs() -> Result<(), String> {
     let (mut state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -171,7 +172,7 @@ fn failure_input_wins_over_skipped_and_success_inputs() -> Result<(), String> {
     );
     assert!(state
         .result(NodeId::new(3))
-        .is_some_and(|result| result.output == json!({"guard": "passed"})));
+        .is_some_and(|result| &*result.output == &json!({"guard": "passed"})));
     Ok(())
 }
 
@@ -185,7 +186,7 @@ fn input_payload_reaches_the_guard_and_preserves_terminal_success() -> Result<()
     let (state, out) = apply_event(
         state,
         Event::Started {
-            context: json!({"kind": "go"}),
+            context: Rc::new(json!({"kind": "go"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -322,7 +323,7 @@ fn false_expression_guard_emits_skipped_with_exact_input_payload() -> Result<(),
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -384,7 +385,7 @@ fn false_expression_guard_emits_skipped_with_exact_input_payload() -> Result<(),
     );
     assert!(state
         .result(NodeId::new(1))
-        .is_some_and(|result| result.output == json!(null)));
+        .is_some_and(|result| &*result.output == &json!(null)));
     Ok(())
 }
 
@@ -398,7 +399,7 @@ fn status_input_from_non_current_attempt_is_ignored() -> Result<(), String> {
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -471,6 +472,6 @@ fn status_input_from_non_current_attempt_is_ignored() -> Result<(), String> {
     );
     assert!(state
         .result(NodeId::new(0))
-        .is_some_and(|result| result.output == json!({"current": true})));
+        .is_some_and(|result| &*result.output == &json!({"current": true})));
     Ok(())
 }

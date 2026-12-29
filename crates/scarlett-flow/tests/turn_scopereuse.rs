@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 #[test]
 fn sibling_admissions_acquire_once_and_release_after_both_complete() {
@@ -42,7 +43,7 @@ fn sibling_admissions_acquire_once_and_release_after_both_complete() {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request": "siblings"}),
+            context: Rc::new(json!({"request": "siblings"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -50,7 +51,7 @@ fn sibling_admissions_acquire_once_and_release_after_both_complete() {
         out,
     );
     assert!(
-        matches!(out.records.first(), Some(Record::Host(Event::Started { context, .. })) if context == &json!({"request": "siblings"}))
+        matches!(out.records.first(), Some(Record::Host(Event::Started { context, .. })) if &**context == &json!({"request": "siblings"}))
     );
     assert_eq!(
         out.commands,
@@ -70,7 +71,7 @@ fn sibling_admissions_acquire_once_and_release_after_both_complete() {
         out,
     );
     assert!(
-        matches!(out.records.get(1), Some(Record::Emitted { to, token }) if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.payload == json!(null))
+        matches!(out.records.get(1), Some(Record::Emitted { to, token }) if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.payload == Rc::new(json!(null)))
     );
     assert_eq!(
         out.commands,
@@ -156,10 +157,10 @@ fn sibling_admissions_acquire_once_and_release_after_both_complete() {
         matches!(out.records.get(2), Some(Record::Applied { firing, group: 1, edge: Some(edge) }) if *firing == FiringId::new(1) && *edge == EdgeId::new(1))
     );
     assert!(
-        matches!(out.records.get(3), Some(Record::Emitted { to, token }) if *to == NodeId::new(1) && token.from == FiringId::new(1) && token.payload == json!({"root": true}))
+        matches!(out.records.get(3), Some(Record::Emitted { to, token }) if *to == NodeId::new(1) && token.from == FiringId::new(1) && token.payload == Rc::new(json!({"root": true})))
     );
     assert!(
-        matches!(out.records.get(4), Some(Record::Emitted { to, token }) if *to == NodeId::new(2) && token.from == FiringId::new(1) && token.payload == json!({"root": true}))
+        matches!(out.records.get(4), Some(Record::Emitted { to, token }) if *to == NodeId::new(2) && token.from == FiringId::new(1) && token.payload == Rc::new(json!({"root": true})))
     );
 
     (state, out) = apply(

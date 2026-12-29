@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -29,7 +31,7 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
     let (state, _) = apply(
         start(checked),
         Event::Started {
-            context: json!(null),
+            context: Rc::new(json!(null)),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -154,7 +156,7 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
             }],
         },
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { token, .. } if token.payload == json!({"original":"distinctive", "alias":"other", "inputs":"distinctive"}))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { token, .. } if *token.payload == json!({"original":"distinctive", "alias":"other", "inputs":"distinctive"}))));
     Ok(())
 }
 
@@ -177,7 +179,7 @@ fn duplicate_route_submission_does_not_emit_twice() -> Result<(), String> {
     let (state, _) = apply(
         start(checked),
         Event::Started {
-            context: json!(null),
+            context: Rc::new(json!(null)),
             entry: None,
             execution: 1,
             max_executions: 1,

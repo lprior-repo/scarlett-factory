@@ -10,7 +10,7 @@ fn graph_with_expression(source: &str) -> Graph {
     graph.nodes = vec![Node::new("start"), Node::new("finish")];
     graph.edges = vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))];
     graph.nodes[0].groups = vec![Group::first(vec![graph.edges[0].id])];
-    graph.nodes[0].config = json!({"expression": format!("${{{{ {source} }}}}")});
+    graph.nodes[0].config = std::rc::Rc::new(json!({"expression": format!("${{{{ {source} }}}}")}));
     graph.entries = vec![NodeId::new(0)];
     graph.finish = Some(NodeId::new(1));
     graph

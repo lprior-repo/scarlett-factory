@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Graph, Node, Retry};
 use scarlett_flow::ids::{FiringId, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     Graph {
@@ -20,7 +21,7 @@ fn running() -> Result<(State, Out), String> {
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!({"run": 1}),
+            context: Rc::new(json!({"run": 1})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -81,9 +82,9 @@ fn running() -> Result<(State, Out), String> {
                 edge: scarlett_flow::ids::EdgeId::new(u32::MAX),
                 from: FiringId::new(0),
                 generation: 0,
-                payload: serde_json::Value::Null,
+                payload: Rc::new(serde_json::Value::Null),
             }],
-            config: json!({}),
+            config: Rc::new(json!({})),
         }
     );
     Ok((state, out))
@@ -114,7 +115,7 @@ fn deliver_unknown_recipient_is_ignored() -> Result<(), String> {
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"run": 1}),
+            context: Rc::new(json!({"run": 1})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -244,7 +245,7 @@ fn deliver_during_retry_wait_is_not_forwarded() -> Result<(), String> {
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 1,

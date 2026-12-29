@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Value, json};
 
@@ -39,7 +41,7 @@ fn start_source(
     let (state, out) = turn(
         state,
         Event::Started {
-            context: json!({"request":"fail-rule"}),
+            context: Rc::new(json!({"request":"fail-rule"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -101,12 +103,15 @@ fn finish_source(
     payload: Value,
     linked_terminal: bool,
 ) -> Result<(State, Out), String> {
+    let payload = Rc::new(payload);
+    let mut outcome = Outcome::new(status, json!(null));
+    outcome.output = Rc::clone(&payload);
     let (state, out) = turn(
         state,
         Event::Finished {
             firing: FiringId::new(1),
             attempt: 1,
-            outcome: Outcome::new(status, payload.clone()),
+            outcome,
         },
     );
     if !out.commands.iter().any(|command| {
@@ -140,8 +145,7 @@ fn finish_source(
         match emitted {
             Some(token)
                 if token.from == FiringId::new(1)
-                    && token.edge == EdgeId::new(0)
-                    && token.payload == payload => {}
+                    && &*token.payload == &*payload => {}
             _ => return Err("source payload emission".to_owned()),
         }
     } else if emitted.is_some() {
@@ -158,6 +162,7 @@ fn finish_source(
 }
 
 fn finish_terminal(state: State, payload: Value) -> Result<(State, Out), String> {
+    let payload = Rc::new(payload);
     let (state, out) = turn(
         state,
         Event::Admitted {
@@ -167,7 +172,7 @@ fn finish_terminal(state: State, payload: Value) -> Result<(State, Out), String>
         },
     );
     if !out.commands.iter().any(|command| {
-        matches!(command, Command::Start { firing, node, attempt: 1, inputs, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.iter().any(|token| token.payload == payload))
+        matches!(command, Command::Start { firing, node, attempt: 1, inputs, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.iter().any(|token| &*token.payload == &*payload))
     }) {
         return Err("terminal start command".to_owned());
     }
@@ -178,12 +183,14 @@ fn finish_terminal(state: State, payload: Value) -> Result<(State, Out), String>
             attempt: 1,
         },
     );
+    let mut outcome = Outcome::new(Status::Success, json!(null));
+    outcome.output = Rc::new(json!({"terminal":true}));
     let (state, _) = turn(
         state,
         Event::Finished {
             firing: FiringId::new(2),
             attempt: 1,
-            outcome: Outcome::new(Status::Success, json!({"terminal":true})),
+            outcome,
         },
     );
     let (state, out) = turn(

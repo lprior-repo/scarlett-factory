@@ -38,7 +38,7 @@ fn canonical_hash(mut value: Value) -> [u8; 32] {
 
 fn text_field(object: &Map<String, Value>, name: &str, line: usize) -> io::Result<String> {
     match object.get(name) {
-        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
+        Some(Value::String(value)) if !value.is_empty() => Ok(value.to_owned()),
         Some(Value::String(_)) => Err(invalid(line, format!("{name} must not be empty"))),
         _ => Err(invalid(line, format!("{name} must be a string"))),
     }
@@ -48,7 +48,6 @@ fn read_cases(path: &Path, dedupe: bool) -> io::Result<Vec<Case>> {
     let file = File::open(path)?;
     let mut reader = BufReader::new(file);
     let mut cases = Vec::new();
-    let mut ids = BTreeSet::new();
     let mut offset = 0u64;
     let mut line = Vec::with_capacity(MAX_LINE + 1);
     let mut line_number = 0usize;
@@ -93,25 +92,24 @@ fn read_cases(path: &Path, dedupe: bool) -> io::Result<Vec<Case>> {
             std::str::from_utf8(&line).map_err(|_| invalid(line_number, "input is not UTF-8"))?;
         let value: Value =
             serde_json::from_str(text).map_err(|e| invalid(line_number, e.to_string()))?;
-        let object = value
-            .as_object()
-            .ok_or_else(|| invalid(line_number, "case must be an object"))?;
-        let id = text_field(object, "id", line_number)?;
-        if !ids.insert(id.clone()) {
+        let mut object = match value {
+            Value::Object(object) => object,
+            _ => return Err(invalid(line_number, "case must be an object")),
+        };
+        let id = text_field(&object, "id", line_number)?;
+        if cases.iter().any(|case: &Case| case.id == id) {
             return Err(invalid(line_number, format!("duplicate id {id}")));
         }
-        let family = text_field(object, "family", line_number)?;
-        let kind = text_field(object, "kind", line_number)?;
+        let family = text_field(&object, "family", line_number)?;
+        let kind = text_field(&object, "kind", line_number)?;
         if !KINDS.contains(&kind.as_str()) {
             return Err(invalid(line_number, format!("unknown kind {kind}")));
         }
         let input = object
-            .get("input")
-            .cloned()
+            .remove("input")
             .ok_or_else(|| invalid(line_number, "missing input"))?;
         let expected = object
-            .get("expected")
-            .cloned()
+            .remove("expected")
             .ok_or_else(|| invalid(line_number, "missing expected"))?;
         if cases.len() == MAX_CASES {
             return Err(invalid(line_number, "too many cases"));
@@ -130,7 +128,7 @@ fn read_cases(path: &Path, dedupe: bool) -> io::Result<Vec<Case>> {
         let mut family_ids = BTreeMap::<String, usize>::new();
         for case in &cases {
             let next = family_ids.len();
-            family_ids.entry(case.family.clone()).or_insert(next);
+            family_ids.entry(case.family.to_string()).or_insert(next);
         }
         let mut parent: Vec<usize> = (0..family_ids.len()).collect();
         fn root(parent: &mut [usize], mut index: usize) -> usize {
@@ -144,7 +142,7 @@ fn read_cases(path: &Path, dedupe: bool) -> io::Result<Vec<Case>> {
         let mut keep = vec![true; cases.len()];
         for (index, case) in cases.iter().enumerate() {
             let family = family_ids[&case.family];
-            let key = (case.kind.clone(), case.input_hash);
+            let key = (case.kind.to_string(), case.input_hash);
             if let Some((expected, first_family)) = seen.get(&key).copied() {
                 if expected != case.expected_hash {
                     return Err(io::Error::new(
@@ -169,7 +167,7 @@ fn read_cases(path: &Path, dedupe: bool) -> io::Result<Vec<Case>> {
                 case.family = family_ids
                     .iter()
                     .find(|(_, id)| **id == root(&mut parent, family))
-                    .map(|(name, _)| name.clone())
+                    .map(|(name, _)| (*name).to_owned())
                     .unwrap_or(case.family);
                 deduped.push(case);
             }
@@ -198,7 +196,7 @@ fn kind_index(kind: &str) -> usize {
 fn split(cases: &[Case]) -> (BTreeSet<usize>, BTreeSet<usize>) {
     let mut families = BTreeMap::<String, Family>::new();
     for (index, case) in cases.iter().enumerate() {
-        let family = families.entry(case.family.clone()).or_default();
+        let family = families.entry(case.family.to_string()).or_default();
         family.cases.push(index);
         family.kinds[kind_index(&case.kind)] += 1;
     }

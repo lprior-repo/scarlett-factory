@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{EdgeId, FiringId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -23,7 +24,7 @@ fn finished() -> Result<(scarlett_flow::engine::State, Out), String> {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request": "post-finish"}),
+            context: Rc::new(json!({"request": "post-finish"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -62,9 +63,9 @@ fn finished() -> Result<(scarlett_flow::engine::State, Out), String> {
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             },
         ]
     );
@@ -140,7 +141,7 @@ fn duplicate_finish_after_finish_is_an_error_without_second_finish() -> Result<(
 
     assert_eq!(state.status(), RunStatus::Failed);
     assert_eq!(
-        state.result(NodeId::new(0)).map(|result| &result.output),
+        state.result(NodeId::new(0)).map(|result| &*result.output),
         Some(&json!({"answer": 7}))
     );
     assert!(state.kv().is_empty());
@@ -168,7 +169,7 @@ fn admission_after_finish_leaves_settled_state_unchanged() -> Result<(), String>
 
     assert_eq!(state.status(), RunStatus::Failed);
     assert_eq!(
-        state.result(NodeId::new(0)).map(|result| &result.output),
+        state.result(NodeId::new(0)).map(|result| &*result.output),
         Some(&json!({"answer": 7}))
     );
     assert!(state.kv().is_empty());

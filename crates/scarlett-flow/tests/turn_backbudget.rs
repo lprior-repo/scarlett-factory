@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, ScopeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(max_firings: u32) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut nodes = vec![Node::new("entry"), Node::new("round"), Node::new("finish")];
@@ -35,7 +36,7 @@ fn graph(max_firings: u32) -> Result<scarlett_flow::CheckedGraph, String> {
 
 fn started() -> Event {
     Event::Started {
-        context: json!({"request":"turn"}),
+        context: Rc::new(json!({"request":"turn"})),
         entry: Some(NodeId::new(0)),
         execution: 1,
         max_executions: 4,
@@ -124,6 +125,22 @@ fn acquired_firing(out: &Out, node: NodeId, generation: u32) -> Result<FiringId,
     }
 }
 
+fn assert_result_unchanged(
+    actual: Option<&NodeResult>,
+    expected: Option<&(Status, Rc<serde_json::Value>, u32, u32)>,
+) {
+    match (actual, expected) {
+        (None, None) => {}
+        (Some(result), Some((status, output, generation, attempts))) => {
+            assert_eq!(result.status, *status);
+            assert_eq!(&*result.output, &**output);
+            assert_eq!(result.generation, *generation);
+            assert_eq!(result.attempts, *attempts);
+        }
+        _ => panic!("node result presence changed"),
+    }
+}
+
 #[test]
 fn back_edge_increments_generation_on_next_start() -> Result<(), String> {
     let (mut state, out) = apply_event(start(graph(3)?), started(), Out::default());
@@ -145,7 +162,7 @@ fn back_edge_increments_generation_on_next_start() -> Result<(), String> {
         Out::default(),
     );
     state = next;
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(0) && token.edge == EdgeId::new(u32::MAX) && token.generation == 0 && token.payload == json!(null))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(0) && token.edge == EdgeId::new(u32::MAX) && token.generation == 0 && *token.payload == json!(null))));
     let first = admitted_firing(&out)?;
 
     let (next, out) = apply_event(
@@ -471,8 +488,12 @@ fn exhausted_budget_preserves_result_without_extra_admission() -> Result<(), Str
         Out::default(),
     );
     state = next;
-    let previous_entry = state.result(NodeId::new(0)).cloned();
-    let previous_round = state.result(NodeId::new(1)).cloned();
+    let previous_entry = state
+        .result(NodeId::new(0))
+        .map(|result| (result.status, Rc::clone(&result.output), result.generation, result.attempts));
+    let previous_round = state
+        .result(NodeId::new(1))
+        .map(|result| (result.status, Rc::clone(&result.output), result.generation, result.attempts));
     let completions_before = state.completions().count();
     let (state, out) = apply_event(
         state,
@@ -483,8 +504,8 @@ fn exhausted_budget_preserves_result_without_extra_admission() -> Result<(), Str
         },
         Out::default(),
     );
-    assert_eq!(state.result(NodeId::new(0)), previous_entry.as_ref());
-    assert_eq!(state.result(NodeId::new(1)), previous_round.as_ref());
+    assert_result_unchanged(state.result(NodeId::new(0)), previous_entry.as_ref());
+    assert_result_unchanged(state.result(NodeId::new(1)), previous_round.as_ref());
     assert_eq!(state.completions().count(), completions_before);
     assert_eq!(
         out.records
@@ -525,7 +546,7 @@ fn forced_generation_zero_restart_accepts_prior_actual_firings_at_boundary_minus
     let (state, out) = apply_event(
         start(graph(3)?),
         Event::StartedWithCounts {
-            context: json!({"request": "forced-restart"}),
+            context: Rc::new(json!({"request": "forced-restart"})),
             entry: Some(NodeId::new(0)),
             execution: 2,
             max_executions: 4,
@@ -572,7 +593,7 @@ fn forced_generation_zero_restart_exhausts_budget_at_prior_actual_firing_boundar
     let (state, out) = apply_event(
         start(graph(3)?),
         Event::StartedWithCounts {
-            context: json!({"request": "forced-restart-budget"}),
+            context: Rc::new(json!({"request": "forced-restart-budget"})),
             entry: Some(NodeId::new(0)),
             execution: 3,
             max_executions: 4,

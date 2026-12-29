@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut root = Node::new("root");
@@ -32,7 +33,7 @@ fn resolve_root(execution: u32) -> Result<(State, FiringId, Out), String> {
     let (state, started) = apply_event(
         state,
         Event::Started {
-            context: json!({"execution": execution}),
+            context: Rc::new(json!({"execution": execution})),
             entry: None,
             execution,
             max_executions: u32::MAX,

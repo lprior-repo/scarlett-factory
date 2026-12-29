@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::{FiringId, ScopeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -108,9 +109,9 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
         fail_fast: false,
     });
     let mut first = node("first");
-    first.config = json!({"item": "${{ item }}"});
+    first.config = Rc::new(json!({"item": "${{ item }}"}));
     let mut second = node("second");
-    second.config = json!({"item": "${{ item }}"});
+    second.config = Rc::new(json!({"item": "${{ item }}"}));
     let mut exit = node("exit");
     exit.join = Join::All;
     let mut downstream = node("downstream");
@@ -130,7 +131,7 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
     let (state, out) = event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["red", "blue"]}}),
+            context: Rc::new(json!({"params": {"items": ["red", "blue"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -168,7 +169,7 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
     };
     if expansion.0 != NodeId::new(0)
         || expansion.1.len() != 2
-        || expansion.2 != json!(["red", "blue"])
+        || &*expansion.2 != &json!(["red", "blue"])
     {
         return Err(format!("unexpected expansion: {expansion:?}"));
     }
@@ -194,7 +195,7 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
     for (index, (firing, item)) in copy_ids.iter().zip(["red", "blue"]).enumerate() {
         let (next, out) = admitted(state, *firing);
         state = next;
-        let valid_start = out.commands.iter().any(|command| matches!(command, Command::Start { firing: actual, node, inputs, config, .. } if *actual == *firing && *node == roots[index] && inputs.len() == 1 && inputs[0].payload.is_null() && *config == json!({})));
+        let valid_start = out.commands.iter().any(|command| matches!(command, Command::Start { firing: actual, node, inputs, config, .. } if *actual == *firing && *node == roots[index] && inputs.len() == 1 && inputs[0].payload.is_null() && **config == json!({})));
         let acquired = out
             .commands
             .iter()
@@ -317,7 +318,7 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
     let (state, _) = event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -342,7 +343,9 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
         },
         None => None,
     };
-    if expansion != Some((NodeId::new(0), 0, json!([]))) {
+    if expansion.as_ref().is_none_or(|(node, count, items)| {
+        *node != NodeId::new(0) || *count != 0 || **items != json!([])
+    }) {
         return Err(format!("unexpected empty expansion: {expansion:?}"));
     }
     if !admitted_ids(&out).is_empty() {

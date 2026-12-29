@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -44,7 +46,7 @@ fn waiting_retry_keeps_scope_while_unrelated_scope_releases_once_in_order() -> R
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"case": "wait-scope"}),
+            context: Rc::new(json!({"case": "wait-scope"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -252,7 +254,7 @@ fn retry_wait_inside_scope_does_not_release_scope_boundary() -> Result<(), Strin
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"case": "wait-scope-boundary"}),
+            context: Rc::new(json!({"case": "wait-scope-boundary"})),
             entry: None,
             execution: 1,
             max_executions: 1,

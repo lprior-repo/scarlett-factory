@@ -58,7 +58,7 @@ fn fan_seed_bytes_are_limited_before_copy_admission() {
         let (state, _) = apply_event(
             start(checked_graph(item_count)),
             Event::Started {
-                context,
+                context: std::rc::Rc::new(context),
                 entry: None,
                 execution: 0,
                 max_executions: 1,
@@ -158,7 +158,7 @@ fn fan_seed_log_limit_is_distinct_from_node_limit() {
     let (state, _) = apply_event(
         start(checked_graph(LOG_LIMIT_ITEMS)),
         Event::Started {
-            context,
+            context: std::rc::Rc::new(context),
             entry: None,
             execution: 0,
             max_executions: 1,

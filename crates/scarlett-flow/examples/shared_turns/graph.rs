@@ -258,11 +258,11 @@ fn validate_scope(scope: &WireScope) -> Res<()> {
 }
 
 fn expr_table(value: &Value) -> Res<Vec<Value>> {
-    value
+    let values = value
         .as_array()
         .or_else(|| value.get("exprs").and_then(Value::as_array))
-        .cloned()
-        .ok_or_else(|| "invalid expression table".to_owned())
+        .ok_or_else(|| "invalid expression table".to_owned())?;
+    Ok(values.iter().map(Value::to_owned).collect())
 }
 
 fn expression(value: &Value, table: &[Value]) -> Res<Option<String>> {
@@ -302,9 +302,9 @@ pub(super) fn policy(
         .and_then(Value::as_array)
         .ok_or_else(|| "invalid routing policy".to_owned())?;
     let mut tiers = Vec::with_capacity(tiered.len());
-    let mut reused: BTreeMap<EdgeId, (Option<String>, Option<String>)> = BTreeMap::new();
+    let mut reused = BTreeSet::new();
     for raw in tiered {
-        let tier: WireTier = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
+        let tier: WireTier = serde_json::from_str(&raw.to_string()).map_err(|e| e.to_string())?;
         let mut edges = Vec::with_capacity(tier.candidates.len());
         for candidate in tier.candidates {
             let edge = *arms
@@ -317,17 +317,20 @@ pub(super) fn policy(
                 .map(|value| expression(value, table))
                 .transpose()?
                 .flatten();
-            if let Some((old_when, old_rank)) = reused.get(&edge) {
-                if old_when != &when || old_rank != &rank {
+            if reused.contains(&edge) {
+                let target = edges_data
+                    .get(edge.as_usize())
+                    .ok_or_else(|| "tier edge out of range".to_owned())?;
+                if target.when != when || target.rank != rank {
                     return fail("conflicting tier conditions for edge");
                 }
             } else {
                 let target = edges_data
                     .get_mut(edge.as_usize())
                     .ok_or_else(|| "tier edge out of range".to_owned())?;
-                target.when = when.clone();
-                target.rank = rank.clone();
-                reused.insert(edge, (when, rank));
+                target.when = when;
+                target.rank = rank;
+                reused.insert(edge);
             }
             edges.push(edge);
         }
@@ -346,7 +349,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
     let raw = input
         .get("graph")
         .ok_or_else(|| "missing graph".to_owned())?;
-    let wire: WireGraph = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
+    let wire: WireGraph = serde_json::from_str(&raw.to_string()).map_err(|e| e.to_string())?;
     let exprs = expr_table(&wire.exprs)?;
     if wire.nodes.iter().enumerate().any(|(i, n)| n.id != i as u32) {
         return fail("node identifiers are not dense");
@@ -445,7 +448,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
         let timeout_ms = duration(&node.budget.timeout)?;
         let fanout = node.expand.as_ref().map_or(Ok(None), |raw| {
             let expand: WireExpand =
-                serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
+                serde_json::from_str(&raw.to_string()).map_err(|e| e.to_string())?;
             let details = expand.for_each;
             let (target_name, until) = match &details.target {
                 WireExpandTarget::Named(name) => (name.as_str(), details.until.map(NodeId::new)),
@@ -487,7 +490,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             name: node.name,
             scope: scope_id,
             kind: node.step.kind,
-            config: indexed::config(&exprs, &node.step.config)?,
+            config: std::rc::Rc::new(indexed::config(&exprs, &node.step.config)?),
             join,
             condition: expression(&node.precondition, &exprs)?,
             max_firings: node.budget.max_firings,

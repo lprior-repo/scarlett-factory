@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Map, Value, json};
 
@@ -13,7 +15,7 @@ fn reference_marker() -> Value {
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut node = Node::new("deploy");
     node.scope = ScopeId::new(0);
-    node.config = json!({
+    node.config = Rc::new(json!({
         "command": "deploy",
         "settings": {
             "literal": "preserved",
@@ -22,7 +24,7 @@ fn checked_graph() -> Result<CheckedGraph, String> {
             "reference": "${{ params.reference }}",
             "nested": ["fixed", "${{ params.count + 1 }}"]
         }
-    });
+    }));
     check(Graph {
         nodes: vec![node],
         edges: Vec::new(),
@@ -39,14 +41,14 @@ fn start_renders_nested_templates_from_params_and_env() -> Result<(), String> {
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({
+            context: Rc::new(json!({
                 "params": {
                     "value": {"name": "release"},
                     "count": 4,
                     "reference": reference_marker()
                 },
                 "env": {"region": "eu-west"}
-            }),
+            })),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -101,9 +103,9 @@ fn start_renders_nested_templates_from_params_and_env() -> Result<(), String> {
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 }],
-                config: json!({
+                config: Rc::new(json!({
                     "command": "deploy",
                     "settings": {
                         "literal": "preserved",
@@ -112,7 +114,7 @@ fn start_renders_nested_templates_from_params_and_env() -> Result<(), String> {
                         "reference": reference_marker(),
                         "nested": ["fixed", 5]
                     }
-                })
+                }))
             }
         ]
     );
@@ -125,14 +127,14 @@ fn start_renders_zero_count_in_nested_template() -> Result<(), String> {
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({
+            context: Rc::new(json!({
                 "params": {
                     "value": {"name": "release"},
                     "count": 0,
                     "reference": reference_marker()
                 },
                 "env": {"region": "eu-west"}
-            }),
+            })),
             entry: None,
             execution: 1,
             max_executions: 1,

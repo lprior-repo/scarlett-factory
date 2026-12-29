@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut head = Node::new("head");
@@ -87,7 +88,7 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
     let (state, _) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request": "finished-order"}),
+            context: Rc::new(json!({"request": "finished-order"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -125,13 +126,13 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
     let (state, _) = admit(state, *target0);
     let state = finish(state, *target0, json!({"target": 0}));
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| &result.output),
+        state.result(NodeId::new(1)).map(|result| &*result.output),
         Some(&json!({"target": 0}))
     );
     assert_eq!(
         state
             .result_outcome(NodeId::new(1))
-            .map(|outcome| &outcome.output),
+            .map(|outcome| &*outcome.output),
         Some(&json!({"target": 0}))
     );
 
@@ -170,19 +171,19 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
         .collect::<Vec<_>>();
     assert_eq!(history.len(), 2);
     assert!(history.iter().any(|(generation, attempt, output)| {
-        *generation == 0 && *attempt == 1 && **output == json!({"target": 0})
+        *generation == 0 && *attempt == 1 && ***output == json!({"target": 0})
     }));
     assert!(history.iter().any(|(generation, attempt, output)| {
-        *generation == 1 && *attempt == 1 && **output == json!({"target": 1})
+        *generation == 1 && *attempt == 1 && ***output == json!({"target": 1})
     }));
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| &result.output),
+        state.result(NodeId::new(1)).map(|result| &*result.output),
         Some(&json!({"target": 1}))
     );
     assert_eq!(
         state
             .result_outcome(NodeId::new(1))
-            .map(|outcome| &outcome.output),
+            .map(|outcome| &*outcome.output),
         Some(&json!({"target": 1}))
     );
 
@@ -195,13 +196,13 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
         },
     );
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| &result.output),
+        state.result(NodeId::new(1)).map(|result| &*result.output),
         Some(&json!({"target": 1}))
     );
     assert_eq!(
         state
             .result_outcome(NodeId::new(1))
-            .map(|outcome| &outcome.output),
+            .map(|outcome| &*outcome.output),
         Some(&json!({"target": 1}))
     );
     Ok(())
@@ -212,7 +213,7 @@ fn duplicate_finished_submission_keeps_original_result() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request": "finished-order"}),
+            context: Rc::new(json!({"request": "finished-order"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -242,7 +243,7 @@ fn duplicate_finished_submission_keeps_original_result() -> Result<(), String> {
     )
     .0;
     assert_eq!(
-        state.result(NodeId::new(0)).map(|result| &result.output),
+        state.result(NodeId::new(0)).map(|result| &*result.output),
         Some(&json!({"head": 0}))
     );
     Ok(())

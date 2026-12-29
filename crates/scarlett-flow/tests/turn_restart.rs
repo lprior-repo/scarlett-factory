@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut first = Node::new("first");
@@ -42,7 +43,7 @@ fn restart_cancel_scenario() -> Result<State, String> {
     let (state, out) = apply_event(
         state,
         Event::Started {
-            context: json!({"run": 7}),
+            context: Rc::new(json!({"run": 7})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -77,7 +78,7 @@ fn restart_cancel_scenario() -> Result<State, String> {
         out.commands.first(),
         Some(Command::Admit { firing: Some(id), attempt: 1 }) if id.get() == 1
     ));
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.generation == 0 && token.edge == EdgeId::new(u32::MAX) && token.payload == json!(null))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.generation == 0 && token.edge == EdgeId::new(u32::MAX) && *token.payload == json!(null))));
 
     let firing = FiringId::new(1);
     let (state, out) = apply_event(
@@ -128,7 +129,7 @@ fn restart_cancel_scenario() -> Result<State, String> {
             ],
         },
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!({"root": true}))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && *token.payload == json!({"root": true}))));
     assert!(out
         .records
         .iter()
@@ -234,7 +235,7 @@ fn cancellation_then_forced_entry_starts_generation_zero() -> Result<(), String>
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: Some(NodeId::new(1)),
             execution: 1,
             max_executions: 2,

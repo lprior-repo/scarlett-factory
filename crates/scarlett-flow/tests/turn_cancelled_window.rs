@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut plan = Node::new("plan");
@@ -66,7 +67,7 @@ fn cancel_running_fanout_resolves_parked_nodes_in_order() -> Result<(), String> 
     let (state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"params": {"items": ["one", "two", "three"]}}),
+            context: Rc::new(json!({"params": {"items": ["one", "two", "three"]}})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -237,7 +238,7 @@ fn empty_fanout_input_expands_to_no_copies() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -299,7 +300,7 @@ fn duplicate_cancelled_parked_route_is_closed_after_finish() -> Result<(), Strin
     let (state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"params": {"items": ["one", "two", "three"]}}),
+            context: Rc::new(json!({"params": {"items": ["one", "two", "three"]}})),
             entry: None,
             execution: 0,
             max_executions: 32,

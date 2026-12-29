@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Join, Node};
 use scarlett_flow::ids::{EdgeId, FiringId, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -84,7 +85,7 @@ fn unmet_all_join_finishes_original_status_and_lists_never_ran_in_dense_order() 
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -195,7 +196,7 @@ fn omitted_join_branch_does_not_block_completion() -> Result<(), String> {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 32,

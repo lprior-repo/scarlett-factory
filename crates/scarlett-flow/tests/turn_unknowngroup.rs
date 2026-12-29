@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn graph(nodes: Vec<Node>, edges: Vec<Edge>, entries: Vec<NodeId>) -> Result<CheckedGraph, String> {
     check(Graph {
@@ -16,7 +17,7 @@ fn started(state: State, max: u32) -> (State, Out) {
     apply(
         state,
         Event::Started {
-            context: json!({"request":"turn"}),
+            context: Rc::new(json!({"request":"turn"})),
             entry: None,
             execution: 0,
             max_executions: max,
@@ -90,9 +91,9 @@ fn unknown_cancel_group_leaves_running_siblings_untouched() -> Result<(), String
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: Value::Null,
+                    payload: Rc::new(Value::Null),
                 }],
-                config: Value::Object(serde_json::Map::new()),
+                config: Rc::new(Value::Object(serde_json::Map::new())),
             }
         ]
     );
@@ -254,7 +255,7 @@ fn known_group_cancels_member_and_cleanup_can_run() -> Result<(), String> {
         matches!(command, Command::Admit { firing: Some(firing), .. } if *firing == FiringId::new(3))
     }));
     assert!(routed.records.iter().any(|record| {
-        matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && token.payload == Value::Null)
+        matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && *token.payload == Value::Null)
     }));
     let _ = state;
     Ok(())

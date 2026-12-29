@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<CheckedGraph, String> {
     let mut cancelled = Node::new("cancelled");
@@ -13,15 +14,15 @@ fn checked() -> Result<CheckedGraph, String> {
     let mut join = Node::new("join");
     join.join = Join::All;
     join.run_on_cancel = true;
-    join.config = json!({
+    join.config = Rc::new(json!({
         "scope_cancelled": "${{ scope_cancelled }}",
         "upstream_status": "${{ status }}"
-    });
+    }));
     join.groups = vec![Group::first(vec![EdgeId::new(3)])];
     let mut cleanup = Node::new("cleanup");
     cleanup.run_on_cancel = true;
     cleanup.condition = Some("scope_cancelled".to_owned());
-    cleanup.config = json!({"scope_cancelled": "${{ scope_cancelled }}"});
+    cleanup.config = Rc::new(json!({"scope_cancelled": "${{ scope_cancelled }}"}));
     let graph = Graph {
         nodes: vec![cancelled, failed, success, join, cleanup],
         edges: vec![
@@ -72,7 +73,7 @@ fn mixed_cancel_failure_success_preserves_failure_and_runs_cleanup() -> Result<(
     let (mut state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"request": "incoming-precedence"}),
+            context: Rc::new(json!({"request": "incoming-precedence"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -153,7 +154,7 @@ fn mixed_cancel_failure_success_preserves_failure_and_runs_cleanup() -> Result<(
         Command::Start { firing, node, config, .. }
             if *firing == FiringId::new(4)
                 && *node == NodeId::new(3)
-                && *config == json!({"scope_cancelled": true, "upstream_status": "failure"})
+                && **config == json!({"scope_cancelled": true, "upstream_status": "failure"})
     )));
     let (state, _) = apply_event(
         state,
@@ -198,7 +199,7 @@ fn mixed_cancel_failure_success_preserves_failure_and_runs_cleanup() -> Result<(
         Command::Start { firing, node, config, .. }
             if *firing == FiringId::new(5)
                 && *node == NodeId::new(4)
-                && *config == json!({"scope_cancelled": true})
+                && **config == json!({"scope_cancelled": true})
     )));
     let (state, _) = apply_event(
         state,
@@ -234,7 +235,7 @@ fn duplicate_finished_submission_preserves_incoming_failure() -> Result<(), Stri
     let (mut state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"request": "duplicate-finished"}),
+            context: Rc::new(json!({"request": "duplicate-finished"})),
             entry: None,
             execution: 1,
             max_executions: 1,

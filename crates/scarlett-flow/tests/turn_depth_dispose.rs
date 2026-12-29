@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::{Map, Value};
+use std::rc::Rc;
 
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -27,7 +28,7 @@ fn active_firing() -> Result<scarlett_flow::State, String> {
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: Value::Null,
+            context: Rc::new(Value::Null),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -103,7 +104,7 @@ fn overdeep_started_value_is_rejected_without_retaining_or_starting() -> Result<
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: deeply_nested_value(12_000),
+            context: Rc::new(deeply_nested_value(12_000)),
             entry: None,
             execution: 1,
             max_executions: 1,

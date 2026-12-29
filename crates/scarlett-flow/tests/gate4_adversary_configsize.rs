@@ -2,13 +2,14 @@ use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId};
 use scarlett_flow::ids::EdgeId;
 use serde_json::json;
+use std::rc::Rc;
 
 const MAX_CONFIG_BYTES: usize = 256 * 1024;
 
 fn graph_with_config(config: serde_json::Value) -> Graph {
     let mut graph = Graph::default();
     graph.nodes = vec![Node::new("source"), Node::new("finish")];
-    graph.nodes[0].config = config;
+    graph.nodes[0].config = Rc::new(config);
     graph.edges = vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))];
     graph.nodes[0].groups = vec![Group::first(vec![graph.edges[0].id])];
     graph.entries = vec![NodeId::new(0)];

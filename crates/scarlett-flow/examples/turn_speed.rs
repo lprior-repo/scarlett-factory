@@ -5,6 +5,7 @@ use scarlett_flow::ids::FiringId;
 use serde_json::json;
 use std::env;
 use std::hint::black_box;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 10_000;
@@ -161,7 +162,7 @@ fn proposed_edge(commands: &[Command]) -> Result<EdgeId, String> {
 }
 fn prelude(mut state: State, mut out: Out) -> Result<(State, Out, FiringId), String> {
     let started = Event::Started {
-        context: json!({"benchmark": true}),
+        context: Rc::new(json!({"benchmark": true})),
         entry: Some(NodeId::new(0)),
         execution: 1,
         max_executions: 1,

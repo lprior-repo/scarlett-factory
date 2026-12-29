@@ -1,4 +1,5 @@
 use scarlett_flow::check::check;
+use std::rc::Rc;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Rule, Tier};
 use serde_json::json;
 
@@ -16,7 +17,7 @@ fn ranked_graph() -> Graph {
     second.rank = Some("${{ params.rank }}".to_owned());
 
     graph.edges = vec![first, second];
-    graph.nodes[0].config = json!({"payload": "${{ params.payload }}"});
+    graph.nodes[0].config = Rc::new(json!({"payload": "${{ params.payload }}"}));
     graph.nodes[0].groups = vec![Group {
         tiers: vec![
             Tier {

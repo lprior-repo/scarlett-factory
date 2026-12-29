@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -61,7 +62,7 @@ fn copy_firings(out: &Out) -> Vec<FiringId> {
 
 fn graph() -> Graph {
     let mut build = Node::new("build");
-    build.config = json!({"item": "${{ item }}", "index": "${{ index }}"});
+    build.config = Rc::new(json!({"item": "${{ item }}", "index": "${{ index }}"}));
     build.fanout = Some(Fanout {
         items: "params.items".to_owned(),
         until: None,
@@ -71,11 +72,11 @@ fn graph() -> Graph {
     build.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut collect = Node::new("collect");
     collect.join = Join::All;
-    collect.config = json!({
+    collect.config = Rc::new(json!({
         "first": "${{ nodes[\"build#0\"].output.value }}",
         "second": "${{ nodes[\"build#1\"].output.value }}",
         "missing": "${{ nodes[\"build#9\"].output.value }}"
-    });
+    }));
     Graph {
         nodes: vec![build, collect],
         edges: vec![edge(0, 0, 1)],
@@ -91,7 +92,7 @@ fn fanout_collector_uses_live_copy_names_after_reverse_completion() -> Result<()
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["a", "b"]}}),
+            context: Rc::new(json!({"params": {"items": ["a", "b"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -193,11 +194,11 @@ fn fanout_collector_uses_live_copy_names_after_reverse_completion() -> Result<()
                         node,
                         config,
                         ..
-                    } if *actual == collector && *node == NodeId::new(1) => Some(config.clone()),
+                    } if *actual == collector && *node == NodeId::new(1) => Some(Rc::clone(config)),
                     _ => None,
                 })
                 .ok_or_else(|| format!("missing collector start: {:?}", out.commands))?;
-            if config != json!({"first": "first", "second": "second", "missing": null}) {
+            if &*config != &json!({"first": "first", "second": "second", "missing": null}) {
                 return Err(format!("collector projection mismatch: {config}"));
             }
         }
@@ -211,7 +212,7 @@ fn missing_live_name_falls_back_to_null() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["only"]}}),
+            context: Rc::new(json!({"params": {"items": ["only"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -244,7 +245,7 @@ fn empty_fanout_items_emit_no_copy_admissions() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 0,
             max_executions: 1,

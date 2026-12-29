@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     apply(state, event, Out::default())
@@ -54,7 +55,7 @@ fn routing_maps_keep_original_output_inputs_and_result_for_both_groups() -> Resu
     let (state, _) = apply_event(
         start(mapping_graph()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -103,7 +104,7 @@ fn routing_maps_keep_original_output_inputs_and_result_for_both_groups() -> Resu
             choices: vec![choice(0, 0)],
         },
     );
-    assert!(source_route.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.payload == json!({"nested":{"input":"original-input"}}))));
+    assert!(source_route.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && &*token.payload == &json!({"nested":{"input":"original-input"}}))));
 
     let (state, source_admit) = apply_event(
         state,
@@ -113,7 +114,7 @@ fn routing_maps_keep_original_output_inputs_and_result_for_both_groups() -> Resu
             decision: Admission::Admit,
         },
     );
-    assert!(source_admit.commands.iter().any(|command| matches!(command, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && inputs.len() == 1 && inputs[0].payload == json!({"nested":{"input":"original-input"}}))));
+    assert!(source_admit.commands.iter().any(|command| matches!(command, Command::Start { firing, inputs, .. } if *firing == FiringId::new(2) && inputs.len() == 1 && &*inputs[0].payload == &json!({"nested":{"input":"original-input"}}))));
     let (state, _) = apply_event(
         state,
         Event::StepStarted {
@@ -144,23 +145,21 @@ fn routing_maps_keep_original_output_inputs_and_result_for_both_groups() -> Resu
         .records
         .iter()
         .filter_map(|record| match record {
-            Record::Emitted { to, token } => Some((*to, token.payload.clone())),
+            Record::Emitted { to, token } => Some((*to, Rc::clone(&token.payload))),
             _ => None,
         })
         .collect::<Vec<_>>();
     mapped.sort_by_key(|(node, _)| node.get());
+    assert_eq!(mapped.len(), 2);
+    assert_eq!(mapped[0].0, NodeId::new(2));
+    assert_eq!(mapped[1].0, NodeId::new(3));
     assert_eq!(
-        mapped,
-        vec![
-            (
-                NodeId::new(2),
-                json!({"route":"left","output":"original-output","input":"original-input","result":"original-input"}),
-            ),
-            (
-                NodeId::new(3),
-                json!({"route":"right","output":"original-output","input":"original-input","result":"original-input"}),
-            ),
-        ]
+        &*mapped[0].1,
+        &json!({"route":"left","output":"original-output","input":"original-input","result":"original-input"})
+    );
+    assert_eq!(
+        &*mapped[1].1,
+        &json!({"route":"right","output":"original-output","input":"original-input","result":"original-input"})
     );
     Ok(())
 }
@@ -170,7 +169,7 @@ fn routing_with_no_choices_emits_no_tokens() -> Result<(), String> {
     let (state, _) = apply_event(
         start(mapping_graph()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

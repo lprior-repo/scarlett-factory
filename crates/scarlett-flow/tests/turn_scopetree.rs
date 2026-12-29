@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn running_tree() -> Result<(State, Out), String> {
     let mut graph = Graph::default();
@@ -34,7 +35,7 @@ fn running_tree() -> Result<(State, Out), String> {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request": "scope-tree"}),
+            context: Rc::new(json!({"request": "scope-tree"})),
             entry: None,
             execution: 1,
             max_executions: 1,

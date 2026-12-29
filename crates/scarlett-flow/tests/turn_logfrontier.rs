@@ -24,7 +24,7 @@ fn running_progress_stops_at_log_frontier() -> Result<(), String> {
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!(null),
+            context: std::rc::Rc::new(json!(null)),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -157,7 +157,7 @@ fn running_progress_stops_at_byte_frontier_with_reserve() -> Result<(), String> 
     let mut records = 0usize;
     let mut log_bytes = 0usize;
     let started = Event::Started {
-        context: json!(null),
+        context: std::rc::Rc::new(json!(null)),
         entry: None,
         execution: 1,
         max_executions: 1,

@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut first = Node::new("first");
@@ -67,7 +68,7 @@ fn restart_escalates_cancel_to_one_kill_and_finishes_cancelled() -> Result<(), S
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({"run": 17}),
+            context: Rc::new(json!({"run": 17})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -191,13 +192,12 @@ fn restart_escalates_cancel_to_one_kill_and_finishes_cancelled() -> Result<(), S
         return Err("repeated Kill targeted the wrong firing".to_owned());
     }
 
-    let output = json!({"actual": 42});
     let (state, finished) = apply_event(
         state,
         Event::Finished {
             firing: FiringId::new(3),
             attempt: 1,
-            outcome: Outcome::new(Status::Success, output.clone()),
+            outcome: Outcome::new(Status::Success, json!({"actual": 42})),
         },
     );
     if finished.commands.iter().any(|command| {
@@ -233,7 +233,7 @@ fn restart_escalates_cancel_to_one_kill_and_finishes_cancelled() -> Result<(), S
     let result = state
         .result(NodeId::new(2))
         .ok_or_else(|| "missing sibling result".to_owned())?;
-    if result.output != output {
+    if &*result.output != &json!({"actual": 42}) {
         return Err(format!(
             "sibling output was not preserved: {:?}",
             result.output

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -26,7 +27,7 @@ fn pending() -> Result<State, String> {
     let (state, out) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"params": {"pick": 0}}),
+            context: Rc::new(json!({"params": {"pick": 0}})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -163,7 +164,7 @@ fn weighted_guard_accepts_explained_override_from_fresh_state() -> Result<(), St
         Out::default(),
     );
     assert!(out.records.iter().any(|r| matches!(r, Record::Applied { firing, group: 0, edge: Some(edge) } if *firing == FiringId::new(1) && *edge == EdgeId::new(1))));
-    assert!(out.records.iter().any(|r| matches!(r, Record::Emitted { to, token } if *to == NodeId::new(2) && token.edge == EdgeId::new(1) && token.payload == json!({"value": 7}))));
+    assert!(out.records.iter().any(|r| matches!(r, Record::Emitted { to, token } if *to == NodeId::new(2) && token.edge == EdgeId::new(1) && *token.payload == json!({"value": 7}))));
     assert!(out.commands.iter().any(|c| matches!(c, Command::Admit { firing: Some(firing), attempt: 1 } if *firing == FiringId::new(2))));
     assert!(!state.finished());
     Ok(())

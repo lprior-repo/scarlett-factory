@@ -4,6 +4,7 @@ use scarlett_flow::graph::{Edge, Graph, Join, Node};
 use scarlett_flow::ids::{EdgeId, FiringId, NodeId};
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut left = Node::new("left");
@@ -31,7 +32,7 @@ fn start(prior: u32) -> Result<(State, Out), String> {
     let (state, out) = apply(
         state,
         Event::StartedWithCounts {
-            context: json!({"run": "forced-join"}),
+            context: Rc::new(json!({"run": "forced-join"})),
             entry: Some(NodeId::new(2)),
             execution: 1,
             max_executions: 1,

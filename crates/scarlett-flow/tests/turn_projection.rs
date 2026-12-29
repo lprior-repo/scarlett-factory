@@ -3,12 +3,13 @@ use scarlett_flow::engine::{self, Admission, Choice, Command, Event, Outcome, Re
 use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn fixture() -> Graph {
     let mut nodes = vec![Node::new("source")];
     nodes.extend(["a", "b", "c", "d", "e"].into_iter().map(Node::new));
     let mut join = Node::new("join");
-    join.config = json!({"a_status": "${{ nodes.a.status }}", "b_status": "${{ nodes.b.status }}", "c_status": "${{ nodes.c.status }}", "d_status": "${{ nodes.d.status }}", "e_status": "${{ nodes.e.status }}", "a_value": "${{ kv.a }}", "b_value": "${{ kv.b }}", "c_value": "${{ kv.c }}", "d_value": "${{ kv.d }}", "e_value": "${{ kv.e }}", "missing": "${{ nodes.missing.status }}"});
+    join.config = Rc::new(json!({"a_status": "${{ nodes.a.status }}", "b_status": "${{ nodes.b.status }}", "c_status": "${{ nodes.c.status }}", "d_status": "${{ nodes.d.status }}", "e_status": "${{ nodes.e.status }}", "a_value": "${{ kv.a }}", "b_value": "${{ kv.b }}", "c_value": "${{ kv.c }}", "d_value": "${{ kv.d }}", "e_value": "${{ kv.e }}", "missing": "${{ nodes.missing.status }}"}));
     nodes.push(join);
     let mut edges = Vec::new();
     for index in 0..5 {
@@ -119,7 +120,7 @@ fn projection_reads_small_fields_after_five_large_sibling_outputs() -> Result<()
     state = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -208,7 +209,7 @@ fn projection_reads_small_fields_after_five_large_sibling_outputs() -> Result<()
         .commands
         .iter()
         .find_map(|command| match command {
-            Command::Start { node, config, .. } if *node == NodeId::new(6) => Some(config.clone()),
+            Command::Start { node, config, .. } if *node == NodeId::new(6) => Some(config),
             _ => None,
         })
         .ok_or_else(|| "downstream not admitted".to_owned())?;
@@ -237,7 +238,7 @@ fn projection_missing_path_yields_null_sentinel() -> Result<(), String> {
     state = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

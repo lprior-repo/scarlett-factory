@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<CheckedGraph, String> {
     let mut worker = Node::new("worker");
@@ -12,7 +13,7 @@ fn checked() -> Result<CheckedGraph, String> {
     cleanup.run_on_cancel = true;
     cleanup.cancel_group = Some("workers".to_owned());
     cleanup.condition = Some("scope_cancelled".to_owned());
-    cleanup.config = json!({"cancelled": "${{ scope_cancelled }}"});
+    cleanup.config = Rc::new(json!({"cancelled": "${{ scope_cancelled }}"}));
     let ordinary = Node::new("ordinary");
     check(Graph {
         nodes: vec![worker, cleanup, ordinary],
@@ -32,7 +33,7 @@ fn cancelled_named_group_runs_guarded_cleanup_with_scope_config() -> Result<(), 
     let (mut state, _) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"request":"cleanup"}),
+            context: Rc::new(json!({"request":"cleanup"})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -121,6 +122,6 @@ fn cancelled_named_group_runs_guarded_cleanup_with_scope_config() -> Result<(), 
         },
         Out::default(),
     );
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && *config == json!({"cancelled": true}))));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && **config == json!({"cancelled": true}))));
     Ok(())
 }

@@ -145,7 +145,7 @@ fn expression_payload_exact_limit_materializes_escaped_default() {
         .is_ok_and(|bytes| bytes.len() == MAX_SERIALIZED_PAYLOAD));
     assert_eq!(
         evaluate("default(inputs.missing, inputs.value)", &context),
-        Ok(context["inputs"]["value"].clone())
+        Ok(context["inputs"]["value"].to_owned())
     );
 }
 

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph(two_children: bool) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut root = Node::new("root");
@@ -39,7 +40,7 @@ fn root_admitted(two_children: bool) -> Result<(State, Out), String> {
     let (state, out) = apply_event(
         start(checked_graph(two_children)?),
         Event::Started {
-            context: json!({"case":"prestart-kill"}),
+            context: Rc::new(json!({"case":"prestart-kill"})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -126,7 +127,7 @@ fn empty_context_still_requires_root_admission_before_start() -> Result<(), Stri
     let (state, out) = apply_event(
         start(checked_graph(false)?),
         Event::Started {
-            context: json!(null),
+            context: Rc::new(json!(null)),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -293,11 +294,11 @@ fn killing_prestart_group_leaves_running_sibling_live() -> Result<(), String> {
         Event::Finished {
             firing: first,
             attempt: 1,
-            outcome: outcome.clone(),
+            outcome,
         },
     );
     assert_eq!(
-        state.result(NodeId::new(1)).map(|result| &result.output),
+        state.result(NodeId::new(1)).map(|result| &*result.output),
         Some(&json!({"killed":true}))
     );
     assert!(state.finished());

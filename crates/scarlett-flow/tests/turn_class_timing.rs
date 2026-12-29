@@ -1,6 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -23,7 +23,7 @@ fn checked_graph() -> Result<CheckedGraph, String> {
 
 fn start_event() -> Event {
     Event::Started {
-        context: json!({"request": "class-timing"}),
+        context: Rc::new(json!({"request": "class-timing"})),
         entry: None,
         execution: 1,
         max_executions: 1,
@@ -178,7 +178,7 @@ fn class_filtered_retry_timing_caps_and_preserves_only_final_result() -> Result<
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Failure,
-            output: json!({"attempt": 4, "class": "permanent"}),
+            output: Rc::new(json!({"attempt": 4, "class": "permanent"})),
             generation: 0,
             attempts: 4,
         })

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn rank_graph(rule: Rule, edges: Vec<Edge>) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -24,7 +25,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     let (next, out) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -133,7 +134,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     );
     assert!(next
         .result(NodeId::new(0))
-        .is_some_and(|value| value.output == json!({"answer": 7})));
+        .is_some_and(|value| *value.output == json!({"answer": 7})));
     let applied = routed
         .records
         .iter()
@@ -156,7 +157,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
         })
         .ok_or_else(|| "routing emitted no child token".to_owned())?;
     assert_eq!(emitted.0, candidate_target);
-    assert_eq!(emitted.1, &json!({"answer": 7}));
+    assert_eq!(&**emitted.1, &json!({"answer": 7}));
     groups
         .iter()
         .next()
@@ -342,7 +343,7 @@ fn lowest_rank_skips_null_and_absent_tier_before_equal_rank_tier() -> Result<(),
     let (next, out) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -429,7 +430,7 @@ fn lowest_rank_skips_null_and_absent_tier_before_equal_rank_tier() -> Result<(),
     );
     assert!(next
         .result(NodeId::new(0))
-        .is_some_and(|value| value.output == json!({"answer": 7})));
+        .is_some_and(|value| *value.output == json!({"answer": 7})));
     assert!(routed.records.iter().any(|record| matches!(record, Record::Applied { firing: id, group: 0, edge: Some(edge) } if *edge == EdgeId::new(2) && *id == firing)));
     Ok(())
 }

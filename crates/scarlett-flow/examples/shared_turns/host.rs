@@ -7,6 +7,9 @@ fn string(value: &Value, name: &str) -> Res<String> {
         .map(str::to_owned)
         .ok_or_else(|| format!("missing string field {name}"))
 }
+fn owned(value: &Value) -> Res<Value> {
+    serde_json::from_str(&value.to_string()).map_err(|error| error.to_string())
+}
 fn number(value: &Value, name: &str) -> Res<u64> {
     value
         .get(name)
@@ -142,10 +145,11 @@ fn progress(value: &Value) -> Res<Event> {
     Ok(Event::Progress {
         firing,
         attempt,
-        value: value
-            .get("ev")
-            .cloned()
-            .ok_or_else(|| "missing progress value".to_owned())?,
+        value: owned(
+            value
+                .get("ev")
+                .ok_or_else(|| "missing progress value".to_owned())?,
+        )?,
     })
 }
 fn control(value: &Value) -> Res<Event> {
@@ -162,10 +166,10 @@ fn control(value: &Value) -> Res<Event> {
                 .get("firing")
                 .ok_or_else(|| "missing firing".to_owned())?,
         )?,
-        value: ctl
-            .get("deliver")
-            .cloned()
-            .ok_or_else(|| "missing delivered value".to_owned())?,
+        value: owned(
+            ctl.get("deliver")
+                .ok_or_else(|| "missing delivered value".to_owned())?,
+        )?,
     })
 }
 fn weighted_draw(value: Option<&Value>) -> Res<Option<u64>> {
@@ -296,7 +300,7 @@ fn tagged_status(
             let (status, class, message, nested) = tagged_status(underlying)?;
             Outcome {
                 status,
-                output: Value::Null,
+                output: std::rc::Rc::new(Value::Null),
                 class,
                 kv: BTreeMap::new(),
                 message,
@@ -317,7 +321,10 @@ pub(super) fn outcome(value: &Value) -> Res<Outcome> {
             .get("status")
             .ok_or_else(|| "missing outcome status".to_owned())?,
     )?;
-    let mut result = Outcome::new(status, object.get("output").cloned().unwrap_or(Value::Null));
+    let mut result = Outcome::new(
+        status,
+        object.get("output").map_or(Ok(Value::Null), owned)?,
+    );
     result.class = class;
     result.message = tagged_message;
     result.original = tagged_original;
@@ -330,10 +337,17 @@ pub(super) fn outcome(value: &Value) -> Res<Outcome> {
         );
     }
     if let Some(metrics) = object.get("metrics") {
-        result.metrics = metrics
-            .as_object()
-            .ok_or_else(|| "outcome metrics must be an object".to_owned())?
-            .clone();
+        result.metrics = serde_json::to_value(
+            metrics
+                .as_object()
+                .ok_or_else(|| "outcome metrics must be an object".to_owned())?,
+        )
+        .map_err(|error| error.to_string())?
+        .as_object()
+        .ok_or_else(|| "outcome metrics must be an object".to_owned())?
+        .into_iter()
+        .map(|(key, value)| Ok((key.to_owned(), owned(value)?)))
+        .collect::<Res<serde_json::Map<_, _>>>()?;
     }
     let context_updates = object.get("context_updates");
     let kv = object.get("kv");
@@ -345,8 +359,8 @@ pub(super) fn outcome(value: &Value) -> Res<Outcome> {
             .as_object()
             .ok_or_else(|| "context_updates must be an object".to_owned())?
             .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
+            .map(|(key, value)| Ok((key.to_owned(), owned(value)?)))
+            .collect::<Res<BTreeMap<_, _>>>()?;
     }
     if let Some(original) = object.get("original") {
         if !original.is_null() {
@@ -608,7 +622,11 @@ fn routing(value: &Value, t: &Translator) -> Res<Event> {
 pub(super) fn event(input: &Value, t: &Translator) -> Res<Event> {
     match string(input, "event")?.as_str() {
         "execution.started" => {
-            let context = input.get("context").cloned().unwrap_or(Value::Null);
+            let context = std::rc::Rc::new(
+                input
+                    .get("context")
+                    .map_or(Ok(Value::Null), owned)?,
+            );
             let entry = entry(input, t)?;
             let execution = u32::try_from(number(input, "execution_index")?)
                 .map_err(|_| "execution is out of range".to_owned())?;
@@ -676,10 +694,11 @@ pub(super) fn event(input: &Value, t: &Translator) -> Res<Event> {
                     .get("firing")
                     .ok_or_else(|| "missing firing".to_owned())?,
             )?,
-            value: input
-                .get("value")
-                .cloned()
-                .ok_or_else(|| "missing delivered value".to_owned())?,
+            value: owned(
+                input
+                    .get("value")
+                    .ok_or_else(|| "missing delivered value".to_owned())?,
+            )?,
         }),
         "cancel.requested" => Ok(Event::Cancel(target(
             input

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     scarlett_flow::engine::apply(state, event, Out::default())
@@ -20,7 +21,7 @@ fn admitted() -> Result<(State, FiringId), String> {
     let (state, _) = apply_event(
         start(graph()?),
         Event::Started {
-            context: json!({"case":"kill-history"}),
+            context: Rc::new(json!({"case":"kill-history"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -84,14 +85,14 @@ fn kill_before_step_started_keeps_scope_until_late_finish() -> Result<(), String
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: outcome.clone(),
+            outcome,
         },
     );
     assert_eq!(
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Success,
-            output: json!({"late":true}),
+            output: Rc::new(json!({"late":true})),
             generation: 0,
             attempts: 1,
         })
@@ -159,7 +160,7 @@ fn started_worker_kill_records_late_success_without_routing() -> Result<(), Stri
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Success,
-            output: json!({"worker":7}),
+            output: Rc::new(json!({"worker":7})),
             generation: 0,
             attempts: 1,
         })
@@ -265,7 +266,7 @@ fn killed_attempt_cannot_be_resurrected_by_readmission() -> Result<(), String> {
         state.result(NodeId::new(0)),
         Some(&NodeResult {
             status: Status::Success,
-            output: json!({"late": true}),
+            output: Rc::new(json!({"late": true})),
             generation: 0,
             attempts: 1,
         })

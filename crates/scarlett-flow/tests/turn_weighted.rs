@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -26,7 +27,7 @@ fn route(edge: u32, draw: Option<u64>) -> Result<(State, Out, Out), String> {
     let (next, out) = apply(
         state,
         Event::Started {
-            context: json!({"input": "ok"}),
+            context: Rc::new(json!({"input": "ok"})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -82,9 +83,9 @@ fn route(edge: u32, draw: Option<u64>) -> Result<(State, Out, Out), String> {
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: Value::Null
+                    payload: Rc::new(Value::Null)
                 }],
-                config: Value::Object(serde_json::Map::new())
+                config: Rc::new(Value::Object(serde_json::Map::new()))
             }
         ]
     );
@@ -186,7 +187,7 @@ fn weighted_roll_boundaries_choose_stable_half_open_buckets() -> Result<(), Stri
                         edge: EdgeId::new(edge),
                         from: FiringId::new(1),
                         generation: 0,
-                        payload: json!({"value": 7})
+                        payload: Rc::new(json!({"value": 7}))
                     }
                 }
             ]

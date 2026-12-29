@@ -1,7 +1,6 @@
 use super::{env, ErrorKind, State};
 use serde_json::{Map, Value};
 use std::io::{self, Write};
-
 const MAX_TEMPLATE_DEPTH: usize = 64;
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -348,6 +347,7 @@ mod tests {
     use crate::engine::{start, State, Token};
     use crate::graph::{Graph, Node};
     use crate::ids::{EdgeId, FiringId, NodeId};
+    use std::rc::Rc;
     use serde_json::{json, Value};
 
     fn nested_value(levels: usize) -> Value {
@@ -361,7 +361,7 @@ mod tests {
     fn context_for(value: Value) -> Option<(&'static State, super::env::Context<'static>)> {
         let mut graph = Graph::default();
         let mut entry = Node::new("entry");
-        entry.config = json!({"template": "${{ input }}"});
+        entry.config = Rc::new(json!({"template": "${{ input }}"}));
         graph.nodes.push(entry);
         graph.entries.push(NodeId::new(0));
         let checked = match check(graph) {
@@ -373,7 +373,7 @@ mod tests {
             edge: EdgeId::new(0),
             from: FiringId::new(1),
             generation: 0,
-            payload: value,
+            payload: Rc::new(value),
         };
         let tokens = Box::leak(vec![token].into_boxed_slice());
         let context = super::env::inputs(state, NodeId::new(0), 0, tokens, 0);

@@ -4,6 +4,7 @@ use scarlett_flow::graph::{Graph, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::limits::MAX_RUNNING_STEPS;
 use serde_json::json;
+use std::rc::Rc;
 
 fn independent_entries() -> Result<scarlett_flow::CheckedGraph, String> {
     let nodes: Vec<Node> = (0..=MAX_RUNNING_STEPS)
@@ -34,7 +35,7 @@ fn running_step_cap_denies_the_1001st_independent_start() -> Result<(), String> 
     let (state, out) = apply_event(
         start(independent_entries()?),
         Event::Started {
-            context: json!({"case": "running-frontier"}),
+            context: Rc::new(json!({"case": "running-frontier"})),
             entry: None,
             execution: 0,
             max_executions: 1,

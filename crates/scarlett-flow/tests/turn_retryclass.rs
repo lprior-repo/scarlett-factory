@@ -1,10 +1,11 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(attempts: u32, classes: Vec<&str>, accept_partial: bool) -> Result<CheckedGraph, String> {
     let class_only = !classes.is_empty();
     let mut node = Node::new("step");
-    node.config = json!({"attempt": "${{ attempt }}"});
+    node.config = Rc::new(json!({"attempt": "${{ attempt }}"}));
     node.retry = Retry {
         attempts,
         initial_ms: 10,
@@ -53,7 +54,7 @@ fn begin(checked: CheckedGraph) -> Result<(State, FiringId), String> {
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -332,7 +333,7 @@ fn elapsed_readmits_with_attempt_specific_settings() -> Result<(), String> {
         Command::Start { config, .. } => Some(config),
         _ => None,
     });
-    assert!(matches!(config, Some(config) if *config == json!({"attempt": 1})));
+    assert!(matches!(config, Some(config) if **config == json!({"attempt": 1})));
     let state = started(state, firing, 1);
     let (state, _) = apply(
         state,
@@ -356,7 +357,7 @@ fn elapsed_readmits_with_attempt_specific_settings() -> Result<(), String> {
         Command::Start { config, .. } => Some(config),
         _ => None,
     });
-    assert!(matches!(config, Some(config) if *config == json!({"attempt": 2})));
+    assert!(matches!(config, Some(config) if **config == json!({"attempt": 2})));
     Ok(())
 }
 

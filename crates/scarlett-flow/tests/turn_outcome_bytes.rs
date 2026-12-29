@@ -5,6 +5,8 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
     limits::MAX_PAYLOAD_BYTES,
 };
+use std::rc::Rc;
+
 use serde_json::{Map, Value, json};
 
 fn checked_graph() -> Result<CheckedGraph, String> {
@@ -21,7 +23,7 @@ fn active_firing() -> Result<State, String> {
     let (next, out) = apply(
         state,
         Event::Started {
-            context: json!(null),
+            context: Rc::new(json!(null)),
             entry: None,
             execution: 1,
             max_executions: 32,
@@ -50,7 +52,7 @@ fn active_firing() -> Result<State, String> {
 }
 
 fn outcome(metrics: Map<String, Value>, message: Option<String>) -> Outcome {
-    Outcome { status: Status::Success, output: json!({"result": "ok"}), metrics, message, class: None, kv: Default::default(), original: None }
+    Outcome { status: Status::Success, output: Rc::new(json!({"result": "ok"})), metrics, message, class: None, kv: Default::default(), original: None }
 }
 
 fn finished(outcome: Outcome) -> Event {

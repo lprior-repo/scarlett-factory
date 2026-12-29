@@ -1,4 +1,5 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
+use std::rc::Rc;
 use serde_json::json;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
@@ -41,7 +42,7 @@ fn running_siblings() -> Result<(State, FiringId, FiringId), String> {
     let (state, _) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request":"cancel-during-route"}),
+            context: Rc::new(json!({"request":"cancel-during-route"})),
             entry: None,
             execution: 1,
             max_executions: 1,

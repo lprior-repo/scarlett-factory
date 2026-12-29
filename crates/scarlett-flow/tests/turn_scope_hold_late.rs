@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, NodeId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut left = Node::new("left");
@@ -29,7 +30,7 @@ fn admitted_siblings() -> Result<scarlett_flow::State, String> {
     let (state, out) = turn(
         start(graph()?),
         Event::Started {
-            context: json!({"case": "late-scope-hold"}),
+            context: Rc::new(json!({"case": "late-scope-hold"})),
             entry: None,
             execution: 1,
             max_executions: 1,

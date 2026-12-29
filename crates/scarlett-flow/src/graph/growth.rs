@@ -23,9 +23,9 @@ impl LiveGraph {
         entries: Vec<NodeId>,
     ) -> Result<LiveGraph, Vec<Issue>> {
         crate::check::bound_configs(&mut growth.nodes)?;
-        let mut staged = self.graph.clone();
-        let mut withdrawn_nodes = self.withdrawn_nodes.clone();
-        let mut withdrawn_edges = self.withdrawn_edges.clone();
+        let mut staged = self.graph.to_owned();
+        let mut withdrawn_nodes = self.withdrawn_nodes.to_owned();
+        let mut withdrawn_edges = self.withdrawn_edges.to_owned();
         let mut errors = Vec::new();
 
         for id in growth.withdraw_nodes {
@@ -245,7 +245,7 @@ impl LiveGraph {
                 }
             }
         }
-        let edge_data = staged.edges.clone();
+        let edge_data = staged.edges.to_owned();
         for node in &mut staged.nodes {
             for group in &mut node.groups {
                 for tier in &mut group.tiers {
@@ -345,7 +345,7 @@ fn project_active_with_entries(
             if let Some(mapped) = node_map.get_mut(index) {
                 *mapped = Some(NodeId::new(nodes.len() as u32));
             }
-            nodes.push(node.clone());
+            nodes.push(node.to_owned());
         }
     }
     let mut edge_map = vec![None; graph.edges.len()];
@@ -371,7 +371,7 @@ fn project_active_with_entries(
         if let Some(mapped) = edge_map.get_mut(index) {
             *mapped = Some(EdgeId::new(edges.len() as u32));
         }
-        let mut copy = edge.clone();
+        let mut copy = edge.to_owned();
         copy.id = EdgeId::new(edges.len() as u32);
         copy.from = from;
         copy.to = to;
@@ -394,7 +394,7 @@ fn project_active_with_entries(
             .groups
             .iter()
             .filter_map(|group| {
-                let mut copy = group.clone();
+                let mut copy = group.to_owned();
                 for tier in &mut copy.tiers {
                     tier.edges.retain(|edge| {
                         edge_map
@@ -418,7 +418,7 @@ fn project_active_with_entries(
     let finish = graph
         .finish
         .and_then(|id| node_map.get(id.as_usize()).and_then(|value| *value));
-    let scopes = graph.scopes.clone();
+    let scopes = graph.scopes.to_owned();
     let projected = Graph {
         nodes,
         edges,

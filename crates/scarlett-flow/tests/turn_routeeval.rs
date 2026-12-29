@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{EdgeId, FiringId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 #[test]
 fn mutually_exclusive_inputs_use_any_join() -> Result<(), String> {
@@ -75,7 +76,7 @@ fn route_condition_evaluation_error_finishes_failed_after_empty_response() -> Re
     let (mut state, out) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"params":{"divisor":0}}),
+            context: Rc::new(json!({"params":{"divisor":0}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -186,7 +187,7 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
     let (mut state, out) = apply_event(
         start(check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))?),
         Event::Started {
-            context: json!({"params":{"divisor":0},"input":{"value":4}}),
+            context: Rc::new(json!({"params":{"divisor":0},"input":{"value":4}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -320,7 +321,7 @@ fn first_match_stops_before_later_division_by_zero_predicate() -> Result<(), Str
     let (mut state, out) = apply_event(
         start(check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))?),
         Event::Started {
-            context: json!({"params":{"divisor":0},"input":{"value":4}}),
+            context: Rc::new(json!({"params":{"divisor":0},"input":{"value":4}})),
             entry: None,
             execution: 1,
             max_executions: 1,

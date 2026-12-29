@@ -18,7 +18,9 @@ fn graph(nodes: usize, edges: Vec<Edge>, groups: &[(usize, Vec<EdgeId>)]) -> Gra
     for &(node, ref edge_ids) in groups {
         graph.nodes[node]
             .groups
-            .push(Group::first(edge_ids.clone()));
+            .push(Group::first(
+                edge_ids.iter().map(|edge_id| EdgeId::new(edge_id.get())).collect(),
+            ));
     }
     graph
 }

@@ -75,7 +75,16 @@ proptest! {
         let mut expected_withdrawn_nodes = Vec::new();
         let mut expected_withdrawn_edges = Vec::new();
         for operation in operations {
-            let before_graph = live.graph().clone();
+            let before_graph = {
+                let graph = live.graph();
+                Graph {
+                    nodes: graph.nodes.to_owned(),
+                    edges: graph.edges.to_owned(),
+                    scopes: graph.scopes.to_owned(),
+                    entries: graph.entries.to_owned(),
+                    finish: graph.finish,
+                }
+            };
             let before_counters = live.counters();
             let node_count = before_counters.0;
             let edge_count = before_counters.1;
@@ -102,8 +111,8 @@ proptest! {
                 Operation::BadEdgeWithdrawal => piece.withdraw_edges.push(EdgeId::new(u32::MAX)),
                 _ => continue,
             }
-            let withdrawn_nodes = piece.withdraw_nodes.clone();
-            let withdrawn_edges = piece.withdraw_edges.clone();
+            let withdrawn_nodes = piece.withdraw_nodes.to_owned();
+            let withdrawn_edges = piece.withdraw_edges.to_owned();
             let expected_node_len = before_graph.nodes.len() + usize::from(matches!(operation, Operation::Add));
             match live.grow(piece) {
                 Ok(()) => {

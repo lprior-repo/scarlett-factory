@@ -170,7 +170,6 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
     }
     let mut total = 0usize;
     let mut passed = 0usize;
-    let mut used = BTreeSet::new();
     let mut seen_cases = BTreeSet::new();
     for (line_no, line) in BoundedLines::open(path)?.enumerate() {
         let line = line?;
@@ -185,25 +184,28 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
         if case.id.is_empty() || case.family.is_empty() {
             return Err(format!("line {} missing id or family", line_no + 1));
         }
-        if !seen_cases.insert(case.id.clone()) {
+        if seen_cases.contains(&case.id) {
             return Err(format!("duplicate case {}", case.id));
         }
         total += 1;
-        if kind == "fanout" {
-            let meta = metadata
-                .get(&case.id)
-                .ok_or_else(|| format!("missing fan input {}", case.id))?;
-            if !used.insert(case.id.clone()) {
-                return Err(format!("duplicate fan case {}", case.id));
-            }
-            case.input["graph"] = meta
-                .get("input")
-                .and_then(|x| x.get("graph"))
-                .ok_or("fan graph")?
-                .clone();
+        if kind == "fanout" && !metadata.contains_key(&case.id) {
+            return Err(format!("missing fan input {}", case.id));
         }
         let case_result: Res<bool> = (|| {
-            let graph_case = serde_json::json!({"input": {"graph": case.input.get("graph").ok_or("graph")?.clone()}});
+            let graph = if kind == "fanout" {
+                metadata
+                    .get_mut(&case.id)
+                    .and_then(|meta| meta.get_mut("input"))
+                    .and_then(Value::as_object_mut)
+                    .and_then(|input| input.remove("graph"))
+                    .ok_or("fan graph")?
+            } else {
+                case.input
+                    .as_object_mut()
+                    .and_then(|input| input.remove("graph"))
+                    .ok_or("graph")?
+            };
+            let graph_case = serde_json::json!({"input": {"graph": graph}});
             let (graph_value, translator) = if kind == "fanout" {
                 fan::load(&graph_case).map_err(|error| classify_error("graph load", &error))?
             } else {
@@ -242,7 +244,7 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
             let mut finish_count = 0usize;
             let mut finish_status: Option<RunStatus> = None;
             let mut finish_issued = false;
-            let mut restart_applied: Option<Record> = None;
+            let mut restart_applied: Option<usize> = None;
             for (index, (input, expected)) in inputs.iter().zip(responses).enumerate() {
                 let event = match host::event(input, &translator) {
                     Ok(event) => event,
@@ -274,7 +276,7 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
                     }
                     ok = false;
                 }
-                for record in &out.records {
+                for (record_index, record) in out.records.iter().enumerate() {
                     if let Record::Applied {
                         edge: Some(edge), ..
                     } = record
@@ -286,7 +288,7 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
                             .get(edge.as_usize())
                             .is_some_and(|edge| edge.restart)
                         {
-                            restart_applied = Some(record.clone());
+                            restart_applied = Some(record_index);
                         }
                     }
                 }
@@ -296,8 +298,7 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
                     &state,
                     &translator,
                     restart_applied
-                        .as_ref()
-                        .map(std::slice::from_ref)
+                        .map(|index| std::slice::from_ref(&out.records[index]))
                         .unwrap_or(&[]),
                 ) {
                     if first_mismatch.is_none() {
@@ -418,8 +419,9 @@ fn run(path: &str, kind: &str, sidecar: Option<&str>) -> Res<()> {
             Ok(false) => {}
             Err(error) => eprintln!("case {} failed: {}", redact(&case.id), redact(&error)),
         }
+        seen_cases.insert(std::mem::take(&mut case.id));
     }
-    if kind == "fanout" && used.len() != metadata.len() {
+    if kind == "fanout" && total != metadata.len() {
         return Err("unused fan input metadata".into());
     }
     if total == 0 {

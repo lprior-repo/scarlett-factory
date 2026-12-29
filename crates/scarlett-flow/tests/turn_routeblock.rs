@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut root = Node::new("policy");
@@ -24,7 +25,7 @@ fn routing_state() -> Result<State, String> {
     let (state, _) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"request":"policy"}),
+            context: Rc::new(json!({"request":"policy"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -219,7 +220,7 @@ fn no_eligible_arm_falls_through_once_and_finishes_failed() -> Result<(), String
     let (state, _) = apply(
         start(graph),
         Event::Started {
-            context: json!({"request":"policy"}),
+            context: Rc::new(json!({"request":"policy"})),
             entry: None,
             execution: 1,
             max_executions: 1,

@@ -5,6 +5,7 @@ use scarlett_flow::ids::FiringId;
 use serde_json::json;
 use std::env;
 use std::hint::black_box;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MIN_STEPS: usize = 2;
@@ -104,7 +105,7 @@ fn prelude(mut state: State, mut out: Out) -> Result<(State, Out, FiringId), Str
         state,
         out,
         Event::Started {
-            context: json!({"benchmark": true}),
+            context: Rc::new(json!({"benchmark": true})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,

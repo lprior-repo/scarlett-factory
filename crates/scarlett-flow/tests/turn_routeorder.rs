@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Result<CheckedGraph, Vec<scarlett_flow::check::Issue>> {
     let mut source = Node::new("source");
@@ -36,7 +37,7 @@ fn routed(choices: Vec<Choice>) -> Result<(State, Out), Vec<scarlett_flow::check
     let (state, _) = apply(
         start(graph()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -112,7 +113,7 @@ fn equal_group_count_wrong_order_is_invalid_without_partial_effects()
 fn choices_in_group_order_are_accepted_and_admit_targets()
 -> Result<(), Vec<scarlett_flow::check::Issue>> {
     let choices = vec![choice(0, 0), choice(1, 1)];
-    let (_, out) = routed(choices.clone())?;
+    let (_, out) = routed(vec![choice(0, 0), choice(1, 1)])?;
     assert!(
         !out.records
             .iter()

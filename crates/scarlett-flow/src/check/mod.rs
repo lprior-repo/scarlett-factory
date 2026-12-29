@@ -10,7 +10,6 @@ mod topology;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::mem;
 
 use crate::graph::Graph;
 use crate::ids::NodeId;
@@ -84,7 +83,7 @@ impl CheckedGraph {
 pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<Issue>> {
     let mut errors = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
-        let mut stack = vec![(&node.config, 0usize, 0usize)];
+        let mut stack = vec![(&*node.config, 0usize, 0usize)];
         while let Some((value, depth, size)) = stack.pop() {
             let next_size = size.saturating_add(match value {
                 serde_json::Value::Null => 4,
@@ -125,11 +124,11 @@ pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<
         return Ok(());
     }
     for node in nodes {
-        let mut stack = vec![mem::take(&mut node.config)];
+        let mut stack = vec![&*node.config];
         while let Some(value) = stack.pop() {
             match value {
-                serde_json::Value::Array(values) => stack.extend(values),
-                serde_json::Value::Object(values) => stack.extend(values.into_values()),
+                serde_json::Value::Array(values) => stack.extend(values.iter()),
+                serde_json::Value::Object(values) => stack.extend(values.values()),
                 _ => {}
             }
         }

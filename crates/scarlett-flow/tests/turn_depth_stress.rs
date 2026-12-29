@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::{Map, Value};
+use std::rc::Rc;
 
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -27,7 +28,7 @@ fn active_firing() -> Result<scarlett_flow::State, String> {
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: Value::Null,
+            context: Rc::new(Value::Null),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -117,7 +118,7 @@ fn wide_array_and_object_drive_payload_quota_without_secret_output() -> Result<(
         let (state, out) = apply(
             start(checked_graph()?),
             Event::Started {
-                context,
+                context: Rc::new(context),
                 entry: None,
                 execution: 0,
                 max_executions: 1,
@@ -134,10 +135,11 @@ fn wide_array_and_object_drive_payload_quota_without_secret_output() -> Result<(
 
 #[test]
 fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(), String> {
+    let context = Rc::new(nested(64));
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: nested(64),
+            context: Rc::clone(&context),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -147,7 +149,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
     assert_eq!(
         out.records,
         [Record::Host(Event::Started {
-            context: nested(64),
+            context: Rc::clone(&context),
             entry: None,
             execution: 0,
             max_executions: 1
@@ -165,7 +167,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: nested(65),
+            context: Rc::new(nested(65)),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -178,7 +180,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: Value::Null,
+            context: Rc::new(Value::Null),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -188,7 +190,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
     assert_eq!(
         out.records,
         [Record::Host(Event::Started {
-            context: Value::Null,
+            context: Rc::new(Value::Null),
             entry: None,
             execution: 0,
             max_executions: 1
@@ -206,7 +208,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
     let (state, out) = apply(
         state,
         Event::Started {
-            context: Value::Null,
+            context: Rc::new(Value::Null),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -217,7 +219,7 @@ fn depth_boundary_accepts_sixty_four_rejects_sixty_five_and_scalar() -> Result<(
         out.records,
         [
             Record::Host(Event::Started {
-                context: Value::Null,
+                context: Rc::new(Value::Null),
                 entry: None,
                 execution: 0,
                 max_executions: 1

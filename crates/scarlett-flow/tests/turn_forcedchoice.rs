@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(fallthrough_error: bool) -> Result<CheckedGraph, String> {
     let mut root = Node::new("choose");
@@ -84,7 +85,7 @@ fn started_root(state: State, pick: i64) -> Result<(State, Out, FiringId), Strin
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"pick": pick}}),
+            context: Rc::new(json!({"params": {"pick": pick}})),
             entry: None,
             execution: 0,
             max_executions: 1,

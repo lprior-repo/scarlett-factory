@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -126,7 +127,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
     let (state, _) = event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["red", "blue"]}}),
+            context: Rc::new(json!({"params": {"items": ["red", "blue"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -142,7 +143,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
                 copies,
                 items,
                 ..
-            } if *node == NodeId::new(0) && *items == json!(["red", "blue"]) => {
+            } if *node == NodeId::new(0) && **items == json!(["red", "blue"]) => {
                 Some(copies)
             }
             _ => None,
@@ -223,7 +224,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
         .ok_or_else(|| format!("missing exit start: {:?}", out.commands))?;
     let payloads = exit_inputs
         .iter()
-        .map(|token| &token.payload)
+        .map(|token| &*token.payload)
         .collect::<Vec<_>>();
     let expected_payloads = [
         json!({"index": 0, "value": {"branch": "red"}}),
@@ -242,7 +243,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
         .next()
         .ok_or_else(|| format!("missing downstream admission: {:?}", out.commands))?;
     let (next, out) = admit(state, Some(downstream_firing), 1);
-    if !out.commands.iter().any(|command| matches!(command, Command::Start { node, inputs, .. } if *node == NodeId::new(3) && inputs.len() == 1 && inputs[0].payload == json!("joined"))) {
+    if !out.commands.iter().any(|command| matches!(command, Command::Start { node, inputs, .. } if *node == NodeId::new(3) && inputs.len() == 1 && *inputs[0].payload == json!("joined"))) {
         return Err(format!("unexpected downstream start: {:?}", out.commands));
     }
     state = next;
@@ -277,7 +278,7 @@ fn region_fanout_map_on_exit_with_empty_input_expands_no_copies() -> Result<(), 
     let (state, _) = event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -293,7 +294,7 @@ fn region_fanout_map_on_exit_with_empty_input_expands_no_copies() -> Result<(), 
                 copies,
                 items,
                 ..
-            } if *node == NodeId::new(0) && *items == json!([]) => Some(copies),
+            } if *node == NodeId::new(0) && **items == json!([]) => Some(copies),
             _ => None,
         })
         .ok_or_else(|| format!("missing expansion: {:?}", expanded.records))?;

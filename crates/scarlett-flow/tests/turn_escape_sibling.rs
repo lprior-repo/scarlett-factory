@@ -5,13 +5,14 @@ use scarlett_flow::{
     ids::FiringId,
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph(sibling: serde_json::Value) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut node = Node::new("escaped");
-    node.config = json!({
+    node.config = Rc::new(json!({
         "text": "世 \\${HOME} 界",
         "sibling": sibling,
-    });
+    }));
     check(Graph {
         nodes: vec![node],
         edges: Vec::new(),
@@ -22,11 +23,11 @@ fn checked_graph(sibling: serde_json::Value) -> Result<scarlett_flow::CheckedGra
     .map_err(|issues| format!("graph check failed: {issues:?}"))
 }
 
-fn started_config(sibling: serde_json::Value) -> Result<serde_json::Value, String> {
+fn started_config(sibling: serde_json::Value) -> Result<Rc<serde_json::Value>, String> {
     let (state, out) = apply(
         start(checked_graph(sibling)?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

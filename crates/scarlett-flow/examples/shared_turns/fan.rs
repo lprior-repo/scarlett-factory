@@ -13,19 +13,12 @@ fn field<'a>(value: &'a Map<String, Value>, name: &str) -> Result<&'a Value, Str
 }
 
 pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
-    let mut normalized = case.clone();
     let actual = case
         .get("input")
         .and_then(|input| input.get("graph"))
         .and_then(|graph| graph.get("actual"))
-        .ok_or_else(|| "missing input.graph.actual".to_owned())?
-        .clone();
-    normalized
-        .get_mut("input")
-        .and_then(Value::as_object_mut)
-        .and_then(|input| input.get_mut("graph"))
-        .ok_or_else(|| "missing input.graph".to_owned())?
-        .clone_from(&actual);
+        .ok_or_else(|| "missing input.graph.actual".to_owned())?;
+    let normalized = serde_json::json!({"input": {"graph": actual}});
     let (graph, mut translator) = super::graph::load(&normalized)?;
     translator.fan = true;
     Ok((graph, translator))
@@ -89,13 +82,19 @@ pub(super) fn expanded(
         .max()
         .and_then(|wire| wire.checked_add(1))
         .ok_or("expansion wire id")?;
-    let mut expected_items = Vec::with_capacity(expected_clones.len());
+    let actual_items = match &**items {
+        Value::Array(items) => items,
+        _ => return Err("expansion items mismatch".into()),
+    };
+    let mut items_match = true;
     for (copy_index, (actual_copy, expected_copy)) in
         copies.iter().zip(expected_clones.iter()).enumerate()
     {
         let clone = object(expected_copy, "clone")?;
-        let expected_item = field(clone, "item")?.clone();
-        expected_items.push(expected_item);
+        let expected_item = field(clone, "item")?;
+        if actual_items.get(copy_index) != Some(expected_item) {
+            items_match = false;
+        }
         let expected_entry = u32::try_from(field(clone, "entry")?.as_u64().ok_or("clone entry")?)
             .map_err(|_| "clone entry")?;
         let expected_nodes = field(clone, "nodes")?.as_array().ok_or("clone nodes")?;
@@ -181,7 +180,7 @@ pub(super) fn expanded(
                     .get("config")
                     .unwrap_or(&Value::Null),
             )?;
-            if clone_node.config != expected_config {
+            if &*clone_node.config != &expected_config {
                 return Err(format!(
                     "copy {copy_index} node {node_index} config mismatch"
                 ));
@@ -254,7 +253,7 @@ pub(super) fn expanded(
             }
         }
     }
-    if *items != Value::Array(expected_items) {
+    if !items_match {
         return Err("expansion items mismatch".into());
     }
     Ok(())

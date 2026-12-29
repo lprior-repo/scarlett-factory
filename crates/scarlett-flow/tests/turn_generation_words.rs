@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut entry = Node::new("entry");
@@ -112,7 +113,7 @@ fn any_join_fires_once_per_generation_across_word_boundaries() -> Result<(), Str
     let (mut state, out) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request":"generation-words"}),
+            context: Rc::new(json!({"request":"generation-words"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -224,7 +225,7 @@ fn started_with_empty_context_requests_root_admission() -> Result<(), String> {
     let (_, out) = apply_event(
         start(checked_graph()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -20,7 +22,7 @@ fn running_siblings() -> Result<(State, Out), String> {
     let (mut state, mut out) = apply(
         start(checked),
         Event::Started {
-            context: json!({"case":"parallel-control-delivery"}),
+            context: Rc::new(json!({"case":"parallel-control-delivery"})),
             entry: None,
             execution: 0,
             max_executions: 1,

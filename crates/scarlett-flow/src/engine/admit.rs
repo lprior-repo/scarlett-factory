@@ -11,7 +11,7 @@ fn active_nodes(s: &State) -> Vec<NodeId> {
 
 pub(super) fn begin(
     s: &mut State,
-    context: Value,
+    context: Rc<Value>,
     entry: Option<NodeId>,
     execution: u32,
     max_executions: u32,
@@ -82,7 +82,7 @@ fn decide_run(s: &mut State, attempt: u32, decision: Admission, o: &mut Out) {
                         edge: EdgeId::new(u32::MAX.saturating_sub(node.get())),
                         from: FiringId::new(0),
                         generation: 0,
-                        payload: Value::Null,
+                        payload: Rc::new(Value::Null),
                     },
                 });
             }
@@ -201,8 +201,17 @@ fn admit_attempt(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
         return;
     };
     firing.stage = Stage::Running;
-    let inputs = firing.inputs.clone();
-    let config = firing.config.clone();
+    let inputs = firing
+        .inputs
+        .iter()
+        .map(|token| Token {
+            edge: token.edge,
+            from: token.from,
+            generation: token.generation,
+            payload: Rc::clone(&token.payload),
+        })
+        .collect();
+    let config = Rc::clone(&firing.config);
     s.running = s.running.saturating_add(1);
     o.commands.push(Command::Start {
         firing: id,

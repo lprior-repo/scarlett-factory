@@ -7,6 +7,7 @@ use scarlett_flow::graph::{
 };
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(
     state: scarlett_flow::engine::State,
@@ -154,7 +155,7 @@ fn empty_fanout_emits_no_copy_admissions() -> Result<(), String> {
     let (state, started) = apply_event(
         start(graph()?),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -198,7 +199,7 @@ fn fan_clone_keeps_guarded_tier_group_and_maps_edges() -> Result<(), String> {
     let (state, started) = apply_event(
         start(graph()?),
         Event::Started {
-            context: json!({"params": {"items": ["a", "b"]}}),
+            context: Rc::new(json!({"params": {"items": ["a", "b"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,

@@ -10,7 +10,7 @@ fn graph() -> Graph {
         .map(|i| Node::new(format!("n{i}")))
         .collect::<Vec<_>>();
     nodes[0].kind = "process".into();
-    nodes[0].config = json!({"command": "echo", "params": {"region": "eu", "attempt": 3}});
+    nodes[0].config = std::rc::Rc::new(json!({"command": "echo", "params": {"region": "eu", "attempt": 3}}));
     nodes[0].condition = Some("1 == 1".into());
     nodes[0].retry = Retry {
         attempts: 4,

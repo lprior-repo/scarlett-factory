@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut node = Node::new("work");
@@ -50,7 +51,7 @@ fn running() -> Result<(State, Out), String> {
                 edge: EdgeId::new(u32::MAX),
                 from: FiringId::new(0),
                 generation: 0,
-                payload: json!(null),
+                payload: Rc::new(json!(null)),
             },
         }
     );
@@ -84,9 +85,9 @@ fn running() -> Result<(State, Out), String> {
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             },
         ]
     );
@@ -156,20 +157,20 @@ fn one_attempt_matching_failure_is_partial_success_with_original_payload() -> Re
         .result(NodeId::new(0))
         .ok_or_else(|| "missing result".to_owned())?;
     assert_eq!(result.status, Status::PartialSuccess);
-    assert_eq!(result.output, json!({"attempt": 1}));
+    assert_eq!(&*result.output, &json!({"attempt": 1}));
     assert_eq!(result.attempts, 1);
     let stored = state
         .result_outcome(NodeId::new(0))
         .ok_or_else(|| "missing result outcome".to_owned())?;
     assert_eq!(stored.status, Status::PartialSuccess);
-    assert_eq!(stored.output, json!({"attempt": 1}));
+    assert_eq!(&*stored.output, &json!({"attempt": 1}));
     assert_eq!(stored.class, Some("transient".to_owned()));
     let original = stored
         .original
         .as_deref()
         .ok_or_else(|| "missing original failure".to_owned())?;
     assert_eq!(original.status, Status::Failure);
-    assert_eq!(original.output, json!({"attempt": 1}));
+    assert_eq!(&*original.output, &json!({"attempt": 1}));
     assert_eq!(original.class, Some("transient".to_owned()));
     Ok(())
 }
@@ -183,19 +184,19 @@ fn one_attempt_matching_timeout_is_partial_success_with_original_payload() -> Re
         .result(NodeId::new(0))
         .ok_or_else(|| "missing result".to_owned())?;
     assert_eq!(result.status, Status::PartialSuccess);
-    assert_eq!(result.output, json!({"deadline": 50}));
+    assert_eq!(&*result.output, &json!({"deadline": 50}));
     let stored = state
         .result_outcome(NodeId::new(0))
         .ok_or_else(|| "missing result outcome".to_owned())?;
     assert_eq!(stored.status, Status::PartialSuccess);
-    assert_eq!(stored.output, json!({"deadline": 50}));
+    assert_eq!(&*stored.output, &json!({"deadline": 50}));
     assert_eq!(stored.class, Some("transient".to_owned()));
     let original = stored
         .original
         .as_deref()
         .ok_or_else(|| "missing original failure".to_owned())?;
     assert_eq!(original.status, Status::TimedOut);
-    assert_eq!(original.output, json!({"deadline": 50}));
+    assert_eq!(&*original.output, &json!({"deadline": 50}));
     assert_eq!(original.class, Some("transient".to_owned()));
     Ok(())
 }
@@ -209,18 +210,18 @@ fn empty_output_is_preserved_for_matching_partial_failure() -> Result<(), String
         .result(NodeId::new(0))
         .ok_or_else(|| "missing result".to_owned())?;
     assert_eq!(result.status, Status::PartialSuccess);
-    assert_eq!(result.output, json!(null));
+    assert_eq!(&*result.output, &json!(null));
     let stored = state
         .result_outcome(NodeId::new(0))
         .ok_or_else(|| "missing result outcome".to_owned())?;
     assert_eq!(stored.status, Status::PartialSuccess);
-    assert_eq!(stored.output, json!(null));
+    assert_eq!(&*stored.output, &json!(null));
     let original = stored
         .original
         .as_deref()
         .ok_or_else(|| "missing original failure".to_owned())?;
     assert_eq!(original.status, Status::Failure);
-    assert_eq!(original.output, json!(null));
+    assert_eq!(&*original.output, &json!(null));
     assert_eq!(original.class, Some("transient".to_owned()));
     Ok(())
 }
@@ -234,13 +235,13 @@ fn nonmatching_failure_class_remains_failure_after_attempt_exhaustion() -> Resul
         .result(NodeId::new(0))
         .ok_or_else(|| "missing result".to_owned())?;
     assert_eq!(result.status, Status::Failure);
-    assert_eq!(result.output, json!({"error": "permanent"}));
+    assert_eq!(&*result.output, &json!({"error": "permanent"}));
     assert_eq!(result.attempts, 1);
     let stored = state
         .result_outcome(NodeId::new(0))
         .ok_or_else(|| "missing result outcome".to_owned())?;
     assert_eq!(stored.status, Status::Failure);
-    assert_eq!(stored.output, json!({"error": "permanent"}));
+    assert_eq!(&*stored.output, &json!({"error": "permanent"}));
     assert_eq!(stored.class, Some("permanent".to_owned()));
     assert!(stored.original.is_none());
     Ok(())

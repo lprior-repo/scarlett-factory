@@ -3,6 +3,7 @@ use crate::ids::{FiringId, ScopeId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,7 +51,7 @@ pub enum RunStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
     pub status: Status,
-    pub output: Value,
+    pub output: Rc<Value>,
     pub class: Option<String>,
     pub kv: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,7 +66,7 @@ impl Outcome {
     pub fn new(status: Status, output: Value) -> Self {
         Self {
             status,
-            output,
+            output: Rc::new(output),
             class: None,
             kv: BTreeMap::new(),
             message: None,
@@ -141,7 +142,7 @@ pub struct Token {
     pub edge: EdgeId,
     pub from: FiringId,
     pub generation: u32,
-    pub payload: Value,
+    pub payload: Rc<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -194,13 +195,13 @@ pub struct Choice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     Started {
-        context: Value,
+        context: Rc<Value>,
         entry: Option<NodeId>,
         execution: u32,
         max_executions: u32,
     },
     StartedWithCounts {
-        context: Value,
+        context: Rc<Value>,
         entry: Option<NodeId>,
         execution: u32,
         max_executions: u32,
@@ -248,7 +249,7 @@ pub enum Event {
 impl Default for Event {
     fn default() -> Self {
         Self::Started {
-            context: Value::Object(serde_json::Map::new()),
+            context: Rc::new(Value::Object(serde_json::Map::new())),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -297,7 +298,7 @@ pub enum Record {
         node: NodeId,
         generation: u32,
         copies: Vec<Vec<NodeId>>,
-        items: Value,
+        items: Rc<Value>,
     },
     FailFast(NodeId),
     Error(ErrorKind),
@@ -322,7 +323,7 @@ pub enum Command {
         generation: u32,
         scope: ScopeId,
         inputs: Vec<Token>,
-        config: Value,
+        config: Rc<Value>,
     },
     Control {
         firing: FiringId,
@@ -351,7 +352,7 @@ pub struct Out {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct NodeResult {
     pub status: Status,
-    pub output: Value,
+    pub output: Rc<Value>,
     pub generation: u32,
     pub attempts: u32,
 }

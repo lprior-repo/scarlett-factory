@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut first = Node::new("restart");
@@ -52,7 +53,7 @@ fn root_kill_before_running_sibling_finishes_suppresses_restart() -> Result<(), 
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"run": "restart-root-kill"}),
+            context: Rc::new(json!({"run": "restart-root-kill"})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -243,7 +244,7 @@ fn root_kill_before_running_sibling_finishes_suppresses_restart() -> Result<(), 
     assert_eq!(
         state
             .result(NodeId::new(2))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!({"sibling": "completed-after-kill"}))
     );
     assert_eq!(

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -30,7 +32,7 @@ fn waiting_retry() -> Result<(State, FiringId), String> {
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request": "late-log"}),
+            context: Rc::new(json!({"request": "late-log"})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,
@@ -140,7 +142,7 @@ fn normal_finished() -> Result<(State, FiringId, Out), String> {
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

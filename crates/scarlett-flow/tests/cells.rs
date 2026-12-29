@@ -37,7 +37,11 @@ fn out_of_bounds_read_and_write_leave_frame_unchanged() -> Result<(), Box<dyn st
     let mut frame = Frame::new(2)?;
     let cell = SlotCell::value(SlotValue::Bool(false), Taint::Random);
     frame.write(SlotId::new(0), cell)?;
-    let before = frame.clone();
+    let mut before = Frame::new(2)?;
+    before.write(
+        SlotId::new(0),
+        SlotCell::value(SlotValue::Bool(false), Taint::Random),
+    )?;
 
     assert!(frame.read(SlotId::new(2)).is_none());
     assert!(

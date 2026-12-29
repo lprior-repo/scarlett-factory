@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Retry, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
@@ -31,7 +32,7 @@ fn start_step(
     state: scarlett_flow::engine::State,
     firing: FiringId,
     node: NodeId,
-) -> Result<(scarlett_flow::engine::State, Value, bool), String> {
+) -> Result<(scarlett_flow::engine::State, Rc<Value>, bool), String> {
     let (state, out) = apply_event(
         state,
         Event::Admitted {
@@ -108,7 +109,7 @@ fn finish_route(
 #[test]
 fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Result<(), String> {
     let mut fan = Node::new("fan");
-    fan.config = json!({"item": "${{ item }}", "index": "${{ index }}"});
+    fan.config = Rc::new(json!({"item": "${{ item }}", "index": "${{ index }}"}));
     fan.fanout = Some(Fanout {
         items: "params.items".to_owned(),
         until: Some(NodeId::new(2)),
@@ -117,7 +118,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     });
     fan.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut work = Node::new("work");
-    work.config = json!({"item": "${{ item }}", "index": "${{ index }}"});
+    work.config = Rc::new(json!({"item": "${{ item }}", "index": "${{ index }}"}));
     work.scope = scarlett_flow::ids::ScopeId::new(1);
     work.condition = Some("${{ item.name == 'red' || item.name == 'blue' }}".to_owned());
     work.timeout_ms = Some(2500);
@@ -135,7 +136,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     work.cancel_group = Some("fan-workers".to_owned());
     work.groups = vec![Group::first(vec![EdgeId::new(1)])];
     let mut exit = Node::new("exit");
-    exit.config = json!({});
+    exit.config = Rc::new(json!({}));
     exit.scope = scarlett_flow::ids::ScopeId::new(1);
     exit.cancel_group = Some("fan-workers".to_owned());
     exit.join = Join::All;
@@ -159,7 +160,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params":{"items":[{"name":"red"},{"name":"blue"}]}}),
+            context: Rc::new(json!({"params":{"items":[{"name":"red"},{"name":"blue"}]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -236,7 +237,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 "unexpected scope acquisition for copy {i}: {acquired}"
             ));
         }
-        if cfg != expected(i) {
+        if &*cfg != &expected(i) {
             return Err(format!("root config mismatch: {cfg:?}"));
         }
         let (next, out, _) = finish_route(next, root, expected(i))?;
@@ -250,7 +251,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 "work scope acquisition mismatch for copy {i}: {acquired}"
             ));
         }
-        if cfg != expected(i) {
+        if &*cfg != &expected(i) {
             return Err(format!("work config mismatch: {cfg:?}"));
         }
         let (state_after, out, routed_exit) = finish_route(started, work, expected(i))?;
@@ -290,7 +291,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
             if acquired {
                 return Err(format!("exit reacquired scope for copy {i}"));
             }
-            if cfg != json!({}) {
+            if &*cfg != &json!({}) {
                 return Err(format!("exit config mismatch for copy {i}: {cfg:?}"));
             }
             let (next, out, _) = finish_route(next, exit_firing, expected(i))?;
@@ -316,7 +317,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 if acquired {
                     return Err("collector reacquired root scope".to_owned());
                 }
-                if cfg != json!({}) {
+                if &*cfg != &json!({}) {
                     return Err(format!("collector config mismatch: {cfg:?}"));
                 }
                 let (next, _) = apply_event(

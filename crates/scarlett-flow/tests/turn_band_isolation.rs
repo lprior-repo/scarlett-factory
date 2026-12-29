@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut left = Node::new("left");
@@ -110,7 +111,7 @@ fn independent_fan_bands_release_and_promote_only_their_own_window() -> Result<(
     let (state, _) = event(
         start(graph()?),
         Event::Started {
-            context: json!({"params": {"left": ["a", "b"], "right": ["x", "y", "z"]}}),
+            context: Rc::new(json!({"params": {"left": ["a", "b"], "right": ["x", "y", "z"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -128,7 +129,13 @@ fn independent_fan_bands_release_and_promote_only_their_own_window() -> Result<(
         .records
         .iter()
         .filter_map(|record| match record {
-            Record::Expanded { node, copies, .. } => Some((*node, copies.clone())),
+            Record::Expanded { node, copies, .. } => Some((
+                *node,
+                copies
+                    .iter()
+                    .map(|copy| copy.iter().copied().collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
+            )),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -247,7 +254,7 @@ fn cancelling_left_band_keeps_right_band_promoting() -> Result<(), String> {
     let (state, _) = event(
         start(graph()?),
         Event::Started {
-            context: json!({"params": {"left": ["a", "b"], "right": ["x", "y", "z"]}}),
+            context: Rc::new(json!({"params": {"left": ["a", "b"], "right": ["x", "y", "z"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -401,7 +408,7 @@ fn empty_left_band_leaves_right_band_admissible() -> Result<(), String> {
     let (state, _) = event(
         start(graph()?),
         Event::Started {
-            context: json!({"params": {"left": [], "right": ["x"]}}),
+            context: Rc::new(json!({"params": {"left": [], "right": ["x"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,

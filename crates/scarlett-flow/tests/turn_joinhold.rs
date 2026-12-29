@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Join, Node, Scope};
 use scarlett_flow::ids::{EdgeId, FiringId, NodeId, ScopeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut a = Node::new("a");
@@ -84,7 +85,7 @@ fn all_join_holds_child_scope_until_both_entries_arrive() -> Result<(), String> 
     state = apply(
         state,
         Event::Started {
-            context: json!({"run": "join-hold"}),
+            context: Rc::new(json!({"run": "join-hold"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -194,7 +195,7 @@ fn all_join_gate_waits_for_every_branch() -> Result<(), String> {
     state = apply(
         state,
         Event::Started {
-            context: json!({"run": "join-gate"}),
+            context: Rc::new(json!({"run": "join-gate"})),
             entry: None,
             execution: 1,
             max_executions: 1,

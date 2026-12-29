@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 #[test]
 fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() -> Result<(), String>
@@ -24,7 +25,7 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request":"group-status"}),
+            context: Rc::new(json!({"request":"group-status"})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -138,7 +139,7 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| (&result.status, &result.output)),
+            .map(|result| (&result.status, &*result.output)),
         Some((&Status::Success, &json!({"victim":"completed-after-kill"})))
     );
 
@@ -167,7 +168,7 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!({"victim":"completed-after-kill"}))
     );
     assert!(
@@ -209,7 +210,7 @@ fn killed_group_waiting_join_rejects_late_token_and_finishes_sibling() -> Result
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request":"killed-join"}),
+            context: Rc::new(json!({"request":"killed-join"})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -384,7 +385,7 @@ fn killed_group_late_failure_does_not_route_or_fail_running_sibling() -> Result<
     (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request":"group-status-late-failure"}),
+            context: Rc::new(json!({"request":"group-status-late-failure"})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -491,7 +492,7 @@ fn killed_group_late_failure_does_not_route_or_fail_running_sibling() -> Result<
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| (&result.status, &result.output)),
+            .map(|result| (&result.status, &*result.output)),
         Some((&Status::Failure, &json!({"victim":"late-failure"})))
     );
 

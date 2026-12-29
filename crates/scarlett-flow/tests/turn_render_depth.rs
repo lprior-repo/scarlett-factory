@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::{Map, Value};
+use std::rc::Rc;
 
 fn nested_arrays(depth: usize, leaf: Value) -> Value {
     let mut value = leaf;
@@ -39,7 +40,7 @@ fn graph(config_depth: usize) -> Result<CheckedGraph, String> {
     );
     let mut node = Node::new("render");
     node.scope = ScopeId::new(0);
-    node.config = Value::Object(config);
+    node.config = Rc::new(Value::Object(config));
     check(Graph {
         nodes: vec![node],
         edges: Vec::new(),
@@ -62,7 +63,7 @@ fn started(
                 let mut params = Map::new();
                 params.insert("value".to_owned(), value);
                 context.insert("params".to_owned(), Value::Object(params));
-                Value::Object(context)
+                Rc::new(Value::Object(context))
             },
             entry: None,
             execution: 0,
@@ -179,7 +180,7 @@ fn too_deep_input_is_rejected_before_step_admission() -> Result<(), String> {
                 let mut params = Map::new();
                 params.insert("value".to_owned(), context_value);
                 context.insert("params".to_owned(), Value::Object(params));
-                Value::Object(context)
+                Rc::new(Value::Object(context))
             },
             entry: None,
             execution: 0,

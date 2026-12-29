@@ -1,6 +1,6 @@
 use scarlett_flow::check::check;
 use scarlett_flow::engine::{
-    apply, start, Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus, Status,
+    apply, start, Admission, Command, ErrorKind, Event, Out, Outcome, Record, Status,
 };
 use scarlett_flow::graph::{
     Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope, ScopeId,
@@ -8,6 +8,7 @@ use scarlett_flow::graph::{
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::limits::MAX_GRAPH_NODES;
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut trigger = Node::new("trigger");
@@ -46,14 +47,11 @@ fn event(state: scarlett_flow::engine::State, event: Event) -> (scarlett_flow::e
 
 #[test]
 fn fanout_growth_limit_is_atomic_and_does_not_admit_copies() -> Result<(), String> {
-    let items = (0..MAX_GRAPH_NODES)
-        .map(|value| json!(value))
-        .collect::<Vec<_>>();
     let mut state = start(graph()?);
     let (next, out) = event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -152,8 +150,8 @@ fn fanout_growth_limit_is_atomic_and_does_not_admit_copies() -> Result<(), Strin
         .ok_or_else(|| "trigger result missing".to_owned())?;
     assert_eq!(trigger.status, Status::Success);
     assert_eq!(
-        trigger.output,
-        json!({
+        trigger.output.as_ref(),
+        &json!({
             "items": (0..MAX_GRAPH_NODES)
                 .map(|value| json!(value))
                 .collect::<Vec<_>>(),
@@ -171,7 +169,7 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     let (next, out) = event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

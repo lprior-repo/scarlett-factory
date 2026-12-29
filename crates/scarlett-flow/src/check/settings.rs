@@ -49,7 +49,7 @@ fn known_kind(kind: &str) -> bool {
 }
 
 fn valid_settings(node: &Node) -> bool {
-    let settings = match &node.config {
+    let settings = match &*node.config {
         Value::Object(settings) => settings,
         Value::Null if node.kind == "noop" => return true,
         _ => return false,

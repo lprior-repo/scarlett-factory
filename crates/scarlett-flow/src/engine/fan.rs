@@ -30,7 +30,7 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
     let mut payload = inputs
         .into_iter()
         .find_map(|token| (!token.payload.is_null()).then_some(token.payload))
-        .unwrap_or(Value::Null);
+        .unwrap_or_else(|| Rc::new(Value::Null));
     let remaining = crate::limits::MAX_LOG_BYTES.saturating_sub(s.log_bytes);
     if let Some(seed_bytes) = super::quota::size(&payload) {
         if seed_bytes != 0 && count > remaining / seed_bytes {
@@ -92,7 +92,7 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         active: vec![false; count],
         active_count: 0,
         closed: vec![false; count],
-        items: value.clone(),
+        items: value.iter().map(|item| Rc::new(item.to_owned())).collect(),
     });
     for (copy, member) in s.bands[band_index].members.iter().enumerate() {
         for node_id in member {
@@ -106,7 +106,7 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         node: n,
         generation,
         copies: expanded_members,
-        items: Value::Array(value),
+        items: Rc::new(Value::Array(value)),
     });
     for copy in 0..count {
         let Some(entry) = s.bands[band_index]
@@ -124,9 +124,9 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
                 from: FiringId::new(0),
                 generation,
                 payload: if copy + 1 == count {
-                    std::mem::replace(&mut payload, Value::Null)
+                    std::mem::replace(&mut payload, Rc::new(Value::Null))
                 } else {
-                    payload.clone()
+                    Rc::clone(&payload)
                 },
             },
         });

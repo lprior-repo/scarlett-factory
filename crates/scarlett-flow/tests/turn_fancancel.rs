@@ -43,7 +43,7 @@ fn root_kill_does_not_promote_parked_fan_copies() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked()?),
         Event::Started {
-            context: json!({"params": {"items": ["a", "b", "c"]}}),
+            context: std::rc::Rc::new(json!({"params": {"items": ["a", "b", "c"]}})),
             entry: None,
             execution: 1,
             max_executions: 1,

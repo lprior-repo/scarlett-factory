@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(condition: &str) -> Graph {
     let mut source = Node::new("source");
@@ -27,7 +28,7 @@ fn admit_run(state: State) -> State {
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -128,7 +129,7 @@ fn false_condition_creates_skipped_firing_and_routes_its_null_payload() -> Resul
         state.result(NodeId::new(1)).map(|result| result.status),
         Some(Status::Skipped)
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token, .. } if *to == NodeId::new(2) && token.payload == json!(null))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token, .. } if *to == NodeId::new(2) && *token.payload == json!(null))));
     assert!(!out.commands.iter().any(
         |command| matches!(command, Command::Start { firing, .. } if *firing == FiringId::new(2))
     ));
@@ -165,7 +166,7 @@ fn false_condition_preserves_nonnull_input_through_mapped_next_edge() -> Result<
     assert!(!out.commands.iter().any(
         |command| matches!(command, Command::Start { firing, .. } if *firing == FiringId::new(2))
     ));
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && token.payload == json!("go"))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && *token.payload == json!("go"))));
     Ok(())
 }
 

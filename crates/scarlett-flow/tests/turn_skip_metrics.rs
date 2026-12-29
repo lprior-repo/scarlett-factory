@@ -6,6 +6,7 @@ use scarlett_flow::graph::{Graph, Node, NodeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::{Map, json};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -20,10 +21,10 @@ fn outcome() -> Outcome {
     kv.insert("count".to_owned(), json!(3));
     Outcome {
         status: Status::PartialSuccess,
-        output: json!({
+        output: Rc::new(json!({
             "message": "degraded",
             "metrics": {"latency_ms": 17, "retries": 0}
-        }),
+        })),
         class: Some("policy_skip".to_owned()),
         kv,
         message: Some("degraded".to_owned()),
@@ -35,10 +36,10 @@ fn outcome() -> Outcome {
         .collect(),
         original: Some(Box::new(Outcome {
             status: Status::Failure,
-            output: json!({
+            output: Rc::new(json!({
                 "message": "upstream unavailable",
                 "metrics": {"latency_ms": 17}
-            }),
+            })),
             class: Some("upstream".to_owned()),
             kv: BTreeMap::new(),
             message: Some("upstream unavailable".to_owned()),
@@ -54,7 +55,7 @@ fn host_skip_retains_partial_outcome_and_routes_without_retry() -> Result<(), St
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"request": "x"}),
+            context: Rc::new(json!({"request": "x"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -108,7 +109,7 @@ fn host_skip_retains_partial_outcome_and_routes_without_retry() -> Result<(), St
         .result(NodeId::new(0))
         .ok_or_else(|| "missing skipped result".to_owned())?;
     assert_eq!(result.status, Status::PartialSuccess);
-    assert_eq!(result.output, json!({
+    assert_eq!(&*result.output, &json!({
         "message": "degraded",
         "metrics": {"latency_ms": 17, "retries": 0}
     }));
@@ -123,7 +124,7 @@ fn host_skip_retains_partial_outcome_and_routes_without_retry() -> Result<(), St
     assert_eq!(final_outcome.status, Status::PartialSuccess);
     assert_eq!(final_outcome.class.as_deref(), Some("policy_skip"));
     assert_eq!(final_outcome.message.as_deref(), Some("degraded"));
-    assert_eq!(final_outcome.output, json!({
+    assert_eq!(&*final_outcome.output, &json!({
         "message": "degraded",
         "metrics": {"latency_ms": 17, "retries": 0}
     }));
@@ -138,7 +139,7 @@ fn host_skip_retains_partial_outcome_and_routes_without_retry() -> Result<(), St
     assert_eq!(original.status, Status::Failure);
     assert_eq!(original.class.as_deref(), Some("upstream"));
     assert_eq!(original.message.as_deref(), Some("upstream unavailable"));
-    assert_eq!(original.output, json!({
+    assert_eq!(&*original.output, &json!({
         "message": "upstream unavailable",
         "metrics": {"latency_ms": 17}
     }));

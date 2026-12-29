@@ -1,10 +1,11 @@
 use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph_with_config(config: serde_json::Value) -> Graph {
     let mut source = Node::new("source");
-    source.config = config;
+    source.config = Rc::new(config);
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut graph = Graph::default();
     graph.nodes = vec![source, Node::new("target")];

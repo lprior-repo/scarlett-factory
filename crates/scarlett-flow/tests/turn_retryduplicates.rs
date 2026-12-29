@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn retry_graph() -> Graph {
     let mut node = Node::new("work");
@@ -35,7 +36,7 @@ fn duplicate_elapsed_and_stale_finish_cannot_advance_or_publish_old_attempt() ->
     let (mut state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request": "duplicate-retry"}),
+            context: Rc::new(json!({"request": "duplicate-retry"})),
             entry: Some(node),
             execution: 1,
             max_executions: 1,
@@ -162,7 +163,8 @@ fn duplicate_elapsed_and_stale_finish_cannot_advance_or_publish_old_attempt() ->
 
     let mut stale = Outcome::new(Status::Failure, json!({"attempt": 1, "stale": true}));
     stale.kv.insert("old".into(), json!("stale"));
-    let expected_stale = stale.clone();
+    let mut expected_stale = Outcome::new(Status::Failure, json!({"attempt": 1, "stale": true}));
+    expected_stale.kv.insert("old".into(), json!("stale"));
     let (next, out) = apply_event(
         state,
         Event::Finished {
@@ -204,7 +206,7 @@ fn duplicate_elapsed_and_stale_finish_cannot_advance_or_publish_old_attempt() ->
         .ok_or_else(|| "final node result missing".to_owned())?;
     assert_eq!(result.status, Status::Success);
     assert_eq!(result.attempts, 2);
-    assert_eq!(result.output, json!({"attempt": 2}));
+    assert_eq!(&*result.output, &json!({"attempt": 2}));
 
     let (state, out) = apply_event(state, Event::Elapsed { firing, attempt: 1 });
     assert!(out.commands.is_empty());
@@ -213,7 +215,7 @@ fn duplicate_elapsed_and_stale_finish_cannot_advance_or_publish_old_attempt() ->
         .ok_or_else(|| "final node result replaced".to_owned())?;
     assert_eq!(result.status, Status::Success);
     assert_eq!(result.attempts, 2);
-    assert_eq!(result.output, json!({"attempt": 2}));
+    assert_eq!(&*result.output, &json!({"attempt": 2}));
     Ok(())
 }
 
@@ -226,7 +228,7 @@ fn duplicate_retry_submissions_are_deduplicated() -> Result<(), String> {
     let (mut state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request": "duplicate-retry-submission"}),
+            context: Rc::new(json!({"request": "duplicate-retry-submission"})),
             entry: Some(node),
             execution: 1,
             max_executions: 1,

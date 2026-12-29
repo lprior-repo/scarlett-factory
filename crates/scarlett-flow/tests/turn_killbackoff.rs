@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn retry_graph() -> Graph {
     let mut node = Node::new("work");
@@ -31,7 +32,7 @@ fn retry_pending() -> Result<(State, FiringId), String> {
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request":"kill-backoff"}),
+            context: Rc::new(json!({"request":"kill-backoff"})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,
@@ -128,7 +129,7 @@ fn root_kill_clears_pending_retry_and_releases_scope() -> Result<(), String> {
     assert_eq!(result.status, Status::Cancelled);
     assert_eq!(result.generation, 0);
     assert_eq!(result.attempts, 1);
-    assert_eq!(result.output, serde_json::Value::Null);
+    assert_eq!(&*result.output, &serde_json::Value::Null);
 
     let (state, first_late) = apply_event(state, Event::Elapsed { firing, attempt: 2 });
     assert_eq!(state.status(), RunStatus::Cancelled);
@@ -187,7 +188,7 @@ fn group_kill_retry_wait_ignores_one_late_elapsed_and_keeps_sibling_live() -> Re
     let (mut state, mut out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request":"probe_waitfail"}),
+            context: Rc::new(json!({"request":"probe_waitfail"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -301,7 +302,7 @@ fn group_kill_retry_wait_ignores_one_late_elapsed_and_keeps_sibling_live() -> Re
     assert_eq!(retry_result.status, Status::Cancelled);
     assert_eq!(retry_result.generation, 0);
     assert_eq!(retry_result.attempts, 1);
-    assert_eq!(retry_result.output, serde_json::Value::Null);
+    assert_eq!(&*retry_result.output, &serde_json::Value::Null);
     assert!(state.result(NodeId::new(2)).is_none());
     let (state, out) = apply_event(
         state,

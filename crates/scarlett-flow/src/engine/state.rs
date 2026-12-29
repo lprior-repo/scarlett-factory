@@ -6,6 +6,7 @@ use crate::graph::{LiveGraph, NodeId, ScopeId};
 use crate::ids::FiringId;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 use crate::limits::MAX_GRAPH_EDGES;
 
@@ -100,7 +101,7 @@ pub(super) struct Firing {
     pub(super) generation: u32,
     pub(super) attempt: u32,
     pub(super) inputs: Vec<super::protocol::Token>,
-    pub(super) config: Value,
+    pub(super) config: Rc<Value>,
     pub(super) stage: Stage,
     pub(super) cancelled: bool,
     pub(super) killed: bool,
@@ -120,14 +121,14 @@ pub(super) struct Band {
     pub(super) closed: Vec<bool>,
     pub(super) failed: bool,
     pub(super) active_count: usize,
-    pub(super) items: Vec<Value>,
+    pub(super) items: Vec<Rc<Value>>,
 }
 
 pub struct State {
     pub(super) live: LiveGraph,
     growth_undo: Option<Box<(LiveGraph, usize, usize, usize)>>,
     pub(super) node_ids: BTreeMap<String, NodeId>,
-    pub(super) context: Value,
+    pub(super) context: Rc<Value>,
     pub(super) entry: Option<NodeId>,
     pub(super) execution: u32,
     pub(super) max_executions: u32,
@@ -182,7 +183,7 @@ pub fn start(graph: CheckedGraph) -> State {
         live,
         growth_undo: None,
         node_ids,
-        context: Value::Null,
+        context: Rc::new(Value::Null),
         entry: None,
         execution: 0,
         max_executions: 32,
@@ -481,7 +482,7 @@ pub(super) fn close(state: &mut State, id: FiringId) {
     let inputs = state.firing_mut(id).map(|firing| {
         firing.stage = Stage::Done;
         firing.groups = Vec::new();
-        firing.config = Value::Null;
+        firing.config = Rc::new(Value::Null);
         std::mem::take(&mut firing.inputs)
     });
     if let Some(mut inputs) = inputs {

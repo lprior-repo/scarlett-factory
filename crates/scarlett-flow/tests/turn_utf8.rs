@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::FiringId,
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(node: Node) -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
@@ -20,15 +21,15 @@ fn graph(node: Node) -> Result<scarlett_flow::CheckedGraph, String> {
 #[test]
 fn attempt_start_renders_utf8_around_interpolation_and_keeps_typed_result() -> Result<(), String> {
     let mut node = Node::new("utf8");
-    node.config = json!({
+    node.config = Rc::new(json!({
         "text": "before \\é ${{ '🙂' }} after",
         "typed": "${{ 7 }}",
-    });
+    }));
     let checked = graph(node)?;
     let (state, _) = apply(
         start(checked),
         Event::Started {
-            context: json!({"request": "utf8"}),
+            context: Rc::new(json!({"request": "utf8"})),
             entry: None,
             execution: 0,
             max_executions: 32,

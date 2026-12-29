@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Join, Node};
 use scarlett_flow::ids::{EdgeId, FiringId, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn diamond() -> Graph {
     let mut source = Node::new("source");
@@ -195,7 +196,7 @@ fn start() -> Result<State, String> {
     let state = apply(
         state,
         Event::Started {
-            context: json!({"run":"diamond", "input":{"left":true,"right":true}}),
+            context: Rc::new(json!({"run":"diamond", "input":{"left":true,"right":true}})),
             entry: None,
             execution: 1,
             max_executions: 32,
@@ -215,7 +216,7 @@ fn start() -> Result<State, String> {
     .0)
 }
 
-fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Value)>), String> {
+fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, Rc<serde_json::Value>)>), String> {
     let mut state = start()?;
     state = admit(state, FiringId::new(1)).0;
     let (state_after, source_out) = run(state, FiringId::new(1), json!({"source":true}));
@@ -246,7 +247,7 @@ fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Val
             })
             .ok_or_else(|| "branch start command missing".to_owned())?;
         assert_eq!(branch_inputs.len(), 1);
-        assert_eq!(branch_inputs[0].payload, json!({"source":true}));
+        assert_eq!(&*branch_inputs[0].payload, &json!({"source":true}));
         let branch_output = json!({"branch": firing.get()});
         state = admitted;
         let (next, out) = run(state, firing, branch_output);
@@ -263,7 +264,7 @@ fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Val
                 _ => None,
             })
             .ok_or_else(|| "branch token missing".to_owned())?;
-        assert_eq!(emitted_payload, json!({"branch": firing.get()}));
+        assert_eq!(&*emitted_payload, &json!({"branch": firing.get()}));
         state = next;
         payloads.push((
             if firing == FiringId::new(2) {
@@ -295,12 +296,12 @@ fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Val
     assert_eq!(
         joined_payloads,
         vec![
-            (EdgeId::new(2), json!({"branch": 2})),
-            (EdgeId::new(3), json!({"branch": 3})),
+            (EdgeId::new(2), Rc::new(json!({"branch": 2}))),
+            (EdgeId::new(3), Rc::new(json!({"branch": 3}))),
         ]
     );
     let (state, join_out) = run(state, FiringId::new(4), json!({"joined":true}));
-    assert_eq!(join_out.records.iter().filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(4) && token.payload == json!({"joined":true}))).count(), 1);
+    assert_eq!(join_out.records.iter().filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(4) && &*token.payload == &json!({"joined":true}))).count(), 1);
     assert!(join_out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(5))));
     let state = admit(state, FiringId::new(5)).0;
     let (state, sink_out) = run(state, FiringId::new(5), json!({"sink":true}));
@@ -322,8 +323,8 @@ fn all_join_diamond_left_then_right_fires_once_with_join_payload() -> Result<(),
     assert_eq!(
         payloads,
         vec![
-            (EdgeId::new(2), json!({"branch": 2})),
-            (EdgeId::new(3), json!({"branch": 3})),
+            (EdgeId::new(2), Rc::new(json!({"branch": 2}))),
+            (EdgeId::new(3), Rc::new(json!({"branch": 3}))),
         ]
     );
     Ok(())
@@ -335,8 +336,8 @@ fn all_join_diamond_right_then_left_fires_once_with_join_payload() -> Result<(),
     assert_eq!(
         payloads,
         vec![
-            (EdgeId::new(2), json!({"branch": 2})),
-            (EdgeId::new(3), json!({"branch": 3})),
+            (EdgeId::new(2), Rc::new(json!({"branch": 2}))),
+            (EdgeId::new(3), Rc::new(json!({"branch": 3}))),
         ]
     );
     Ok(())
@@ -357,7 +358,7 @@ fn quorum_join_ignores_third_edge_after_firing() -> Result<(), String> {
     let state = apply(
         state,
         Event::Started {
-            context: json!({"run":"quorum"}),
+            context: Rc::new(json!({"run":"quorum"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -432,7 +433,7 @@ fn quorum_join_ignores_third_edge_after_firing() -> Result<(), String> {
         join_out
             .records
             .iter()
-            .filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(4) && token.payload == json!({"joined":true})))
+            .filter(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(4) && &*token.payload == &json!({"joined":true})))
             .count(),
         1
     );

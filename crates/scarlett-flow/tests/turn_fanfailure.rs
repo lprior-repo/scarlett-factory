@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(tolerates_failure: bool) -> scarlett_flow::graph::Graph {
     let mut fan = Node::new("fan");
@@ -28,7 +29,7 @@ fn admitted(graph: Graph) -> Result<(State, Out), String> {
     Ok(apply(
         state,
         Event::Started {
-            context: json!({"params": {"items": ["a", "b"]}}),
+            context: Rc::new(json!({"params": {"items": ["a", "b"]}})),
             entry: None,
             execution: 0,
             max_executions: 32,

@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut waiting = Node::new("waiting");
@@ -44,7 +45,7 @@ fn restart_cancels_waiting_retry_without_duplicate_work() -> Result<(), String> 
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"run": 9}),
+            context: Rc::new(json!({"run": 9})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -118,8 +119,8 @@ fn restart_cancels_waiting_retry_without_duplicate_work() -> Result<(), String> 
             ],
         },
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == root && token.edge == EdgeId::new(0) && token.payload == json!({"root": true}))));
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && token.from == root && token.edge == EdgeId::new(1) && token.payload == json!({"root": true}))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == root && token.edge == EdgeId::new(0) && *token.payload == json!({"root": true}))));
+    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && token.from == root && token.edge == EdgeId::new(1) && *token.payload == json!({"root": true}))));
     let waiting = FiringId::new(2);
     let (state, out) = apply_event(
         state,

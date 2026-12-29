@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 const PAYLOAD_LIMIT: usize = 256 * 1024;
 
@@ -44,7 +45,7 @@ fn checked_graph() -> Result<CheckedGraph, String> {
 
 fn started(context: serde_json::Value) -> Event {
     Event::Started {
-        context,
+        context: Rc::new(context),
         entry: None,
         execution: 1,
         max_executions: 32,
@@ -65,7 +66,21 @@ fn deep_started() -> Event {
 fn host_payload_at_256_kib_is_admitted() -> Result<(), String> {
     let event = event_with_size(PAYLOAD_LIMIT)?;
     let graph = checked_graph()?;
-    let (_, out) = apply(start(graph), event.clone(), Out::default());
+    let event_for_apply = match &event {
+        Event::Started {
+            context,
+            entry,
+            execution,
+            max_executions,
+        } => Event::Started {
+            context: Rc::clone(context),
+            entry: *entry,
+            execution: *execution,
+            max_executions: *max_executions,
+        },
+        _ => return Err("expected started event".to_string()),
+    };
+    let (_, out) = apply(start(graph), event_for_apply, Out::default());
     assert_eq!(out.records, vec![Record::Host(event)]);
     assert_eq!(
         out.commands,

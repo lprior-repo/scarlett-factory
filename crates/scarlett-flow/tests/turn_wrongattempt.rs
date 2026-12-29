@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -15,7 +16,7 @@ fn boot() -> Result<(State, Out), String> {
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request": "wrong-attempt"}),
+            context: Rc::new(json!({"request": "wrong-attempt"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -89,9 +90,9 @@ fn unknown_firing_does_not_consume_pending_current_work() -> Result<(), String> 
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: serde_json::Value::Null,
+                    payload: Rc::new(serde_json::Value::Null),
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             }
         ]
     );

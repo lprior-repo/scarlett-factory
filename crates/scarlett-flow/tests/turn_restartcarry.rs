@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::*;
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut first = Node::new("first");
@@ -54,7 +55,7 @@ fn restart_carries_after_running_sibling_drains() -> Result<(), String> {
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({"run": 11}),
+            context: Rc::new(json!({"run": 11})),
             entry: None,
             execution: 0,
             max_executions: 2,
@@ -273,7 +274,7 @@ fn fresh_execution_starts_restart_target_at_generation_zero_with_join_bypass() -
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({"run": 99, "fresh": true}),
+            context: Rc::new(json!({"run": 99, "fresh": true})),
             entry: Some(NodeId::new(0)),
             execution: 7,
             max_executions: 2,

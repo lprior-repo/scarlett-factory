@@ -6,6 +6,7 @@ use scarlett_flow::graph::{Graph, Node, Scope};
 use scarlett_flow::ids::{FiringId, NodeId, ScopeId};
 use scarlett_flow::limits::MAX_LOG_RECORDS;
 use serde_json::json;
+use std::rc::Rc;
 
 fn one_entry_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut node = Node::new("step");
@@ -45,7 +46,7 @@ fn begin(checked: scarlett_flow::CheckedGraph) -> (scarlett_flow::engine::State,
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!(null),
+            context: Rc::new(json!(null)),
             entry: None,
             execution: 1,
             max_executions: 1,

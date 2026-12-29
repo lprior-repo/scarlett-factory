@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::*};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(nodes: Vec<Node>, entries: Vec<NodeId>) -> Result<CheckedGraph, String> {
     check(Graph {
@@ -14,7 +15,7 @@ fn graph(nodes: Vec<Node>, entries: Vec<NodeId>) -> Result<CheckedGraph, String>
 
 fn start_event() -> Event {
     Event::Started {
-        context: json!({"request":"startup"}),
+        context: Rc::new(json!({"request":"startup"})),
         entry: None,
         execution: 0,
         max_executions: 32,
@@ -56,7 +57,7 @@ fn startup_admits_run_and_emits_forced_entry_in_order() -> Result<(), String> {
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 },
             },
         ]
@@ -102,7 +103,7 @@ fn startup_forced_entries_preserve_graph_order_and_payloads() -> Result<(), Stri
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 },
             },
             Record::Emitted {
@@ -111,7 +112,7 @@ fn startup_forced_entries_preserve_graph_order_and_payloads() -> Result<(), Stri
                     edge: EdgeId::new(u32::MAX - 1),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 },
             },
         ]
@@ -302,7 +303,15 @@ fn startup_entry_keeps_shared_scope_until_step_finishes() -> Result<(), String> 
         Event::Finished {
             firing: FiringId::new(1),
             attempt: 1,
-            outcome: outcome.clone(),
+            outcome: Outcome {
+                status: outcome.status,
+                output: Rc::clone(&outcome.output),
+                class: outcome.class,
+                kv: outcome.kv,
+                message: outcome.message,
+                metrics: outcome.metrics,
+                original: outcome.original,
+            },
         },
         Out::default(),
     );
@@ -316,7 +325,9 @@ fn startup_entry_keeps_shared_scope_until_step_finishes() -> Result<(), String> 
         }]
     );
     assert!(!state.finished());
-    assert_eq!(state.result_outcome(NodeId::new(0)), Some(&outcome));
+    let result = state.result_outcome(NodeId::new(0)).ok_or("missing outcome")?;
+    assert_eq!(result.status, Status::Success);
+    assert_eq!(&*result.output, &json!("done"));
     let (state, out) = apply(
         state,
         Event::Routed {
@@ -339,6 +350,8 @@ fn startup_entry_keeps_shared_scope_until_step_finishes() -> Result<(), String> 
     );
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Success);
-    assert_eq!(state.result_outcome(NodeId::new(0)), Some(&outcome));
+    let result = state.result_outcome(NodeId::new(0)).ok_or("missing outcome")?;
+    assert_eq!(result.status, Status::Success);
+    assert_eq!(&*result.output, &json!("done"));
     Ok(())
 }

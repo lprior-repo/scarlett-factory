@@ -1,7 +1,7 @@
 use scarlett_flow::{
     check,
     engine::{
-        Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus, Status, apply, start,
+        Admission, Command, Event, Out, Outcome, Record, RunStatus, Status, apply, start,
     },
     graph::{Graph, Node, Scope},
     ids::{FiringId, NodeId, ScopeId},
@@ -33,7 +33,7 @@ fn stale_scope_failure_during_retry_wait_preserves_hold_for_readmission() -> Res
     let (state, out) = turn(
         start(retry_graph()?),
         Event::Started {
-            context: json!({"request": "scope-wait-ack"}),
+            context: std::rc::Rc::new(json!({"request": "scope-wait-ack"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -178,8 +178,8 @@ fn stale_scope_failure_during_retry_wait_preserves_hold_for_readmission() -> Res
 #[test]
 fn scope_waits_for_routing_acknowledgement_before_releasing() -> Result<(), String> {
     let firing = FiringId::new(1);
-    let (state, out) = turn(start(retry_graph()?), Event::Started {
-        context: json!({"request": "scope-wait-ack"}),
+    let (state, out) = turn(        start(retry_graph()?), Event::Started {
+        context: std::rc::Rc::new(json!({"request": "scope-wait-ack"})),
         entry: None,
         execution: 1,
         max_executions: 1,

@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn quorum_graph() -> Graph {
     let mut a = Node::new("a");
@@ -34,7 +35,7 @@ fn start_run() -> Result<(State, Out), String> {
     Ok(apply(
         start(checked),
         Event::Started {
-            context: json!({"run":"q"}),
+            context: Rc::new(json!({"run":"q"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -161,7 +162,7 @@ fn third_late_token_does_not_refire_quorum() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(3))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!("joined"))
     );
     Ok(())
@@ -178,7 +179,7 @@ fn duplicate_edge_does_not_consume_quorum_slot() -> Result<(), String> {
             .iter()
             .any(|record| matches!(record, Record::Error(ErrorKind::InvalidRouting)))
     );
-    let (state, out) = finish_branch(state, 3, 2, json!("right"));
+    let (_state, out) = finish_branch(state, 3, 2, json!("right"));
     assert!(out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), attempt: 1 } if *id == FiringId::new(4))));
     Ok(())
 }
@@ -197,7 +198,7 @@ fn quorum_start_preserves_input_output_identity_and_order() -> Result<(), String
     assert_eq!(
         inputs.map(|tokens| tokens
             .iter()
-            .map(|token| &token.payload)
+            .map(|token| &*token.payload)
             .collect::<Vec<_>>()),
         Some(vec![&json!({"branch":1}), &json!({"branch":2})])
     );
@@ -205,7 +206,7 @@ fn quorum_start_preserves_input_output_identity_and_order() -> Result<(), String
     assert_eq!(
         state
             .result(NodeId::new(3))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!({"joined":true}))
     );
     Ok(())

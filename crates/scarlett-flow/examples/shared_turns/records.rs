@@ -1,5 +1,9 @@
 use super::*;
 
+fn value_wire(value: &Value) -> Res<Value> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
 fn outcome_status_wire(outcome: &Outcome) -> Res<Value> {
     let status = match outcome.status {
         Status::Success => Value::String("success".into()),
@@ -7,7 +11,7 @@ fn outcome_status_wire(outcome: &Outcome) -> Res<Value> {
         Status::Cancelled => Value::String("cancelled".into()),
         Status::TimedOut => Value::String("timed_out".into()),
         Status::Failure => {
-            serde_json::json!({"failure":{"message":outcome.message.clone().unwrap_or_default(),"class":outcome.class.clone().unwrap_or_default()}})
+            serde_json::json!({"failure":{"message":outcome.message.as_deref().unwrap_or_default(),"class":outcome.class.as_deref().unwrap_or_default()}})
         }
         Status::PartialSuccess => return Err("nested partial_success outcome is invalid".into()),
     };
@@ -30,12 +34,15 @@ pub(super) fn outcome_wire(outcome: &Outcome) -> Res<Value> {
     };
     let mut wire = serde_json::Map::new();
     wire.insert("status".into(), status);
-    wire.insert("output".into(), outcome.output.clone());
-    wire.insert("metrics".into(), Value::Object(outcome.metrics.clone()));
+    wire.insert("output".into(), value_wire(outcome.output.as_ref())?);
+    wire.insert(
+        "metrics".into(),
+        serde_json::to_value(&outcome.metrics).map_err(|error| error.to_string())?,
+    );
     if !outcome.kv.is_empty() {
         wire.insert(
             "context_updates".into(),
-            Value::Object(outcome.kv.clone().into_iter().collect()),
+            serde_json::to_value(&outcome.kv).map_err(|error| error.to_string())?,
         );
     }
     Ok(Value::Object(wire))
@@ -58,7 +65,7 @@ fn event_wire(event: &Event, t: &Translator) -> Res<Value> {
             prior_firings: _,
         } => {
             out.insert("event".into(), Value::String("execution.started".into()));
-            out.insert("context".into(), context.clone());
+            out.insert("context".into(), value_wire(context.as_ref())?);
             out.insert(
                 "entry".into(),
                 entry.map_or_else(
@@ -127,7 +134,7 @@ fn event_wire(event: &Event, t: &Translator) -> Res<Value> {
                 Value::String("step.progress.recorded".into()),
             );
             out.insert("firing".into(), Value::from(firing.get()));
-            out.insert("ev".into(), value.clone());
+            out.insert("ev".into(), value_wire(value)?);
             if *attempt != 0 {
                 out.insert("attempt".into(), Value::from(*attempt));
             }
@@ -296,7 +303,7 @@ fn first_difference(actual: &Value, expected: &Value, path: &str) -> String {
             for key in a.keys().chain(e.keys()) {
                 if a.get(key) != e.get(key) {
                     let next = if path.is_empty() {
-                        key.clone()
+                        key.to_string()
                     } else {
                         format!("{path}.{key}")
                     };
@@ -452,7 +459,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
                 output
                     .as_object_mut()
                     .ok_or_else(|| "routing output group must be object".to_string())?
-                    .insert("draw".into(), draw.clone());
+                    .insert("draw".into(), value_wire(draw)?);
             }
         }
         Event::Progress { attempt, .. } => {
@@ -466,7 +473,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
                     return Err("progress attempt mismatch".into());
                 }
                 if value != 0 {
-                    object.insert("attempt".into(), raw_attempt.clone());
+                    object.insert("attempt".into(), value_wire(raw_attempt)?);
                 }
             }
         }
@@ -478,11 +485,11 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
                 if !value.is_string() {
                     return Err(format!("acquired {key} must be string"));
                 }
-                object.insert(key.into(), value.clone());
+                object.insert(key.into(), value_wire(value)?);
             }
             for key in ["image", "snapshot"] {
                 if let Some(value) = input_object.get(key) {
-                    object.insert(key.into(), value.clone());
+                    object.insert(key.into(), value_wire(value)?);
                 }
             }
             let duration = input_object
@@ -491,7 +498,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
             if duration.as_u64().is_none() {
                 return Err("acquired duration_ms must be unsigned".into());
             }
-            object.insert("duration_ms".into(), duration.clone());
+            object.insert("duration_ms".into(), value_wire(duration)?);
             let input_scope = input_object
                 .get("scope")
                 .and_then(Value::as_u64)
@@ -508,7 +515,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
                 if !value.is_string() {
                     return Err(format!("scope.failed {key} must be string"));
                 }
-                object.insert(key.into(), value.clone());
+                object.insert(key.into(), value_wire(value)?);
             }
             let duration = input_object
                 .get("duration_ms")
@@ -516,7 +523,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
             if duration.as_u64().is_none() {
                 return Err("scope.failed duration_ms must be unsigned".into());
             }
-            object.insert("duration_ms".into(), duration.clone());
+            object.insert("duration_ms".into(), value_wire(duration)?);
             if let Some(causes) = input_object.get("causes") {
                 let causes_array = causes
                     .as_array()
@@ -526,7 +533,7 @@ fn enrich_host_wire(mut wire: Value, input: &Value, actual: &Event) -> Res<Value
                         return Err("scope.failed cause must be a string".into());
                     }
                 }
-                object.insert("causes".into(), causes.clone());
+                object.insert("causes".into(), value_wire(causes)?);
             }
             let input_scope = input_object
                 .get("scope")
@@ -552,12 +559,15 @@ pub(super) fn compare(
     let expected = expected
         .as_array()
         .ok_or_else(|| "records must be an array".to_string())?;
+    let actual_count = actual
+        .iter()
+        .filter(|record| !matches!(record, Record::Error(_)))
+        .count();
+    let expected_count = expected.len();
     let actual = actual
         .iter()
         .filter(|record| !matches!(record, Record::Error(_)));
     let expected = expected.iter();
-    let actual_count = actual.clone().count();
-    let expected_count = expected.clone().count();
     if actual_count != expected_count {
         return Err(format!(
             "record count mismatch: {} != {}",

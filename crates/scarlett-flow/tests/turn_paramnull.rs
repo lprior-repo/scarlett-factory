@@ -1,14 +1,15 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut node = Node::new("typed-config");
-    node.config = json!({
+    node.config = Rc::new(json!({
         "missing": "${{ params.missing.member }}",
         "number": "${{ params.number }}",
         "guarded": "${{ false && params.secret }}",
         "reference": {"$secret": "redacted"}
-    });
+    }));
     check(Graph {
         nodes: vec![node],
         edges: Vec::new(),
@@ -25,7 +26,7 @@ fn start_renders_typed_missing_numeric_and_lazy_secret_config() -> Result<(), St
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"params":{"number":42.5,"secret":{"$secret":"redacted"}}}),
+            context: Rc::new(json!({"params":{"number":42.5,"secret":{"$secret":"redacted"}}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -87,7 +88,7 @@ fn start_renders_zero_numeric_config() -> Result<(), String> {
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"params":{"number":0}}),
+            context: Rc::new(json!({"params":{"number":0}})),
             entry: None,
             execution: 1,
             max_executions: 1,

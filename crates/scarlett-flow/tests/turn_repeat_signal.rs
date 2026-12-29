@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn running_steps() -> Result<(State, Out), String> {
     let mut graph = Graph::default();
@@ -19,7 +20,7 @@ fn running_steps() -> Result<(State, Out), String> {
     let (mut state, mut out) = apply(
         start(checked),
         Event::Started {
-            context: json!({"case":"repeat-signal"}),
+            context: Rc::new(json!({"case":"repeat-signal"})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -104,7 +105,14 @@ fn controls(out: &Out) -> Vec<(FiringId, Control)> {
     out.commands
         .iter()
         .filter_map(|command| match command {
-            Command::Control { firing, control } => Some((*firing, control.clone())),
+            Command::Control { firing, control } => Some((
+                *firing,
+                match control {
+                    Control::Cancel => Control::Cancel,
+                    Control::Kill => Control::Kill,
+                    Control::Deliver(value) => Control::Deliver(value.to_owned()),
+                },
+            )),
             _ => None,
         })
         .collect()

@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId, Rule, Scope, Tier};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     apply(state, event, Out::default())
@@ -74,7 +75,7 @@ fn completions_preserve_reverse_sibling_order() -> Result<(), String> {
     let (state, _) = apply_event(
         start(diamond()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -155,13 +156,13 @@ fn completions_preserve_reverse_sibling_order() -> Result<(), String> {
             .last()
             .ok_or_else(|| "missing sibling completion".to_owned())?;
         assert_eq!(completion.0, expected_node);
-        assert_eq!(completion.3.output, json!(output));
+        assert_eq!(*completion.3.output, json!(output));
         state = next;
     }
     let outputs = state
         .completions()
         .filter(|(node, _, _, _)| *node != NodeId::new(0))
-        .map(|(_, _, _, outcome)| &outcome.output)
+        .map(|(_, _, _, outcome)| &*outcome.output)
         .collect::<Vec<_>>();
     assert_eq!(outputs, vec![&json!("right"), &json!("left")]);
     Ok(())
@@ -172,7 +173,7 @@ fn earlier_success_survives_later_untolerated_failure() -> Result<(), String> {
     let (state, _) = apply_event(
         start(diamond()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -275,7 +276,7 @@ fn earlier_success_survives_later_untolerated_failure() -> Result<(), String> {
     let ordered = state
         .completions()
         .filter(|(node, _, _, _)| *node != NodeId::new(0))
-        .map(|(node, _, _, outcome)| (node, outcome.status, &outcome.output))
+        .map(|(node, _, _, outcome)| (node, outcome.status, &*outcome.output))
         .collect::<Vec<_>>();
     assert_eq!(
         ordered,
@@ -287,7 +288,7 @@ fn earlier_success_survives_later_untolerated_failure() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!("left"))
     );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Failed);
@@ -328,7 +329,7 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -423,7 +424,7 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     let history = state
         .completions()
         .filter(|(node, _, _, _)| *node == NodeId::new(0))
-        .map(|(_, generation, attempt, outcome)| (generation, attempt, &outcome.output))
+        .map(|(_, generation, attempt, outcome)| (generation, attempt, &*outcome.output))
         .collect::<Vec<_>>();
     assert_eq!(
         history,
@@ -432,7 +433,7 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     assert_eq!(
         state
             .result(NodeId::new(0))
-            .map(|result| &result.output),
+            .map(|result| &*result.output),
         Some(&json!("second"))
     );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Success);

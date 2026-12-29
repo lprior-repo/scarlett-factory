@@ -381,11 +381,14 @@ fn lower(exprs: &[Value], value: &Value, depth: usize) -> Res<Value> {
             }
             let mut lowered = Map::with_capacity(object.len());
             for (key, item) in object {
-                lowered.insert(key.clone(), lower(exprs, item, depth + 1)?);
+                lowered.insert(key.as_str().to_owned(), lower(exprs, item, depth + 1)?);
             }
             Ok(Value::Object(lowered))
         }
-        _ => Ok(value.clone()),
+        Value::Null => Ok(Value::Null),
+        Value::Bool(value) => Ok(Value::Bool(*value)),
+        Value::String(value) => Ok(Value::String(value.as_str().to_owned())),
+        Value::Number(value) => Ok(Value::Number(value.to_owned())),
     }
 }
 pub(super) fn config(exprs: &[Value], value: &Value) -> Res<Value> {

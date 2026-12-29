@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 struct Driver {
     state: Option<State>,
@@ -37,7 +38,7 @@ fn stale_attempt_decision_cannot_poison_waiting_retry() -> Result<(), String> {
     let firing = FiringId::new(1);
 
     let out = driver.turn(Event::Started {
-        context: json!({"request": "attempt-epoch"}),
+        context: Rc::new(json!({"request": "attempt-epoch"})),
         entry: None,
         execution: 1,
         max_executions: 1,
@@ -211,7 +212,7 @@ fn empty_started_context_still_admits_execution() -> Result<(), String> {
     let mut driver = Driver::new()?;
 
     let out = driver.turn(Event::Started {
-        context: json!({}),
+        context: Rc::new(json!({})),
         entry: None,
         execution: 1,
         max_executions: 1,

@@ -6,6 +6,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Rule, Scope, Tier};
 use scarlett_flow::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS};
 use serde_json::json;
+use std::rc::Rc;
 
 fn test_graph() -> Graph {
     let mut choose = Node::new("choose");
@@ -47,7 +48,7 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
     let mut total_records = 0usize;
     let mut total_bytes = 0usize;
     let started = Event::Started {
-        context: json!({"route": "left", "greeting": "こんにちは 🌍 café"}),
+        context: Rc::new(json!({"route": "left", "greeting": "こんにちは 🌍 café"})),
         entry: None,
         execution: 1,
         max_executions: 1,
@@ -129,7 +130,7 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
             && token.edge.get() == 0
             && token.from == firing
             && token.generation == 0
-            && token.payload == expected_payload)
+            && *token.payload == expected_payload)
     }) {
         return Err(format!(
             "route did not emit mapped token: {:?}",
@@ -237,7 +238,7 @@ fn selected_bad_map_records_evaluation_and_emits_null() -> Result<(), String> {
     let (next, _) = apply(
         state,
         Event::Started {
-            context: json!({"route": "left"}),
+            context: Rc::new(json!({"route": "left"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -316,7 +317,7 @@ fn selected_bad_map_records_evaluation_and_emits_null() -> Result<(), String> {
         ));
     }
     if !out.records.iter().any(
-        |record| matches!(record, Record::Emitted { token, .. } if token.payload == json!(null)),
+        |record| matches!(record, Record::Emitted { token, .. } if *token.payload == json!(null)),
     ) {
         return Err(format!("expected null mapped payload: {:?}", out.records));
     }
@@ -336,7 +337,7 @@ fn empty_group_route_is_accepted_without_invalid_routing() -> Result<(), String>
     let (next, _) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -413,7 +414,7 @@ fn empty_progress_value_is_recorded() -> Result<(), String> {
     let (next, _) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

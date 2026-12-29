@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId, ScopeId};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn cleanup_graph(
     condition: &str,
@@ -26,7 +27,7 @@ fn started(state: State, out: Out) -> (State, Out) {
     apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: Some(NodeId::new(0)),
             execution: 0,
             max_executions: 32,
@@ -216,7 +217,7 @@ fn cancelled_cleanup_condition_can_read_scope_cancelled() -> Result<(), String> 
             attempt: 1
         }]
     );
-    let (state, out) = apply(
+    let (_state, out) = apply(
         state,
         Event::Admitted {
             firing: Some(FiringId::new(2)),
@@ -226,7 +227,7 @@ fn cancelled_cleanup_condition_can_read_scope_cancelled() -> Result<(), String> 
         out,
     );
     no_errors(&out)?;
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, inputs, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.len() == 1 && inputs[0].payload == json!({"value": 7}) && *config == json!({}))));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, inputs, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.len() == 1 && *inputs[0].payload == json!({"value": 7}) && **config == json!({}))));
     Ok(())
 }
 
@@ -300,7 +301,7 @@ fn cancelled_cleanup_with_true_condition_starts_at_boundary() -> Result<(), Stri
             attempt: 1
         }]
     );
-    let (state, out) = apply(
+    let (_state, out) = apply(
         state,
         Event::Admitted {
             firing: Some(FiringId::new(2)),
@@ -310,6 +311,6 @@ fn cancelled_cleanup_with_true_condition_starts_at_boundary() -> Result<(), Stri
         out,
     );
     no_errors(&out)?;
-    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, inputs, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.len() == 1 && inputs[0].payload == json!("work-result") && *config == json!({}))));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing, node, inputs, config, .. } if *firing == FiringId::new(2) && *node == NodeId::new(1) && inputs.len() == 1 && *inputs[0].payload == json!("work-result") && **config == json!({}))));
     Ok(())
 }

@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Scope};
 use scarlett_flow::ids::{FiringId, ScopeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut graph = Graph {
@@ -34,7 +35,7 @@ fn max_execution_boundary_blocks_restart_without_next_execution() -> Result<(), 
     let (state, out) = step(
         state,
         Event::Started {
-            context: json!({"request":"boundary"}),
+            context: Rc::new(json!({"request":"boundary"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -43,7 +44,7 @@ fn max_execution_boundary_blocks_restart_without_next_execution() -> Result<(), 
     assert_eq!(
         out.records,
         vec![Record::Host(Event::Started {
-            context: json!({"request":"boundary"}),
+            context: Rc::new(json!({"request":"boundary"})),
             entry: None,
             execution: 1,
             max_executions: 1,

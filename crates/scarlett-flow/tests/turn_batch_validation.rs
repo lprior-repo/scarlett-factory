@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut root = Node::new("root");
@@ -45,7 +46,7 @@ fn awaiting_route() -> Result<State, String> {
     let (state, _) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({"request":"batch-validation"}),
+            context: Rc::new(json!({"request":"batch-validation"})),
             entry: None,
             execution: 1,
             max_executions: 1,

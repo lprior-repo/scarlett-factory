@@ -1,12 +1,13 @@
 use scarlett_flow::check;
 use scarlett_flow::graph::{Graph, Node, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph_with(kind: &str, config: serde_json::Value) -> Graph {
     let mut graph = Graph::default();
     graph.nodes.push(Node {
         kind: kind.to_owned(),
-        config,
+        config: Rc::new(config),
         ..Node::new("step")
     });
     graph.entries.push(NodeId::new(0));
@@ -147,7 +148,7 @@ fn noop_preserves_deep_json_and_secret_reference() {
     let checked = graph_with("noop", preserved_config());
 
     assert!(codes(checked).is_empty());
-    assert_eq!(graph.nodes[0].config, preserved_config());
+    assert_eq!(&*graph.nodes[0].config, &preserved_config());
 }
 
 #[test]

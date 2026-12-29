@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Graph, Node, NodeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -18,7 +19,7 @@ fn begin() -> Result<(scarlett_flow::engine::State, Out), String> {
     Ok(apply(
         state,
         Event::Started {
-            context: json!({"request":"x"}),
+            context: Rc::new(json!({"request":"x"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -33,7 +34,7 @@ fn skipped_attempt_routes_without_starting_a_worker() -> Result<(), String> {
     assert_eq!(
         out.records.first(),
         Some(&Record::Host(Event::Started {
-            context: json!({"request":"x"}),
+            context: Rc::new(json!({"request":"x"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -80,8 +81,8 @@ fn skipped_attempt_routes_without_starting_a_worker() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(0))
-            .map(|result| result.output.clone()),
-        Some(json!({"why":"policy"}))
+            .map(|result| &*result.output),
+        Some(&json!({"why":"policy"}))
     );
     let (state, out) = apply(
         state,

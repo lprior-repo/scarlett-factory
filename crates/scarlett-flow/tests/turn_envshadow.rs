@@ -1,21 +1,22 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut loop_node = Node::new("loop");
     loop_node.join = Join::Any;
     loop_node.max_firings = 2;
-    loop_node.config = json!({
+    loop_node.config = Rc::new(json!({
         "previous_output": "${{ nodes.loop.output }}",
         "previous_kv": "${{ kv.marker }}",
         "missing": "${{ nodes.ghost.output }}"
-    });
+    }));
     let mut finish = Node::new("finish");
-    finish.config = json!({
+    finish.config = Rc::new(json!({
         "last_output": "${{ nodes.loop.output }}",
         "last_kv": "${{ kv.marker }}",
         "missing": "${{ nodes.ghost.output }}"
-    });
+    }));
     let mut back = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(0));
     back.back = true;
     back.when = Some("generation == 0".to_owned());
@@ -67,7 +68,7 @@ fn start_step(
                 ..
             },
         ] => {
-            if *node != NodeId::new(0) || *generation > 1 || *config != expected_config {
+            if *node != NodeId::new(0) || *generation > 1 || &**config != &expected_config {
                 return Err(format!("unexpected loop start: {out:?}"));
             }
             *firing
@@ -119,7 +120,7 @@ fn loop_reentry_lazily_projects_previous_result_and_final_visibility() -> Result
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -233,8 +234,8 @@ fn loop_reentry_lazily_projects_previous_result_and_final_visibility() -> Result
             assert_eq!(*generation, 1);
             assert_eq!(*scope, ScopeId::new(0));
             assert_eq!(
-                *config,
-                json!({
+                &**config,
+                &json!({
                     "last_output": {"value": "second"},
                     "last_kv": "second-kv",
                     "missing": null
@@ -278,8 +279,8 @@ fn loop_reentry_lazily_projects_previous_result_and_final_visibility() -> Result
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| result.output.clone()),
-        Some(json!({"terminal": "second"}))
+            .map(|result| Rc::clone(&result.output)),
+        Some(Rc::new(json!({"terminal": "second"})))
     );
     Ok(())
 }
@@ -290,7 +291,7 @@ fn inner_scope_shadows_outer_binding_of_same_name() -> Result<(), String> {
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -369,8 +370,8 @@ fn inner_scope_shadows_outer_binding_of_same_name() -> Result<(), String> {
         [Command::Acquire(_), Command::Start { firing, config, .. }]
         | [Command::Start { firing, config, .. }] => {
             assert_eq!(
-                *config,
-                json!({
+                &**config,
+                &json!({
                     "last_output": {"value": "inner"},
                     "last_kv": "inner-marker",
                     "missing": null

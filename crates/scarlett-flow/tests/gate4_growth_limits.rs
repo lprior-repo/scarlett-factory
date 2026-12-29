@@ -211,7 +211,7 @@ fn deeply_nested_new_config_is_rejected_atomically() {
         config = serde_json::Value::Array(vec![config]);
     }
     let mut adversarial = node("adversarial-config");
-    adversarial.config = config;
+    adversarial.config = std::rc::Rc::new(config);
 
     let mut growth = Growth::default();
     growth.nodes.push(node("valid-prefix"));

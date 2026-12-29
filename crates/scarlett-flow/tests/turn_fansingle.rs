@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::FiringId;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn node(name: &str) -> Node {
     Node::new(name)
@@ -59,7 +60,7 @@ fn finish(
 #[test]
 fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> {
     let mut source = node("source");
-    source.config = json!({"item": "${{ item }}", "index": "${{ index }}"});
+    source.config = Rc::new(json!({"item": "${{ item }}", "index": "${{ index }}"}));
     source.fanout = Some(Fanout {
         items: "params.items".to_owned(),
         until: None,
@@ -69,7 +70,7 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut join = node("join");
     join.join = Join::All;
-    join.config = json!({"seen": "${{ inputs }}"});
+    join.config = Rc::new(json!({"seen": "${{ inputs }}"}));
     let graph = Graph {
         nodes: vec![source, join],
         edges: vec![edge(0, 0, 1)],
@@ -81,7 +82,7 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["red", "green", "blue"]}}),
+            context: Rc::new(json!({"params": {"items": ["red", "green", "blue"]}})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -102,7 +103,7 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
             decision: Admission::Admit,
         },
     );
-    assert!(expanded.records.iter().any(|record| matches!(record, Record::Expanded { node, items, .. } if *node == NodeId::new(0) && *items == json!(["red", "green", "blue"]))));
+    assert!(expanded.records.iter().any(|record| matches!(record, Record::Expanded { node, items, .. } if *node == NodeId::new(0) && **items == json!(["red", "green", "blue"]))));
     let firings: Vec<FiringId> = expanded
         .commands
         .iter()
@@ -126,7 +127,7 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
             },
         );
         let expected = json!({"item": item, "index": position});
-        let has_start = out.commands.iter().any(|command| matches!(command, Command::Start { firing: actual, inputs, config, .. } if *actual == firing && inputs.iter().any(|token| token.payload.is_null()) && *config == expected));
+        let has_start = out.commands.iter().any(|command| matches!(command, Command::Start { firing: actual, inputs, config, .. } if *actual == firing && inputs.iter().any(|token| token.payload.is_null()) && **config == expected));
         assert!(has_start);
         if position == 0 {
             assert!(matches!(
@@ -136,7 +137,7 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
         } else {
             assert!(matches!(out.commands.as_slice(), [Command::Start { .. }]));
         }
-        let running = start_step(admitted, firing, expected.clone());
+        let running = start_step(admitted, firing, expected.to_owned());
         let (resolved, finished_out) = finish(running, firing, expected);
         assert!(
             finished_out
@@ -222,7 +223,7 @@ fn fanout_accepts_a_single_item_at_the_lower_boundary() -> Result<(), String> {
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": ["only"]}}),
+            context: Rc::new(json!({"params": {"items": ["only"]}})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -243,7 +244,7 @@ fn fanout_accepts_a_single_item_at_the_lower_boundary() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    assert!(expanded.records.iter().any(|record| matches!(record, Record::Expanded { node, items, .. } if *node == NodeId::new(0) && *items == json!(["only"]))));
+    assert!(expanded.records.iter().any(|record| matches!(record, Record::Expanded { node, items, .. } if *node == NodeId::new(0) && **items == json!(["only"]))));
     assert!(matches!(
         expanded.commands.as_slice(),
         [Command::Admit {

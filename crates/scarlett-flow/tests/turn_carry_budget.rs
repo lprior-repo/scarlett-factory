@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Join, Node, NodeId};
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut entry = Node::new("entry");
@@ -34,7 +35,7 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
 
 fn carry_start(prior: BTreeMap<NodeId, u32>) -> Event {
     Event::StartedWithCounts {
-        context: json!({"request": "carry-budget"}),
+        context: Rc::new(json!({"request": "carry-budget"})),
         entry: Some(NodeId::new(0)),
         execution: 1,
         max_executions: 1,
@@ -212,7 +213,7 @@ fn ordinary_and_duplicate_start_do_not_reset_carried_counters() -> Result<(), St
     let (state, ordinary) = apply_event(
         state,
         Event::Started {
-            context: json!({"request": "ordinary"}),
+            context: Rc::new(json!({"request": "ordinary"})),
             entry: Some(NodeId::new(0)),
             execution: 2,
             max_executions: 1,
@@ -227,7 +228,7 @@ fn ordinary_and_duplicate_start_do_not_reset_carried_counters() -> Result<(), St
     let (state, duplicate) = apply_event(
         state,
         Event::StartedWithCounts {
-            context: json!({"request": "duplicate"}),
+            context: Rc::new(json!({"request": "duplicate"})),
             entry: Some(NodeId::new(0)),
             execution: 3,
             max_executions: 1,

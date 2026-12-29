@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
 
@@ -31,7 +33,7 @@ fn admitted_running() -> Result<(State, FiringId), String> {
     let (state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request":"cancel-backoff"}),
+            context: Rc::new(json!({"request":"cancel-backoff"})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,
@@ -83,7 +85,7 @@ fn cancellation_mid_backoff_routes_cancelled_and_ignores_one_elapsed() -> Result
     let (mut state, out) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({"request":"cancel-backoff"}),
+            context: Rc::new(json!({"request":"cancel-backoff"})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,
@@ -151,7 +153,7 @@ fn cancellation_mid_backoff_routes_cancelled_and_ignores_one_elapsed() -> Result
     assert!(out.records.iter().any(|record| matches!(
         record,
         Record::Host(Event::Finished { firing: id, attempt: 1, outcome })
-            if *id == firing && outcome.output == json!({"code":"temporary"})
+            if *id == firing && *outcome.output == json!({"code":"temporary"})
     )));
 
     let (next, out) = apply_event(state, Event::Cancel(Target::Root));
@@ -212,7 +214,7 @@ fn cancelled_routing_is_terminal_and_rejects_a_second_finish() -> Result<(), Str
     let (mut state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: Some(NodeId::new(0)),
             execution: 1,
             max_executions: 1,
@@ -452,7 +454,7 @@ fn retry_attempt_limit_does_not_schedule_a_third_attempt() -> Result<(), String>
     assert!(out.records.iter().any(|record| matches!(
         record,
         Record::Host(Event::Finished { firing: id, attempt: 2, outcome })
-            if *id == firing && outcome.output == json!({"code":"permanent"})
+            if *id == firing && *outcome.output == json!({"code":"permanent"})
     )));
     Ok(())
 }

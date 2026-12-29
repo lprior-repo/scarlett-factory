@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<CheckedGraph, String> {
     let mut first = Node::new("first");
@@ -25,7 +26,7 @@ fn boot() -> Result<State, String> {
     let (state, out) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -201,7 +202,7 @@ fn unknown_and_idle_scope_notices_are_log_only() -> Result<(), String> {
     let (state, _) = apply(
         start(checked()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -257,7 +258,7 @@ fn scope_failure_notice_during_retry_does_not_cancel_retry() -> Result<(), Strin
     let (state, out) = apply(
         start(retry_checked()?),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -424,7 +425,7 @@ fn late_scope_failure_preserves_running_work() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(0))
-            .map(|result| &result.output),
+            .map(|result| Rc::as_ref(&result.output)),
         Some(&json!({"running": true}))
     );
     let state = apply(
@@ -462,7 +463,7 @@ fn late_scope_failure_preserves_running_work() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| &result.output),
+            .map(|result| Rc::as_ref(&result.output)),
         Some(&json!({"second": true}))
     );
     let (state, out) = apply(

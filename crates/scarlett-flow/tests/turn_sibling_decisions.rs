@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 #[test]
 fn future_epoch_does_not_consume_pending_sibling_admissions() -> Result<(), String> {
@@ -14,7 +15,7 @@ fn future_epoch_does_not_consume_pending_sibling_admissions() -> Result<(), Stri
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

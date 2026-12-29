@@ -3,6 +3,7 @@ use scarlett_flow::engine::{apply, start, Command, Event, Out, Record};
 use scarlett_flow::graph::{Edge, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn fan_graph(limit: u32) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -38,7 +39,7 @@ fn start_run(
     let (state, out) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"items": items}}),
+            context: Rc::new(json!({"params": {"items": items}})),
             entry: None,
             execution: 0,
             max_executions: 1,

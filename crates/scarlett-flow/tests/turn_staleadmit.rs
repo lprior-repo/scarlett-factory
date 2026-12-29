@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{FiringId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut first = Node::new("first");
@@ -33,7 +34,7 @@ fn started() -> Result<(State, Out), String> {
     Ok(apply(
         start(graph),
         Event::Started {
-            context: json!({"case":"stale-admit"}),
+            context: Rc::new(json!({"case":"stale-admit"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -99,9 +100,9 @@ fn late_admit_after_group_kill_is_typed_and_cannot_start_killed_scope() -> Resul
                     edge: EdgeId::new(u32::MAX - 1),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             },
         ]
     );

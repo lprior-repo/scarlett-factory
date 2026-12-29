@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::Rc;
 
 fn valid(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) -> bool {
     let Some(firing) = s.firing(id) else {
@@ -90,11 +91,11 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
     {
         final_outcome = Outcome {
             status: Status::PartialSuccess,
-            output: final_outcome.output.clone(),
-            class: final_outcome.class.clone(),
-            kv: final_outcome.kv.clone(),
-            message: final_outcome.message.clone(),
-            metrics: final_outcome.metrics.clone(),
+            output: Rc::clone(&final_outcome.output),
+            class: final_outcome.class.as_ref().map(String::from),
+            kv: final_outcome.kv.iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect(),
+            message: final_outcome.message.as_ref().map(String::from),
+            metrics: final_outcome.metrics.to_owned(),
             original: Some(Box::new(final_outcome)),
         };
     }
@@ -155,7 +156,7 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
         firing.stage = Stage::Admitting;
         firing.started = false;
         firing.outcome = None;
-        firing.config = config;
+        firing.config = Rc::new(config);
     }
     o.commands.push(Command::Admit {
         firing: Some(id),
@@ -270,13 +271,13 @@ fn record_final(
     s.completed.push(id);
     if !outcome.kv.is_empty() {
         for (key, value) in &outcome.kv {
-            s.kv.insert(key.clone(), value.clone());
+            s.kv.insert(key.to_owned(), value.to_owned());
         }
     }
     if let Some(slot) = s.slots.get_mut(node_id.as_usize()) {
         slot.result = Some(NodeResult {
             status: outcome.status,
-            output: outcome.output.clone(),
+            output: Rc::clone(&outcome.output),
             generation,
             attempts: attempt,
         });

@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::Rc;
 
 fn same_band(s: &State, source: NodeId, target: NodeId) -> bool {
     let Some(source_slot) = s.slots.get(source.as_usize()) else {
@@ -12,10 +13,10 @@ fn same_band(s: &State, source: NodeId, target: NodeId) -> bool {
         && source_slot.copy == target_slot.copy
 }
 
-fn output(s: &State, id: FiringId) -> Result<Value, ErrorKind> {
+fn output(s: &State, id: FiringId) -> Result<Rc<Value>, ErrorKind> {
     s.firing(id)
         .and_then(|firing| firing.outcome.as_ref())
-        .map(|outcome| outcome.output.clone())
+        .map(|outcome| Rc::clone(&outcome.output))
         .ok_or(ErrorKind::UnknownFiring)
 }
 
@@ -173,10 +174,10 @@ fn emit_inner(s: &mut State, id: FiringId, _group: u32, edge: Option<EdgeId>, o:
     let back = edge_value.back;
     let unmapped = edge_value.map.is_none();
     let mut payload = match mapped {
-        Some(Ok(mapped)) => mapped,
+        Some(Ok(mapped)) => Rc::new(mapped),
         Some(Err(kind)) => {
             s.error(kind, o);
-            Value::Null
+            Rc::new(Value::Null)
         }
         None => {
             let Ok(payload) = output(s, id) else {
@@ -189,7 +190,7 @@ fn emit_inner(s: &mut State, id: FiringId, _group: u32, edge: Option<EdgeId>, o:
     if unmapped {
         if let Some(band) = firing_band {
             if !same_band(s, source_node, to) && s.bands.get(band).is_some() {
-                payload = serde_json::json!({"index": firing_copy, "value": payload});
+                payload = Rc::new(serde_json::json!({"index": firing_copy, "value": payload}));
             }
         }
     }

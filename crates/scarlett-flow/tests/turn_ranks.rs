@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn rank_graph(rule: Rule, edges: Vec<Edge>) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -21,7 +22,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     let (next, out) = apply(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 0,
             max_executions: 32,
@@ -124,7 +125,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     );
     assert_eq!(
         next.result(NodeId::new(0))
-            .map(|value| &value.output),
+            .map(|value| &*value.output),
         Some(&json!({"answer": 7}))
     );
     let applied = routed
@@ -159,7 +160,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Emitted { token, .. } => Some(&token.payload),
+            Record::Emitted { token, .. } => Some(&*token.payload),
             _ => None,
         })
         .ok_or_else(|| "routing emitted no child token".to_owned())?;

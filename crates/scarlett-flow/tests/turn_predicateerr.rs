@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut source = Node::new("source");
@@ -33,7 +34,7 @@ fn runtime_predicate_error_records_failure_and_routes_without_starting_attempt()
     let (state, out) = apply_event(
         state,
         Event::Started {
-            context: json!({"params": {"divisor": 0}}),
+            context: Rc::new(json!({"params": {"divisor": 0}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -163,7 +164,7 @@ fn empty_context_records_predicate_evaluation_failure() -> Result<(), String> {
     let (state, _) = apply_event(
         state,
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,

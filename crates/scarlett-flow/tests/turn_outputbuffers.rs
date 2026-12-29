@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId, limits::MAX_PAYLOAD_BYTES};
 use serde_json::json;
+use std::rc::Rc;
 
 #[test]
 fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Result<(), String> {
@@ -10,7 +11,7 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
     let checked = check(graph).map_err(|_| "fixture graph rejected".to_owned())?;
     let mut state = start(checked);
     let started = Event::Started {
-        context: json!({"request":"first"}),
+        context: Rc::new(json!({"request":"first"})),
         entry: None,
         execution: 1,
         max_executions: 32,
@@ -28,7 +29,7 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
     assert_eq!(
         out.records,
         vec![Record::Host(Event::Started {
-            context: json!({"request":"first"}),
+            context: Rc::new(json!({"request":"first"})),
             entry: None,
             execution: 1,
             max_executions: 32,
@@ -64,7 +65,7 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
                 edge: EdgeId::new(u32::MAX),
                 from: FiringId::new(0),
                 generation: 0,
-                payload: json!(null),
+                payload: Rc::new(json!(null)),
             },
         }
     );
@@ -105,9 +106,9 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: json!(null),
+                    payload: Rc::new(json!(null)),
                 }],
-                config: json!({}),
+                config: Rc::new(json!({})),
             },
         ]
     );
@@ -124,7 +125,7 @@ fn oversized_started_payload_recycles_output_without_start_or_retained_data() ->
     let checked = check(graph).map_err(|_| "fixture graph rejected".to_owned())?;
     let state = start(checked);
     let started = Event::Started {
-        context: json!({"oversized": "x".repeat(MAX_PAYLOAD_BYTES + 1)}),
+        context: Rc::new(json!({"oversized": "x".repeat(MAX_PAYLOAD_BYTES + 1)})),
         entry: None,
         execution: 1,
         max_executions: 32,
@@ -164,7 +165,7 @@ fn output_buffer_rejects_excess_payload_at_existing_limit() -> Result<(), String
     let checked = check(graph).map_err(|_| "fixture graph rejected".to_owned())?;
     let state = start(checked);
     let started = Event::Started {
-        context: json!({"oversized": "x".repeat(MAX_PAYLOAD_BYTES + 1)}),
+        context: Rc::new(json!({"oversized": "x".repeat(MAX_PAYLOAD_BYTES + 1)})),
         entry: None,
         execution: 1,
         max_executions: 32,

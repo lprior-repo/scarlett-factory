@@ -80,7 +80,7 @@ fn reused_name_in_later_growth_rejects_without_partial_rebinding(
     let mut live = live_graph()?;
     live.grow(nested_growth())
         .map_err(|issues| format!("{issues:?}"))?;
-    let before_graph = live.graph().clone();
+    let before_graph = live.graph().to_owned();
     let before_counters = live.counters();
     let before_active = [
         live.active(NodeId::new(0)),

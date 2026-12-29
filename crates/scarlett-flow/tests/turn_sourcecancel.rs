@@ -3,6 +3,7 @@ use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Join, Node, NodeId, Scope};
 use scarlett_flow::ids::{EdgeId, FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph() -> Graph {
     let mut a = Node::new("a");
@@ -34,7 +35,7 @@ fn begin() -> Result<State, String> {
     let (state, out) = apply(
         start(checked),
         Event::Started {
-            context: json!({"request": "source-cancel"}),
+            context: Rc::new(json!({"request": "source-cancel"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -170,7 +171,7 @@ fn cancelled_source_marks_all_join_cancelled_routes_without_admission() -> Resul
         .result(NodeId::new(2))
         .ok_or_else(|| "cancelled join result missing".to_owned())?;
     assert_eq!(result.status, Status::Cancelled);
-    assert_eq!(result.output, json!(null));
+    assert_eq!(&*result.output, &json!(null));
     let (state, routed) = apply(
         state,
         Event::Routed {

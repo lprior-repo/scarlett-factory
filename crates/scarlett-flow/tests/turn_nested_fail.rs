@@ -5,6 +5,7 @@ use scarlett_flow::engine::{
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
 use scarlett_flow::ids::FiringId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph(body_tolerates_failure: bool) -> Result<scarlett_flow::CheckedGraph, String> {
     let mut outer = Node::new("outer");
@@ -115,14 +116,14 @@ fn nested_body_fixtures(
     let (state, _) = apply(
         state,
         Event::Started {
-            context: json!({"params": {"outer": ["a", "b"], "inner": ["x", "y"]}}),
+            context: Rc::new(json!({"params": {"outer": ["a", "b"], "inner": ["x", "y"]}})),
             entry: None,
             execution: 0,
             max_executions: 1,
         },
         Out::default(),
     );
-    let (state, mut out) = admitted(state, None);
+    let (state, out) = admitted(state, None);
     let outer = out
         .commands
         .iter()
@@ -154,7 +155,7 @@ fn nested_body_fixtures(
         (
             owned,
             copies.len() == 2 && copies[0] != copies[1] && copies[0][0] != copies[1][0],
-            *outer_items == json!(["a", "b"]),
+            **outer_items == json!(["a", "b"]),
         )
     };
     assert!(expanded_ok);
@@ -192,7 +193,7 @@ fn nested_body_fixtures(
             _ => None,
         })
         .ok_or_else(|| "inner expansion missing".to_owned())?;
-    assert_eq!(inner_items, &json!(["x", "y"]));
+    assert_eq!(&**inner_items, &json!(["x", "y"]));
     assert_eq!(inner_expansion.len(), 2);
     assert_ne!(inner_expansion[0], inner_expansion[1]);
     assert_ne!(inner_expansion[0][0], inner_expansion[1][0]);

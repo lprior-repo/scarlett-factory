@@ -70,7 +70,7 @@ fn graph_from(input: Input) -> Result<Graph, String> {
     let mut ids = BTreeMap::new();
     for (index, name) in input.nodes.iter().enumerate() {
         if ids
-            .insert(name.clone(), NodeId::new(index as u32))
+            .insert(name.to_owned(), NodeId::new(index as u32))
             .is_some()
         {
             return Err(format!("duplicate node name {name}"));
@@ -79,7 +79,7 @@ fn graph_from(input: Input) -> Result<Graph, String> {
         if scope >= input.scope_count {
             return Err(format!("node {name} has unknown scope {scope}"));
         }
-        let mut node = Node::new(name.clone());
+        let mut node = Node::new(name.to_owned());
         node.scope = ScopeId::new(scope);
         graph.nodes.push(node);
     }
@@ -180,7 +180,7 @@ fn run(path: &str) -> io::Result<bool> {
                 "connected" | "duplicate-entry" | "unreachable"
             )
         {
-            *excluded.entry(case.family.clone()).or_default() += 1;
+            *excluded.entry(case.family.to_owned()).or_default() += 1;
             println!(
                 "{}",
                 serde_json::json!({"id": case.id, "excluded": true, "reason": "unsupported case"})

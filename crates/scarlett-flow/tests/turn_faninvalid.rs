@@ -5,6 +5,7 @@ use scarlett_flow::{
     ids::{EdgeId, FiringId, NodeId},
 };
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 fn graph(items: &str) -> Graph {
     let mut fan = Node::new("fan");
@@ -38,7 +39,7 @@ fn expand_error(items: &str, value: Value, kind: ErrorKind) {
     let (state, out) = apply(
         initial,
         Event::Started {
-            context: json!({"params":{"items": value}}),
+            context: Rc::new(json!({"params":{"items": value}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -177,7 +178,7 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
     let (state, _) = apply(
         start(checked),
         Event::Started {
-            context: json!({"params": {"items": []}}),
+            context: Rc::new(json!({"params": {"items": []}})),
             entry: None,
             execution: 1,
             max_executions: 1,

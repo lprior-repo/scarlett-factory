@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Map, json};
+use std::rc::Rc;
 
 fn checked_graph() -> Result<CheckedGraph, String> {
     let mut graph = Graph::default();
@@ -16,7 +17,7 @@ fn checked_graph() -> Result<CheckedGraph, String> {
 
 fn start_event() -> Event {
     Event::Started {
-        context: json!({"request": "final-outcome"}),
+        context: Rc::new(json!({"request": "final-outcome"})),
         entry: None,
         execution: 1,
         max_executions: 1,
@@ -71,7 +72,7 @@ fn final_outcome() -> Outcome {
 
 #[test]
 fn duplicate_final_submission_keeps_published_outcome() -> Result<(), String> {
-    let (state, out) = apply(start(checked_graph()?), start_event(), Out::default());
+    let (state, _out) = apply(start(checked_graph()?), start_event(), Out::default());
     let (state, out) = apply(
         state,
         Event::Admitted {
@@ -246,7 +247,7 @@ fn final_result_outcome_is_published_only_after_final_attempt_and_routing() -> R
         .ok_or_else(|| "missing final result".to_owned())?;
     assert_eq!(result.status, Status::Failure);
     assert_eq!(result.attempts, 2);
-    assert_eq!(result.output, json!({"error": "permanent"}));
+    assert_eq!(&*result.output, &json!({"error": "permanent"}));
     assert_eq!(state.kv().get("final_key"), Some(&json!("final-value")));
     Ok(())
 }

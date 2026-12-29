@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
@@ -23,14 +24,14 @@ fn stale_block_attempt_is_rejected_before_valid_block_reply() -> Result<(), Stri
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request":"stale-block"}),
+            context: Rc::new(json!({"request":"stale-block"})),
             entry: None,
             execution: 1,
             max_executions: 1,
         },
         Out::default(),
     );
-    let (state, out) = apply(
+    let (state, _out) = apply(
         state,
         Event::Admitted {
             firing: None,
@@ -78,7 +79,7 @@ fn stale_block_attempt_is_rejected_before_valid_block_reply() -> Result<(), Stri
         .ok_or_else(|| "missing outcome".to_owned())?;
     assert_eq!(outcome.class.as_deref(), Some("admission_blocked"));
     assert_eq!(outcome.message.as_deref(), Some("valid reason"));
-    assert_eq!(outcome.output, json!(null));
+    assert_eq!(&*outcome.output, &json!(null));
     assert_eq!(state.errors(), &[ErrorKind::UnknownDecision, ErrorKind::AdmissionBlocked]);
     Ok(())
 }
@@ -88,14 +89,14 @@ fn empty_block_reason_is_preserved_in_valid_block_reply() -> Result<(), String> 
     let (state, out) = apply(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"request":"empty-block"}),
+            context: Rc::new(json!({"request":"empty-block"})),
             entry: None,
             execution: 1,
             max_executions: 1,
         },
         Out::default(),
     );
-    let (state, out) = apply(
+    let (state, _out) = apply(
         state,
         Event::Admitted {
             firing: None,
@@ -125,6 +126,6 @@ fn empty_block_reason_is_preserved_in_valid_block_reply() -> Result<(), String> 
         .ok_or_else(|| "missing outcome".to_owned())?;
     assert_eq!(outcome.class.as_deref(), Some("admission_blocked"));
     assert_eq!(outcome.message.as_deref(), Some(""));
-    assert_eq!(outcome.output, json!(null));
+    assert_eq!(&*outcome.output, &json!(null));
     Ok(())
 }

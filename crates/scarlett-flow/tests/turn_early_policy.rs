@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use scarlett_flow::{check, engine::*, graph::*};
 use serde_json::json;
 
@@ -16,7 +18,7 @@ fn started() -> Result<(State, Out), String> {
     Ok(apply(
         start(checked_graph()?),
         Event::Started {
-            context: json!({"case": "early-policy"}),
+            context: Rc::new(json!({"case": "early-policy"})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -139,7 +141,10 @@ fn root_cancel_during_run_admission_skip_success_finishes_cancelled() -> Result<
         Event::Admitted {
             firing: None,
             attempt: 0,
-            decision: Admission::Skip(Outcome::new(Status::Success, json!({"skipped": true}))),
+            decision: Admission::Skip(Outcome::new(
+                Status::Success,
+                json!({"skipped": true}),
+            )),
         },
         Out::default(),
     );

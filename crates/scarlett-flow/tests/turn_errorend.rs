@@ -5,11 +5,12 @@ use scarlett_flow::{
     ids::{EdgeId, FiringId, ScopeId},
 };
 use serde_json::json;
+use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut graph = Graph::default();
     let mut node = Node::new("entry");
-    node.config = json!({"value": "${{ params.value }}"});
+    node.config = Rc::new(json!({"value": "${{ params.value }}"}));
     graph.nodes = vec![node];
     graph.entries = vec![NodeId::new(0)];
     check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))
@@ -17,7 +18,7 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
 
 fn started(context: serde_json::Value) -> Event {
     Event::Started {
-        context,
+        context: Rc::new(context),
         entry: None,
         execution: 4,
         max_executions: 8,
@@ -191,9 +192,9 @@ fn duplicate_started_keeps_original_admission_context_and_terminal_error() -> Re
                     edge: EdgeId::new(u32::MAX),
                     from: FiringId::new(0),
                     generation: 0,
-                    payload: serde_json::Value::Null,
+                    payload: Rc::new(serde_json::Value::Null),
                 }],
-                config: json!({"value": "original"}),
+                config: Rc::new(json!({"value": "original"})),
             },
         ]
     );

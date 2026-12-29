@@ -4,13 +4,14 @@ use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId};
 use scarlett_flow::ids::EdgeId;
 use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use serde_json::json;
+use std::rc::Rc;
 
 const CHUNK_BYTES: usize = 131_065;
 
 fn apply_config(config: serde_json::Value) -> Result<(engine::State, engine::Out), String> {
     let mut graph = Graph::default();
     graph.nodes = vec![Node::new("entry"), Node::new("finish")];
-    graph.nodes[0].config = config;
+    graph.nodes[0].config = Rc::new(config);
     graph.edges = vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))];
     graph.nodes[0].groups = vec![Group::first(vec![graph.edges[0].id])];
     graph.entries = vec![NodeId::new(0)];
@@ -20,7 +21,7 @@ fn apply_config(config: serde_json::Value) -> Result<(engine::State, engine::Out
     let (state, out) = engine::apply(
         state,
         Event::Started {
-            context: json!({"params": {"chunk": "a".repeat(CHUNK_BYTES)}}),
+            context: Rc::new(json!({"params": {"chunk": "a".repeat(CHUNK_BYTES)}})),
             entry: None,
             execution: 0,
             max_executions: 1,
@@ -106,7 +107,7 @@ fn repeated_interpolation_just_under_payload_limit_starts_with_rendered_config()
     assert!(out.commands.iter().any(|command| {
         matches!(
             command,
-            Command::Start { config, .. } if *config == expected
+            Command::Start { config, .. } if **config == expected
         )
     }));
     assert!(state.errors().is_empty());

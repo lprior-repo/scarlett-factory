@@ -1,5 +1,6 @@
 use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn apply_event(state: State, event: Event) -> (State, Out) {
     apply(state, event, Out::default())
@@ -58,11 +59,11 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
     succeeded.groups = vec![Group::first(vec![EdgeId::new(1)])];
     let mut sink = Node::new("sink");
     sink.join = Join::All;
-    sink.config = json!({
+    sink.config = Rc::new(json!({
         "pre_run_status": "${{ status }}",
         "first_payload": "${{ inputs[0] }}",
         "second_payload": "${{ inputs[1] }}"
-    });
+    }));
     let mut failed_edge = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2));
     failed_edge.map = Some("${{ {source: output.source, reason: output.reason} }}".to_owned());
     let mut succeeded_edge = Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2));
@@ -79,7 +80,7 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -154,12 +155,12 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
     assert_eq!(sink_config["second_payload"]["value"], json!(42));
     assert_eq!(sink_inputs.len(), 2);
     assert_eq!(
-        sink_inputs[0].payload,
-        json!({"source":"failed", "reason":"known"})
+        &*sink_inputs[0].payload,
+        &json!({"source":"failed", "reason":"known"})
     );
     assert_eq!(
-        sink_inputs[1].payload,
-        json!({"source":"succeeded", "value":42})
+        &*sink_inputs[1].payload,
+        &json!({"source":"succeeded", "value":42})
     );
 
     let (state, _) = apply_event(
@@ -196,7 +197,7 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
     )));
     assert!(state
         .result(NodeId::new(0))
-        .is_some_and(|result| result.output == json!({"source":"failed", "reason":"known"})));
+        .is_some_and(|result| *result.output == json!({"source":"failed", "reason":"known"})));
     Ok(())
 }
 
@@ -214,7 +215,7 @@ fn duplicate_closed_route_submission_is_rejected_after_finish() -> Result<(), St
     let (state, _) = apply_event(
         start(checked),
         Event::Started {
-            context: json!({}),
+            context: Rc::new(json!({})),
             entry: None,
             execution: 1,
             max_executions: 1,
