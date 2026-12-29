@@ -9,6 +9,7 @@ members = [
     "crates/scarlett-types",
     "crates/ai-deals-core",
     "crates/scarlett-router",
+    "crates/scarlett-flow",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 
@@ -22,14 +23,17 @@ publish = false
 unsafe_code = "forbid"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(flux)'] }
 
+[workspace.lints.clippy]
+await_holding_lock = "warn"
+
 [workspace.dependencies]
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 
 [profile.dev]
-debug = 0
+debug = "line-tables-only"
 
 [profile.test]
-debug = 0
+debug = "line-tables-only"
 
 # The two large crates dominate the release build. Light optimization keeps a
 # rebuild near a minute; dependencies stay fully optimized.
@@ -43,4 +47,19 @@ opt-level = 1
 opt-level = 1
 
 [profile.release.package.scarlett-web]
+opt-level = "s"
+
+[profile.production]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.production.package.scarlett-server]
+opt-level = 3
+
+[profile.production.package.scarlett-runtime]
+opt-level = 3
+
+[profile.production.package.scarlett-web]
 opt-level = "s"

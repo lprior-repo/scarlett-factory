@@ -126,7 +126,11 @@ fn request_url_accepted(request: &Request) -> bool {
         host
     };
     if raw.starts_with("http://") || raw.starts_with("https://") {
-        return validate_target(&raw) && url::Url::parse(&raw).is_ok();
+        let Ok(parsed) = url::Url::parse(&raw) else {
+            return false;
+        };
+        return validate_target(&raw)
+            && valid_host_authority(parsed.host_str().unwrap_or_default(), parsed.port());
     }
     build_url_accepted(&host, &raw)
 }
@@ -174,21 +178,15 @@ fn validate_target(target: &str) -> bool {
 }
 
 fn valid_host(host: &str) -> bool {
-    let (name, port) = match host.split_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (host, None),
+    let Ok(parsed) = url::Url::parse(&format!("http://{host}")) else {
+        return false;
     };
-    let name_ok = !name.is_empty()
-        && name.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
-        });
-    let port_ok = port.is_none_or(|port| {
-        let first = port.as_bytes().first().copied().unwrap_or_default();
-        is_digits(port)
-            && ((matches!(port.len(), 4 | 5) && (b'1'..=b'5').contains(&first))
-                || (port.len() == 4 && (b'6'..=b'9').contains(&first)))
-    });
-    name_ok && port_ok
+    valid_host_authority(parsed.host_str().unwrap_or_default(), parsed.port())
+}
+
+fn valid_host_authority(host: &str, port: Option<u16>) -> bool {
+    let loopback = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1";
+    loopback && port.is_none_or(|port| port > 0)
 }
 
 fn valid_request_url(target: &str) -> bool {

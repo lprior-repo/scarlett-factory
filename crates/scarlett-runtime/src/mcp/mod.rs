@@ -18,7 +18,7 @@ pub use connector_session::{
     ConnectorSessionPorts, ConnectorSessionResult, SessionVisibility, SourceSessionFailure,
     SourceSessionRequest, ensure_connector_session,
 };
-pub use gate::{Refusal, Tenant, bearer_token, check_tenant, select_project};
+pub use gate::{Refusal, Tenant, bearer_token, check_scope, check_tenant, select_project};
 pub use request_plan::{
     ActivityPlan, ActivityViewer, AuditActorProfile, FACTORY_ACTIVITY_EVENT,
     FACTORY_MCP_DESCRIPTION, FACTORY_MCP_INSTRUCTIONS, FACTORY_MCP_OLDER_MODE, McpServerPlan,

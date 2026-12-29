@@ -65,6 +65,9 @@ fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSec
             needs_reencryption: true,
         });
     };
+    if is_envelope_value(&parsed) {
+        return Err(ReadError::InvalidEnvelope);
+    }
     let nested = unwrap_nested(key, &parsed, depth).filter(|value| !value.is_null());
     Ok(ReadSecret {
         value: nested.unwrap_or(parsed),
@@ -115,10 +118,30 @@ fn parse_envelope(encoded: &str) -> Result<Value, ReadError> {
     }
 }
 
+fn is_envelope_value(value: &Value) -> bool {
+    ["keyId", "iv", "ciphertext", "tag"]
+        .iter()
+        .all(|field| value[*field].is_string())
+}
+
+fn envelope_aad(envelope: &Value, id: &str) -> Vec<u8> {
+    let scope = ["tenantId", "orgId", "userId", "providerId", "type"]
+        .iter()
+        .filter_map(|field| value_string(envelope, field).map(|value| format!("{field}={value}")))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("v2|{id}|{scope}").into_bytes()
+}
+
+fn value_string(value: &Value, field: &str) -> Option<&str> {
+    value[field].as_str()
+}
+
 fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadError> {
-    if let Some(id) = envelope["keyId"].as_str()
-        && id != "v1"
-    {
+    let id = envelope["keyId"]
+        .as_str()
+        .ok_or(ReadError::InvalidEnvelope)?;
+    if id != "v1" && !id.starts_with("v2") {
         return Err(ReadError::UnknownKeyId(id.to_owned()));
     }
     let decode = |field: &str| {
@@ -130,8 +153,13 @@ fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadErro
     let iv: [u8; 12] = decode("iv")?.try_into().map_err(|_| ReadError::WrongKey)?;
     let tag: [u8; 16] = decode("tag")?.try_into().map_err(|_| ReadError::WrongKey)?;
     let mut ciphertext = decode("ciphertext")?;
+    let aad = if id == "v1" {
+        Vec::new()
+    } else {
+        envelope_aad(envelope, id)
+    };
     key.0
-        .decrypt_in_place_detached(&Nonce::from(iv), b"", &mut ciphertext, &Tag::from(tag))
+        .decrypt_in_place_detached(&Nonce::from(iv), &aad, &mut ciphertext, &Tag::from(tag))
         .map_err(|_| ReadError::WrongKey)?;
     serde_json::from_str(&String::from_utf8_lossy(&ciphertext)).map_err(|_| ReadError::WrongKey)
 }

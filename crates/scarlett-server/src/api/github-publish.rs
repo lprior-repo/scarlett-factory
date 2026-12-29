@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -80,12 +81,26 @@ impl WriteAccess<'_> {
         }
         let remote = format!("{}/{slug}.git", self.git);
         let encoded = STANDARD.encode(format!("x-access-token:{}", self.token));
+        let mut git_config = match tempfile::Builder::new()
+            .prefix("scarlett-git-")
+            .tempfile_in(dir)
+        {
+            Ok(file) => file,
+            Err(_) => return false,
+        };
+        let config =
+            format!("[http \"{remote}\"]\n\textraHeader = Authorization: Basic {encoded}\n");
+        if git_config.write_all(config.as_bytes()).is_err() || git_config.flush().is_err() {
+            return false;
+        }
+        let config_path = git_config.path().to_owned();
         Command::new("/usr/bin/timeout")
             .current_dir(dir)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", "/nonexistent")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", &config_path)
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env(
@@ -95,12 +110,6 @@ impl WriteAccess<'_> {
                 } else {
                     "http"
                 },
-            )
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", format!("http.{remote}.extraHeader"))
-            .env(
-                "GIT_CONFIG_VALUE_0",
-                format!("Authorization: Basic {encoded}"),
             )
             .args([
                 "--kill-after=2s",

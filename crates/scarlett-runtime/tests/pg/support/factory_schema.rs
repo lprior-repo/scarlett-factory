@@ -88,9 +88,25 @@ fn validate_disposable_test_url(
     Ok(url.to_owned())
 }
 
+fn should_fail_closed_missing_pg_url(ci: bool, require_env: bool, feature_enabled: bool) -> bool {
+    ci || require_env || feature_enabled
+}
+
 pub fn disposable_test_url() -> Result<String, Box<dyn Error>> {
     let opt_in = std::env::var("SCARLETT_TEST_DISPOSABLE_DB").ok();
     let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
+    if url.is_none()
+        && should_fail_closed_missing_pg_url(
+            std::env::var_os("CI").is_some(),
+            std::env::var("SCARLETT_REQUIRE_PG_TESTS").as_deref() == Ok("1"),
+            cfg!(feature = "require-pg-tests"),
+        )
+    {
+        return Err(io::Error::other(
+            "SCARLETT_PG_TEST_URL is required for PostgreSQL tests in CI or required-test mode",
+        )
+        .into());
+    }
     validate_disposable_test_url(opt_in.as_deref(), url.as_deref())
 }
 
@@ -228,9 +244,17 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::validate_disposable_test_url;
+    use super::{should_fail_closed_missing_pg_url, validate_disposable_test_url};
     use sqlx::PgPool;
     use std::io;
+
+    #[test]
+    fn missing_url_fails_closed_in_ci_or_required_modes() {
+        assert!(!should_fail_closed_missing_pg_url(false, false, false));
+        assert!(should_fail_closed_missing_pg_url(true, false, false));
+        assert!(should_fail_closed_missing_pg_url(false, true, false));
+        assert!(should_fail_closed_missing_pg_url(false, false, true));
+    }
 
     #[test]
     fn disposable_gate_requires_exact_opt_in_before_url_validation() {
