@@ -1,0 +1,264 @@
+use scarlett_runtime::flow::store::{
+    inbox, runs, steps, turn,
+    types::{Lease, Record, Save, ShardLease},
+};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn setup(pool: &PgPool, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
+    let run = runs::start(pool, "inbox-tests", key, "{}", 1, "{}", None).await?;
+    let lease = super::lease(pool, run, "inbox-test-owner").await?;
+    Ok((run, lease))
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn send_to_missing_run_is_ignored() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    assert!(!inbox::send(&db.pool, Uuid::new_v4(), "missing", "{}").await?);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox")
+        .fetch_one(&db.pool)
+        .await?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn duplicate_delivery_is_stored_once() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, _) = setup(&db.pool, "duplicate").await?;
+    assert!(inbox::send(&db.pool, run, "answer-1", "{\"value\":1}").await?);
+    assert!(!inbox::send(&db.pool, run, "answer-1", "{\"value\":1}").await?);
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'answer-1'",
+    )
+    .bind(run)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn gather_preserves_post_start_out_of_order_commits_and_duplicate_contention(
+) -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "ordering-contention").await?;
+    let shard_lease = ShardLease {
+        shard: lease.shard,
+        lease_no: lease.lease_no,
+        owner: lease.owner.clone(),
+    };
+    let (first, second) = tokio::join!(
+        inbox::send(&db.pool, run, "post-start-a", "{\"order\":\"a\"}"),
+        inbox::send(&db.pool, run, "post-start-b", "{\"order\":\"b\"}"),
+    );
+    assert!(first?);
+    assert!(second?);
+    let initial = inbox::gather(&db.pool, &shard_lease, 20).await?;
+    assert!(initial
+        .iter()
+        .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}"));
+    assert!(initial
+        .iter()
+        .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}"));
+    let (duplicate_a, duplicate_b) = tokio::join!(
+        inbox::send(&db.pool, run, "same-key", "{\"winner\":\"a\"}"),
+        inbox::send(&db.pool, run, "same-key", "{\"winner\":\"b\"}"),
+    );
+    assert_ne!(duplicate_a?, duplicate_b?);
+    let later = inbox::gather(&db.pool, &shard_lease, 20).await?;
+    let duplicate_rows = later
+        .iter()
+        .filter(|(id, message)| {
+            *id == run
+                && (message.body == "{\"winner\":\"a\"}" || message.body == "{\"winner\":\"b\"}")
+        })
+        .count();
+    assert_eq!(duplicate_rows, 1);
+    assert!(later
+        .iter()
+        .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}"));
+    assert!(later
+        .iter()
+        .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn public_internal_step_key_cannot_consume_worker_result() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "internal-key").await?;
+    sqlx::query(
+        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body)
+         VALUES ($1, 0, 7, 0, $2, 'cpu', '', 'safe', $3)",
+    )
+    .bind(run)
+    .bind(lease.shard)
+    .bind(super::pack("{}"))
+    .execute(&db.pool)
+    .await?;
+    let claim = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("step claim missing".into()))?;
+    let rejected = inbox::send(&db.pool, run, "step:0:7:0", "{\"spoofed\":true}").await;
+    assert!(matches!(rejected, Err(sqlx::Error::Protocol(_))));
+    let scope_rejected = inbox::send(&db.pool, run, "scope:0:9:1", "{\"spoofed\":true}").await;
+    assert!(matches!(scope_rejected, Err(sqlx::Error::Protocol(_))));
+    assert!(steps::complete(&db.pool, &claim, "{\"worker\":true}").await?);
+    let shard_lease = ShardLease {
+        shard: lease.shard,
+        lease_no: lease.lease_no,
+        owner: lease.owner.clone(),
+    };
+    let gathered = inbox::gather(&db.pool, &shard_lease, 20).await?;
+    let messages: Vec<_> = gathered
+        .iter()
+        .filter(|(id, _)| *id == run)
+        .map(|(_, message)| message.body.as_str())
+        .collect();
+    assert_eq!(messages, vec!["{}", "{\"worker\":true}"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn gather_is_shard_scoped_oldest_first_and_capped() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "gather-batch").await?;
+    let owner = ShardLease {
+        shard: lease.shard,
+        lease_no: lease.lease_no,
+        owner: lease.owner.clone(),
+    };
+    for index in 0..105 {
+        assert!(
+            inbox::send(
+                &db.pool,
+                run,
+                &format!("message-{index:03}"),
+                &format!("{{\"index\":{index}}}"),
+            )
+            .await?
+        );
+    }
+    let gathered = inbox::gather(&db.pool, &owner, 100).await?;
+    assert_eq!(gathered.len(), 100);
+    assert!(gathered.iter().all(|(id, _)| *id == run));
+    assert_eq!(gathered[0].1.body, "{}");
+    assert_eq!(gathered[99].1.body, "{\"index\":98}");
+    let ids: Vec<i64> = gathered.iter().map(|(_, message)| message.id).collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted);
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE shard = $1 AND applied_at IS NULL",
+    )
+    .bind(lease.shard)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(waiting, 106);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn gather_reads_unapplied_rows_across_runs_without_high_water_mark() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let (first, first_lease) = setup(&db.pool, "gather-first").await?;
+    let second = runs::start(
+        &db.pool,
+        "inbox-tests",
+        "gather-second",
+        "{}",
+        1,
+        "{}",
+        None,
+    )
+    .await?;
+    let owner = ShardLease {
+        shard: first_lease.shard,
+        lease_no: first_lease.lease_no,
+        owner: first_lease.owner.clone(),
+    };
+    assert!(inbox::send(&db.pool, first, "first-late", "{\"n\":1}").await?);
+    assert!(inbox::send(&db.pool, second, "second-late", "{\"n\":2}").await?);
+    let gathered = inbox::gather(&db.pool, &owner, 20).await?;
+    assert!(gathered
+        .iter()
+        .any(|(run, message)| *run == first && message.body == "{\"n\":1}"));
+    assert!(gathered
+        .iter()
+        .any(|(run, message)| *run == second && message.body == "{\"n\":2}"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn listen_wakes_for_new_shard_message() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, _) = setup(&db.pool, "listen").await?;
+    let mut listener = inbox::listen(&db.pool).await?;
+    assert!(inbox::send(&db.pool, run, "listen-message", "{\"ok\":true}").await?);
+    assert!(inbox::wait(&mut listener, std::time::Duration::from_secs(1)).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn terminal_save_rejects_late_pending_message_without_losing_rows() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "terminal-late-arrival").await?;
+    let pending = inbox::pending(&db.pool, &lease).await?;
+    let start = pending
+        .first()
+        .ok_or_else(|| sqlx::Error::Protocol("missing start message".into()))?
+        .id;
+    assert!(inbox::send(&db.pool, run, "late-message", "{\"late\":true}").await?);
+    match turn::save(
+        &db.pool,
+        &lease,
+        &Save {
+            applied: vec![start],
+            records: vec![Record {
+                origin: "host".into(),
+                body: "{\"event\":\"terminal\"}".into(),
+            }],
+            finish: Some(("success".into(), "{}".into())),
+            ..Save::default()
+        },
+    )
+    .await
+    {
+        Err(sqlx::Error::Protocol(message)) => {
+            assert_eq!(message, "terminal save has unapplied inbox messages")
+        }
+        other => {
+            return Err(sqlx::Error::Protocol(format!(
+                "unexpected result: {other:?}"
+            )));
+        }
+    }
+    let gathered = inbox::gather(
+        &db.pool,
+        &ShardLease {
+            shard: lease.shard,
+            lease_no: lease.lease_no,
+            owner: lease.owner.clone(),
+        },
+        10,
+    )
+    .await?;
+    assert!(gathered
+        .iter()
+        .any(|(id, message)| *id == run && message.id == start));
+    assert!(gathered
+        .iter()
+        .any(|(id, message)| *id == run && message.body == "{\"late\":true}"));
+    Ok(())
+}

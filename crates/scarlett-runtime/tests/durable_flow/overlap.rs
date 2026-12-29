@@ -1,0 +1,194 @@
+use scarlett_runtime::flow::store::{codec, history, runs, types::Record};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn prepared_run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
+    runs::start(pool, "overlap", key, "{}", 1, "{}", None).await
+}
+
+async fn insert_batch(
+    pool: &PgPool,
+    run_id: Uuid,
+    first_seq: i64,
+    records: &[Record],
+) -> Result<(), sqlx::Error> {
+    let body = codec::encode(records).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    sqlx::query(
+        "INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, 0, $2, $3, $4)",
+    )
+    .bind(run_id)
+    .bind(first_seq)
+    .bind(i32::try_from(records.len()).map_err(|error| sqlx::Error::Protocol(error.to_string()))?)
+    .bind(body)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn set_run_totals(
+    pool: &PgPool,
+    run_id: Uuid,
+    next_seq: i64,
+    log_bytes: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE flow.run SET next_seq = $2, log_bytes = $3 WHERE run_id = $1")
+        .bind(run_id)
+        .bind(next_seq)
+        .bind(log_bytes)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+fn record(origin: &str, body: &str) -> Record {
+    Record {
+        origin: origin.into(),
+        body: body.into(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn history_and_tail_reject_overlapping_batches_and_preserve_control()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let control = prepared_run(pool, "overlap-control").await?;
+    let control_records = vec![
+        record("host", "{\"control\":1}"),
+        record("engine", "{\"control\":2}"),
+    ];
+    insert_batch(pool, control, 0, &control_records).await?;
+    let control_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(control)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, control, 2, control_bytes).await?;
+    let control_lease = super::lease(pool, control, "overlap-control").await?;
+    let (_, loaded) = history::load(pool, &control_lease).await?;
+    assert_eq!(loaded, control_records);
+    assert_eq!(history::tail(pool, &control_lease, 0).await?, loaded);
+
+    let corrupt = prepared_run(pool, "overlap-corrupt").await?;
+    let first = vec![record("host", "{\"n\":1}"), record("engine", "{\"n\":2}")];
+    let second = vec![record("engine", "{\"n\":2}"), record("host", "{\"n\":3}")];
+    insert_batch(pool, corrupt, 0, &first).await?;
+    insert_batch(pool, corrupt, 1, &second).await?;
+    let corrupt_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(corrupt)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, corrupt, 3, corrupt_bytes).await?;
+    super::expire(pool, control_lease.shard).await?;
+    let corrupt_lease = super::lease(pool, corrupt, "overlap-control").await?;
+    assert!(history::load(pool, &corrupt_lease).await.is_err());
+    assert!(history::tail(pool, &corrupt_lease, 0).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn history_and_tail_reject_batch_count_beyond_next_seq_and_preserve_control()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let control = prepared_run(pool, "count-control").await?;
+    let control_records = vec![record("host", "{\"control\":1}")];
+    insert_batch(pool, control, 0, &control_records).await?;
+    let control_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(control)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, control, 1, control_bytes).await?;
+    let control_lease = super::lease(pool, control, "count-control").await?;
+    let (_, loaded) = history::load(pool, &control_lease).await?;
+    assert_eq!(loaded, control_records);
+    assert_eq!(history::tail(pool, &control_lease, 0).await?, loaded);
+
+    let corrupt = prepared_run(pool, "count-corrupt").await?;
+    let records = vec![
+        record("host", "{\"n\":1}"),
+        record("engine", "{\"n\":2}"),
+        record("host", "{\"n\":3}"),
+    ];
+    insert_batch(pool, corrupt, 0, &records).await?;
+    let corrupt_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(corrupt)
+    .fetch_one(pool)
+    .await?;
+    set_run_totals(pool, corrupt, 2, corrupt_bytes).await?;
+    super::expire(pool, control_lease.shard).await?;
+    let corrupt_lease = super::lease(pool, corrupt, "count-control").await?;
+    assert!(history::load(pool, &corrupt_lease).await.is_err());
+    assert!(history::tail(pool, &corrupt_lease, 0).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn tail_accepts_valid_middle_page_and_rejects_overlapping_predecessor()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let control = prepared_run(pool, "middle-control").await?;
+    let first = vec![record("host", "{\"n\":1}")];
+    let rest = vec![record("engine", "{\"n\":2}"), record("host", "{\"n\":3}")];
+    insert_batch(pool, control, 0, &first).await?;
+    insert_batch(pool, control, 1, &rest).await?;
+    let control_bytes: i64 = sqlx::query_scalar("SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0").bind(control).fetch_one(pool).await?;
+    set_run_totals(pool, control, 3, control_bytes).await?;
+    let control_lease = super::lease(pool, control, "middle-control").await?;
+    assert_eq!(history::tail(pool, &control_lease, 1).await?, rest);
+    let interior = history::tail(pool, &control_lease, 2).await?;
+    assert_eq!(interior.len(), 1);
+    assert_eq!(interior[0].origin, rest[1].origin);
+    assert_eq!(interior[0].body, rest[1].body);
+
+    let corrupt = prepared_run(pool, "middle-corrupt").await?;
+    let overlapping = vec![record("host", "{\"n\":1}"), record("engine", "{\"n\":2}")];
+    insert_batch(pool, corrupt, 0, &overlapping).await?;
+    insert_batch(pool, corrupt, 1, &rest).await?;
+    let corrupt_bytes: i64 = sqlx::query_scalar("SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0").bind(corrupt).fetch_one(pool).await?;
+    set_run_totals(pool, corrupt, 3, corrupt_bytes).await?;
+    super::expire(pool, control_lease.shard).await?;
+    let corrupt_lease = super::lease(pool, corrupt, "middle-control").await?;
+    assert!(history::tail(pool, &corrupt_lease, 1).await.is_err());
+
+    let extra = prepared_run(pool, "middle-extra").await?;
+    insert_batch(pool, extra, 0, &first).await?;
+    insert_batch(pool, extra, 1, &overlapping).await?;
+    let extra_bytes: i64 = sqlx::query_scalar("SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0").bind(extra).fetch_one(pool).await?;
+    set_run_totals(pool, extra, 2, extra_bytes).await?;
+    super::expire(pool, corrupt_lease.shard).await?;
+    let extra_lease = super::lease(pool, extra, "middle-control").await?;
+    assert!(history::tail(pool, &extra_lease, 1).await.is_err());
+    assert!(history::load(pool, &extra_lease).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn tail_and_load_reject_valid_body_with_wrong_log_bytes() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = prepared_run(pool, "wrong-bytes").await?;
+    let records = vec![record("host", "{\"n\":1}"), record("engine", "{\"n\":2}")];
+    insert_batch(pool, run, 0, &records).await?;
+    let actual_bytes: i64 = sqlx::query_scalar("SELECT COALESCE(sum(octet_length(body)), 0)::bigint FROM flow.record WHERE run_id = $1 AND execution = 0")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    set_run_totals(pool, run, records.len() as i64, actual_bytes + 1).await?;
+    let run_lease = super::lease(pool, run, "wrong-bytes").await?;
+    assert!(history::load(pool, &run_lease).await.is_err());
+    assert!(history::tail(pool, &run_lease, 0).await.is_err());
+    Ok(())
+}

@@ -7,6 +7,32 @@ use std::time::Duration;
 
 use crate::pg::native_database::connect_options;
 
+pub mod budget;
+pub mod codec;
+mod effects;
+pub mod expiry;
+pub mod group;
+pub mod history;
+pub mod inbox;
+pub mod machines;
+pub mod observability;
+pub mod projects;
+pub mod reconcile;
+pub mod recovery;
+pub mod retention;
+pub mod runs;
+pub mod schema;
+pub mod shard;
+pub mod snapshots;
+pub mod steps;
+pub mod takeover;
+pub mod timers;
+pub mod turn;
+pub mod types;
+pub mod waits;
+pub mod workspaces;
+pub mod writer;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub boards: Vec<Board>,

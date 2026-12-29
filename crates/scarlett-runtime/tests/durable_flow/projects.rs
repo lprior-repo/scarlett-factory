@@ -1,0 +1,306 @@
+use scarlett_runtime::flow::store::{
+    projects, runs, schema, turn,
+    types::{Record, Save},
+};
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+async fn started(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
+    schema::install(pool).await?;
+    runs::start(pool, project, key, "{}", 1, "{}", None).await
+}
+
+async fn append(pool: &PgPool, run: Uuid, records: Vec<Record>) -> Result<(), sqlx::Error> {
+    let lease = super::lease(pool, run, "projects-test-worker").await?;
+    let saved = turn::save(
+        pool,
+        &lease,
+        &Save {
+            records,
+            ..Save::default()
+        },
+    )
+    .await?;
+    if !saved {
+        return Err(sqlx::Error::Protocol(format!("save rejected for {run}")));
+    }
+    Ok(())
+}
+
+async fn finish(pool: &PgPool, run: Uuid, result: &str) -> Result<(), sqlx::Error> {
+    let lease = super::lease(pool, run, "projects-test-worker").await?;
+    let applied = sqlx::query_scalar::<_, Vec<i64>>("SELECT COALESCE(array_agg(inbox_id ORDER BY inbox_id), ARRAY[]::bigint[]) FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let saved = turn::save(
+        pool,
+        &lease,
+        &Save {
+            applied,
+            records: vec![Record { origin: "engine".into(), body: result.into() }],
+            finish: Some(("success".into(), result.into())),
+            ..Save::default()
+        },
+    )
+    .await?;
+    if !saved {
+        return Err(sqlx::Error::Protocol(format!("finish rejected for {run}")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn same_start_key_is_scoped_to_project() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let first = started(&db.pool, "projects-a", "same-key").await?;
+    let second = started(&db.pool, "projects-b", "same-key").await?;
+    assert_ne!(first, second);
+    assert_eq!(
+        projects::status(&db.pool, "projects-a", first).await?,
+        Some("running".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, "projects-b", second).await?,
+        Some("running".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, "projects-a", second).await?,
+        None
+    );
+    assert_eq!(projects::status(&db.pool, "projects-b", first).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn terminal_status_and_pending_work_remain_project_scoped() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let halted = started(&db.pool, "same-key-halted", "same-key").await?;
+    let queued = started(&db.pool, "same-key-queued", "same-key").await?;
+    sqlx::query("UPDATE flow.run SET status = 'halted', finished_at = now() WHERE run_id = $1")
+        .bind(halted)
+        .execute(&db.pool)
+        .await?;
+    assert_eq!(
+        projects::status(&db.pool, "same-key-halted", halted).await?,
+        Some("halted".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, "same-key-queued", queued).await?,
+        Some("running".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, "same-key-halted", queued).await?,
+        None
+    );
+    assert_eq!(
+        projects::status(&db.pool, "same-key-queued", halted).await?,
+        None
+    );
+    assert!(
+        !projects::send(
+            &db.pool,
+            "same-key-halted",
+            halted,
+            "pending",
+            "{\"project\":\"halted\"}"
+        )
+        .await?
+    );
+    assert!(
+        projects::send(
+            &db.pool,
+            "same-key-queued",
+            queued,
+            "pending",
+            "{\"project\":\"queued\"}"
+        )
+        .await?
+    );
+    let pending = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'pending'",
+    )
+    .bind(queued)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(pending, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn same_key_cross_project_reads_do_not_leak_terminal_data() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let project_a = started(&db.pool, "nested-a", "same-key").await?;
+    let project_b = started(&db.pool, "nested-b", "same-key").await?;
+    append(
+        &db.pool,
+        project_a,
+        vec![Record {
+            origin: "host".into(),
+            body: "{\"private\":\"a\"}".into(),
+        }],
+    )
+    .await?;
+    append(
+        &db.pool,
+        project_b,
+        vec![Record {
+            origin: "engine".into(),
+            body: "{\"private\":\"b\"}".into(),
+        }],
+    )
+    .await?;
+    finish(&db.pool, project_a, "{\"result\":\"a\"}").await?;
+    finish(&db.pool, project_b, "{\"result\":\"b\"}").await?;
+    assert_eq!(
+        projects::status(&db.pool, "nested-a", project_a).await?,
+        Some("success".into())
+    );
+    assert_eq!(
+        projects::status(&db.pool, "nested-b", project_a).await?,
+        None
+    );
+    assert_eq!(
+        projects::status(&db.pool, "nested-a", project_b).await?,
+        None
+    );
+    assert_eq!(
+        projects::records(&db.pool, "nested-a", project_b, 0, -1, 100).await?,
+        Vec::new()
+    );
+    assert_eq!(
+        projects::records(&db.pool, "nested-b", project_a, 0, -1, 100).await?,
+        Vec::new()
+    );
+    assert!(!projects::send(&db.pool, "nested-a", project_b, "result", "{\"leak\":true}").await?);
+    assert!(!projects::send(&db.pool, "nested-b", project_a, "result", "{\"leak\":true}").await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn send_is_project_scoped_and_preserves_exact_json() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let first = started(&db.pool, "send-a", "same-key").await?;
+    let second = started(&db.pool, "send-b", "same-key").await?;
+    let body = "{\"z\": [1, 2], \"a\":true}";
+    assert!(projects::send(&db.pool, "send-a", first, "notice", body).await?);
+    assert!(!projects::send(&db.pool, "send-b", first, "notice", body).await?);
+    assert!(!projects::send(&db.pool, "send-a", second, "notice", body).await?);
+    let step_error = projects::send(&db.pool, "send-a", first, "step:0:1:0", body)
+        .await
+        .expect_err("reserved step key must be rejected");
+    assert!(matches!(step_error, sqlx::Error::Protocol(_)));
+    let scope_error = projects::send(&db.pool, "send-a", first, "scope:0:1:1", body)
+        .await
+        .expect_err("reserved scope key must be rejected");
+    assert!(matches!(scope_error, sqlx::Error::Protocol(_)));
+    let external = projects::send(&db.pool, "send-a", first, "followup", body).await?;
+    assert!(external);
+    let reserved = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND (dedupe_key = 'step:0:1:0' OR dedupe_key = 'scope:0:1:1')")
+        .bind(first)
+        .fetch_one(&db.pool)
+        .await?;
+    assert_eq!(reserved, 0);
+    let row = sqlx::query("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'notice'")
+            .bind(first)
+            .fetch_one(&db.pool)
+            .await?;
+    assert_eq!(super::unpack(&row.try_get::<Vec<u8>, _>("body")?), body);
+    assert_eq!(
+        sqlx::query("SELECT count(*) AS count FROM flow.inbox WHERE run_id = $1")
+            .bind(second)
+            .fetch_one(&db.pool)
+            .await?
+            .try_get::<i64, _>("count")?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn records_are_ordered_and_pages_have_exclusive_boundaries() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let run = started(&db.pool, "records", "ordered").await?;
+    append(
+        &db.pool,
+        run,
+        vec![
+            Record {
+                origin: "host".into(),
+                body: "{\"n\":1,\"raw\": [1,2]}".into(),
+            },
+            Record {
+                origin: "engine".into(),
+                body: "{ \"n\": 2 }".into(),
+            },
+            Record {
+                origin: "host".into(),
+                body: "{\"n\":3}".into(),
+            },
+        ],
+    )
+    .await?;
+    let first = projects::records(&db.pool, "records", run, 0, -1, 2).await?;
+    assert_eq!(
+        first,
+        vec![
+            Record {
+                origin: "host".into(),
+                body: "{\"n\":1,\"raw\": [1,2]}".into()
+            },
+            Record {
+                origin: "engine".into(),
+                body: "{ \"n\": 2 }".into()
+            },
+        ]
+    );
+    let second = projects::records(&db.pool, "records", run, 0, 1, 2).await?;
+    assert_eq!(
+        second,
+        vec![Record {
+            origin: "host".into(),
+            body: "{\"n\":3}".into()
+        }]
+    );
+    assert!(
+        projects::records(&db.pool, "records", run, 0, 2, 2)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        projects::records(&db.pool, "other", run, 0, -1, 100)
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn records_page_limit_is_capped_at_one_hundred() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let run = started(&db.pool, "page-limit", "bounded").await?;
+    let records = (0..101)
+        .map(|n| Record {
+            origin: if n % 2 == 0 {
+                "host".into()
+            } else {
+                "engine".into()
+            },
+            body: format!("{{\"n\":{n}}}"),
+        })
+        .collect();
+    append(&db.pool, run, records).await?;
+    assert_eq!(
+        projects::records(&db.pool, "page-limit", run, 0, -1, 10_000)
+            .await?
+            .len(),
+        100
+    );
+    Ok(())
+}
