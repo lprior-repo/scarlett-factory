@@ -1,9 +1,76 @@
 use std::time::Duration;
 
-use scarlett_runtime::flow::store::{shard, steps, types::{Repeat, ShardLease, StepClaim, StepKey}};
+use scarlett_runtime::flow::store::{
+    shard, steps, turn,
+    types::{Record, Repeat, Save, ShardLease, StepClaim, StepKey, Timer},
+};
 use sqlx::PgPool;
 use tokio::sync::Barrier;
 use uuid::Uuid;
+
+#[tokio::test]
+#[ignore]
+async fn timer_save_waits_on_run_before_touching_step() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = scarlett_runtime::flow::store::runs::start(
+        pool, "controls-timer-lock", "timer-lock", "{}", 1, "{}", None,
+    ).await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run_id).fetch_one(pool).await?;
+    sqlx::query(
+        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state) VALUES ($1, 0, 9, 1, $2, 'cpu', 'safe', $3, 'queued')",
+    ).bind(run_id).bind(shard).bind(b"{\"before\":true}".as_slice()).execute(pool).await?;
+    let lease = super::lease(pool, run_id, "timer-lock-owner").await?;
+    let pending: Vec<i64> = sqlx::query_scalar(
+        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL ORDER BY inbox_id",
+    ).bind(run_id).fetch_all(pool).await?;
+    let mut save = Save::default();
+    save.applied = pending;
+    save.records.push(Record { origin: "engine".to_owned(), body: "{\"event\":\"timer-save\"}".to_owned() });
+    save.timers.push(Timer { firing: 9, attempt: 1, kind: "timeout".to_owned(), delay_ms: 60_000 });
+    let mut run_lock = pool.begin().await?;
+    sqlx::query("SELECT run_id FROM flow.run WHERE run_id = $1 FOR NO KEY UPDATE")
+        .bind(run_id).execute(&mut *run_lock).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *run_lock).await?;
+    let save_future = turn::save(pool, &lease, &save);
+    tokio::pin!(save_future);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.pid <> pg_backend_pid() AND $1 = ANY(pg_blocking_pids(a.pid)))",
+            ).bind(holder).fetch_one(pool).await?;
+            if blocked { return Ok::<_, sqlx::Error>(()); }
+            tokio::select! {
+                result = &mut save_future => {
+                    result?;
+                    return Err(sqlx::Error::Protocol("timer save completed while run lock was held".into()));
+                }
+                _ = tokio::task::yield_now() => {}
+            }
+        }
+    }).await.map_err(|_| sqlx::Error::Protocol("timer save did not block on run".into()))??;
+    let mut probe = pool.acquire().await?;
+    sqlx::query(
+        "SELECT run_id FROM flow.step WHERE run_id = $1 AND execution = 0 AND firing = 9 AND attempt = 1 FOR NO KEY UPDATE NOWAIT",
+    ).bind(run_id).fetch_one(&mut *probe).await?;
+    drop(probe);
+    run_lock.commit().await?;
+    assert!(save_future.await?);
+    let persisted: (i64, String, i64, i64, Vec<u8>, String, i64) = sqlx::query_as(
+        "SELECT r.next_seq, r.status, (SELECT count(*) FROM flow.record WHERE run_id = r.run_id), (SELECT count(*) FROM flow.timer WHERE run_id = r.run_id), (SELECT body FROM flow.record WHERE run_id = r.run_id ORDER BY first_seq LIMIT 1), (SELECT state FROM flow.step WHERE run_id = r.run_id AND execution = 0 AND firing = 9 AND attempt = 1), (SELECT count(*) FROM flow.step WHERE run_id = r.run_id) FROM flow.run r WHERE r.run_id = $1",
+    ).bind(run_id).fetch_one(pool).await?;
+    assert_eq!(persisted.0, 1);
+    assert_eq!(persisted.1, "running");
+    assert_eq!(persisted.2, 1);
+    assert_eq!(persisted.3, 1);
+    let records = scarlett_runtime::flow::store::codec::decode(&persisted.4)?;
+    assert_eq!(records, vec![Record { origin: "engine".to_owned(), body: "{\"event\":\"timer-save\"}".to_owned() }]);
+    assert_eq!(persisted.5, "queued");
+    assert_eq!(persisted.6, 1);
+    Ok(())
+}
 
 async fn run_fixture(pool: &PgPool) -> Result<(Uuid, i16), sqlx::Error> {
     let run_id = Uuid::new_v4();
