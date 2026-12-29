@@ -134,10 +134,10 @@ fn oracle_accepts(case: &Case, quorum: usize) -> bool {
 fn sequential_dependent_all_joins_match_bounded_quorum_enumeration() {
     let base = case();
     for quorum in 1..=case_terminal_count(&base) + 1 {
-        let mut candidate = base.graph.clone();
-        candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(quorum as u32);
+        let mut candidate = case();
+        candidate.graph.nodes[base.terminal.as_usize()].join = Join::Quorum(quorum as u32);
         assert_eq!(
-            check(candidate).is_ok(),
+            check(candidate.graph).is_ok(),
             oracle_accepts(&base, quorum),
             "quorum={quorum}"
         );
@@ -151,15 +151,15 @@ fn case_terminal_count(case: &Case) -> usize {
 #[test]
 fn sequential_choice_cannot_count_both_incompatible_downstream_arms() {
     let base = case();
-    let mut candidate = base.graph.clone();
-    candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(3);
-    assert!(check(candidate).is_err());
+    let mut candidate = case();
+    candidate.graph.nodes[base.terminal.as_usize()].join = Join::Quorum(3);
+    assert!(check(candidate.graph).is_err());
 }
 
 #[test]
 fn zero_quorum_is_rejected() {
     let base = case();
-    let mut candidate = base.graph.clone();
-    candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(0);
-    assert!(check(candidate).is_err());
+    let mut candidate = case();
+    candidate.graph.nodes[base.terminal.as_usize()].join = Join::Quorum(0);
+    assert!(check(candidate.graph).is_err());
 }

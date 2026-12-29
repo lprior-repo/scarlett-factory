@@ -191,7 +191,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
     }) {
         return Err(format!("startup admission missing: {:?}", started.commands));
     }
-    let (state, out) = admit(state, None);
+    let (state, mut out) = admit(state, None);
     let outer = out
         .commands
         .iter()
@@ -205,10 +205,10 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
         .ok_or_else(|| format!("outer fan was not admitted: {:?}", out.commands))?;
     let expanded = out
         .records
-        .iter()
+        .iter_mut()
         .find_map(|record| match record {
             Record::Expanded { node, copies, .. } if *node == NodeId::new(0) => {
-                Some(copies.clone())
+                Some(std::mem::take(copies))
             }
             _ => None,
         })
@@ -230,7 +230,7 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
         return Err(format!("outer fan did not start copy root: {:?}", out.commands));
     }
     let (state, finished) = finish(state, outer, json!({"items": ["outer-a", "outer-b"]}));
-    let (state, out) = route(state, outer, proposed_edge(&finished)?.get());
+    let (state, mut out) = route(state, outer, proposed_edge(&finished)?.get());
     let inner = out
         .commands
         .iter()
@@ -244,10 +244,10 @@ fn nested_fans_keep_outer_window_while_inner_copy_runs() -> Result<(), String> {
         .ok_or_else(|| format!("inner fan was not admitted: {:?}", out.commands))?;
     let inner_expanded = out
         .records
-        .iter()
+        .iter_mut()
         .find_map(|record| match record {
             Record::Expanded { node, copies, .. } if *node == expanded[0][1] => {
-                Some(copies.clone())
+                Some(std::mem::take(copies))
             }
             _ => None,
         })

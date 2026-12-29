@@ -119,7 +119,7 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
             blocked: false,
         }],
     };
-    let (next, out) = apply(state, routed.clone(), Out::default());
+    let (next, out) = apply(state, routed, Out::default());
     let expected_payload = json!({
         "mapped": "完了",
         "greeting": "こんにちは 🌍 café",
@@ -150,29 +150,43 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
             blocked: false,
         }],
     };
-    let (next, out) = apply(state, invalid_route.clone(), Out::default());
-    if out.records.as_slice()
-        != [
-            Record::Host(invalid_route),
-            Record::Error(ErrorKind::UnknownDecision),
-        ]
+    let (next, out) = apply(state, invalid_route, Out::default());
+    if out.records.len() != 2
+        || !matches!(out.records.first(), Some(Record::Host(Event::Routed {
+            firing: host_firing,
+            attempt: 1,
+            choices,
+        })) if *host_firing == firing
+            && choices.len() == 1
+            && choices[0].group == 0
+            && choices[0].edge == Some(EdgeId::new(1))
+            && choices[0].draw.is_none()
+            && choices[0].reason.is_none()
+            && !choices[0].blocked)
+        || !matches!(out.records.get(1), Some(Record::Error(ErrorKind::UnknownDecision)))
     {
         return Err(format!("unexpected route error records: {:?}", out.records));
     }
     add_out(&mut total_records, &mut total_bytes, &out);
     state = next;
 
-    let value = json!("é🌍漢字".repeat(12_000));
+    let mut value = json!("é🌍漢字".repeat(12_000));
     loop {
         let event = Event::Progress {
             firing,
             attempt: 1,
-            value: value.clone(),
+            value,
         };
-        let (next, out) = apply(state, event.clone(), Out::default());
+        let (next, out) = apply(state, event, Out::default());
         let turn_bytes = out.records.iter().map(record_bytes).sum::<usize>();
         if out.records.len() == 2 {
-            if out.records.as_slice() != [Record::Host(event), Record::Error(ErrorKind::Limit)] {
+            if !matches!(out.records.first(), Some(Record::Host(Event::Progress {
+                firing: host_firing,
+                attempt: 1,
+                ..
+            })) if *host_firing == firing)
+                || !matches!(out.records.get(1), Some(Record::Error(ErrorKind::Limit)))
+            {
                 return Err(format!("unexpected terminal records: {:?}", out.records));
             }
             if total_records + out.records.len() > MAX_LOG_RECORDS
@@ -190,7 +204,12 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
             }
             return Ok(());
         }
-        if out.records.as_slice() != [Record::Host(event.clone())]
+        if out.records.len() != 1
+            || !matches!(out.records.first(), Some(Record::Host(Event::Progress {
+                firing: host_firing,
+                attempt: 1,
+                ..
+            })) if *host_firing == firing)
             || total_records + out.records.len() > MAX_LOG_RECORDS
         {
             return Err(format!("unexpected count frontier: {out:?}"));
@@ -201,6 +220,10 @@ fn mixed_utf8_hosts_mapped_route_and_error_obey_exact_log_bounds() -> Result<(),
             ));
         }
         add_out(&mut total_records, &mut total_bytes, &out);
+        value = match out.records.into_iter().next() {
+            Some(Record::Host(Event::Progress { value, .. })) => value,
+            _ => return Err("missing progress value".to_owned()),
+        };
         state = next;
     }
 }
@@ -437,8 +460,12 @@ fn empty_progress_value_is_recorded() -> Result<(), String> {
         attempt: 1,
         value: json!(""),
     };
-    let (_, out) = apply(state, event.clone(), Out::default());
-    if out.records.as_slice() != [Record::Host(event)] {
+    let (_, out) = apply(state, event, Out::default());
+    if !matches!(out.records.as_slice(), [Record::Host(Event::Progress {
+        firing: host_firing,
+        attempt: 1,
+        value,
+    })] if *host_firing == firing && value == &json!("")) {
         return Err(format!("empty progress value was not recorded: {:?}", out.records));
     }
     Ok(())

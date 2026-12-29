@@ -121,13 +121,12 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
     assert_eq!(state.status(), RunStatus::Success);
     assert!(!state.finished());
 
-    let victim_output = json!({"victim":"completed-after-kill"});
     (state, out) = apply(
         state,
         Event::Finished {
             firing: FiringId::new(2),
             attempt: 1,
-            outcome: Outcome::new(Status::Success, victim_output.clone()),
+            outcome: Outcome::new(Status::Success, json!({"victim":"completed-after-kill"})),
         },
         out,
     );
@@ -140,7 +139,7 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
         state
             .result(NodeId::new(1))
             .map(|result| (&result.status, &result.output)),
-        Some((&Status::Success, &victim_output))
+        Some((&Status::Success, &json!({"victim":"completed-after-kill"})))
     );
 
     (state, out) = apply(
@@ -168,8 +167,8 @@ fn group_kill_successful_victim_preserves_root_success_until_sibling_routes() ->
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| result.output.clone()),
-        Some(victim_output)
+            .map(|result| &result.output),
+        Some(&json!({"victim":"completed-after-kill"}))
     );
     assert!(
         out.commands
@@ -321,13 +320,27 @@ fn killed_group_waiting_join_rejects_late_token_and_finishes_sibling() -> Result
             blocked: false,
         }],
     };
-    let (state, stale_out) = apply(state, stale.clone(), Out::default());
+    let (state, stale_out) = apply(state, stale, Out::default());
+    assert_eq!(stale_out.records.len(), 2);
+    assert!(matches!(
+        stale_out.records.first(),
+        Some(Record::Host(Event::Routed {
+            firing,
+            attempt,
+            choices,
+        })) if *firing == FiringId::new(2)
+            && *attempt == 1
+            && choices == &vec![Choice {
+                group: 0,
+                edge: Some(EdgeId::new(2)),
+                draw: None,
+                reason: None,
+                blocked: false,
+            }]
+    ));
     assert_eq!(
-        stale_out.records,
-        vec![
-            Record::Host(stale),
-            Record::Error(ErrorKind::UnknownDecision)
-        ]
+        stale_out.records.get(1),
+        Some(&Record::Error(ErrorKind::UnknownDecision))
     );
     assert!(
         stale_out
@@ -461,13 +474,12 @@ fn killed_group_late_failure_does_not_route_or_fail_running_sibling() -> Result<
     assert!(out.commands.iter().any(
         |command| matches!(command, Command::Control { firing, control: Control::Kill } if *firing == FiringId::new(2))
     ));
-    let victim_output = json!({"victim":"late-failure"});
     (state, out) = apply(
         state,
         Event::Finished {
             firing: FiringId::new(2),
             attempt: 1,
-            outcome: Outcome::new(Status::Failure, victim_output.clone()),
+            outcome: Outcome::new(Status::Failure, json!({"victim":"late-failure"})),
         },
         Out::default(),
     );
@@ -480,7 +492,7 @@ fn killed_group_late_failure_does_not_route_or_fail_running_sibling() -> Result<
         state
             .result(NodeId::new(1))
             .map(|result| (&result.status, &result.output)),
-        Some((&Status::Failure, &victim_output))
+        Some((&Status::Failure, &json!({"victim":"late-failure"})))
     );
 
     (state, out) = apply(

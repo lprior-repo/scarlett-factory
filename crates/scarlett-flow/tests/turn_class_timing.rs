@@ -106,7 +106,7 @@ fn class_filtered_retry_timing_caps_and_preserves_only_final_result() -> Result<
             Event::Finished {
                 firing,
                 attempt,
-                outcome: outcome.clone(),
+                outcome: failure(attempt, "transient"),
             },
             Out::default(),
         );
@@ -153,7 +153,7 @@ fn class_filtered_retry_timing_caps_and_preserves_only_final_result() -> Result<
         Event::Finished {
             firing,
             attempt: 4,
-            outcome: final_outcome.clone(),
+            outcome: failure(4, "permanent"),
         },
         Out::default(),
     );

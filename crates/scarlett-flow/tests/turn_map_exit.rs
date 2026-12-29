@@ -143,7 +143,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
                 items,
                 ..
             } if *node == NodeId::new(0) && *items == json!(["red", "blue"]) => {
-                Some(copies.clone())
+                Some(copies)
             }
             _ => None,
         })
@@ -152,7 +152,7 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
         [4_u32, 5].map(NodeId::new).to_vec(),
         [6_u32, 7].map(NodeId::new).to_vec(),
     ];
-    if copies != expected_copies {
+    if *copies != expected_copies {
         return Err(format!("unexpected copies: {copies:?}"));
     }
     let copy_ids = admitted_ids(&expanded);
@@ -217,20 +217,19 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
         .commands
         .iter()
         .find_map(|command| match command {
-            Command::Start { node, inputs, .. } if *node == NodeId::new(2) => Some(inputs.clone()),
+            Command::Start { node, inputs, .. } if *node == NodeId::new(2) => Some(inputs),
             _ => None,
         })
         .ok_or_else(|| format!("missing exit start: {:?}", out.commands))?;
     let payloads = exit_inputs
         .iter()
-        .map(|token| token.payload.clone())
+        .map(|token| &token.payload)
         .collect::<Vec<_>>();
-    if payloads
-        != vec![
-            json!({"index": 0, "value": {"branch": "red"}}),
-            json!({"index": 1, "value": {"branch": "blue"}}),
-        ]
-    {
+    let expected_payloads = [
+        json!({"index": 0, "value": {"branch": "red"}}),
+        json!({"index": 1, "value": {"branch": "blue"}}),
+    ];
+    if payloads != expected_payloads.iter().collect::<Vec<_>>() {
         return Err(format!("unexpected exit payloads: {payloads:?}"));
     }
     state = started(state, exit_firing);

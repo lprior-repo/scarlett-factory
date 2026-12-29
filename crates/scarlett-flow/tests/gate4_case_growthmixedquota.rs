@@ -29,7 +29,10 @@ fn live_graph() -> LiveGraph {
 #[test]
 fn rejects_edges_over_cap_without_rejecting_nodes() {
     let mut live = live_graph();
-    let before = live.graph().clone();
+    let before = match check(admitted_graph()) {
+        Ok(graph) => graph,
+        Err(issues) => panic!("fixture graph must check: {issues:?}"),
+    };
     let before_counters = live.counters();
     let mut growth = Growth::default();
     growth.nodes.push(Node::new("added"));
@@ -45,15 +48,18 @@ fn rejects_edges_over_cap_without_rejecting_nodes() {
     };
 
     assert!(issues.iter().any(|issue| issue.code == "EdgeLimit"));
-    assert_eq!(before.nodes.len(), 2);
-    assert_eq!(live.graph(), &before);
+    assert_eq!(before.graph().nodes.len(), 2);
+    assert_eq!(live.graph(), before.graph());
     assert_eq!(live.counters(), before_counters);
 }
 
 #[test]
 fn rejected_withdrawal_and_scope_creation_leave_both_unchanged() {
     let mut live = live_graph();
-    let before = live.graph().clone();
+    let before = match check(admitted_graph()) {
+        Ok(graph) => graph,
+        Err(issues) => panic!("fixture graph must check: {issues:?}"),
+    };
     let before_counters = live.counters();
 
     let issues = match live.grow(Growth {
@@ -79,7 +85,7 @@ fn rejected_withdrawal_and_scope_creation_leave_both_unchanged() {
     };
 
     assert!(issues.iter().any(|issue| issue.code == "InvalidScope"));
-    assert_eq!(live.graph(), &before);
+    assert_eq!(live.graph(), before.graph());
     assert_eq!(live.counters(), before_counters);
     assert!(live.active(NodeId::new(1)));
     assert_eq!(live.graph().scopes.len(), 1);

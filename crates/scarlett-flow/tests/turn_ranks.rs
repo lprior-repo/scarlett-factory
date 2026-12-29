@@ -87,7 +87,8 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     assert_eq!(out.commands.len(), 1);
     let command = out
         .commands
-        .first()
+        .into_iter()
+        .next()
         .ok_or_else(|| "finished step emitted no routing command".to_owned())?;
     let Command::Resolve {
         firing: resolved,
@@ -100,10 +101,11 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
             "finished step emitted {command:?} instead of routing"
         ));
     };
-    assert_eq!((*resolved, *attempt, *restart_allowed), (firing, 1, true));
+    assert_eq!((resolved, attempt, restart_allowed), (firing, 1, true));
     assert_eq!(groups.len(), 1);
     let result = groups
-        .first()
+        .into_iter()
+        .next()
         .ok_or_else(|| "routing command had no groups".to_owned())?;
     let (next, routed) = apply(
         state,
@@ -122,8 +124,8 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     );
     assert_eq!(
         next.result(NodeId::new(0))
-            .map(|value| value.output.clone()),
-        Some(json!({"answer": 7}))
+            .map(|value| &value.output),
+        Some(&json!({"answer": 7}))
     );
     let applied = routed
         .records
@@ -145,11 +147,19 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
             result.candidates.first().map(|candidate| candidate.edge)
         )
     );
-    let emitted = routed
+    let emitted_to = routed
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Emitted { to, token } => Some((*to, token.clone())),
+            Record::Emitted { to, .. } => Some(*to),
+            _ => None,
+        })
+        .ok_or_else(|| "routing emitted no child token".to_owned())?;
+    let emitted_payload = routed
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Emitted { token, .. } => Some(&token.payload),
             _ => None,
         })
         .ok_or_else(|| "routing emitted no child token".to_owned())?;
@@ -157,9 +167,9 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
         .candidates
         .first()
         .ok_or_else(|| "routing proposal had no candidate".to_owned())?;
-    assert_eq!(emitted.0, candidate.target);
-    assert_eq!(emitted.1.payload, json!({"answer": 7}));
-    Ok(result.clone())
+    assert_eq!(emitted_to, candidate.target);
+    assert_eq!(emitted_payload, &json!({"answer": 7}));
+    Ok(result)
 }
 
 #[test]

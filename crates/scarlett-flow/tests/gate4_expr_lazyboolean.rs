@@ -27,13 +27,9 @@ fn lazy_boolean_operands_are_truthiness_converted() {
 #[test]
 fn empty_operands_are_falsey_for_lazy_boolean_results() {
     for source in ["'' && 3", "[] && 3", "'' || 3", "[] || 3"] {
-        let expected = if source.ends_with("&& 3") {
-            json!(false)
-        } else {
-            json!(true)
-        };
-        assert_eq!(direct(source), Ok(expected.clone()), "{source}");
-        assert_eq!(compiled(source), Ok(expected), "{source}");
+        let expected = source.ends_with("&& 3");
+        assert_eq!(direct(source), Ok(json!(!expected)), "{source}");
+        assert_eq!(compiled(source), Ok(json!(!expected)), "{source}");
     }
 }
 
@@ -49,13 +45,9 @@ fn failing_rhs_is_skipped_only_when_the_outer_arm_is_dead() {
         let direct_result = direct(source);
         let compiled_result = compiled(source);
         if skipped {
-            let expected = if source.starts_with("false &&") {
-                json!(false)
-            } else {
-                json!(true)
-            };
-            assert_eq!(direct_result, Ok(expected.clone()), "{source}");
-            assert_eq!(compiled_result, Ok(expected), "{source}");
+            let expected = !source.starts_with("false &&");
+            assert_eq!(direct_result, Ok(json!(expected)), "{source}");
+            assert_eq!(compiled_result, Ok(json!(expected)), "{source}");
         } else {
             assert!(direct_result.is_err(), "{source}");
             assert!(compiled_result.is_err(), "{source}");
@@ -69,13 +61,9 @@ fn nested_short_circuit_keeps_only_reachable_errors() {
         "true || (false && (1 / 0))",
         "false && (true || (1 < 'one'))",
     ] {
-        let expected = if source.starts_with("true ||") {
-            json!(true)
-        } else {
-            json!(false)
-        };
-        assert_eq!(direct(source), Ok(expected.clone()), "{source}");
-        assert_eq!(compiled(source), Ok(expected), "{source}");
+        let expected = source.starts_with("true ||");
+        assert_eq!(direct(source), Ok(json!(expected)), "{source}");
+        assert_eq!(compiled(source), Ok(json!(expected)), "{source}");
     }
     for source in [
         "false || (true && (1 / 0))",

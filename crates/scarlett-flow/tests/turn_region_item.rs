@@ -46,17 +46,17 @@ fn start_step(
         .any(|command| matches!(command, Command::Acquire(_)));
     let config = out
         .commands
-        .iter()
-        .find_map(|c| match c {
+        .into_iter()
+        .find_map(|command| match command {
             Command::Start {
                 firing: id,
                 node: n,
                 config,
                 ..
-            } if *id == firing && *n == node => Some(config.clone()),
+            } if id == firing && n == node => Some(config),
             _ => None,
         })
-        .ok_or_else(|| format!("missing start: {:?}", out.commands))?;
+        .ok_or_else(|| "missing start command".to_owned())?;
     let (state, out) = apply_event(state, Event::StepStarted { firing, attempt: 1 });
     if !out.commands.is_empty() {
         return Err(format!("unexpected start commands: {:?}", out.commands));
@@ -117,7 +117,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     });
     fan.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut work = Node::new("work");
-    work.config = fan.config.clone();
+    work.config = json!({"item": "${{ item }}", "index": "${{ index }}"});
     work.scope = scarlett_flow::ids::ScopeId::new(1);
     work.condition = Some("${{ item.name == 'red' || item.name == 'blue' }}".to_owned());
     work.timeout_ms = Some(2500);
@@ -177,7 +177,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Expanded { copies, .. } => Some(copies.clone()),
+            Record::Expanded { copies, .. } => Some(copies),
             _ => None,
         })
         .ok_or_else(|| "missing expansion record".to_owned())?;
@@ -201,7 +201,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     let copy_roots: Vec<_> = copies.iter().map(|copy| copy[0]).collect();
 
     let copy_exits: Vec<_> = copies.iter().map(|_| NodeId::new(2)).collect();
-    for copy in &copies {
+    for copy in copies.iter() {
         let source = state
             .live()
             .graph()
@@ -223,10 +223,11 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
             return Err(format!("copy policy mismatch: {copy:?}"));
         }
     }
-    let expected = [
-        json!({"item":{"name":"red"},"index":0}),
-        json!({"item":{"name":"blue"},"index":1}),
-    ];
+    let expected = |index| match index {
+        0 => json!({"item":{"name":"red"},"index":0}),
+        1 => json!({"item":{"name":"blue"},"index":1}),
+        _ => json!({}),
+    };
     let mut works = Vec::new();
     for (i, root) in roots.iter().copied().enumerate() {
         let (next, cfg, acquired) = start_step(state, root, copy_roots[i])?;
@@ -235,10 +236,10 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 "unexpected scope acquisition for copy {i}: {acquired}"
             ));
         }
-        if cfg != expected[i] {
+        if cfg != expected(i) {
             return Err(format!("root config mismatch: {cfg:?}"));
         }
-        let (next, out, _) = finish_route(next, root, expected[i].clone())?;
+        let (next, out, _) = finish_route(next, root, expected(i))?;
         state = next;
         works.push(admit(&out)?);
     }
@@ -249,10 +250,10 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                 "work scope acquisition mismatch for copy {i}: {acquired}"
             ));
         }
-        if cfg != expected[i] {
+        if cfg != expected(i) {
             return Err(format!("work config mismatch: {cfg:?}"));
         }
-        let (state_after, out, routed_exit) = finish_route(started, work, expected[i].clone())?;
+        let (state_after, out, routed_exit) = finish_route(started, work, expected(i))?;
         state = state_after;
         if routed_exit != Some(copy_exits[i]) {
             return Err(format!(
@@ -292,7 +293,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
             if cfg != json!({}) {
                 return Err(format!("exit config mismatch for copy {i}: {cfg:?}"));
             }
-            let (next, out, _) = finish_route(next, exit_firing, expected[i].clone())?;
+            let (next, out, _) = finish_route(next, exit_firing, expected(i))?;
             state = next;
             if i == 0 {
                 if out.commands.iter().any(|command| {
@@ -323,7 +324,10 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
                     Event::Finished {
                         firing: collector,
                         attempt: 1,
-                        outcome: Outcome::new(Status::Success, json!({"items": expected})),
+                        outcome: Outcome::new(
+                            Status::Success,
+                            json!({"items": [expected(0), expected(1)]}),
+                        ),
                     },
                 );
                 let (final_state, out) = apply_event(

@@ -107,17 +107,23 @@ fn cancelled_retry_late_timer_is_consumed_once_after_empty_route() -> Result<(),
     )));
 
     let timer = Event::Elapsed { firing, attempt: 1 };
-    let (state, late) = apply_event(state, timer.clone());
+    let (state, late) = apply_event(state, timer);
     assert_eq!(state.status(), RunStatus::Cancelled);
     assert_eq!(late.commands, Vec::new());
-    assert_eq!(late.records, vec![Record::Host(timer.clone())]);
+    assert_eq!(
+        late.records,
+        vec![Record::Host(Event::Elapsed { firing, attempt: 1 })]
+    );
 
-    let (state, duplicate) = apply_event(state, timer.clone());
+    let (state, duplicate) = apply_event(state, Event::Elapsed { firing, attempt: 1 });
     assert_eq!(state.status(), RunStatus::Cancelled);
     assert_eq!(duplicate.commands, Vec::new());
     assert_eq!(
         duplicate.records,
-        vec![Record::Host(timer), Record::Error(ErrorKind::AfterFinish)]
+        vec![
+            Record::Host(Event::Elapsed { firing, attempt: 1 }),
+            Record::Error(ErrorKind::AfterFinish)
+        ]
     );
     Ok(())
 }
@@ -205,7 +211,7 @@ fn late_started_after_normal_finish_is_logged_and_rejected() -> Result<(), Strin
         1
     );
     let late = Event::StepStarted { firing, attempt: 1 };
-    let (state, out) = apply_event(state, late.clone());
+    let (state, out) = apply_event(state, late);
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Failed);
     assert!(out.commands.is_empty());
@@ -219,7 +225,10 @@ fn late_started_after_normal_finish_is_logged_and_rejected() -> Result<(), Strin
     );
     assert_eq!(
         out.records,
-        vec![Record::Host(late), Record::Error(ErrorKind::AfterFinish)]
+        vec![
+            Record::Host(Event::StepStarted { firing, attempt: 1 }),
+            Record::Error(ErrorKind::AfterFinish)
+        ]
     );
     Ok(())
 }

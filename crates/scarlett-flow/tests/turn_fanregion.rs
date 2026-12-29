@@ -142,7 +142,7 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
     ) {
         return Err(format!("unexpected start commands: {:?}", out.commands));
     }
-    let (mut state, out) = event(
+    let (mut state, mut out) = event(
         state,
         Event::Admitted {
             firing: None,
@@ -150,19 +150,22 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    let expansion = out
+    let expansion = match out
         .records
         .iter()
-        .find_map(|record| match record {
+        .position(|record| matches!(record, Record::Expanded { .. }))
+    {
+        Some(index) => match out.records.swap_remove(index) {
             Record::Expanded {
                 node,
                 copies,
                 items,
                 ..
-            } => Some((*node, copies.clone(), items.clone())),
-            _ => None,
-        })
-        .ok_or_else(|| format!("missing entry expansion: {:?}", out.records))?;
+            } => (node, copies, items),
+            _ => return Err(format!("missing entry expansion: {:?}", out.records)),
+        },
+        None => return Err(format!("missing entry expansion: {:?}", out.records)),
+    };
     if expansion.0 != NodeId::new(0)
         || expansion.1.len() != 2
         || expansion.2 != json!(["red", "blue"])
@@ -320,7 +323,7 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
             max_executions: 1,
         },
     );
-    let (_, out) = event(
+    let (_, mut out) = event(
         state,
         Event::Admitted {
             firing: None,
@@ -328,10 +331,17 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    let expansion = out.records.iter().find_map(|record| match record {
-        Record::Expanded { node, copies, items, .. } => Some((*node, copies.len(), items.clone())),
-        _ => None,
-    });
+    let expansion = match out
+        .records
+        .iter()
+        .position(|record| matches!(record, Record::Expanded { .. }))
+    {
+        Some(index) => match out.records.swap_remove(index) {
+            Record::Expanded { node, copies, items, .. } => Some((node, copies.len(), items)),
+            _ => None,
+        },
+        None => None,
+    };
     if expansion != Some((NodeId::new(0), 0, json!([]))) {
         return Err(format!("unexpected empty expansion: {expansion:?}"));
     }

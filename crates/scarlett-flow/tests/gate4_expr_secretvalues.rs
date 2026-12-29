@@ -55,8 +55,14 @@ fn compiled_program_does_not_interpolate_environment_values() {
         "token": {"$secret": "**redacted**"},
         "literal": "${SYNTHETIC_ENV_MARKER}"
     });
-    assert_eq!(program.evaluate(&context), Ok(expected.clone()));
-    assert_eq!(program.evaluate(&context), Ok(expected));
+    assert_eq!(
+        program.evaluate(&context),
+        Ok(json!({
+            "token": {"$secret": "**redacted**"},
+            "literal": "${SYNTHETIC_ENV_MARKER}"
+        }))
+    );
+    assert_eq!(program.evaluate(&context).as_ref(), Ok(&expected));
     assert_eq!(
         context["env"]["API_TOKEN"],
         json!({"$secret": "**redacted**"})
@@ -83,8 +89,14 @@ fn repeated_expression_evaluation_preserves_secret_reference_context() {
         {"$secret": "**redacted**"},
         {"$secret": "**redacted**"}
     ]);
-    assert_eq!(evaluate(&expression, &context), Ok(expected.clone()));
-    assert_eq!(evaluate(&expression, &context), Ok(expected));
+    assert_eq!(
+        evaluate(&expression, &context),
+        Ok(json!([
+            {"$secret": "**redacted**"},
+            {"$secret": "**redacted**"}
+        ]))
+    );
+    assert_eq!(evaluate(&expression, &context).as_ref(), Ok(&expected));
     assert_eq!(
         context,
         json!({

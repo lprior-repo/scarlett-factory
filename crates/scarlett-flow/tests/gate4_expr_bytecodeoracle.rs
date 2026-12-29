@@ -70,9 +70,15 @@ fn nums(depth: u32) -> impl Strategy<Value = Num> {
     let leaf = (-32_i64..=32).prop_map(Num::Lit);
     leaf.prop_recursive(depth, 8, 3, |inner| {
         prop_oneof![
-            (inner.clone(), inner.clone()).prop_map(|(a, b)| Num::Add(Box::new(a), Box::new(b))),
-            (inner.clone(), inner.clone()).prop_map(|(a, b)| Num::Sub(Box::new(a), Box::new(b))),
-            (inner.clone(), inner).prop_map(|(a, b)| Num::Mul(Box::new(a), Box::new(b))),
+            (proptest::collection::vec(inner, 2), 0_u8..3).prop_map(|(values, which)| {
+                let mut values = values.into_iter();
+                match (values.next(), values.next(), which) {
+                    (Some(a), Some(b), 0) => Num::Add(Box::new(a), Box::new(b)),
+                    (Some(a), Some(b), 1) => Num::Sub(Box::new(a), Box::new(b)),
+                    (Some(a), Some(b), _) => Num::Mul(Box::new(a), Box::new(b)),
+                    _ => Num::Lit(0),
+                }
+            }),
         ]
     })
 }
@@ -84,9 +90,15 @@ fn predicates() -> impl Strategy<Value = Pred> {
     });
     leaves.prop_recursive(3, 16, 3, |inner| {
         prop_oneof![
-            (inner.clone(), inner.clone()).prop_map(|(a, b)| Pred::And(Box::new(a), Box::new(b))),
-            (inner.clone(), inner.clone()).prop_map(|(a, b)| Pred::Or(Box::new(a), Box::new(b))),
-            inner.prop_map(|value| Pred::Not(Box::new(value))),
+            (proptest::collection::vec(inner, 2), 0_u8..3).prop_map(|(values, which)| {
+                let mut values = values.into_iter();
+                match (values.next(), values.next(), which) {
+                    (Some(a), Some(b), 0) => Pred::And(Box::new(a), Box::new(b)),
+                    (Some(a), Some(b), 1) => Pred::Or(Box::new(a), Box::new(b)),
+                    (Some(a), _, _) => Pred::Not(Box::new(a)),
+                    _ => Pred::Not(Box::new(Pred::Eq(Num::Lit(0), Num::Lit(0)))),
+                }
+            }),
         ]
     })
 }
@@ -107,16 +119,16 @@ fn deterministic_expression_oracle_covers_numeric_exactness_and_boolean_jumps() 
             .unwrap_or_else(|error| panic!("numeric case: {error}"));
         let expression = tree.current();
         let source = expression.source();
-        let expected = json!(expression.expected());
+        let expected = expression.expected();
         let parsed = parse(&source).unwrap_or_else(|error| panic!("parse {source}: {error}"));
         assert_eq!(
-            evaluate(&parsed, &json!({})),
-            Ok(expected.clone()),
+            evaluate(&parsed, &json!({})).as_ref(),
+            Ok(&json!(expected)),
             "{source}"
         );
         let program =
             Program::compile(&parsed).unwrap_or_else(|error| panic!("compile {source}: {error}"));
-        assert_eq!(program.evaluate(&json!({})), Ok(expected), "{source}");
+        assert_eq!(program.evaluate(&json!({})).as_ref(), Ok(&json!(expected)), "{source}");
     }
 
     let predicates = predicates();
@@ -126,16 +138,16 @@ fn deterministic_expression_oracle_covers_numeric_exactness_and_boolean_jumps() 
             .unwrap_or_else(|error| panic!("predicate case: {error}"));
         let expression = tree.current();
         let source = expression.source();
-        let expected = Value::Bool(expression.expected());
+        let expected = expression.expected();
         let parsed = parse(&source).unwrap_or_else(|error| panic!("parse {source}: {error}"));
         assert_eq!(
-            evaluate(&parsed, &json!({})),
-            Ok(expected.clone()),
+            evaluate(&parsed, &json!({})).as_ref(),
+            Ok(&Value::Bool(expected)),
             "{source}"
         );
         let program =
             Program::compile(&parsed).unwrap_or_else(|error| panic!("compile {source}: {error}"));
-        assert_eq!(program.evaluate(&json!({})), Ok(expected), "{source}");
+        assert_eq!(program.evaluate(&json!({})).as_ref(), Ok(&Value::Bool(expected)), "{source}");
     }
 }
 
@@ -149,11 +161,7 @@ fn short_circuit_bytecode_does_not_evaluate_unreachable_arithmetic() {
         let parsed = parse(source).unwrap_or_else(|error| panic!("parse {source}: {error}"));
         let program =
             Program::compile(&parsed).unwrap_or_else(|error| panic!("compile {source}: {error}"));
-        assert_eq!(
-            evaluate(&parsed, &context),
-            Ok(expected.clone()),
-            "{source}"
-        );
+        assert_eq!(evaluate(&parsed, &context).as_ref(), Ok(&expected), "{source}");
         assert_eq!(program.evaluate(&context), Ok(expected), "{source}");
     }
 }

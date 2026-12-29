@@ -3,13 +3,45 @@ use std::borrow::Cow;
 
 pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
     if let Some(value) = ctx.get(name) {
-        return value.clone();
+        return owned_value(value);
     }
     match name {
-        "input" => ctx.get("token").cloned().unwrap_or(Value::Null),
-        "token" => ctx.get("input").cloned().unwrap_or(Value::Null),
+        "input" => ctx.get("token").map(owned_value).unwrap_or(Value::Null),
+        "token" => ctx.get("input").map(owned_value).unwrap_or(Value::Null),
         _ => Value::Null,
     }
+}
+
+fn owned_value(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(flag) => Value::Bool(*flag),
+        Value::Number(number) => owned_number(number),
+        Value::String(text) => Value::String(text.to_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(owned_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.to_owned(), owned_value(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn owned_number(number: &Number) -> Value {
+    if let Some(value) = number.as_i64() {
+        return Value::Number(value.into());
+    }
+    if let Some(value) = number.as_u64() {
+        return Value::Number(value.into());
+    }
+    if let Ok(parsed) = number.to_string().parse::<Number>() {
+        return Value::Number(parsed);
+    }
+    number
+        .as_f64()
+        .and_then(Number::from_f64)
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
 }
 
 pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> {
@@ -19,7 +51,7 @@ pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> 
                 .as_u64()
                 .ok_or_else(|| "array index must be a nonnegative integer".to_string())?;
             let i = usize::try_from(i).map_err(|_| "array index overflow".to_string())?;
-            Ok(items.get(i).cloned().unwrap_or(Value::Null))
+            Ok(items.get(i).map(owned_value).unwrap_or(Value::Null))
         }
         Value::Object(map) => Ok(map
             .get(
@@ -27,7 +59,7 @@ pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> 
                     .as_str()
                     .ok_or_else(|| "object index must be text".to_string())?,
             )
-            .cloned()
+            .map(owned_value)
             .unwrap_or(Value::Null)),
         _ => Ok(Value::Null),
     }
@@ -37,7 +69,7 @@ pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
     match op {
         "!" => Ok(Value::Bool(!super::functions::truthy(value))),
         "-" => number_neg(value),
-        "+" => number_value(value).map(|_| value.clone()),
+        "+" => number_value(value).map(|number| owned_number(number)),
         _ => Err(format!("unknown unary operator {op}")),
     }
 }

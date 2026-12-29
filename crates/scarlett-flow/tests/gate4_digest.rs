@@ -50,7 +50,7 @@ fn semantic_routing_change_changes_graph_digest() {
 #[test]
 fn semantic_node_order_change_changes_graph_digest() {
     let baseline = graph_with_config(json!({"mode": "normal"}));
-    let mut changed = baseline.clone();
+    let mut changed = graph_with_config(json!({"mode": "normal"}));
     changed.nodes.swap(0, 1);
     changed.edges[0].from = NodeId::new(1);
     changed.edges[0].to = NodeId::new(0);
@@ -73,7 +73,8 @@ fn semantic_firing_limit_change_changes_graph_digest() {
 
 #[test]
 fn duplicate_submission_has_same_graph_digest() {
-    let graph = graph_with_config(json!({"mode": "normal"}));
+    let first = graph_with_config(json!({"mode": "normal"}));
+    let second = graph_with_config(json!({"mode": "normal"}));
 
-    assert_eq!(digest(graph.clone()), digest(graph));
+    assert_eq!(digest(first), digest(second));
 }

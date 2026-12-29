@@ -198,7 +198,7 @@ fn root_cancel_with_pending_admission_withdraws_stale_start_and_cleans_sibling()
                 attempt: 1,
                 groups,
                 ..
-            } => Some((*firing, groups.clone())),
+            } => Some((*firing, groups)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -219,7 +219,16 @@ fn root_cancel_with_pending_admission_withdraws_stale_start_and_cleans_sibling()
             blocked: false,
         })
         .collect::<Vec<_>>();
-    let expected_pending_choices = pending_event_choices.clone();
+    let expected_pending_choices = pending_groups
+        .iter()
+        .map(|proposal| Choice {
+            group: proposal.group,
+            edge: proposal.candidates.first().map(|candidate| candidate.edge),
+            draw: None,
+            reason: None,
+            blocked: false,
+        })
+        .collect::<Vec<_>>();
     let (withdrawn_state, pending_routed) = apply_event(
         stale_state,
         Event::Routed {

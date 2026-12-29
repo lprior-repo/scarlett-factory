@@ -78,13 +78,20 @@ fn host_skip_retains_partial_outcome_and_routes_without_retry() -> Result<(), St
         }]
     );
 
-    let skipped = outcome();
     let admitted = Event::Admitted {
         firing: Some(FiringId::new(1)),
         attempt: 1,
-        decision: Admission::Skip(skipped.clone()),
+        decision: Admission::Skip(outcome()),
     };
-    let (state, out) = apply(state, admitted.clone(), out);
+    let (state, out) = apply(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 1,
+            decision: Admission::Skip(outcome()),
+        },
+        out,
+    );
     assert_eq!(out.records, vec![Record::Host(admitted)]);
     assert!(out.commands.iter().all(|command| {
         !matches!(

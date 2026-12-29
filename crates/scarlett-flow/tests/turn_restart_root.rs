@@ -230,13 +230,12 @@ fn root_kill_before_running_sibling_finishes_suppresses_restart() -> Result<(), 
             .count(),
         1
     );
-    let output = json!({"sibling": "completed-after-kill"});
     let (state, finished) = apply_event(
         state,
         Event::Finished {
             firing: sibling,
             attempt: 1,
-            outcome: Outcome::new(Status::Success, output.clone()),
+            outcome: Outcome::new(Status::Success, json!({"sibling": "completed-after-kill"})),
         },
     );
     assert_eq!(state.status(), RunStatus::Cancelled);
@@ -244,8 +243,8 @@ fn root_kill_before_running_sibling_finishes_suppresses_restart() -> Result<(), 
     assert_eq!(
         state
             .result(NodeId::new(2))
-            .map(|result| result.output.clone()),
-        Some(output)
+            .map(|result| &result.output),
+        Some(&json!({"sibling": "completed-after-kill"}))
     );
     assert_eq!(
         finished

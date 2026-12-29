@@ -168,7 +168,7 @@ pub fn start(graph: CheckedGraph) -> State {
         .nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| (node.name.clone(), NodeId::new(index as u32)))
+        .map(|(index, node)| (node.name.to_owned(), NodeId::new(index as u32)))
         .collect();
     let mut slots = vec![Slot::default(); node_count];
     for edge in &live.graph().edges {
@@ -310,7 +310,7 @@ impl State {
         let old_len = self.node_ids.len();
         for (index, node) in graph.nodes.iter().enumerate().skip(old_len) {
             self.node_ids
-                .entry(node.name.clone())
+                .entry(node.name.to_owned())
                 .or_insert_with(|| NodeId::new(index as u32));
         }
         if self.slots.len() < graph.nodes.len() {

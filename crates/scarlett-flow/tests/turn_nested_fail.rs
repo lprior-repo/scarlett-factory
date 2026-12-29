@@ -133,23 +133,32 @@ fn nested_body_fixtures(
             _ => None,
         })
         .ok_or_else(|| "outer admission missing".to_owned())?;
-    let (expanded, outer_items) = out
-        .records
-        .iter()
-        .find_map(|record| match record {
-            Record::Expanded {
-                node,
-                copies,
-                items,
-                ..
-            } if *node == NodeId::new(0) => Some((copies.clone(), items.clone())),
-            _ => None,
-        })
-        .ok_or_else(|| "outer expansion missing".to_owned())?;
-    assert_eq!(outer_items, json!(["a", "b"]));
-    assert_eq!(expanded.len(), 2);
-    assert_ne!(expanded[0], expanded[1]);
-    assert_ne!(expanded[0][0], expanded[1][0]);
+    let (expanded, expanded_ok, outer_items_ok) = {
+        let (copies, outer_items) = out
+            .records
+            .iter()
+            .find_map(|record| match record {
+                Record::Expanded {
+                    node,
+                    copies,
+                    items,
+                    ..
+                } if *node == NodeId::new(0) => Some((copies, items)),
+                _ => None,
+            })
+            .ok_or_else(|| "outer expansion missing".to_owned())?;
+        let owned: Vec<Vec<NodeId>> = copies
+            .iter()
+            .map(|copy| copy.iter().copied().collect())
+            .collect();
+        (
+            owned,
+            copies.len() == 2 && copies[0] != copies[1] && copies[0][0] != copies[1][0],
+            *outer_items == json!(["a", "b"]),
+        )
+    };
+    assert!(expanded_ok);
+    assert!(outer_items_ok);
     let (state, _) = apply(
         state,
         Event::Admitted {
@@ -179,11 +188,11 @@ fn nested_body_fixtures(
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Expanded { copies, items, .. } => Some((copies.clone(), items.clone())),
+            Record::Expanded { copies, items, .. } => Some((copies, items)),
             _ => None,
         })
         .ok_or_else(|| "inner expansion missing".to_owned())?;
-    assert_eq!(inner_items, json!(["x", "y"]));
+    assert_eq!(inner_items, &json!(["x", "y"]));
     assert_eq!(inner_expansion.len(), 2);
     assert_ne!(inner_expansion[0], inner_expansion[1]);
     assert_ne!(inner_expansion[0][0], inner_expansion[1][0]);

@@ -24,8 +24,16 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
         }],
     };
 
-    (state, out) = apply(state, started.clone(), out);
-    assert_eq!(out.records, vec![Record::Host(started)]);
+    (state, out) = apply(state, started, out);
+    assert_eq!(
+        out.records,
+        vec![Record::Host(Event::Started {
+            context: json!({"request":"first"}),
+            entry: None,
+            execution: 1,
+            max_executions: 32,
+        })]
+    );
     assert_eq!(
         out.commands,
         vec![Command::Admit {
@@ -39,8 +47,15 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
         attempt: 0,
         decision: Admission::Admit,
     };
-    (state, out) = apply(state, admitted.clone(), out);
-    assert_eq!(out.records[0], Record::Host(admitted));
+    (state, out) = apply(state, admitted, out);
+    assert_eq!(
+        out.records[0],
+        Record::Host(Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        })
+    );
     assert_eq!(
         out.records[1],
         Record::Emitted {
@@ -67,8 +82,15 @@ fn output_buffers_recycle_without_leaking_records_commands_or_zero_fill() -> Res
         attempt: 1,
         decision: Admission::Admit,
     };
-    let (_state, out) = apply(state, next.clone(), out);
-    assert_eq!(out.records, vec![Record::Host(next)]);
+    let (_state, out) = apply(state, next, out);
+    assert_eq!(
+        out.records,
+        vec![Record::Host(Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 1,
+            decision: Admission::Admit,
+        })]
+    );
     assert_eq!(
         out.commands,
         vec![

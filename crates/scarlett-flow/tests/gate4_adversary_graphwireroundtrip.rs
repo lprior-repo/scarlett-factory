@@ -91,15 +91,15 @@ fn graph_wire_roundtrip_preserves_checked_meaning_and_digest(
     assert!(Retry::default().on_timeout);
     assert!(Retry::default().jitter);
     let original = graph();
-    let before = match check(original.clone()) {
+    let wire = serde_json::to_vec(&original)?;
+    let before = match check(serde_json::from_slice(&wire)?) {
         Ok(value) => value,
         Err(issues) => {
             return Err(std::io::Error::other(format!("fixture is valid: {issues:?}")).into())
         }
     };
-    let wire = serde_json::to_vec(&original)?;
     let decoded: Graph = serde_json::from_slice(&wire)?;
-    let after = match check(decoded.clone()) {
+    let after = match check(serde_json::from_slice(&wire)?) {
         Ok(value) => value,
         Err(issues) => {
             return Err(

@@ -101,7 +101,14 @@ fn fanout_growth_limit_is_atomic_and_does_not_admit_copies() -> Result<(), Strin
         Event::Finished {
             firing: FiringId::new(1),
             attempt: 1,
-            outcome: Outcome::new(Status::Success, json!({"items": items.clone()})),
+            outcome: Outcome::new(
+                Status::Success,
+                json!({
+                    "items": (0..MAX_GRAPH_NODES)
+                        .map(|value| json!(value))
+                        .collect::<Vec<_>>(),
+                }),
+            ),
         },
     );
     let before = state.live().counters();
@@ -144,7 +151,14 @@ fn fanout_growth_limit_is_atomic_and_does_not_admit_copies() -> Result<(), Strin
         .result(NodeId::new(0))
         .ok_or_else(|| "trigger result missing".to_owned())?;
     assert_eq!(trigger.status, Status::Success);
-    assert_eq!(trigger.output, json!({"items": items}));
+    assert_eq!(
+        trigger.output,
+        json!({
+            "items": (0..MAX_GRAPH_NODES)
+                .map(|value| json!(value))
+                .collect::<Vec<_>>(),
+        })
+    );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Failed);
     Ok(())
 }
@@ -236,20 +250,36 @@ fn fanout_route_quota_retains_host_and_limit_without_growth() -> Result<(), Stri
     }
     let before = state.live().counters();
     let before_nodes = state.live().graph().nodes.len();
-    let routed = Event::Routed {
-        firing,
-        attempt: 1,
-        choices: vec![scarlett_flow::engine::Choice {
-            group: 0,
-            edge: Some(EdgeId::new(0)),
-            draw: None,
-            reason: None,
-            blocked: false,
-        }],
-    };
-    let (state, out) = event(state, routed.clone());
+    let (state, out) = event(
+        state,
+        Event::Routed {
+            firing,
+            attempt: 1,
+            choices: vec![scarlett_flow::engine::Choice {
+                group: 0,
+                edge: Some(EdgeId::new(0)),
+                draw: None,
+                reason: None,
+                blocked: false,
+            }],
+        },
+    );
     if records + out.records.len() != scarlett_flow::limits::MAX_LOG_RECORDS
-        || out.records.as_slice() != [Record::Host(routed), Record::Error(ErrorKind::Limit)]
+        || out.records.as_slice()
+            != [
+                Record::Host(Event::Routed {
+                    firing,
+                    attempt: 1,
+                    choices: vec![scarlett_flow::engine::Choice {
+                        group: 0,
+                        edge: Some(EdgeId::new(0)),
+                        draw: None,
+                        reason: None,
+                        blocked: false,
+                    }],
+                }),
+                Record::Error(ErrorKind::Limit),
+            ]
         || state.live().counters() != before
         || state.live().graph().nodes.len() != before_nodes
         || !(0..3).all(|node| state.live().active(NodeId::new(node)))

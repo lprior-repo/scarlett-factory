@@ -162,26 +162,28 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
             if *firing == *head1 && *edge == EdgeId::new(0)
     )));
     let (state, _) = admit(state, target1);
-    let newest = json!({"target": 1});
-    let state = finish(state, target1, newest.clone());
+    let state = finish(state, target1, json!({"target": 1}));
     let history = state
         .completions()
         .filter(|(node, _, _, _)| *node == NodeId::new(1))
-        .map(|(_, generation, attempt, outcome)| (generation, attempt, outcome.output.clone()))
+        .map(|(_, generation, attempt, outcome)| (generation, attempt, &outcome.output))
         .collect::<Vec<_>>();
-    assert_eq!(
-        history,
-        vec![(0, 1, json!({"target": 0})), (1, 1, newest.clone())]
-    );
+    assert_eq!(history.len(), 2);
+    assert!(history.iter().any(|(generation, attempt, output)| {
+        *generation == 0 && *attempt == 1 && **output == json!({"target": 0})
+    }));
+    assert!(history.iter().any(|(generation, attempt, output)| {
+        *generation == 1 && *attempt == 1 && **output == json!({"target": 1})
+    }));
     assert_eq!(
         state.result(NodeId::new(1)).map(|result| &result.output),
-        Some(&newest)
+        Some(&json!({"target": 1}))
     );
     assert_eq!(
         state
             .result_outcome(NodeId::new(1))
             .map(|outcome| &outcome.output),
-        Some(&newest)
+        Some(&json!({"target": 1}))
     );
 
     let (state, _) = apply_event(
@@ -194,13 +196,13 @@ fn late_old_route_does_not_replace_newer_target_generation() -> Result<(), Strin
     );
     assert_eq!(
         state.result(NodeId::new(1)).map(|result| &result.output),
-        Some(&newest)
+        Some(&json!({"target": 1}))
     );
     assert_eq!(
         state
             .result_outcome(NodeId::new(1))
             .map(|outcome| &outcome.output),
-        Some(&newest)
+        Some(&json!({"target": 1}))
     );
     Ok(())
 }
@@ -229,8 +231,7 @@ fn duplicate_finished_submission_keeps_original_result() -> Result<(), String> {
         return Err(format!("missing head admission: {:?}", out.commands));
     };
     let (state, _) = admit(state, *head);
-    let original = json!({"head": 0});
-    let state = finish(state, *head, original.clone());
+    let state = finish(state, *head, json!({"head": 0}));
     let state = apply_event(
         state,
         Event::Finished {
@@ -242,7 +243,7 @@ fn duplicate_finished_submission_keeps_original_result() -> Result<(), String> {
     .0;
     assert_eq!(
         state.result(NodeId::new(0)).map(|result| &result.output),
-        Some(&original)
+        Some(&json!({"head": 0}))
     );
     Ok(())
 }

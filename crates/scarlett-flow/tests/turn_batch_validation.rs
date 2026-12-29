@@ -136,9 +136,8 @@ fn assert_rejected(state: &State, out: &Out, choices: Vec<Choice>) {
 fn fresh_independent_states_validate_batches_and_apply_groups_before_tokens() -> Result<(), String>
 {
     let state = awaiting_route()?;
-    let illegal = vec![choice(0, 0), choice(0, 0)];
-    let (state, out) = routed(state, illegal.clone());
-    assert_rejected(&state, &out, illegal);
+    let (state, out) = routed(state, vec![choice(0, 0), choice(0, 0)]);
+    assert_rejected(&state, &out, vec![choice(0, 0), choice(0, 0)]);
 
     let state = awaiting_route()?;
     let valid = vec![choice(0, 0), choice(1, 2)];
@@ -169,26 +168,23 @@ fn fresh_independent_states_validate_batches_and_apply_groups_before_tokens() ->
 #[test]
 fn wrong_group_order_is_rejected_without_partial_route() -> Result<(), String> {
     let state = awaiting_route()?;
-    let choices = vec![choice(1, 2), choice(0, 0)];
-    let (state, out) = routed(state, choices.clone());
-    assert_rejected(&state, &out, choices);
+    let (state, out) = routed(state, vec![choice(1, 2), choice(0, 0)]);
+    assert_rejected(&state, &out, vec![choice(1, 2), choice(0, 0)]);
     Ok(())
 }
 
 #[test]
 fn duplicate_group_is_rejected_without_partial_route() -> Result<(), String> {
     let state = awaiting_route()?;
-    let choices = vec![choice(0, 0), choice(0, 1)];
-    let (state, out) = routed(state, choices.clone());
-    assert_rejected(&state, &out, choices);
+    let (state, out) = routed(state, vec![choice(0, 0), choice(0, 1)]);
+    assert_rejected(&state, &out, vec![choice(0, 0), choice(0, 1)]);
     Ok(())
 }
 
 #[test]
 fn one_invalid_entry_rejects_the_whole_batch() -> Result<(), String> {
     let state = awaiting_route()?;
-    let choices = vec![choice(0, 0), choice(1, 99)];
-    let (state, out) = routed(state, choices.clone());
-    assert_rejected(&state, &out, choices);
+    let (state, out) = routed(state, vec![choice(0, 0), choice(1, 99)]);
+    assert_rejected(&state, &out, vec![choice(0, 0), choice(1, 99)]);
     Ok(())
 }

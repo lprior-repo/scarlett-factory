@@ -32,12 +32,17 @@ fn admission_before_start_is_recorded_and_rejected_without_starting_run() -> Res
         attempt: 0,
         decision: Admission::Admit,
     };
-    let (state, out) = apply(state, event.clone(), Out::default());
+    let expected_event = Event::Admitted {
+        firing: None,
+        attempt: 0,
+        decision: Admission::Admit,
+    };
+    let (state, out) = apply(state, event, Out::default());
 
     assert_eq!(
         out.records,
         vec![
-            Record::Host(event),
+            Record::Host(expected_event),
             Record::Error(ErrorKind::UnknownDecision)
         ]
     );
@@ -125,7 +130,8 @@ fn duplicate_started_keeps_original_admission_context_and_terminal_error() -> Re
     let state = start(checked_graph()?);
     let original = started(json!({"params": {"value": "original"}}));
     let duplicate = started(json!({"params": {"value": "duplicate"}}));
-    let (state, out) = apply(state, original.clone(), Out::default());
+    let expected_duplicate = started(json!({"params": {"value": "duplicate"}}));
+    let (state, out) = apply(state, original, Out::default());
     assert_eq!(
         out.commands,
         vec![Command::Admit {
@@ -134,11 +140,11 @@ fn duplicate_started_keeps_original_admission_context_and_terminal_error() -> Re
         }]
     );
 
-    let (state, out) = apply(state, duplicate.clone(), out);
+    let (state, out) = apply(state, duplicate, out);
     assert_eq!(
         out.records,
         vec![
-            Record::Host(duplicate),
+            Record::Host(expected_duplicate),
             Record::Error(ErrorKind::InvalidEvent)
         ]
     );

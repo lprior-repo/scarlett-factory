@@ -14,6 +14,20 @@ fn nested_arrays(depth: usize, leaf: Value) -> Value {
     value
 }
 
+fn nested_config_matches(value: &Value, depth: usize, leaf: &str) -> bool {
+    let mut current = value;
+    for _ in 0..depth {
+        let Some(next) = current.as_array().and_then(|items| items.first()) else {
+            return false;
+        };
+        if current.as_array().is_none_or(|items| items.len() != 1) {
+            return false;
+        }
+        current = next;
+    }
+    current.as_str() == Some(leaf)
+}
+
 fn graph(config_depth: usize) -> Result<CheckedGraph, String> {
     let mut config = Map::new();
     config.insert(
@@ -91,7 +105,7 @@ fn admit_root(state: scarlett_flow::State) -> Result<scarlett_flow::State, Strin
 #[test]
 fn combined_nested_config_and_input_depth_starts_with_rendered_input() -> Result<(), String> {
     let context_value = nested_arrays(45, Value::String("payload".to_owned()));
-    let (state, _) = started(start(graph(18)?), context_value.clone())?;
+    let (state, _) = started(start(graph(18)?), context_value)?;
     let state = admit_root(state)?;
     let (_, out) = apply(
         state,
@@ -107,11 +121,7 @@ fn combined_nested_config_and_input_depth_starts_with_rendered_input() -> Result
         Command::Start { firing, node, config, .. }
             if *firing == FiringId::new(1)
                 && *node == NodeId::new(0)
-                && *config == {
-                    let mut expected = Map::new();
-                    expected.insert("nested".to_owned(), nested_arrays(18, context_value.clone()));
-                    Value::Object(expected)
-                }
+                && config.as_object().and_then(|object| object.get("nested")).is_some_and(|nested| nested_config_matches(nested, 63, "payload"))
     )));
     assert!(
         !out.records
@@ -123,7 +133,10 @@ fn combined_nested_config_and_input_depth_starts_with_rendered_input() -> Result
 #[test]
 fn too_deep_template_is_rejected_at_graph_check() -> Result<(), String> {
     assert!(graph(127).is_ok(), "last accepted template depth must pass");
-    let error = graph(128).expect_err("next template depth must be rejected");
+    let error = match graph(128) {
+        Ok(_) => return Err("next template depth must be rejected".to_owned()),
+        Err(error) => error,
+    };
     assert!(
         error.contains("DigestFailure"),
         "unexpected graph error: {error}"
@@ -134,7 +147,7 @@ fn too_deep_template_is_rejected_at_graph_check() -> Result<(), String> {
 #[test]
 fn shallow_nested_noop_config_and_input_starts_with_rendered_input() -> Result<(), String> {
     let context_value = nested_arrays(2, Value::String("payload".to_owned()));
-    let (state, _) = started(start(graph(2)?), context_value.clone())?;
+    let (state, _) = started(start(graph(2)?), context_value)?;
     let state = admit_root(state)?;
     let (_, out) = apply(
         state,
@@ -150,11 +163,7 @@ fn shallow_nested_noop_config_and_input_starts_with_rendered_input() -> Result<(
         Command::Start { firing, node, config, .. }
             if *firing == FiringId::new(1)
                 && *node == NodeId::new(0)
-                && *config == {
-                    let mut expected = Map::new();
-                    expected.insert("nested".to_owned(), nested_arrays(2, context_value.clone()));
-                    Value::Object(expected)
-                }
+                && config.as_object().and_then(|object| object.get("nested")).is_some_and(|nested| nested_config_matches(nested, 4, "payload"))
     )));
     Ok(())
 }
@@ -193,7 +202,7 @@ fn too_deep_input_is_rejected_before_step_admission() -> Result<(), String> {
 #[test]
 fn boundary_input_depth_is_accepted_before_step_admission() -> Result<(), String> {
     let context_value = nested_arrays(61, Value::String("payload".to_owned()));
-    let (state, _) = started(start(graph(2)?), context_value.clone())?;
+    let (state, _) = started(start(graph(2)?), context_value)?;
     let state = admit_root(state)?;
     let (_, out) = apply(
         state,
@@ -209,11 +218,7 @@ fn boundary_input_depth_is_accepted_before_step_admission() -> Result<(), String
         Command::Start { firing, node, config, .. }
             if *firing == FiringId::new(1)
                 && *node == NodeId::new(0)
-                && *config == {
-                    let mut expected = Map::new();
-                    expected.insert("nested".to_owned(), nested_arrays(2, context_value.clone()));
-                    Value::Object(expected)
-                }
+                && config.as_object().and_then(|object| object.get("nested")).is_some_and(|nested| nested_config_matches(nested, 63, "payload"))
     )));
     assert!(
         !out.records

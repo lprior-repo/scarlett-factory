@@ -98,11 +98,15 @@ fn running_progress_stops_at_log_frontier() -> Result<(), String> {
         attempt: 1,
         value: json!(null),
     };
-    let (state, overflow) = apply(state, overflow_event.clone(), Out::default());
+    let (state, overflow) = apply(state, overflow_event, Out::default());
     if records + overflow.records.len() > MAX_LOG_RECORDS
         || overflow.records.as_slice()
             != [
-                Record::Host(overflow_event),
+                Record::Host(Event::Progress {
+                    firing,
+                    attempt: 1,
+                    value: json!(null),
+                }),
                 Record::Error(ErrorKind::Limit),
             ]
     {
@@ -199,19 +203,25 @@ fn running_progress_stops_at_byte_frontier_with_reserve() -> Result<(), String> 
     (state, out) = apply(state, Event::StepStarted { firing, attempt: 1 }, out);
     records += out.records.len();
     log_bytes += out.records.iter().map(record_bytes).sum::<usize>();
-    let value = json!("x".repeat(240_000));
     let mut accepted_progress = 0usize;
     loop {
         let event = Event::Progress {
             firing,
             attempt: 1,
-            value: value.clone(),
+            value: json!("x".repeat(240_000)),
         };
-        let (next, progress_out) = apply(state, event.clone(), Out::default());
+        let (next, progress_out) = apply(state, event, Out::default());
         let turn_bytes = progress_out.records.iter().map(record_bytes).sum::<usize>();
         if progress_out.records.len() == 2 {
             if progress_out.records.as_slice()
-                != [Record::Host(event), Record::Error(ErrorKind::Limit)]
+                != [
+                    Record::Host(Event::Progress {
+                        firing,
+                        attempt: 1,
+                        value: json!("x".repeat(240_000)),
+                    }),
+                    Record::Error(ErrorKind::Limit),
+                ]
             {
                 return Err(format!(
                     "invalid byte limit output: {:?}",
@@ -228,8 +238,12 @@ fn running_progress_stops_at_byte_frontier_with_reserve() -> Result<(), String> 
                 attempt: 1,
                 value: json!(null),
             };
-            let host_overhead = record_bytes(&Record::Host(reserve_probe.clone()))
-                .checked_sub(record_bytes(&Record::Host(reserve_probe)))
+            let host_overhead = record_bytes(&Record::Host(reserve_probe))
+                .checked_sub(record_bytes(&Record::Host(Event::Progress {
+                    firing,
+                    attempt: 1,
+                    value: json!(null),
+                })))
                 .ok_or_else(|| "host wrapper is smaller than its event".to_owned())?;
             let reserve = scarlett_flow::limits::MAX_PAYLOAD_BYTES
                 .checked_add(host_overhead)
@@ -269,9 +283,13 @@ fn running_progress_stops_at_byte_frontier_with_reserve() -> Result<(), String> 
             let late_event = Event::Progress {
                 firing,
                 attempt: 1,
-                value,
+                value: json!("x".repeat(240_000)),
             };
-            let late_host_bytes = record_bytes(&Record::Host(late_event.clone()));
+            let late_host_bytes = record_bytes(&Record::Host(Event::Progress {
+                firing,
+                attempt: 1,
+                value: json!("x".repeat(240_000)),
+            }));
             let remaining_bytes = scarlett_flow::limits::MAX_LOG_BYTES
                 .checked_sub(saturated_bytes)
                 .ok_or_else(|| "saturated log exceeded byte cap".to_owned())?;

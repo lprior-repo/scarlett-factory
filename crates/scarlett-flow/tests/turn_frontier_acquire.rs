@@ -106,10 +106,18 @@ fn first_acquire_start_is_rejected_at_record_frontier() -> Result<(), String> {
         attempt: 1,
         decision: Admission::Admit,
     };
-    let (state, out) = apply(state, admitted.clone(), Out::default());
+    let expected_admitted = Event::Admitted {
+        firing: Some(FiringId::new(1)),
+        attempt: 1,
+        decision: Admission::Admit,
+    };
+    let (state, out) = apply(state, admitted, Out::default());
     assert_eq!(
         out.records,
-        vec![Record::Host(admitted), Record::Error(ErrorKind::Limit)]
+        vec![
+            Record::Host(expected_admitted),
+            Record::Error(ErrorKind::Limit),
+        ]
     );
     assert_eq!(state.status(), RunStatus::Failed);
     assert!(state.held().next().is_none());
@@ -217,10 +225,18 @@ fn overflowing_second_admission_releases_only_the_held_scope() -> Result<(), Str
         attempt: 1,
         decision: Admission::Admit,
     };
-    let (state, out) = apply(state, admitted.clone(), Out::default());
+    let expected_admitted = Event::Admitted {
+        firing: Some(FiringId::new(2)),
+        attempt: 1,
+        decision: Admission::Admit,
+    };
+    let (state, out) = apply(state, admitted, Out::default());
     assert_eq!(
         out.records,
-        vec![Record::Host(admitted), Record::Error(ErrorKind::Limit)]
+        vec![
+            Record::Host(expected_admitted),
+            Record::Error(ErrorKind::Limit),
+        ]
     );
     assert_eq!(state.status(), RunStatus::Failed);
     assert!(state.held().next().is_none());

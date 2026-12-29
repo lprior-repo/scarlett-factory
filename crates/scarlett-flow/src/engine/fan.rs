@@ -79,18 +79,22 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         (limit, f.fail_fast)
     });
     let band_index = s.bands.len();
+    let expanded_members: Vec<Vec<NodeId>> = members
+        .iter()
+        .map(|member| member.iter().copied().collect())
+        .collect();
     s.bands.push(Band {
         parent: n,
-        members: members.clone(),
+        members,
         limit,
         fail_fast,
+        failed: false,
         active: vec![false; count],
         active_count: 0,
         closed: vec![false; count],
-        failed: false,
         items: value.clone(),
     });
-    for (copy, member) in members.iter().enumerate() {
+    for (copy, member) in s.bands[band_index].members.iter().enumerate() {
         for node_id in member {
             if let Some(slot) = s.slots.get_mut(node_id.as_usize()) {
                 slot.band = Some(band_index);
@@ -101,7 +105,7 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
     s.enqueue(Record::Expanded {
         node: n,
         generation,
-        copies: members,
+        copies: expanded_members,
         items: Value::Array(value),
     });
     for copy in 0..count {

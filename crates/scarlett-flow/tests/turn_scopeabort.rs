@@ -424,8 +424,8 @@ fn late_scope_failure_preserves_running_work() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(0))
-            .map(|result| result.output.clone()),
-        Some(json!({"running": true}))
+            .map(|result| &result.output),
+        Some(&json!({"running": true}))
     );
     let state = apply(
         state,
@@ -462,8 +462,8 @@ fn late_scope_failure_preserves_running_work() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| result.output.clone()),
-        Some(json!({"second": true}))
+            .map(|result| &result.output),
+        Some(&json!({"second": true}))
     );
     let (state, out) = apply(
         state,

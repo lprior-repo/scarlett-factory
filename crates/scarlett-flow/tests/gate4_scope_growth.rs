@@ -66,18 +66,19 @@ fn growth_assigns_child_scope_and_preserves_withdrawn_work() -> Result<(), Strin
 #[test]
 fn growth_with_missing_scope_is_rejected_atomically() -> Result<(), String> {
     let mut live = checked_live_graph()?;
-    let before = live.graph().clone();
+    let before = admitted_graph();
     let counters = live.counters();
 
-    let error = live
-        .grow(Growth {
-            nodes: vec![Node {
-                scope: ScopeId::new(9),
-                ..Node::new("orphan")
-            }],
-            ..Growth::default()
-        })
-        .expect_err("a node cannot reference an unknown scope");
+    let error = match live.grow(Growth {
+        nodes: vec![Node {
+            scope: ScopeId::new(9),
+            ..Node::new("orphan")
+        }],
+        ..Growth::default()
+    }) {
+        Ok(()) => return Err("a node cannot reference an unknown scope".into()),
+        Err(error) => error,
+    };
 
     assert!(error.iter().any(|issue| issue.code == "UnknownScope"));
     assert_eq!(live.graph(), &before);
@@ -88,24 +89,25 @@ fn growth_with_missing_scope_is_rejected_atomically() -> Result<(), String> {
 #[test]
 fn growth_with_cyclic_scope_references_is_rejected_atomically() -> Result<(), String> {
     let mut live = checked_live_graph()?;
-    let before = live.graph().clone();
+    let before = admitted_graph();
     let counters = live.counters();
 
-    let error = live
-        .grow(Growth {
-            scopes: vec![
-                Scope {
-                    name: "cycle-a".into(),
-                    parent: Some(ScopeId::new(2)),
-                },
-                Scope {
-                    name: "cycle-b".into(),
-                    parent: Some(ScopeId::new(1)),
-                },
-            ],
-            ..Growth::default()
-        })
-        .expect_err("scope parents must remain acyclic");
+    let error = match live.grow(Growth {
+        scopes: vec![
+            Scope {
+                name: "cycle-a".into(),
+                parent: Some(ScopeId::new(2)),
+            },
+            Scope {
+                name: "cycle-b".into(),
+                parent: Some(ScopeId::new(1)),
+            },
+        ],
+        ..Growth::default()
+    }) {
+        Ok(()) => return Err("scope parents must remain acyclic".into()),
+        Err(error) => error,
+    };
 
     assert!(error.iter().any(|issue| issue.code == "InvalidScope"));
     assert_eq!(live.graph(), &before);

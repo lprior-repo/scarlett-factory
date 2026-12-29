@@ -92,12 +92,14 @@ fn duplicate_final_submission_keeps_published_outcome() -> Result<(), String> {
         Out::default(),
     );
     let expected = final_outcome();
+    let submitted = final_outcome();
+    let duplicate = final_outcome();
     let (state, out) = apply(
         state,
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: expected.clone(),
+            outcome: submitted,
         },
         Out::default(),
     );
@@ -124,7 +126,7 @@ fn duplicate_final_submission_keeps_published_outcome() -> Result<(), String> {
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: expected.clone(),
+            outcome: duplicate,
         },
         Out::default(),
     );
@@ -196,12 +198,13 @@ fn final_result_outcome_is_published_only_after_final_attempt_and_routing() -> R
         Out::default(),
     );
     let expected = final_outcome();
+    let submitted = final_outcome();
     let (state, out) = apply(
         state,
         Event::Finished {
             firing,
             attempt: 2,
-            outcome: expected.clone(),
+            outcome: submitted,
         },
         Out::default(),
     );

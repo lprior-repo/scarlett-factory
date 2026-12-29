@@ -161,9 +161,9 @@ fn completions_preserve_reverse_sibling_order() -> Result<(), String> {
     let outputs = state
         .completions()
         .filter(|(node, _, _, _)| *node != NodeId::new(0))
-        .map(|(_, _, _, outcome)| outcome.output.clone())
+        .map(|(_, _, _, outcome)| &outcome.output)
         .collect::<Vec<_>>();
-    assert_eq!(outputs, vec![json!("right"), json!("left")]);
+    assert_eq!(outputs, vec![&json!("right"), &json!("left")]);
     Ok(())
 }
 
@@ -275,20 +275,20 @@ fn earlier_success_survives_later_untolerated_failure() -> Result<(), String> {
     let ordered = state
         .completions()
         .filter(|(node, _, _, _)| *node != NodeId::new(0))
-        .map(|(node, _, _, outcome)| (node, outcome.status, outcome.output.clone()))
+        .map(|(node, _, _, outcome)| (node, outcome.status, &outcome.output))
         .collect::<Vec<_>>();
     assert_eq!(
         ordered,
         vec![
-            (NodeId::new(1), Status::Success, json!("left")),
-            (NodeId::new(2), Status::Failure, json!("right-failure")),
+            (NodeId::new(1), Status::Success, &json!("left")),
+            (NodeId::new(2), Status::Failure, &json!("right-failure")),
         ]
     );
     assert_eq!(
         state
             .result(NodeId::new(1))
-            .map(|result| result.output.clone()),
-        Some(json!("left"))
+            .map(|result| &result.output),
+        Some(&json!("left"))
     );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Failed);
     assert!(final_out.commands.iter().any(|command| matches!(
@@ -423,17 +423,17 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     let history = state
         .completions()
         .filter(|(node, _, _, _)| *node == NodeId::new(0))
-        .map(|(_, generation, attempt, outcome)| (generation, attempt, outcome.output.clone()))
+        .map(|(_, generation, attempt, outcome)| (generation, attempt, &outcome.output))
         .collect::<Vec<_>>();
     assert_eq!(
         history,
-        vec![(0, 1, json!("first")), (1, 1, json!("second"))]
+        vec![(0, 1, &json!("first")), (1, 1, &json!("second"))]
     );
     assert_eq!(
         state
             .result(NodeId::new(0))
-            .map(|result| result.output.clone()),
-        Some(json!("second"))
+            .map(|result| &result.output),
+        Some(&json!("second"))
     );
     assert_eq!(state.status(), scarlett_flow::engine::RunStatus::Success);
     Ok(())

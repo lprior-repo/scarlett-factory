@@ -249,21 +249,21 @@ fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Val
         assert_eq!(branch_inputs[0].payload, json!({"source":true}));
         let branch_output = json!({"branch": firing.get()});
         state = admitted;
-        let (next, out) = run(state, firing, branch_output.clone());
-        let emitted = out
-            .records
-            .iter()
-            .find_map(|record| match record {
-                Record::Emitted { to, token } if *to == NodeId::new(3) => Some(token),
-                _ => None,
-            })
-            .ok_or_else(|| "branch token missing".to_owned())?;
-        assert_eq!(emitted.payload, branch_output);
+        let (next, out) = run(state, firing, branch_output);
         if firing == order[0] {
             assert!(!out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(4))));
         } else {
             assert!(out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(4))));
         }
+        let emitted_payload = out
+            .records
+            .into_iter()
+            .find_map(|record| match record {
+                Record::Emitted { to, token } if to == NodeId::new(3) => Some(token.payload),
+                _ => None,
+            })
+            .ok_or_else(|| "branch token missing".to_owned())?;
+        assert_eq!(emitted_payload, json!({"branch": firing.get()}));
         state = next;
         payloads.push((
             if firing == FiringId::new(2) {
@@ -271,29 +271,27 @@ fn complete(order: [FiringId; 2]) -> Result<(State, Vec<(EdgeId, serde_json::Val
             } else {
                 EdgeId::new(3)
             },
-            branch_output,
+            emitted_payload,
         ));
     }
     let (state, join_admit_out) = admit(state, FiringId::new(4));
     let join_start_inputs = join_admit_out
         .commands
-        .iter()
+        .into_iter()
         .find_map(|command| match command {
-            Command::Start { firing, inputs, .. } if *firing == FiringId::new(4) => Some(inputs),
+            Command::Start { firing, inputs, .. } if firing == FiringId::new(4) => Some(inputs),
             _ => None,
         })
         .ok_or_else(|| "join start command missing".to_owned())?;
-    let joined_payloads = join_start_inputs
+    let joined_edges = join_start_inputs
         .iter()
-        .map(|token| (token.edge, token.payload.clone()))
+        .map(|token| token.edge)
         .collect::<Vec<_>>();
-    assert_eq!(
-        join_start_inputs
-            .iter()
-            .map(|token| token.edge)
-            .collect::<Vec<_>>(),
-        vec![EdgeId::new(2), EdgeId::new(3)]
-    );
+    let joined_payloads = join_start_inputs
+        .into_iter()
+        .map(|token| (token.edge, token.payload))
+        .collect::<Vec<_>>();
+    assert_eq!(joined_edges, vec![EdgeId::new(2), EdgeId::new(3)]);
     assert_eq!(
         joined_payloads,
         vec![

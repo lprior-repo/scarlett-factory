@@ -10,7 +10,7 @@ const MAX_LIVE_BYTES: usize = MAX_PAYLOAD_BYTES * 4;
 
 #[derive(Debug, Clone)]
 enum Instr {
-    Const(Value),
+    Const(Vec<u8>),
     Name(String),
     Field(String),
     Index,
@@ -57,8 +57,9 @@ impl Program {
         let mut ip = 0usize;
         while ip < self.ops.len() {
             match &self.ops[ip] {
-                Instr::Const(v) => {
-                    push_checked(&mut stack, &mut sizes, v.clone(), &mut live_bytes)?
+                Instr::Const(bytes) => {
+                    let value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?
                 }
                 Instr::Name(n) => {
                     if let Some(Instr::Field(field)) = self.ops.get(ip + 1) {
@@ -72,12 +73,11 @@ impl Program {
                 }
                 Instr::Field(field) => {
                     let base = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
-                    push_checked(
-                        &mut stack,
-                        &mut sizes,
-                        base.get(field).cloned().unwrap_or(Value::Null),
-                        &mut live_bytes,
-                    )?;
+                    let value = match base {
+                        Value::Object(mut map) => map.remove(field).unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    };
+                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?;
                 }
                 Instr::Index => {
                     let index = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
@@ -169,7 +169,7 @@ impl Program {
                     live_bytes = live_bytes.saturating_sub(reclaimed);
                     let mut map = Map::new();
                     for (k, v) in keys.iter().zip(vals) {
-                        map.insert(k.clone(), v);
+                        map.insert(String::from(k), v);
                     }
                     push_checked(&mut stack, &mut sizes, Value::Object(map), &mut live_bytes)?;
                 }
@@ -461,19 +461,20 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
     }
     match e {
         Expr::Literal(v) => {
-            push(ops, Instr::Const(v.clone()));
+            let bytes = serde_json::to_vec(v).map_err(|error| error.to_string())?;
+            push(ops, Instr::Const(bytes));
             Ok(())
         }
         Expr::Name(n) => {
             if !valid_name(n) {
                 return Err(format!("unknown name: {n}"));
             }
-            push(ops, Instr::Name(n.clone()));
+            push(ops, Instr::Name(String::from(n)));
             Ok(())
         }
         Expr::Field(b, f) => {
             lower(b, ops, depth + 1)?;
-            push(ops, Instr::Field(f.clone()));
+            push(ops, Instr::Field(String::from(f)));
             Ok(())
         }
         Expr::Index(b, i) => {
@@ -487,7 +488,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
                 return Err(format!("unknown unary operator {o}"));
             }
             lower(v, ops, depth + 1)?;
-            push(ops, Instr::Unary(o.clone()));
+            push(ops, Instr::Unary(String::from(o)));
             Ok(())
         }
         Expr::Binary(o, l, r) if o == "&&" || o == "||" => {
@@ -520,7 +521,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             }
             lower(l, ops, depth + 1)?;
             lower(r, ops, depth + 1)?;
-            push(ops, Instr::Binary(o.clone()));
+            push(ops, Instr::Binary(String::from(o)));
             Ok(())
         }
         Expr::Call(n, args) if n == "default" && args.len() == 2 => {
@@ -540,7 +541,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             for a in args {
                 lower(a, ops, depth + 1)?;
             }
-            push(ops, Instr::Call(n.clone(), args.len()));
+            push(ops, Instr::Call(String::from(n), args.len()));
             Ok(())
         }
         Expr::List(xs) => {
@@ -553,7 +554,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
         Expr::Object(xs) => {
             let mut keys = Vec::with_capacity(xs.len());
             for (k, v) in xs {
-                keys.push(k.clone());
+                keys.push(String::from(k));
                 lower(v, ops, depth + 1)?;
             }
             push(ops, Instr::MakeObject(keys));
@@ -602,12 +603,12 @@ mod tests {
     #[test]
     fn nested_lists_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let resolver_data = || json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::List(vec![projected, Expr::Name("params".to_owned())]);
         let expression = (0..40).fold(leaf, |value, _| Expr::List(vec![value]));
         let program = Program::compile(&expression)?;
         let value = program.evaluate_projected(
-            |name| (name == "params").then_some(resolver_data.clone()).unwrap_or(Value::Null),
+            |name| (name == "params").then_some(resolver_data()).unwrap_or(Value::Null),
             |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
         )?;
         assert!(value.is_array());
@@ -616,7 +617,7 @@ mod tests {
             leaf = leaf.get(0).ok_or_else(|| "missing nested list value".to_string())?;
         }
         assert_eq!(leaf.get(0), Some(&json!("x".repeat(16 * 1024))));
-        assert_eq!(leaf.get(1), Some(&resolver_data));
+        assert_eq!(leaf.get(1), Some(&resolver_data()));
         let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
@@ -626,7 +627,7 @@ mod tests {
     #[test]
     fn nested_objects_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let resolver_data = || json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::Object(vec![
             ("projected".to_owned(), projected),
             ("resolved".to_owned(), Expr::Name("params".to_owned())),
@@ -634,7 +635,7 @@ mod tests {
         let expression = (0..40).fold(leaf, |value, index| Expr::Object(vec![(format!("k{index}"), value)]));
         let program = Program::compile(&expression)?;
         let value = program.evaluate_projected(
-            |name| (name == "params").then_some(resolver_data.clone()).unwrap_or(Value::Null),
+            |name| (name == "params").then_some(resolver_data()).unwrap_or(Value::Null),
             |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
         )?;
         assert!(value.is_object());
@@ -643,7 +644,7 @@ mod tests {
             leaf = leaf.get(format!("k{index}")).ok_or_else(|| "missing nested object value".to_string())?;
         }
         assert_eq!(leaf.get("projected"), Some(&json!("x".repeat(16 * 1024))));
-        assert_eq!(leaf.get("resolved"), Some(&resolver_data));
+        assert_eq!(leaf.get("resolved"), Some(&resolver_data()));
         let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);

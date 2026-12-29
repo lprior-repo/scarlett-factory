@@ -43,7 +43,12 @@ fn render_at(
         Value::Object(values) => {
             if values.len() == 1 && values.get("$secret").is_some_and(Value::is_string) {
                 validate_result_depth(value, depth)?;
-                let result = value.clone();
+                let secret = values.get("$secret").ok_or(ErrorKind::Evaluation)?;
+                let secret = match secret {
+                    Value::String(value) => Value::String(value.to_owned()),
+                    _ => return Err(ErrorKind::Evaluation),
+                };
+                let result = Value::Object(Map::from_iter([("$secret".to_owned(), secret)]));
                 add_serialized(budget, &result)?;
                 return Ok(result);
             }
@@ -57,15 +62,26 @@ fn render_at(
                 add_json_string(budget, key)?;
                 budget.add(1)?;
                 rendered.insert(
-                    key.clone(),
+                    key.to_owned(),
                     render_at(state, item, context, child_depth, budget)?,
                 );
             }
             budget.add(1)?;
             Ok(Value::Object(rendered))
         }
-        _ => {
-            let result = value.clone();
+        Value::Null => {
+            let result = Value::Null;
+            add_serialized(budget, &result)?;
+            Ok(result)
+        }
+        Value::Bool(value) => {
+            let result = Value::Bool(*value);
+            add_serialized(budget, &result)?;
+            Ok(result)
+        }
+        Value::Number(value) => {
+            let bytes = serde_json::to_vec(value).map_err(|_| ErrorKind::Evaluation)?;
+            let result = serde_json::from_slice(&bytes).map_err(|_| ErrorKind::Evaluation)?;
             add_serialized(budget, &result)?;
             Ok(result)
         }
@@ -366,7 +382,7 @@ mod tests {
     #[test]
     fn exact_nested_interpolation_uses_parent_depth() {
         let expected = nested_value(7);
-        let Some((state, context)) = context_for(expected.clone()) else {
+        let Some((state, context)) = context_for(nested_value(7)) else {
             assert!(false, "valid graph rejected");
             return;
         };

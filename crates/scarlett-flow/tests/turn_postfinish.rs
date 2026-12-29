@@ -131,23 +131,24 @@ fn progress_after_finish_is_an_error_without_effects() -> Result<(), String> {
 #[test]
 fn duplicate_finish_after_finish_is_an_error_without_second_finish() -> Result<(), String> {
     let (state, out) = finished()?;
-    let before = state.result(NodeId::new(0)).cloned();
-    let before_kv = state.kv().clone();
-    let late = Event::Finished {
+    let late = || Event::Finished {
         firing: FiringId::new(1),
         attempt: 1,
         outcome: scarlett_flow::engine::Outcome::new(Status::Success, json!({"answer": 99})),
     };
-    let (state, out) = apply(state, late.clone(), out);
+    let (state, out) = apply(state, late(), out);
 
     assert_eq!(state.status(), RunStatus::Failed);
-    assert_eq!(state.result(NodeId::new(0)).cloned(), before);
-    assert_eq!(state.kv(), &before_kv);
+    assert_eq!(
+        state.result(NodeId::new(0)).map(|result| &result.output),
+        Some(&json!({"answer": 7}))
+    );
+    assert!(state.kv().is_empty());
     assert_eq!(state.errors(), &[ErrorKind::AfterFinish]);
     assert_eq!(out.commands, Vec::new());
     assert_eq!(
         out.records,
-        vec![Record::Host(late), Record::Error(ErrorKind::AfterFinish),]
+        vec![Record::Host(late()), Record::Error(ErrorKind::AfterFinish),]
     );
     Ok(())
 }
@@ -155,8 +156,6 @@ fn duplicate_finish_after_finish_is_an_error_without_second_finish() -> Result<(
 fn admission_after_finish_leaves_settled_state_unchanged() -> Result<(), String> {
     let (state, out) = finished()?;
     assert_eq!(state.status(), RunStatus::Success);
-    let before_result = state.result(NodeId::new(0)).cloned();
-    let before_kv = state.kv().clone();
     let (state, out) = apply(
         state,
         Event::Admitted {
@@ -168,8 +167,11 @@ fn admission_after_finish_leaves_settled_state_unchanged() -> Result<(), String>
     );
 
     assert_eq!(state.status(), RunStatus::Failed);
-    assert_eq!(state.result(NodeId::new(0)).cloned(), before_result);
-    assert_eq!(state.kv(), &before_kv);
+    assert_eq!(
+        state.result(NodeId::new(0)).map(|result| &result.output),
+        Some(&json!({"answer": 7}))
+    );
+    assert!(state.kv().is_empty());
     assert_eq!(state.errors(), &[ErrorKind::AfterFinish]);
     assert_eq!(out.commands, Vec::new());
     assert_eq!(

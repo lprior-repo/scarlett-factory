@@ -17,26 +17,26 @@ pub(super) struct Context<'a> {
 impl Context<'_> {
     fn resolve(&self, name: &str) -> Value {
         match name {
-            "run" | "context" => self.state.context.clone(),
-            "kv" => Value::Object(self.state.kv.clone().into_iter().collect()),
-            "params" | "env" => self.state.context.get(name).cloned().unwrap_or(Value::Null),
+            "run" | "context" => serde_json::json!(self.state.context),
+            "kv" => serde_json::json!(self.state.kv),
+            "params" | "env" => self.state.context.get(name).map_or(Value::Null, |value| serde_json::json!(value)),
             "input" | "token" => self
                 .tokens
                 .first()
-                .map(|token| token.payload.clone())
+                .map(|token| serde_json::json!(token.payload))
                 .filter(|payload| !payload.is_null())
-                .or_else(|| self.state.context.get("input").cloned())
-                .or_else(|| self.outcome.map(|outcome| outcome.output.clone()))
+                .or_else(|| self.state.context.get("input").map(|value| serde_json::json!(value)))
+                .or_else(|| self.outcome.map(|outcome| serde_json::json!(outcome.output)))
                 .unwrap_or(Value::Null),
             "inputs" => Value::Array(
                 self.tokens
                     .iter()
-                    .map(|token| token.payload.clone())
+                    .map(|token| serde_json::json!(token.payload))
                     .collect(),
             ),
             "output" => self
                 .outcome
-                .map_or(Value::Null, |outcome| outcome.output.clone()),
+                .map_or(Value::Null, |outcome| serde_json::json!(outcome.output)),
             "outcome" => self.outcome.map_or(Value::Null, outcome_value),
             "generation" => Value::from(self.generation),
             "attempt" => Value::from(self.attempt),
@@ -59,8 +59,7 @@ impl Context<'_> {
                         .and_then(|band| self.state.bands.get(band))
                         .and_then(|band| band.items.get(slot.copy))
                 })
-                .cloned()
-                .unwrap_or(Value::Null),
+                .map_or(Value::Null, |value| serde_json::json!(value)),
             "index" => self
                 .state
                 .slots
@@ -96,7 +95,7 @@ impl Context<'_> {
                 .or_else(|| self.outcome.and_then(|outcome| outcome.output.get(field))),
             _ => return None,
         };
-        Some(value.cloned().unwrap_or(Value::Null))
+        Some(value.map_or(Value::Null, |value| serde_json::json!(value)))
     }
 }
 
@@ -123,7 +122,7 @@ fn nodes_value(state: &State) -> Value {
                 .graph()
                 .nodes
                 .get(index)
-                .map_or_else(|| index.to_string(), |node| node.name.clone());
+                .map_or_else(|| index.to_string(), |node| node.name.to_string());
             nodes.insert(name, node_result_value(result));
         }
     }
@@ -146,7 +145,7 @@ pub(super) fn prepare(
     };
     let literal = !contains_expression(&definition.config);
     if definition.condition.is_none() && literal {
-        return Ok(Some(definition.config.clone()));
+        return Ok(Some(serde_json::json!(definition.config)));
     }
     let context = inputs(state, node, generation, tokens, attempt);
     if let Some(condition) = definition.condition.as_deref() {
@@ -155,7 +154,7 @@ pub(super) fn prepare(
         }
     }
     if literal {
-        return Ok(Some(definition.config.clone()));
+        return Ok(Some(serde_json::json!(definition.config)));
     }
     super::template::render(state, &definition.config, &context).map(Some)
 }

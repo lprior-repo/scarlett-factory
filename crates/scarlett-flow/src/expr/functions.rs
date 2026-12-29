@@ -41,9 +41,9 @@ pub(crate) fn call(
         "normalize_label" => Value::String(normalize(arg(args, 0)?)?),
         "default" => {
             if is_missing(arg(args, 0)?) {
-                arg(args, 1)?.clone()
+                duplicate_value(arg(args, 1)?)
             } else {
-                arg(args, 0)?.clone()
+                duplicate_value(arg(args, 0)?)
             }
         }
         "get" => get(arg(args, 0)?, arg(args, 1)?)?,
@@ -79,8 +79,8 @@ pub(crate) fn call(
                 bounded_value(arg(args, 0)?)?;
                 bounded_value(arg(args, 1)?)?;
                 let mut out = Vec::with_capacity(count);
-                out.extend(left.iter().cloned());
-                out.extend(right.iter().cloned());
+                out.extend(left.iter().map(duplicate_value));
+                out.extend(right.iter().map(duplicate_value));
                 Value::Array(out)
             }
             (Value::Object(left), Value::Object(right)) => {
@@ -90,11 +90,14 @@ pub(crate) fn call(
                 }
                 bounded_value(arg(args, 0)?)?;
                 bounded_value(arg(args, 1)?)?;
-                let mut out = left.clone();
+                let mut out = left
+                    .iter()
+                    .map(|(key, value)| (key.to_owned(), duplicate_value(value)))
+                    .collect::<serde_json::Map<_, _>>();
                 out.extend(
                     right
                         .iter()
-                        .map(|(key, value)| (key.clone(), value.clone())),
+                        .map(|(key, value)| (key.to_owned(), duplicate_value(value))),
                 );
                 Value::Object(out)
             }
@@ -132,6 +135,35 @@ pub(crate) fn call(
     Ok(value)
 }
 
+fn duplicate_value(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(flag) => Value::Bool(*flag),
+        Value::Number(number) => {
+            if let Some(value) = number.as_i64() {
+                Value::Number(value.into())
+            } else if let Some(value) = number.as_u64() {
+                Value::Number(value.into())
+            } else if let Ok(parsed) = number.to_string().parse::<serde_json::Number>() {
+                Value::Number(parsed)
+            } else {
+                number
+                    .as_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+                    .unwrap_or(Value::Null)
+            }
+        }
+        Value::String(text) => Value::String(text.to_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(duplicate_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.to_owned(), duplicate_value(value)))
+                .collect(),
+        ),
+    }
+}
+
 fn arg(args: &[Value], index: usize) -> Result<&Value, String> {
     args.get(index)
         .ok_or_else(|| "missing builtin argument".to_string())
@@ -161,7 +193,7 @@ fn length(value: &Value) -> Result<i64, String> {
 
 fn stringify(value: &Value) -> Result<String, String> {
     match value {
-        Value::String(s) => Ok(s.clone()),
+        Value::String(s) => Ok(s.to_owned()),
         Value::Null => Ok("null".into()),
         Value::Bool(v) => Ok(v.to_string()),
         Value::Number(v) => Ok(v.to_string()),
@@ -202,11 +234,11 @@ fn normalize(value: &Value) -> Result<String, String> {
 
 fn get(value: &Value, key: &Value) -> Result<Value, String> {
     match (value, key) {
-        (Value::Object(map), Value::String(k)) => Ok(map.get(k).cloned().unwrap_or(Value::Null)),
+        (Value::Object(map), Value::String(k)) => Ok(map.get(k).map(duplicate_value).unwrap_or(Value::Null)),
         (Value::Array(items), Value::Number(n)) => Ok(n
             .as_u64()
             .and_then(|i| items.get(usize::try_from(i).ok()?))
-            .cloned()
+            .map(duplicate_value)
             .unwrap_or(Value::Null)),
         _ => Ok(Value::Null),
     }
@@ -278,7 +310,7 @@ fn sort_by_key(value: &Value, field: &Value) -> Result<Value, String> {
     }
     let sorted: Vec<Value> = order
         .into_iter()
-        .map(|i| items.get(i).cloned().unwrap_or(Value::Null))
+        .map(|i| items.get(i).map(duplicate_value).unwrap_or(Value::Null))
         .collect();
     bounded(&sorted)?;
     Ok(Value::Array(sorted))
@@ -362,7 +394,7 @@ fn pluck(value: &Value, field: &Value) -> Result<Value, String> {
         let object = item
             .as_object()
             .ok_or_else(|| "pluck expects list items to be objects".to_string())?;
-        out.push(object.get(field).cloned().unwrap_or(Value::Null));
+        out.push(object.get(field).map(duplicate_value).unwrap_or(Value::Null));
     }
     bounded(&out)?;
     Ok(Value::Array(out))

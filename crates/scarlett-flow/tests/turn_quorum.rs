@@ -161,8 +161,8 @@ fn third_late_token_does_not_refire_quorum() -> Result<(), String> {
     assert_eq!(
         state
             .result(NodeId::new(3))
-            .map(|result| result.output.clone()),
-        Some(json!("joined"))
+            .map(|result| &result.output),
+        Some(&json!("joined"))
     );
     Ok(())
 }
@@ -197,16 +197,16 @@ fn quorum_start_preserves_input_output_identity_and_order() -> Result<(), String
     assert_eq!(
         inputs.map(|tokens| tokens
             .iter()
-            .map(|token| token.payload.clone())
+            .map(|token| &token.payload)
             .collect::<Vec<_>>()),
-        Some(vec![json!({"branch":1}), json!({"branch":2})])
+        Some(vec![&json!({"branch":1}), &json!({"branch":2})])
     );
     let (state, _) = finish_branch(state, 4, 3, json!({"joined":true}));
     assert_eq!(
         state
             .result(NodeId::new(3))
-            .map(|result| result.output.clone()),
-        Some(json!({"joined":true}))
+            .map(|result| &result.output),
+        Some(&json!({"joined":true}))
     );
     Ok(())
 }

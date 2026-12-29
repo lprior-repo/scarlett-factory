@@ -329,10 +329,10 @@ fn elapsed_readmits_with_attempt_specific_settings() -> Result<(), String> {
     let (state, firing) = begin(graph(2, Vec::new(), false)?)?;
     let (state, out) = admit(state, firing, 1)?;
     let config = out.commands.iter().find_map(|command| match command {
-        Command::Start { config, .. } => Some(config.clone()),
+        Command::Start { config, .. } => Some(config),
         _ => None,
     });
-    assert_eq!(config, Some(json!({"attempt": 1})));
+    assert!(matches!(config, Some(config) if *config == json!({"attempt": 1})));
     let state = started(state, firing, 1);
     let (state, _) = apply(
         state,
@@ -353,10 +353,10 @@ fn elapsed_readmits_with_attempt_specific_settings() -> Result<(), String> {
     );
     let (_, out) = admit(state, firing, 2)?;
     let config = out.commands.iter().find_map(|command| match command {
-        Command::Start { config, .. } => Some(config.clone()),
+        Command::Start { config, .. } => Some(config),
         _ => None,
     });
-    assert_eq!(config, Some(json!({"attempt": 2})));
+    assert!(matches!(config, Some(config) if *config == json!({"attempt": 2})));
     Ok(())
 }
 

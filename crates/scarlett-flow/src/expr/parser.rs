@@ -55,7 +55,10 @@ impl Parser {
         self.tokens.get(self.pos).unwrap_or(&Token::End)
     }
     fn take(&mut self) -> Token {
-        let token = self.cur().clone();
+        if self.pos >= self.tokens.len() {
+            return Token::End;
+        }
+        let token = std::mem::replace(&mut self.tokens[self.pos], Token::End);
         self.pos = self.pos.saturating_add(1);
         token
     }

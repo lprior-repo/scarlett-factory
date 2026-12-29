@@ -52,11 +52,14 @@ fn unknown_firing_does_not_consume_pending_current_work() -> Result<(), String> 
         firing: FiringId::new(99),
         attempt: 1,
     };
-    let (state, out) = apply(state, unknown.clone(), out);
+    let (state, out) = apply(state, unknown, out);
     assert_eq!(
         out.records,
         vec![
-            Record::Host(unknown),
+            Record::Host(Event::StepStarted {
+                firing: FiringId::new(99),
+                attempt: 1,
+            }),
             Record::Error(ErrorKind::UnknownFiring)
         ]
     );
@@ -113,12 +116,13 @@ fn stale_attempt_does_not_consume_retry_attempt() -> Result<(), String> {
     let (state, out) = apply(state, Event::StepStarted { firing, attempt: 1 }, out);
     assert!(out.commands.is_empty());
     let failed = Outcome::new(Status::Failure, json!({"attempt": 1}));
+    let expected_failed = Outcome::new(Status::Failure, json!({"attempt": 1}));
     let (state, out) = apply(
         state,
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: failed.clone(),
+            outcome: failed,
         },
         out,
     );
@@ -135,7 +139,7 @@ fn stale_attempt_does_not_consume_retry_attempt() -> Result<(), String> {
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 1,
-            outcome: failed
+            outcome: expected_failed
         })]
     );
 
@@ -148,10 +152,10 @@ fn stale_attempt_does_not_consume_retry_attempt() -> Result<(), String> {
         }]
     );
     let stale = Event::StepStarted { firing, attempt: 1 };
-    let (state, out) = apply(state, stale.clone(), out);
+    let (state, out) = apply(state, stale, out);
     assert_eq!(
         out.records,
-        vec![Record::Host(stale), Record::Error(ErrorKind::WrongAttempt)]
+        vec![Record::Host(Event::StepStarted { firing, attempt: 1 }), Record::Error(ErrorKind::WrongAttempt)]
     );
     assert!(out.commands.is_empty());
     assert_eq!(state.errors(), &[ErrorKind::WrongAttempt]);
@@ -194,12 +198,13 @@ fn stale_finished_attempt_does_not_consume_pending_retry() -> Result<(), String>
     let (state, out) = apply(state, Event::StepStarted { firing, attempt: 1 }, out);
     assert!(out.commands.is_empty());
     let failed = Outcome::new(Status::Failure, json!({"attempt": 1}));
+    let expected_failed = Outcome::new(Status::Failure, json!({"attempt": 1}));
     let (state, out) = apply(
         state,
         Event::Finished {
             firing,
             attempt: 1,
-            outcome: failed.clone(),
+            outcome: failed,
         },
         out,
     );
@@ -216,7 +221,7 @@ fn stale_finished_attempt_does_not_consume_pending_retry() -> Result<(), String>
         vec![Record::Host(Event::Finished {
             firing,
             attempt: 1,
-            outcome: failed
+            outcome: expected_failed
         })]
     );
 
@@ -234,10 +239,14 @@ fn stale_finished_attempt_does_not_consume_pending_retry() -> Result<(), String>
         attempt: 1,
         outcome: stale_outcome,
     };
-    let (state, out) = apply(state, stale.clone(), out);
+    let (state, out) = apply(state, stale, out);
     assert_eq!(
         out.records,
-        vec![Record::Host(stale), Record::Error(ErrorKind::WrongAttempt)]
+        vec![Record::Host(Event::Finished {
+            firing,
+            attempt: 1,
+            outcome: Outcome::new(Status::Success, json!({"stale": true})),
+        }), Record::Error(ErrorKind::WrongAttempt)]
     );
     assert!(out.commands.is_empty());
     assert_eq!(state.errors(), &[ErrorKind::WrongAttempt]);
@@ -285,10 +294,17 @@ fn wrong_attempt_completion_does_not_settle_turn() -> Result<(), String> {
         attempt: 2,
         outcome: Outcome::new(Status::Success, json!({"attempt": 2})),
     };
-    let (state, out) = apply(state, wrong.clone(), out);
+    let (state, out) = apply(state, wrong, out);
     assert_eq!(
         out.records,
-        vec![Record::Host(wrong), Record::Error(ErrorKind::WrongAttempt)]
+        vec![
+            Record::Host(Event::Finished {
+                firing,
+                attempt: 2,
+                outcome: Outcome::new(Status::Success, json!({"attempt": 2})),
+            }),
+            Record::Error(ErrorKind::WrongAttempt)
+        ]
     );
     assert!(out.commands.is_empty());
     assert_eq!(state.errors(), &[ErrorKind::WrongAttempt]);
@@ -298,8 +314,15 @@ fn wrong_attempt_completion_does_not_settle_turn() -> Result<(), String> {
         attempt: 1,
         outcome: Outcome::new(Status::Success, json!({"attempt": 1})),
     };
-    let (state, out) = apply(state, correct.clone(), out);
-    assert_eq!(out.records, vec![Record::Host(correct)]);
+    let (state, out) = apply(state, correct, out);
+    assert_eq!(
+        out.records,
+        vec![Record::Host(Event::Finished {
+            firing,
+            attempt: 1,
+            outcome: Outcome::new(Status::Success, json!({"attempt": 1})),
+        })]
+    );
     assert_eq!(state.errors(), &[ErrorKind::WrongAttempt]);
     Ok(())
 }

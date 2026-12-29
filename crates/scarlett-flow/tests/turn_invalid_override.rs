@@ -31,7 +31,11 @@ fn started(entry: Option<NodeId>) -> Event {
 #[test]
 fn invalid_forced_override_reports_load_and_admission_errors() {
     let request = started(Some(NodeId::new(9)));
-    let (state, out) = apply(start(checked_graph()), request.clone(), Out::default());
+    let (state, out) = apply(
+        start(checked_graph()),
+        started(Some(NodeId::new(9))),
+        Out::default(),
+    );
 
     assert_eq!(
         out.records,
@@ -81,7 +85,11 @@ fn invalid_forced_override_reports_load_and_admission_errors() {
 #[test]
 fn valid_forced_override_admits_first_attempt_without_diagnostics() {
     let request = started(Some(NodeId::new(0)));
-    let (state, out) = apply(start(checked_graph()), request.clone(), Out::default());
+    let (state, out) = apply(
+        start(checked_graph()),
+        started(Some(NodeId::new(0))),
+        Out::default(),
+    );
 
     assert_eq!(out.records, vec![Record::Host(request)]);
     assert_eq!(

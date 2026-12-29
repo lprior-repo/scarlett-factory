@@ -169,12 +169,9 @@ fn failure_input_wins_over_skipped_and_success_inputs() -> Result<(), String> {
         state.result(NodeId::new(3)).map(|result| result.status),
         Some(Status::Success)
     );
-    assert_eq!(
-        state
-            .result(NodeId::new(3))
-            .map(|result| result.output.clone()),
-        Some(json!({"guard": "passed"}))
-    );
+    assert!(state
+        .result(NodeId::new(3))
+        .is_some_and(|result| result.output == json!({"guard": "passed"})));
     Ok(())
 }
 
@@ -385,12 +382,9 @@ fn false_expression_guard_emits_skipped_with_exact_input_payload() -> Result<(),
         state.result(NodeId::new(1)).map(|result| result.status),
         Some(Status::Skipped)
     );
-    assert_eq!(
-        state
-            .result(NodeId::new(1))
-            .map(|result| result.output.clone()),
-        Some(json!(null))
-    );
+    assert!(state
+        .result(NodeId::new(1))
+        .is_some_and(|result| result.output == json!(null)));
     Ok(())
 }
 
@@ -475,11 +469,8 @@ fn status_input_from_non_current_attempt_is_ignored() -> Result<(), String> {
         state.result(NodeId::new(0)).map(|result| result.status),
         Some(Status::Success)
     );
-    assert_eq!(
-        state
-            .result(NodeId::new(0))
-            .map(|result| result.output.clone()),
-        Some(json!({"current": true}))
-    );
+    assert!(state
+        .result(NodeId::new(0))
+        .is_some_and(|result| result.output == json!({"current": true})));
     Ok(())
 }

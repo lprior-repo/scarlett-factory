@@ -359,21 +359,32 @@ fn duplicate_cancelled_parked_route_is_closed_after_finish() -> Result<(), Strin
         },
     );
     let (state, cancelled) = apply_event(state, Event::Cancel(Target::Root));
-    let choices = route_choices(&cancelled, FiringId::new(3))?;
+    let first_route = Event::Routed {
+        firing: FiringId::new(3),
+        attempt: 1,
+        choices: route_choices(&cancelled, FiringId::new(3))?,
+    };
+    let (state, first) = apply_event(state, first_route);
+    assert!(first.commands.is_empty());
+    assert!(!state.finished());
     let route = Event::Routed {
         firing: FiringId::new(3),
         attempt: 1,
-        choices,
+        choices: route_choices(&cancelled, FiringId::new(3))?,
     };
-    let (state, first) = apply_event(state, route.clone());
-    assert!(first.commands.is_empty());
-    assert!(!state.finished());
-    let (state, duplicate) = apply_event(state, route.clone());
+    let (state, duplicate) = apply_event(state, route);
     assert!(!state.finished());
     assert_eq!(duplicate.commands, Vec::new());
     assert_eq!(
         duplicate.records,
-        vec![Record::Host(route), Record::Error(ErrorKind::UnknownDecision)]
+        vec![
+            Record::Host(Event::Routed {
+                firing: FiringId::new(3),
+                attempt: 1,
+                choices: route_choices(&cancelled, FiringId::new(3))?,
+            }),
+            Record::Error(ErrorKind::UnknownDecision)
+        ]
     );
     Ok(())
 }

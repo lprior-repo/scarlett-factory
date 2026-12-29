@@ -91,14 +91,15 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     assert_eq!(out.commands.len(), 1);
     let command = out
         .commands
-        .first()
+        .into_iter()
+        .next()
         .ok_or_else(|| "finished step emitted no routing command".to_owned())?;
     let Command::Resolve {
         firing: resolved,
         attempt,
         groups,
         restart_allowed,
-    } = command
+    } = &command
     else {
         return Err(format!(
             "finished step emitted {command:?} instead of routing"
@@ -108,8 +109,13 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
     assert_eq!(groups.len(), 1);
     let result = groups
         .first()
-        .ok_or_else(|| "routing command had no groups".to_owned())?
-        .clone();
+        .ok_or_else(|| "routing command had no groups".to_owned())?;
+    let candidate = result
+        .candidates
+        .first()
+        .ok_or_else(|| "routing proposal had no candidate".to_owned())?;
+    let candidate_edge = candidate.edge;
+    let candidate_target = candidate.target;
     let (next, routed) = apply(
         state,
         Event::Routed {
@@ -117,7 +123,7 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
             attempt: 1,
             choices: vec![Choice {
                 group: 0,
-                edge: result.candidates.first().map(|candidate| candidate.edge),
+                edge: Some(candidate_edge),
                 draw: None,
                 reason: None,
                 blocked: false,
@@ -125,11 +131,9 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
         },
         Out::default(),
     );
-    assert_eq!(
-        next.result(NodeId::new(0))
-            .map(|value| value.output.clone()),
-        Some(json!({"answer": 7}))
-    );
+    assert!(next
+        .result(NodeId::new(0))
+        .is_some_and(|value| value.output == json!({"answer": 7})));
     let applied = routed
         .records
         .iter()
@@ -142,29 +146,37 @@ fn proposal(rule: Rule, edges: Vec<Edge>) -> Result<Proposal, String> {
             _ => None,
         })
         .ok_or_else(|| "routing emitted no applied record".to_owned())?;
-    assert_eq!(
-        applied,
-        (
-            firing,
-            0,
-            result.candidates.first().map(|candidate| candidate.edge)
-        )
-    );
+    assert_eq!(applied, (firing, 0, Some(candidate_edge)));
     let emitted = routed
         .records
         .iter()
         .find_map(|record| match record {
-            Record::Emitted { to, token } => Some((*to, token.clone())),
+            Record::Emitted { to, token } => Some((*to, &token.payload)),
             _ => None,
         })
         .ok_or_else(|| "routing emitted no child token".to_owned())?;
-    let candidate = result
-        .candidates
-        .first()
-        .ok_or_else(|| "routing proposal had no candidate".to_owned())?;
-    assert_eq!(emitted.0, candidate.target);
-    assert_eq!(emitted.1.payload, json!({"answer": 7}));
-    Ok(result)
+    assert_eq!(emitted.0, candidate_target);
+    assert_eq!(emitted.1, &json!({"answer": 7}));
+    groups
+        .iter()
+        .next()
+        .map(|proposal| Proposal {
+            group: proposal.group,
+            tier: proposal.tier,
+            rule: proposal.rule,
+            candidates: proposal
+                .candidates
+                .iter()
+                .map(|candidate| Candidate {
+                    edge: candidate.edge,
+                    weight: candidate.weight,
+                    target: candidate.target,
+                    rank: candidate.rank,
+                    restart: candidate.restart,
+                })
+                .collect(),
+        })
+        .ok_or_else(|| "routing command had no groups".to_owned())
 }
 
 #[test]
@@ -415,10 +427,9 @@ fn lowest_rank_skips_null_and_absent_tier_before_equal_rank_tier() -> Result<(),
         },
         Out::default(),
     );
-    assert_eq!(
-        next.result(NodeId::new(0)).map(|v| v.output.clone()),
-        Some(json!({"answer": 7}))
-    );
+    assert!(next
+        .result(NodeId::new(0))
+        .is_some_and(|value| value.output == json!({"answer": 7})));
     assert!(routed.records.iter().any(|record| matches!(record, Record::Applied { firing: id, group: 0, edge: Some(edge) } if *edge == EdgeId::new(2) && *id == firing)));
     Ok(())
 }

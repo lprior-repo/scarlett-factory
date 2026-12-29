@@ -62,8 +62,8 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
         }
         let mut candidates = Vec::with_capacity(edges.len());
         for edge in edges {
-            let mut candidate = match must.get(edge.from.as_usize()) {
-                Some(provenance) => provenance.clone(),
+            let mut candidate: HashSet<(u64, u64)> = match must.get(edge.from.as_usize()) {
+                Some(provenance) => provenance.iter().copied().collect(),
                 None => continue,
             };
             if let Some(choice) = edge_choice.get(edge.id.as_usize()).and_then(|item| *item) {
@@ -128,7 +128,7 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
             let Some(source) = must.get(edge.from.as_usize()) else {
                 continue;
             };
-            let mut provenance = source.clone();
+            let mut provenance: HashSet<(u64, u64)> = source.iter().copied().collect();
             if let Some(choice) = edge_choice.get(edge.id.as_usize()).and_then(|item| *item) {
                 provenance.insert(choice);
             }

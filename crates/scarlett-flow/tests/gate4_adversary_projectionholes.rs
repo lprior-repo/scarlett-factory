@@ -59,14 +59,14 @@ fn single_fanout_growth(until: u32, withdraw_nodes: Vec<NodeId>) -> Growth {
 #[test]
 fn growth_rejects_future_fanout_until_atomically() -> Result<(), String> {
     let mut live = live_base()?;
-    let before_graph = live.graph().clone();
+    let before_graph = live_base()?;
     let before_counters = live.counters();
 
     if live.grow(single_fanout_growth(4, vec![])).is_ok() {
         return Err("future fanout until must be rejected".to_owned());
     }
 
-    assert_eq!(live.graph(), &before_graph);
+    assert_eq!(live.graph(), before_graph.graph());
     assert_eq!(live.counters(), before_counters);
     Ok(())
 }
@@ -74,7 +74,7 @@ fn growth_rejects_future_fanout_until_atomically() -> Result<(), String> {
 #[test]
 fn growth_rejects_withdrawn_fanout_until_atomically() -> Result<(), String> {
     let mut live = live_base()?;
-    let before_graph = live.graph().clone();
+    let before_graph = live_base()?;
     let before_counters = live.counters();
 
     if live
@@ -84,7 +84,7 @@ fn growth_rejects_withdrawn_fanout_until_atomically() -> Result<(), String> {
         return Err("withdrawn fanout until must be rejected".to_owned());
     }
 
-    assert_eq!(live.graph(), &before_graph);
+    assert_eq!(live.graph(), before_graph.graph());
     assert_eq!(live.counters(), before_counters);
     Ok(())
 }

@@ -142,7 +142,7 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
                 inputs,
                 ..
             } if *firing == FiringId::new(3) && *node == NodeId::new(2) => {
-                Some((config.clone(), inputs.clone()))
+                Some((config, inputs))
             }
             _ => None,
         })
@@ -194,12 +194,9 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
             ..
         }
     )));
-    assert_eq!(
-        state
-            .result(NodeId::new(0))
-            .map(|result| result.output.clone()),
-        Some(json!({"source":"failed", "reason":"known"}))
-    );
+    assert!(state
+        .result(NodeId::new(0))
+        .is_some_and(|result| result.output == json!({"source":"failed", "reason":"known"})));
     Ok(())
 }
 
@@ -247,13 +244,22 @@ fn duplicate_closed_route_submission_is_rejected_after_finish() -> Result<(), St
             outcome: Outcome::new(Status::Success, json!({"done":true})),
         },
     );
-    let route = Event::Routed {
-        firing: FiringId::new(1),
-        attempt: 1,
-        choices: Vec::new(),
-    };
-    let (state, _) = apply_event(state, route.clone());
-    let (state, out) = apply_event(state, route);
+    let (state, _) = apply_event(
+        state,
+        Event::Routed {
+            firing: FiringId::new(1),
+            attempt: 1,
+            choices: Vec::new(),
+        },
+    );
+    let (state, out) = apply_event(
+        state,
+        Event::Routed {
+            firing: FiringId::new(1),
+            attempt: 1,
+            choices: Vec::new(),
+        },
+    );
 
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Failed);

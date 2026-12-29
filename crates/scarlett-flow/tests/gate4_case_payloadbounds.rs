@@ -36,9 +36,9 @@ fn default_fallback_accepts_exact_escaped_json_payload() -> Result<(), String> {
     assert_eq!(
         evaluate_context(
             "default(input.missing, input.value)",
-            json!({"input": {"value": value.clone()}}),
+            json!({"input": {"value": value}}),
         ),
-        Ok(value)
+        Ok(escaped_value(0))
     );
 
     Ok(())
@@ -76,9 +76,9 @@ fn default_first_value_accepts_exact_escaped_json_payload() -> Result<(), String
     assert_eq!(
         evaluate_context(
             "default(input.value, input.fallback)",
-            json!({"input": {"value": value.clone()}}),
+            json!({"input": {"value": value}}),
         ),
-        Ok(value)
+        Ok(escaped_value(0))
     );
 
     Ok(())
@@ -106,7 +106,7 @@ fn default_first_value_rejects_one_escaped_json_byte_over_limit() -> Result<(), 
 #[test]
 fn list_of_three_hundred_kib_values_rejects_encoded_intermediate() -> Result<(), String> {
     let value = hundred_kib_string();
-    let encoded = serde_json::to_vec(&json!([value.clone(), value.clone(), value.clone()]))
+    let encoded = serde_json::to_vec(&[&value, &value, &value])
         .map(|bytes| bytes.len());
 
     assert!(encoded.is_ok_and(|bytes| bytes > MAX_PAYLOAD_BYTES));
@@ -118,9 +118,8 @@ fn list_of_three_hundred_kib_values_rejects_encoded_intermediate() -> Result<(),
 #[test]
 fn object_of_three_hundred_kib_values_rejects_encoded_intermediate() -> Result<(), String> {
     let value = hundred_kib_string();
-    let encoded =
-        serde_json::to_vec(&json!({"a": value.clone(), "b": value.clone(), "c": value.clone()}))
-            .map(|bytes| bytes.len());
+    let encoded = serde_json::to_vec(&json!({"a": &value, "b": &value, "c": &value}))
+        .map(|bytes| bytes.len());
 
     assert!(encoded.is_ok_and(|bytes| bytes > MAX_PAYLOAD_BYTES));
     assert!(evaluate("{a: input, b: input, c: input}", value).is_err());
@@ -132,7 +131,7 @@ fn object_of_three_hundred_kib_values_rejects_encoded_intermediate() -> Result<(
 fn selected_field_of_large_context_remains_valid() -> Result<(), String> {
     let large = hundred_kib_string();
     let context =
-        json!({"input": {"target": "ok", "a": large.clone(), "b": large.clone(), "c": large}});
+        json!({"input": {"target": "ok", "a": hundred_kib_string(), "b": hundred_kib_string(), "c": large}});
 
     assert_eq!(evaluate_context("input.target", context), Ok(json!("ok")));
 
