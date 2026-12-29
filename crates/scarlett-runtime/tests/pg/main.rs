@@ -29,6 +29,7 @@ mod work_item_attempt_archive;
 mod work_item_funding;
 mod work_item_lineage;
 mod workflow_delete;
+mod workflow_engine;
 mod workflow_execution_lease;
 mod workflow_full_run;
 mod workflow_history_import;

@@ -483,6 +483,7 @@ async fn run_with_toolchain_store(
         JobToolchain::OlderData(_) => Stdio::null(),
     };
     command
+        .kill_on_drop(true)
         .env_clear()
         .current_dir(&temp_root)
         .process_group(0)

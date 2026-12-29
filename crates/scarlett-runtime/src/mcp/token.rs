@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -35,7 +36,17 @@ impl McpTokenVerifier {
     {
         let decoded_issuer = match decoder.decode_untrusted_issuer(token).await {
             Ok(Some(issuer)) => issuer,
-            Ok(None) | Err(_) => return Ok(None),
+            Ok(None) => {
+                tracing::warn!(event = "mcp_token_rejected", reason = "missing_issuer");
+                return Ok(None);
+            }
+            Err(_) => {
+                tracing::warn!(
+                    event = "mcp_token_rejected",
+                    reason = "issuer_decode_failed"
+                );
+                return Ok(None);
+            }
         };
         let issuer = trim_slash(&decoded_issuer);
         if !self
@@ -43,30 +54,49 @@ impl McpTokenVerifier {
             .iter()
             .any(|allowed| allowed == issuer)
         {
+            tracing::warn!(event = "mcp_token_rejected", reason = "issuer_not_allowed");
             return Ok(None);
         }
 
         let issuer_with_slash = format!("{issuer}/");
+        let now_unix = unix_now();
         let request = JwtVerificationRequest {
             token,
             key_issuer: issuer,
             accepted_issuers: [issuer, &issuer_with_slash],
             audience: &self.resource,
             required_claims: [RequiredClaim::Subject, RequiredClaim::Expiration],
+            required_type: Some("at+jwt"),
+            now_unix,
         };
         let claims = match verifier.verify_with_keys(request).await {
             Ok(claims) => claims,
-            Err(JwtVerificationFailure::InvalidJose) => return Ok(None),
+            Err(JwtVerificationFailure::InvalidJose) => {
+                tracing::warn!(event = "mcp_token_rejected", reason = "invalid_jose");
+                return Ok(None);
+            }
             Err(JwtVerificationFailure::Propagate(error)) => {
                 return Err(McpTokenVerificationError::Verification(error));
             }
         };
+        if claims.token_type.as_deref() != Some("at+jwt") {
+            tracing::warn!(event = "mcp_token_rejected", reason = "invalid_typ");
+            return Ok(None);
+        }
+        if claims.not_before.is_some_and(|nbf| nbf > now_unix) {
+            tracing::warn!(event = "mcp_token_rejected", reason = "not_before");
+            return Ok(None);
+        }
         if !audience_matches(claims.audience.as_ref(), &self.resource) {
+            tracing::warn!(event = "mcp_token_rejected", reason = "audience");
             return Ok(None);
         }
         let user_id = match claims.subject {
             Some(Value::String(user_id)) if !user_id.is_empty() => user_id,
-            _ => return Ok(None),
+            _ => {
+                tracing::warn!(event = "mcp_token_rejected", reason = "subject");
+                return Ok(None);
+            }
         };
         let org_id = match claims.organization_id {
             Some(Value::String(org_id)) if !org_id.is_empty() => Some(org_id),
@@ -113,6 +143,8 @@ pub struct JwtVerificationRequest<'a> {
     pub accepted_issuers: [&'a str; 2],
     pub audience: &'a str,
     pub required_claims: [RequiredClaim; 2],
+    pub required_type: Option<&'a str>,
+    pub now_unix: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,6 +152,9 @@ pub struct VerifiedJwtClaims {
     pub audience: Option<Value>,
     pub subject: Option<Value>,
     pub organization_id: Option<Value>,
+    pub token_type: Option<String>,
+    pub not_before: Option<u64>,
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -159,6 +194,12 @@ pub trait McpCallerResolverPort: Send + Sync {
 pub enum McpTokenVerificationError<VerificationError, CallerError> {
     Verification(VerificationError),
     Caller(CallerError),
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
 }
 
 fn audience_matches(audience: Option<&Value>, resource: &str) -> bool {

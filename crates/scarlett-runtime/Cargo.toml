@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+require-pg-tests = []
+
 [dependencies]
 axum = { version = "0.8", default-features = false }
 base64 = "0.22"
@@ -44,7 +47,7 @@ serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtri
 sha1 = "0.10"
 sha2 = "=0.10.9"
 sha2-modern = { version = "0.11", package = "sha2" }
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls"] }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls", "uuid"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
@@ -59,6 +62,7 @@ xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 [dev-dependencies]
 assert_cmd = "2"
 bytes = "1"
+dagrs = { version = "=0.9.0", default-features = false }
 futures-executor = "0.3"
 proptest = "1"
 scarlett-types = { path = "../scarlett-types" }

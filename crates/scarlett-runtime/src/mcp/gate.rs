@@ -34,11 +34,38 @@ pub fn check_tenant(
     token_presented: bool,
     configured_org: Option<&str>,
 ) -> Result<Tenant, Refusal> {
-    let tenant = tenant.ok_or(Refusal::Unauthorized {
-        invalid_token: token_presented,
-    })?;
+    let tenant = match tenant {
+        Some(tenant) => tenant,
+        None => {
+            tracing::warn!(
+                event = "mcp_request_rejected",
+                reason = "unauthorized",
+                token_presented
+            );
+            return Err(Refusal::Unauthorized {
+                invalid_token: token_presented,
+            });
+        }
+    };
     check_organization(tenant.org_id.as_deref(), configured_org)?;
     Ok(tenant)
+}
+
+pub fn check_scope(granted: Option<&str>, required: &str) -> Result<(), Refusal> {
+    let allowed =
+        granted.is_some_and(|scope| scope.split_ascii_whitespace().any(|item| item == required));
+    if allowed {
+        Ok(())
+    } else {
+        tracing::warn!(
+            event = "mcp_request_rejected",
+            reason = "insufficient_scope",
+            required_scope = required
+        );
+        Err(Refusal::Unauthorized {
+            invalid_token: false,
+        })
+    }
 }
 
 pub(crate) fn check_organization<'a>(

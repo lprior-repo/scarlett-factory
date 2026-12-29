@@ -134,14 +134,26 @@ fn validate_mapping(
                     })
                     .unwrap_or_default()
             });
-            if descriptor.get("step").is_some_and(|value| {
-                !value.is_string()
-                    && !value
-                        .as_array()
-                        .is_some_and(|steps| steps.iter().all(Value::is_string))
-            }) || descriptor
-                .get("initData")
-                .is_some_and(|value| !value.is_boolean())
+            let invalid_step = descriptor.get("step").is_some_and(|value| {
+                value.as_str().is_some_and(str::is_empty)
+                    || value.as_array().is_some_and(|steps| {
+                        steps.is_empty()
+                            || steps
+                                .iter()
+                                .any(|step| step.as_str().is_none_or(str::is_empty))
+                    })
+                    || (!value.is_string() && !value.is_array())
+            });
+            if invalid_step
+                || descriptor
+                    .get("initData")
+                    .is_some_and(|value| !value.is_boolean())
+                || descriptor.get("step").is_some_and(|value| {
+                    value.is_array()
+                        && value
+                            .as_array()
+                            .is_some_and(|steps| steps.iter().any(|step| !step.is_string()))
+                })
             {
                 issues.push(issue(
                     "invalid-map-config",
@@ -180,9 +192,18 @@ fn validate_mapping(
                     ));
                     continue;
                 }
-                step_ids
+                let schemas: Vec<_> = step_ids
                     .iter()
-                    .find_map(|id| previous.get(*id).and_then(Option::as_ref))
+                    .filter_map(|id| previous.get(*id).and_then(Option::as_ref))
+                    .collect();
+                match schemas.as_slice() {
+                    [] => None,
+                    [schema] => Some(*schema),
+                    [first, rest @ ..] if rest.iter().all(|schema| *schema == *first) => {
+                        Some(*first)
+                    }
+                    _ => None,
+                }
             };
             let selected = source_schema.and_then(|schema| schema_at_path(schema, path_value));
             if source_schema.is_some_and(|schema| schema_at_path(schema, path_value).is_none()) {
@@ -208,8 +229,26 @@ fn schema_for_value(value: &Value) -> Value {
             json!({"type":if number.is_i64() || number.is_u64() {"integer"} else {"number"}})
         }
         Value::String(_) => json!({"type":"string"}),
-        Value::Array(_) => json!({"type":"array"}),
-        Value::Object(_) => json!({"type":"object"}),
+        Value::Array(values) => {
+            let mut schema = json!({"type":"array"});
+            if let Some(first) = values.first() {
+                if values
+                    .iter()
+                    .all(|value| schema_for_value(value) == schema_for_value(first))
+                {
+                    schema["items"] = schema_for_value(first);
+                }
+            }
+            schema
+        }
+        Value::Object(values) => {
+            let properties: Map<String, Value> = values
+                .iter()
+                .map(|(key, value)| (key.clone(), schema_for_value(value)))
+                .collect();
+            let required: Vec<_> = values.keys().cloned().collect();
+            json!({"type":"object", "properties":properties, "required":required})
+        }
     }
 }
 
@@ -256,7 +295,9 @@ pub(super) fn infer_graph_schemas(
             .and_then(Value::as_str)
             .unwrap_or_default()
         {
-            "sleep" | "sleepUntil" => {}
+            "sleep" | "sleepUntil" => {
+                current = current.clone();
+            }
             "parallel" | "conditional" => {
                 let children = entry
                     .get("steps")
@@ -299,10 +340,11 @@ pub(super) fn infer_graph_schemas(
                         }
                     }
                 }
-                let required = (entry.get("type").and_then(Value::as_str) == Some("parallel"))
-                    .then_some(required);
-                current =
-                    Some(json!({"type":"object", "properties":properties, "required":required}));
+                let mut schema = json!({"type":"object", "properties":properties});
+                if entry.get("type").and_then(Value::as_str) == Some("parallel") {
+                    schema["required"] = json!(required);
+                }
+                current = Some(schema);
             }
             "foreach" => {
                 if current
@@ -471,6 +513,7 @@ fn flow_leaf(
         ),
         Some("mapping") => None,
         Some("step") => None,
+        Some("sleep" | "sleepUntil") => incoming.cloned(),
         Some("agent" | "tool" | "workflow") => {
             if let (Some(incoming), Some(expected)) = (incoming, step_input_schema(entry, catalog))
                 && schema_compatibility(incoming, &expected) == Some(false)
@@ -666,4 +709,130 @@ fn schema_compatibility(source: &Value, destination: &Value) -> Option<bool> {
         }
     }
     Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::prepare;
+    use serde_json::json;
+
+    fn registry() -> serde_json::Value {
+        json!({"agents":{"worker":{}}})
+    }
+
+    #[test]
+    fn sleep_output_is_available_to_a_downstream_mapping() {
+        let definition = json!({"id":"workflow","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]},"graph":[{"type":"sleep","id":"pause","duration":1},{"type":"mapping","id":"mapped","mapConfig":"{\"result\":{\"path\":\"value\",\"step\":\"pause\"}}"}]});
+        assert!(
+            prepare(&definition, &registry(), None)
+                .unwrap()
+                .finish()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn parallel_container_output_is_named_for_downstream_mapping() {
+        let definition = json!({"id":"workflow","inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]},"graph":[{"type":"parallel","id":"branches","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}]},{"type":"mapping","id":"mapped","mapConfig":"{\"result\":{\"path\":\"worker_result.text\",\"step\":\"branches\"}}"}]});
+        prepare(&definition, &registry(), None)
+            .unwrap()
+            .finish()
+            .unwrap_or_else(|error| panic!("parallel mapping fixture failed: {error}"));
+    }
+
+    #[test]
+    fn parallel_child_input_mismatch_is_reported() {
+        let definition = json!({"id":"workflow","inputSchema":{"type":"string"},"outputSchema":{"type":"object","properties":{},"required":[]},"graph":[{"type":"parallel","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"string"}}]}]});
+        let error = prepare(&definition, &registry(), None)
+            .unwrap()
+            .finish()
+            .unwrap_err();
+        assert!(error.contains("[incompatible-schema] graph.0.steps.0"));
+    }
+
+    #[test]
+    fn conditional_outputs_are_optional() {
+        let definition = json!({"id":"workflow",            "inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]},
+            "outputSchema":{"type":"object","properties":{"worker_result":{"type":"string"}}},"graph":[{"type":"conditional","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"string"}}],"predicates":[{"op":"truthy","value":{"path":"inputData"}}]}]});
+        prepare(&definition, &registry(), None)
+            .unwrap()
+            .finish()
+            .unwrap_or_else(|error| panic!("conditional fixture failed: {error}"));
+    }
+
+    #[test]
+    fn nested_literal_mapping_schema_supports_downstream_path() {
+        let definition = json!({
+            "id":"workflow",
+            "inputSchema":{"type":"object"},
+            "outputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]},
+            "graph":[
+                {"type":"mapping","id":"literal","mapConfig":"{\"value\":{\"value\":{\"name\":\"Alice\"}}}"},
+                {"type":"mapping","id":"projected","mapConfig":"{\"name\":{\"path\":\"value.name\",\"step\":\"literal\"}}"}
+            ]
+        });
+        prepare(&definition, &registry(), None)
+            .unwrap()
+            .finish()
+            .unwrap_or_else(|error| panic!("conditional fixture failed: {error}"));
+    }
+
+    fn mapping_source_definition(
+        step: serde_json::Value,
+        init_data: Option<bool>,
+    ) -> serde_json::Value {
+        let mut descriptor = serde_json::Map::new();
+        descriptor.insert("path".to_owned(), json!("value"));
+        if let Some(init_data) = init_data {
+            descriptor.insert("initData".to_owned(), json!(init_data));
+        }
+        descriptor.insert("step".to_owned(), step);
+        json!({
+            "id":"workflow",
+            "inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},
+            "outputSchema":{"type":"object","properties":{"out":{"type":"string"}},"required":["out"]},
+            "graph":[
+                {"type":"sleep","id":"pause","duration":1},
+                {"type":"sleep","id":"pause2","duration":1},
+                {"type":"mapping","id":"mapped","mapConfig":serde_json::Value::Object([("out".to_owned(), serde_json::Value::Object(descriptor))].into_iter().collect()).to_string()}
+            ]
+        })
+    }
+
+    #[test]
+    fn mapping_accepts_explicit_init_data_and_nonempty_step_arrays() {
+        let init_data = json!({
+            "id":"workflow","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},
+            "outputSchema":{"type":"object","properties":{"out":{"type":"string"}},"required":["out"]},
+            "graph":[{"type":"mapping","id":"mapped","mapConfig":"{\"out\":{\"path\":\"value\",\"initData\":true}}"}]
+        });
+        assert!(
+            prepare(&init_data, &registry(), None)
+                .unwrap()
+                .finish()
+                .is_ok()
+        );
+        let definition = mapping_source_definition(json!(["pause", "pause2"]), None);
+        assert!(
+            prepare(&definition, &registry(), None)
+                .unwrap()
+                .finish()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn mapping_rejects_empty_or_invalid_step_arrays() {
+        for step in [json!([]), json!(["pause", ""]), json!(["pause", 7])] {
+            let definition = mapping_source_definition(step, None);
+            let error = prepare(&definition, &registry(), None)
+                .unwrap()
+                .finish()
+                .unwrap_err();
+            assert!(
+                error.contains("[invalid-map-config] graph.2.mapConfig.out"),
+                "{error}"
+            );
+        }
+    }
 }

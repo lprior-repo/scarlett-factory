@@ -1314,6 +1314,7 @@ pub(crate) mod test_support {
             catalog_state: crate::catalog_environment::CatalogState::Unavailable,
             provider_check_client: Default::default(),
             gitlab: None,
+            review_group: None,
             github_webhook_secret: String::new(),
             github_app: None,
             github_token: None,

@@ -145,49 +145,155 @@ pub struct FlowReport {
     pub unknown_phase_stays: u32,
 }
 
-struct Resolved {
+pub(super) struct Resolved {
     phase: usize,
     start: i64,
     end: i64,
     open_at_cutoff: bool,
 }
 
-fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
-    let mut stays: Vec<(usize, &Stay)> = card
-        .history
+struct PreparedStay<'a> {
+    entered_ms: i64,
+    exited_ms: Option<i64>,
+    phase: Option<usize>,
+    stage: &'a str,
+}
+
+struct PreparedCard<'a> {
+    card: &'a Card,
+    board: Option<usize>,
+    stays: Vec<PreparedStay<'a>>,
+}
+
+pub struct PreparedFlow<'a> {
+    boards: &'a [Board],
+    cards: Vec<PreparedCard<'a>>,
+    board_cards: Vec<Vec<usize>>,
+    card_runs: BTreeMap<&'a str, Vec<&'a Run>>,
+    all_runs: Vec<&'a Run>,
+    completed_phase: Vec<Option<usize>>,
+    unknown_board_cards: u32,
+}
+
+fn resolve(card: &PreparedCard<'_>, until_ms: i64) -> Vec<Resolved> {
+    let end = card
+        .stays
+        .partition_point(|stay| stay.entered_ms <= until_ms);
+    card.stays[..end]
         .iter()
-        .filter(|s| s.entered_ms <= until_ms)
-        .filter_map(|s| {
-            board
-                .phases
-                .iter()
-                .position(|p| p.key == s.stage)
-                .map(|i| (i, s))
-        })
-        .collect();
-    stays.sort_by_key(|(_, stay)| {
-        (
-            stay.entered_ms,
-            stay.exited_ms.is_none(),
-            stay.exited_ms,
-            stay.stage.as_str(),
-        )
-    });
-    stays
-        .iter()
-        .map(|(phase, stay)| {
+        .enumerate()
+        .filter_map(|(index, stay)| {
+            let phase = stay.phase?;
             let exit = stay.exited_ms.or_else(|| {
-                let next = stays.partition_point(|(_, next)| next.entered_ms <= stay.entered_ms);
-                stays.get(next).map(|(_, next)| next.entered_ms)
+                card.stays[index + 1..end]
+                    .iter()
+                    .find(|next| next.phase.is_some() && next.entered_ms > stay.entered_ms)
+                    .map(|next| next.entered_ms)
             });
-            Resolved {
-                phase: *phase,
+            Some(Resolved {
+                phase,
                 start: stay.entered_ms,
                 end: exit.unwrap_or(until_ms).max(stay.entered_ms),
                 open_at_cutoff: exit.is_none_or(|end| end > until_ms),
-            }
+            })
         })
         .collect()
+}
+
+impl<'a> PreparedFlow<'a> {
+    pub fn new(boards: &'a [Board], cards: &'a [Card], runs: &'a [Run]) -> Self {
+        let mut card_runs = BTreeMap::new();
+        for run in runs {
+            card_runs
+                .entry(run.card_id.as_str())
+                .or_insert_with(Vec::new)
+                .push(run);
+        }
+        let mut board_cards = vec![Vec::new(); boards.len()];
+        let mut prepared = Vec::with_capacity(cards.len());
+        let mut unknown_board_cards = 0u32;
+        for card in cards {
+            let board = boards.iter().position(|board| board.key == card.board);
+            if let Some(index) = board {
+                board_cards[index].push(prepared.len());
+            } else {
+                unknown_board_cards = unknown_board_cards.saturating_add(1);
+            }
+            let mut stays: Vec<_> = card
+                .history
+                .iter()
+                .map(|stay| PreparedStay {
+                    entered_ms: stay.entered_ms,
+                    exited_ms: stay.exited_ms,
+                    phase: board.and_then(|index| {
+                        boards[index]
+                            .phases
+                            .iter()
+                            .position(|phase| phase.key == stay.stage)
+                    }),
+                    stage: stay.stage.as_str(),
+                })
+                .collect();
+            stays.sort_by_key(|stay| {
+                (
+                    stay.entered_ms,
+                    stay.exited_ms.is_none(),
+                    stay.exited_ms,
+                    stay.stage,
+                )
+            });
+            prepared.push(PreparedCard { card, board, stays });
+        }
+        let completed_phase = boards
+            .iter()
+            .map(|board| {
+                board
+                    .completed_phase()
+                    .and_then(|key| board.phases.iter().position(|phase| phase.key == key))
+            })
+            .collect();
+        let all_runs = runs.iter().collect();
+        Self {
+            boards,
+            cards: prepared,
+            board_cards,
+            card_runs,
+            all_runs,
+            completed_phase,
+            unknown_board_cards,
+        }
+    }
+
+    pub(super) fn resolve_card(&self, index: usize, until_ms: i64) -> Vec<Resolved> {
+        resolve(&self.cards[index], until_ms)
+    }
+
+    pub fn compute(&self, window: Window) -> FlowReport {
+        let unknown_phase_stays = self
+            .cards
+            .iter()
+            .filter(|card| card.board.is_some())
+            .map(|card| {
+                card.stays
+                    .iter()
+                    .filter(|stay| stay.entered_ms <= window.until_ms && stay.phase.is_none())
+                    .count()
+            })
+            .fold(0usize, usize::saturating_add);
+        let boards = self
+            .boards
+            .iter()
+            .enumerate()
+            .map(|(index, board)| board_flow(self, index, board, window))
+            .collect();
+        FlowReport {
+            window,
+            runs: run_flow(self.all_runs.iter().copied(), window),
+            boards,
+            unknown_board_cards: self.unknown_board_cards,
+            unknown_phase_stays: u32::try_from(unknown_phase_stays).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 fn overlap(start: i64, end: i64, from: i64, to: i64) -> i64 {
@@ -230,7 +336,7 @@ fn active_time(runs: &[&Run], from: i64, to: i64) -> Option<i64> {
     Some(active)
 }
 
-fn run_flow(runs: &[Run], window: Window) -> RunFlow {
+fn run_flow<'a>(runs: impl IntoIterator<Item = &'a Run>, window: Window) -> RunFlow {
     let mut flow = RunFlow::default();
     for run in runs {
         if run.started_ms < window.since_ms || run.started_ms > window.until_ms {
@@ -256,16 +362,14 @@ fn run_flow(runs: &[Run], window: Window) -> RunFlow {
 }
 
 fn board_flow(
+    prepared: &PreparedFlow<'_>,
+    board_index: usize,
     board: &Board,
-    cards: &[&Card],
-    runs: &BTreeMap<&str, Vec<&Run>>,
     window: Window,
 ) -> BoardFlow {
-    let completed_phase = board
-        .completed_phase()
-        .and_then(|key| board.phases.iter().position(|p| p.key == key));
-    let mut ordered: Vec<&Card> = cards.to_vec();
-    ordered.sort_by(|a, b| a.id.cmp(&b.id));
+    let completed_phase = prepared.completed_phase[board_index];
+    let mut ordered = prepared.board_cards[board_index].clone();
+    ordered.sort_by(|a, b| prepared.cards[*a].card.id.cmp(&prepared.cards[*b].card.id));
 
     let mut dwell = vec![0i64; board.phases.len()];
     let mut flow_dwell = vec![0i64; board.phases.len()];
@@ -276,9 +380,11 @@ fn board_flow(
     let mut active_total = 0i64;
     let mut measured_total = 0i64;
     let mut efficiency_count = 0u32;
+    let mut sitting = vec![0u32; board.phases.len()];
 
-    for card in ordered {
-        let stays = resolve(board, card, window.until_ms);
+    for (card_number, card_index) in ordered.into_iter().enumerate() {
+        let card = &prepared.cards[card_index];
+        let stays = resolve(card, window.until_ms);
         let kind_of = |i: usize| board.phases.get(i).map(|p| p.kind);
 
         for s in &stays {
@@ -289,18 +395,19 @@ fn board_flow(
             }
         }
 
-        let mut sitting = vec![false; board.phases.len()];
+        let marker = u32::try_from(card_number)
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
         for s in &stays {
             if s.open_at_cutoff
                 && kind_of(s.phase) != Some(PhaseKind::Terminal)
                 && let Some(flag) = sitting.get_mut(s.phase)
+                && *flag != marker
             {
-                *flag = true;
-            }
-        }
-        for (l, flag) in load.iter_mut().zip(&sitting) {
-            if *flag {
-                *l = l.saturating_add(1);
+                *flag = marker;
+                if let Some(l) = load.get_mut(s.phase) {
+                    *l = l.saturating_add(1);
+                }
             }
         }
 
@@ -329,7 +436,11 @@ fn board_flow(
             continue;
         }
         completed = completed.saturating_add(1);
-        let label = card.kind.clone().unwrap_or_else(|| "untyped".to_owned());
+        let label = card
+            .card
+            .kind
+            .clone()
+            .unwrap_or_else(|| "untyped".to_owned());
         let slot = by_kind.entry(label).or_insert(0);
         *slot = slot.saturating_add(1);
 
@@ -342,8 +453,9 @@ fn board_flow(
         let flow_time = completed_at.saturating_sub(flow_start);
         flow_times.push(flow_time);
         if flow_time > 0
-            && let Some(active) = runs
-                .get(card.id.as_str())
+            && let Some(active) = prepared
+                .card_runs
+                .get(card.card.id.as_str())
                 .and_then(|runs| active_time(runs, flow_start, completed_at))
         {
             active_total = active_total.saturating_add(active);
@@ -395,39 +507,7 @@ fn board_flow(
 }
 
 pub fn compute_flow(boards: &[Board], cards: &[Card], runs: &[Run], window: Window) -> FlowReport {
-    let mut card_runs: BTreeMap<&str, Vec<&Run>> = BTreeMap::new();
-    for run in runs {
-        card_runs.entry(&run.card_id).or_default().push(run);
-    }
-    let unknown = cards
-        .iter()
-        .filter(|c| !boards.iter().any(|b| b.key == c.board))
-        .count();
-    let unknown_stays = cards
-        .iter()
-        .filter_map(|c| boards.iter().find(|b| b.key == c.board).map(|b| (b, c)))
-        .map(|(b, c)| {
-            c.history
-                .iter()
-                .filter(|s| s.entered_ms <= window.until_ms)
-                .filter(|s| !b.phases.iter().any(|p| p.key == s.stage))
-                .count()
-        })
-        .fold(0usize, usize::saturating_add);
-    let boards = boards
-        .iter()
-        .map(|b| {
-            let mine: Vec<&Card> = cards.iter().filter(|c| c.board == b.key).collect();
-            board_flow(b, &mine, &card_runs, window)
-        })
-        .collect();
-    FlowReport {
-        window,
-        runs: run_flow(runs, window),
-        boards,
-        unknown_board_cards: u32::try_from(unknown).unwrap_or(u32::MAX),
-        unknown_phase_stays: u32::try_from(unknown_stays).unwrap_or(u32::MAX),
-    }
+    PreparedFlow::new(boards, cards, runs).compute(window)
 }
 
 #[cfg(test)]
@@ -500,6 +580,61 @@ mod same_timestamp_transitions {
         assert_eq!(board.flow_time_count, 1);
     }
 }
+#[cfg(test)]
+mod prepared_cutoffs {
+    use super::*;
+
+    #[test]
+    fn prepared_view_preserves_metrics_across_cutoffs() {
+        let board = Board {
+            key: "work".into(),
+            phases: vec![
+                Phase {
+                    key: "doing".into(),
+                    kind: PhaseKind::Working,
+                },
+                Phase {
+                    key: "done".into(),
+                    kind: PhaseKind::Terminal,
+                },
+            ],
+        };
+        let card = Card {
+            id: "card".into(),
+            board: "work".into(),
+            kind: None,
+            history: vec![
+                Stay {
+                    stage: "doing".into(),
+                    entered_ms: 10,
+                    exited_ms: Some(20),
+                },
+                Stay {
+                    stage: "done".into(),
+                    entered_ms: 20,
+                    exited_ms: None,
+                },
+            ],
+        };
+        let boards = vec![board];
+        let cards = vec![card];
+        let runs = Vec::new();
+        let prepared = PreparedFlow::new(&boards, &cards, &runs);
+        let early = prepared.compute(Window {
+            since_ms: 0,
+            until_ms: 15,
+        });
+        let late = prepared.compute(Window {
+            since_ms: 0,
+            until_ms: 25,
+        });
+        assert_eq!(early.boards[0].completed, 0);
+        assert_eq!(early.boards[0].phases[0].dwell_ms, 5);
+        assert_eq!(late.boards[0].completed, 1);
+        assert_eq!(late.boards[0].flow_time_p50_ms, Some(10));
+    }
+}
+
 #[cfg(test)]
 mod unknown_cutoff {
     use super::*;

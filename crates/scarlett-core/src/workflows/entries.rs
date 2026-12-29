@@ -1,8 +1,25 @@
 use super::{Issue, issue};
 use crate::contracts::workflow_dynamic_graph::is_single_step;
+use crate::contracts::workflow_recovery::{timer_duration_from_ms, timer_duration_until};
+use chrono::Utc;
 use serde_json::{Map, Value};
 
-pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues: &mut Vec<Issue>) {
+fn is_admitted_container_leaf(entry: &Value, native_parallel: bool) -> bool {
+    is_single_step(entry)
+        || (native_parallel
+            && matches!(
+                entry.get("type").and_then(Value::as_str),
+                Some("sleep" | "sleepUntil")
+            ))
+}
+
+pub(super) fn validate_entry(
+    entry: &Value,
+    path: &str,
+    top_level: bool,
+    issues: &mut Vec<Issue>,
+    native: bool,
+) {
     let Some(object) = entry.as_object() else {
         issues.push(issue(
             "invalid-entry",
@@ -171,14 +188,14 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
             for (index, child) in children.iter().enumerate() {
                 let child_path = format!("{path}.steps.{index}");
 
-                if !is_single_step(child) {
+                if !is_admitted_container_leaf(child, native && kind == "parallel") {
                     issues.push(issue(
                         "invalid-entry",
                         &child_path,
                         "Container children must be single-step entries.",
                     ));
                 }
-                validate_entry(child, &child_path, false, issues);
+                validate_entry(child, &child_path, false, issues, native);
             }
         }
         "foreach" | "loop" => {
@@ -268,16 +285,9 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
                     "Unsupported control-flow body entry.",
                 ));
             }
-            validate_entry(child, &format!("{path}.step"), false, issues);
+            validate_entry(child, &format!("{path}.step"), false, issues, native);
 
             if kind == "foreach" {
-                if object.get("opts").is_some_and(|opts| !opts.is_object()) {
-                    issues.push(issue(
-                        "invalid-entry",
-                        &format!("{path}.opts"),
-                        "Foreach opts must be an object.",
-                    ));
-                }
                 if let Some(concurrency) = entry.pointer("/opts/concurrency")
                     && !concurrency.as_u64().is_some_and(|value| value > 0)
                 {
@@ -316,10 +326,10 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
         }
         "sleep" => {
             check_strings(object, path, &["id"], issues);
-            if !object
+            if object
                 .get("duration")
                 .and_then(Value::as_f64)
-                .is_some_and(|duration| duration.is_finite() && duration >= 0.0)
+                .is_none_or(|duration| timer_duration_from_ms(duration).is_err())
             {
                 issues.push(issue(
                     "invalid-entry",
@@ -339,13 +349,14 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
                 }
             }
             check_strings(object, path, &["id", "date"], issues);
-            if let Some(date) = object.get("date")
-                && date.as_str().is_none_or(str::is_empty)
+            if let Some(date) = object.get("date").and_then(Value::as_str)
+                && !date.is_empty()
+                && timer_duration_until(date, Utc::now()).is_err()
             {
                 issues.push(issue(
                     "invalid-entry",
                     &format!("{path}.date"),
-                    "Sleep-until date must be a valid string.",
+                    "Sleep-until date must be a valid RFC3339 timestamp.",
                 ));
             }
         }
@@ -631,6 +642,52 @@ fn pointer_escape(value: &str) -> String {
 }
 
 #[cfg(test)]
+mod timer_preflight_tests {
+    use crate::workflows::prepare;
+    use serde_json::{Value, json};
+
+    fn finish(entry: Value) -> Result<(), String> {
+        let config = json!({
+            "id": "workflow",
+            "inputSchema": {},
+            "outputSchema": {},
+            "graph": [entry]
+        });
+        prepare(&config, &json!({"agents": {}}), None)?
+            .finish()
+            .map(|_| ())
+    }
+
+    #[test]
+    fn sleep_preflight_matches_runtime_millisecond_conversion() {
+        assert!(finish(json!({"type": "sleep", "id": "pause", "duration": 0.5})).is_ok());
+        for duration in [json!(-1), json!(f64::MAX)] {
+            assert!(finish(json!({"type": "sleep", "id": "pause", "duration": duration})).is_err());
+        }
+    }
+
+    #[test]
+    fn sleep_until_preflight_requires_rfc3339_and_accepts_past_dates() {
+        assert!(
+            finish(json!({
+                "type": "sleepUntil",
+                "id": "pause-until",
+                "date": "2000-01-01T00:00:00.000Z"
+            }))
+            .is_ok()
+        );
+        assert!(
+            finish(json!({
+            "type": "sleepUntil",
+            "id": "pause-until",
+            "date": "2024-02-30T00:00:00Z"
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
 mod concurrency_tests {
     use super::{Issue, validate_entry};
     use serde_json::{Value, json};
@@ -642,8 +699,28 @@ mod concurrency_tests {
             "opts": {"concurrency": concurrency}
         });
         let mut issues = Vec::new();
-        validate_entry(&entry, "graph.0", true, &mut issues);
+        validate_entry(&entry, "graph.0", true, &mut issues, true);
         issues
+    }
+
+    #[test]
+    fn timers_require_native_parallel_admission() {
+        for timer in [
+            json!({"type": "sleep", "id": "pause", "duration": 0}),
+            json!({"type": "sleepUntil", "id": "pause-until", "date": "2000-01-01T00:00:00Z"}),
+        ] {
+            let entry = json!({"type": "parallel", "steps": [timer]});
+            let mut legacy_issues = Vec::new();
+            validate_entry(&entry, "graph.0", true, &mut legacy_issues, false);
+            assert!(
+                legacy_issues
+                    .iter()
+                    .any(|issue| issue.code == "invalid-entry")
+            );
+            let mut native_issues = Vec::new();
+            validate_entry(&entry, "graph.0", true, &mut native_issues, true);
+            assert!(native_issues.is_empty());
+        }
     }
 
     #[test]

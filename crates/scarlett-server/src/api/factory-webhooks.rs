@@ -128,7 +128,6 @@ pub(super) async fn github(
         }
     };
     let raw: &[u8] = &body;
-    let raw = raw.strip_prefix(UTF8_BOM).unwrap_or(raw);
     let headers = DeliveryHeaders {
         event: header_text(&parts.headers, "x-github-event"),
         delivery_id: header_text(&parts.headers, "x-github-delivery"),
@@ -518,7 +517,7 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            match gitlab_ignored(&projects, &feed, &event).await {
+            match gitlab_ignored(&projects, &feed, &event, None).await {
                 Ok(true) => response(
                     StatusCode::ACCEPTED,
                     json!({"ok":true,"ignored":true}),
@@ -635,6 +634,20 @@ struct IntakePlan<'a> {
     evaluator: &'static str,
 }
 
+fn group_review(
+    storage: &ProjectReads,
+    org: &str,
+    host: &str,
+    event: &ParsedGitLabWebhook,
+) -> bool {
+    org == "local"
+        && event.payload["project"]["path_with_namespace"]
+            .as_str()
+            .is_some_and(|slug| {
+                crate::gitlab_group_review::covers(storage.review_group.as_deref(), host, slug)
+            })
+}
+
 async fn gitlab_plan<'a>(
     pool: &PgPool,
     org: &'a str,
@@ -735,8 +748,9 @@ async fn gitlab_ignored(
     storage: &ProjectReads,
     feed: &Feed,
     event: &ParsedGitLabWebhook,
+    polled_project: Option<&str>,
 ) -> Result<bool, OrderError> {
-    if gitlab_intake_requires_original(storage, feed, event).await? {
+    if gitlab_intake_requires_original(storage, feed, event, polled_project).await? {
         return Ok(true);
     }
     delivery::dispatch(storage, event).await?;
@@ -1006,6 +1020,7 @@ async fn gitlab_intake_requires_original(
     storage: &ProjectReads,
     feed: &Feed,
     event: &ParsedGitLabWebhook,
+    polled_project: Option<&str>,
 ) -> Result<bool, OrderError> {
     let pool = &storage.pool;
     let Some((host, repository, username)) = gitlab_repository(event) else {
@@ -1015,6 +1030,9 @@ async fn gitlab_intake_requires_original(
     let projects = linked_projects(pool, "gitlab", None, &repository, Some(&host)).await?;
     let mut targets = Vec::new();
     for (org, project) in projects {
+        if polled_project.is_some_and(|id| org != "local" || project != id) {
+            continue;
+        }
         super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
         let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
             return Ok(true);
@@ -1086,10 +1104,17 @@ async fn gitlab_intake_requires_original(
     let arrival = arrival.value();
     let mut plans = Vec::new();
     for (org, project) in &targets {
-        let Some(plan) = gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
+        let Some(mut plan) =
+            gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
         else {
             return Ok(true);
         };
+        // Keep the intake card and manual proposal, but only the group worker starts reviews.
+        if group_review(storage, org, &host, event)
+            && let Some((_, status)) = &mut plan.proposal
+        {
+            *status = "proposed";
+        }
         plans.push(plan);
     }
     apply_intake(pool, feed, &identity, &actor, &plans).await

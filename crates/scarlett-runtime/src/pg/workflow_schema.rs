@@ -4,6 +4,7 @@ const SNAPSHOT: &str = "scarlett_workflow_snapshot";
 const RUNS: &str = "scarlett_workflow_runs";
 const ENTRIES: &str = "scarlett_workflow_run_entries";
 const OWNERS: &str = "scarlett_workflow_run_owners";
+const ENGINE_EVENTS: &str = "scarlett_workflow_engine_events";
 
 pub async fn initialize_public_workflow_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     initialize_workflow_schema_in(pool, "public").await
@@ -20,6 +21,7 @@ pub async fn initialize_workflow_schema_in(pool: &PgPool, schema: &str) -> Resul
     let runs = format!("{prefix}\"{RUNS}\"");
     let entries = format!("{prefix}\"{ENTRIES}\"");
     let owners = format!("{prefix}\"{OWNERS}\"");
+    let engine_events = format!("{prefix}\"{ENGINE_EVENTS}\"");
 
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('scarlett_workflow_schema'), hashtext($1))")
@@ -39,6 +41,7 @@ pub async fn initialize_workflow_schema_in(pool: &PgPool, schema: &str) -> Resul
     ))
     .execute(&mut *tx)
     .await?;
+    create_engine_events(&mut tx, &engine_events, &runs).await?;
     create_default_indexes(&mut tx, schema, &snapshot, &runs, &entries).await?;
     tx.commit().await?;
     Ok(())
@@ -108,6 +111,19 @@ async fn create_entries(
     .await?;
     sqlx::query(&format!(
         "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS first_seq INTEGER"
+    ))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn create_engine_events(
+    tx: &mut Transaction<'_, Postgres>,
+    table: &str,
+    runs: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "CREATE TABLE IF NOT EXISTS {table} (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, digest TEXT NOT NULL, record JSONB NOT NULL, total_bytes BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (workflow_name, run_id, seq), FOREIGN KEY (workflow_name, run_id) REFERENCES {runs} (workflow_name, run_id) ON DELETE CASCADE)"
     ))
     .execute(&mut **tx)
     .await?;

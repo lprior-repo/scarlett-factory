@@ -397,3 +397,29 @@ fn review_change_is_the_diff_of_the_commit_checked_out() -> Result<(), Box<dyn E
     assert!(!change.truncated);
     Ok(())
 }
+
+#[test]
+fn review_change_keeps_large_diff_tail_or_rejects_over_limit() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let seed = fixture.temp.path().join("seed");
+    let git = Git::new(fixture.temp.path(), &seed)?;
+    let run = tokio::runtime::Runtime::new()?;
+    for size in [120 * 1024, REVIEW_DIFF_LIMIT + 1] {
+        fs::write(
+            seed.join("value.txt"),
+            format!("{}\nend-{size}\n", "x".repeat(size)),
+        )?;
+        git.local(&["commit", "-qam", "large change"])?;
+        fixture.push_to_mirror(&["main"])?;
+        let head = git.local(&["rev-parse", "HEAD"])?;
+        let result = run.block_on(fixture.checkout(&head, None)?.review_change(None));
+        if size > REVIEW_DIFF_LIMIT {
+            assert!(matches!(result, Err(reason) if reason.contains("exceeds 2 MiB")));
+        } else {
+            let change = result?;
+            assert!(!change.truncated);
+            assert!(change.diff.contains(&format!("+end-{size}")));
+        }
+    }
+    Ok(())
+}

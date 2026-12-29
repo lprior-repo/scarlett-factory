@@ -199,16 +199,23 @@ impl SecretKey {
         let mut nonce = Nonce::default();
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| EncryptError)?;
         let plaintext = serde_json::to_vec(secret).map_err(|_| EncryptError)?;
+        let aad = b"v2|v2|";
         let bytes = self
             .0
-            .encrypt(&nonce, plaintext.as_slice())
+            .encrypt(
+                &nonce,
+                aes_gcm::aead::Payload {
+                    msg: plaintext.as_slice(),
+                    aad,
+                },
+            )
             .map_err(|_| EncryptError)?;
         let (ciphertext, tag) = bytes.split_at(bytes.len() - 16);
         let iv = URL_SAFE_NO_PAD.encode(nonce);
         let ciphertext = URL_SAFE_NO_PAD.encode(ciphertext);
         let tag = URL_SAFE_NO_PAD.encode(tag);
         let json = serde_json::to_vec(&Envelope {
-            key_id: "v1",
+            key_id: "v2",
             iv: iv.as_str(),
             ciphertext: ciphertext.as_str(),
             tag: tag.as_str(),

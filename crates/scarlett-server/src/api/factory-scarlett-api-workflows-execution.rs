@@ -5,6 +5,7 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
+use scarlett_core::workflows::engine::{self, Engine};
 use scarlett_runtime::pg::{
     workflow_run_checkpoints::{
         RunWriteFence, WorkflowRunCheckpointError, WorkflowRunCheckpointRequest,
@@ -16,7 +17,7 @@ use scarlett_runtime::pg::{
     },
 };
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use super::super::{factory_scarlett_api_workflow_resume, factory_scarlett_api_workflow_stream};
 use super::{
@@ -46,6 +47,8 @@ pub(in super::super) enum StartError {
     Finished(String),
     #[error("Native workflow start does not support journal-backed runs")]
     ForeignRun,
+    #[error("Engine-pinned workflow runs cannot use legacy replay")]
+    EnginePinnedReplay,
     #[error("Workflow run is currently owned by another executor")]
     OwnedRun,
     #[error("Workflow run cannot be started from status {0}")]
@@ -157,6 +160,37 @@ async fn checked_detail(
     }
 }
 
+pub(super) async fn check_engine_pin(
+    tx: &mut Transaction<'_, Postgres>,
+    run: MountedRun<'_>,
+    expected: Option<&str>,
+) -> Result<(), StartError> {
+    let Some(row) = sqlx::query(
+        "SELECT header FROM public.scarlett_workflow_runs
+         WHERE workflow_name = $1 AND run_id = $2
+         FOR NO KEY UPDATE",
+    )
+    .bind(run.workflow_id)
+    .bind(run.run_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    let header: Value = row.try_get("header")?;
+    let Some(marker) = header.get("scarlettEngine") else {
+        if expected.is_none() {
+            return Ok(());
+        }
+        return Err(StartError::EnginePinnedReplay);
+    };
+    let digest = header.get("scarlettDigest").and_then(Value::as_str);
+    if marker.as_str() == Some("scarlett-v1") && expected.is_some() && digest == expected {
+        return Ok(());
+    }
+    Err(StartError::EnginePinnedReplay)
+}
+
 async fn checkpoint_execution(
     tx: &mut Transaction<'_, Postgres>,
     workflow_id: &str,
@@ -166,9 +200,16 @@ async fn checkpoint_execution(
     header: &Value,
     state: Option<&Value>,
 ) -> Result<(), StartError> {
-    let steps = result["steps"]
+    let mut steps = result["steps"]
         .as_object()
+        .cloned()
         .ok_or(sqlx::Error::RowNotFound)?;
+    if header.get("scarlettEngine").and_then(Value::as_str) == Some("scarlett-v1")
+        && !steps.contains_key("input")
+        && let Some(input) = result.get("input")
+    {
+        steps.insert("input".to_owned(), input.clone());
+    }
     let empty_state = Value::Object(Map::new());
     let state = match state {
         Some(state) if !state.is_null() => state,
@@ -182,7 +223,7 @@ async fn checkpoint_execution(
             resource_id,
             thread_id: None,
             header,
-            steps,
+            steps: &steps,
             state: Some(state),
             state_base: None,
             state_patch: None,
@@ -277,7 +318,12 @@ pub(super) async fn persist_prepared_run(
         let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
         let pending =
             json!({"runId": run.run_id, "status":"pending", "steps":{}, "stepExecutionPath":[]});
-        let header = execution_header(&pending, None, run.workflow, Utc::now());
+        let mut header = execution_header(&pending, None, run.workflow, Utc::now());
+        if engine::admit(run.workflow).ok() == Some(Engine::ScarlettV1) {
+            header["scarlettEngine"] = json!("scarlett-v1");
+            header["scarlettDigest"] =
+                json!(engine::fingerprint(run.workflow).map_err(StartError::StartState)?);
+        }
         checkpoint_execution(
             &mut tx,
             run.workflow_id,
@@ -302,6 +348,7 @@ async fn start_workflow_run(
     let mut tx = begin_execution(run.pool).await?;
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
+    check_engine_pin(&mut tx, run, None).await?;
     let row = run_admission(&mut *tx, run.workflow_id, run.run_id, true).await?;
     match (admission, &row) {
         (Admission::Existing, None) => return Ok(None),
@@ -358,6 +405,11 @@ fn checkpoint_failure(cause: StartError, message: &str, headers: &HeaderMap) -> 
             "Native workflow start does not support journal-backed runs",
             headers,
         ),
+        StartError::EnginePinnedReplay => error(
+            StatusCode::CONFLICT,
+            "Engine-pinned workflow runs cannot use legacy replay",
+            headers,
+        ),
         StartError::Replay(cause) => {
             use factory_scarlett_api_workflow_resume::ReplayError;
             let status = match cause {
@@ -384,6 +436,10 @@ fn finished_stream(run_id: &str, status: &str, headers: &HeaderMap) -> Response 
         ),
         headers,
     )
+}
+
+fn engine_pinned_replay(snapshot: &Value) -> bool {
+    snapshot.get("scarlettEngine").and_then(Value::as_str) == Some("scarlett-v1")
 }
 
 pub(super) async fn handle_stream(
@@ -455,6 +511,10 @@ async fn replay_execution(
     if first["status"].as_str() != Some(&status) {
         return Err(StartError::Replay(ReplayError::WrongState));
     }
+    check_engine_pin(&mut tx, run, None).await?;
+    if engine_pinned_replay(&first) {
+        return Err(StartError::EnginePinnedReplay);
+    }
     prepare_replay(route, run.workflow_id, run.run_id, native, &first, body)
         .map_err(StartError::Replay)?;
     let prior = matches!(route, "time-travel" | "time-travel-stream").then_some(first);
@@ -487,6 +547,10 @@ async fn replay_execution(
     if snapshot["status"].as_str() != Some(&status) {
         return Err(StartError::Replay(ReplayError::WrongState));
     }
+    check_engine_pin(&mut tx, run, None).await?;
+    if engine_pinned_replay(&snapshot) {
+        return Err(StartError::EnginePinnedReplay);
+    }
     let plan = prepare_replay(route, run.workflow_id, run.run_id, native, &snapshot, body)
         .map_err(StartError::Replay)?;
     let now = Utc::now();
@@ -505,6 +569,23 @@ async fn replay_execution(
         ));
     }
     Ok(prepared.wire)
+}
+
+#[cfg(test)]
+mod engine_pinned_replay_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_snapshot_is_replayable() {
+        assert!(!engine_pinned_replay(&json!({"status": "running"})));
+    }
+
+    #[test]
+    fn scarlett_snapshot_is_not_replayed_by_legacy_processor() {
+        assert!(engine_pinned_replay(
+            &json!({"scarlettEngine": "scarlett-v1"})
+        ));
+    }
 }
 
 pub(super) async fn bulk_restart_sweep(

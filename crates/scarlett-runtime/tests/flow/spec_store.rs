@@ -25,16 +25,28 @@ async fn run_event(
     at_ms: i64,
     end: Option<&str>,
 ) {
+    run_event_scoped(pool, "org", project, run, Some(card), at_ms, end).await;
+}
+
+async fn run_event_scoped(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    run: &str,
+    card: Option<&str>,
+    at_ms: i64,
+    end: Option<&str>,
+) {
     let kind = if end.is_some() {
         "run_end"
     } else {
         "run_start"
     };
     sqlx::query(
-        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, outcome) \
-         VALUES ($1 || $2, $2, to_timestamp($3::bigint / 1000.0), 'org', $4, $5, $1, $6)",
+         "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, outcome) \
+         VALUES ($1 || $2 || $3::text, $2, to_timestamp($3::bigint / 1000.0), $4, $5, $6, $1, $7)",
     )
-    .bind(run).bind(kind).bind(at_ms).bind(project).bind(card).bind(end)
+    .bind(run).bind(kind).bind(at_ms).bind(org).bind(project).bind(card).bind(end)
     .execute(pool).await.unwrap();
 }
 
@@ -45,6 +57,87 @@ async fn tracked_run(pool: &PgPool, run: &str, closed_ms: Option<i64>) {
         .execute(pool)
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn run_end_matching_is_scoped_and_deduplicated(pool: PgPool) {
+    schema(&pool).await;
+    let t = 1_797_120_000_000;
+    run_event(&pool, "p1", "same", "c1", t, None).await;
+    run_event_scoped(
+        &pool,
+        "org",
+        "p2",
+        "same",
+        Some("c1"),
+        t + 100,
+        Some("error"),
+    )
+    .await;
+    run_event_scoped(
+        &pool,
+        "other",
+        "p1",
+        "same",
+        Some("c1"),
+        t + 200,
+        Some("error"),
+    )
+    .await;
+    run_event_scoped(
+        &pool,
+        "org",
+        "p1",
+        "same",
+        Some("c2"),
+        t + 300,
+        Some("error"),
+    )
+    .await;
+    run_event(&pool, "p1", "same", "c1", t - 1_000, Some("complete")).await;
+    run_event_scoped(
+        &pool,
+        "org",
+        "p1",
+        "same",
+        Some("c1"),
+        t + 1_000,
+        Some("error"),
+    )
+    .await;
+    run_event(&pool, "p1", "same", "c1", t + 2_000, Some("complete")).await;
+
+    run_event(&pool, "p1", "legacy", "c3", t + 10_000, None).await;
+    run_event_scoped(
+        &pool,
+        "org",
+        "p1",
+        "legacy",
+        None,
+        t + 11_000,
+        Some("unknown"),
+    )
+    .await;
+
+    let runs = load(&pool, "org", "p1").await.unwrap().runs;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].card_id, "c1");
+    assert_eq!(
+        runs[0].end,
+        RunEnd::At {
+            ended_ms: t + 1_000,
+            outcome: RunOutcome::Error
+        }
+    );
+    assert_eq!(runs[1].card_id, "c3");
+    assert_eq!(
+        runs[1].end,
+        RunEnd::At {
+            ended_ms: t + 11_000,
+            outcome: RunOutcome::Unknown
+        }
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -168,8 +261,11 @@ async fn spec_107_reads_boards_and_cards_for_one_project(pool: PgPool) {
 async fn spec_107_skips_tombstones_and_lists_malformed_cards(pool: PgPool) {
     schema(&pool).await;
     let dead = item(&pool, "p1", None, None, serde_json::json!([])).await;
-    sqlx::query("INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id) VALUES ($1::uuid, 'org', 'p1')")
+    sqlx::query("INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id) VALUES ($1::uuid, 'other', 'p1'), ($1::uuid, 'org', 'other'), ($1::uuid, 'org', 'p1')")
         .bind(&dead).execute(&pool).await.unwrap();
+    let mismatch = item(&pool, "p1", None, None, serde_json::json!([])).await;
+    sqlx::query("INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id) VALUES ($1::uuid, 'other', 'other')")
+        .bind(&mismatch).execute(&pool).await.unwrap();
     let bad_shape = item(
         &pool,
         "p1",
@@ -195,7 +291,11 @@ async fn spec_107_skips_tombstones_and_lists_malformed_cards(pool: PgPool) {
             .iter()
             .map(|c| c.id.clone())
             .collect::<Vec<_>>(),
-        vec![good]
+        {
+            let mut ids = vec![good, mismatch];
+            ids.sort();
+            ids
+        }
     );
     let mut expected = vec![bad_shape, bad_time];
     expected.sort();

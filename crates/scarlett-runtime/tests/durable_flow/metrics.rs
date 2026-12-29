@@ -1,0 +1,135 @@
+use scarlett_runtime::flow::store::{observability, runs, shard};
+use uuid::Uuid;
+
+async fn start(pool: &sqlx::PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
+    runs::start(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await
+}
+
+#[tokio::test]
+#[ignore]
+async fn sample_reports_waiting_by_shard_and_queue_age_without_worker_states()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let first_project = "metrics-waiting-first";
+    let first_shard = shard::for_project(first_project);
+    let second_project = (0..100)
+        .map(|n| format!("metrics-waiting-second-{n}"))
+        .find(|project| shard::for_project(project) != first_shard)
+        .expect("distinct shard fixture project");
+    let first = start(pool, first_project, "run").await?;
+    let second = start(pool, &second_project, "run").await?;
+    let halted = start(pool, "metrics-halted", "run").await?;
+    let first_shard = shard::for_project(first_project);
+    let second_shard = shard::for_project(&second_project);
+
+    for (run_id, firing, queue, state, age) in [
+        (first, 1_i64, "model", "queued", 11_i64),
+        (first, 2_i64, "model", "queued", 7_i64),
+        (first, 3_i64, "cpu", "queued", 5_i64),
+        (first, 4_i64, "model", "running", 3600_i64),
+        (first, 5_i64, "cpu", "done", 3600_i64),
+        (second, 1_i64, "model", "queued", 3_i64),
+        (second, 2_i64, "model", "running", 3600_i64),
+        (second, 3_i64, "cpu", "dropped", 3600_i64),
+    ] {
+        let shard_no = shard::for_project(if run_id == first {
+            first_project
+        } else {
+            &second_project
+        });
+        sqlx::query(
+            "INSERT INTO flow.step
+             (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, created_at)
+             VALUES ($1, 0, $2, 0, $3, $4, 'worker-a', 'safe', $5, $6, clock_timestamp() - $7 * interval '1 second')",
+        )
+        .bind(run_id)
+        .bind(firing)
+        .bind(shard_no)
+        .bind(queue)
+        .bind(super::pack("{}"))
+        .bind(state)
+        .bind(age)
+        .execute(pool)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+         VALUES ($1, $2, 'metrics-1', $3), ($1, $2, 'metrics-2', $3)",
+    )
+    .bind(first_shard)
+    .bind(first)
+    .bind(super::pack("{}"))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+         VALUES ($1, $2, 'metrics-halted', $3)",
+    )
+    .bind(shard::for_project("metrics-halted"))
+    .bind(halted)
+    .bind(super::pack("{}"))
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE flow.inbox SET applied_at = clock_timestamp() WHERE run_id = $1")
+        .bind(halted)
+        .execute(pool)
+        .await?;
+
+    sqlx::query(
+        "UPDATE flow.run SET status = 'halted', finished_at = clock_timestamp() WHERE run_id = $1",
+    )
+    .bind(halted)
+    .execute(pool)
+    .await?;
+
+    let metrics = observability::sample(pool).await?;
+    let waiting = metrics.waiting;
+    assert_eq!(waiting.len(), 64);
+    assert_eq!(
+        waiting
+            .iter()
+            .find(|(shard_no, _)| *shard_no == first_shard)
+            .map(|(_, count)| *count),
+        Some(3)
+    );
+    assert_eq!(
+        waiting
+            .iter()
+            .find(|(shard_no, _)| *shard_no == second_shard)
+            .map(|(_, count)| *count),
+        Some(1)
+    );
+    assert_eq!(
+        waiting
+            .iter()
+            .filter(|(shard_no, count)| *shard_no != first_shard
+                && *shard_no != second_shard
+                && *count == 0)
+            .count(),
+        62
+    );
+
+    let mut ages = metrics.queue_age_ms;
+    ages.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(ages.len(), 2);
+    assert_eq!(ages[0].0, "cpu");
+    assert!(ages[0].1 >= 4_000);
+    assert_eq!(ages[1].0, "model");
+    assert!(ages[1].1 >= 10_000);
+    assert_eq!(metrics.halted, 1);
+    Ok(())
+}
+
+#[test]
+fn counters_track_successful_runs_and_refused_runs() {
+    let counters = observability::Counters::default();
+    assert_eq!(counters.counts(), (0, 0, 0));
+    counters.committed(2);
+    assert_eq!(counters.counts(), (1, 2, 0));
+    counters.committed(1);
+    assert_eq!(counters.counts(), (2, 3, 0));
+    counters.refused(3);
+    assert_eq!(counters.counts(), (2, 3, 3));
+}

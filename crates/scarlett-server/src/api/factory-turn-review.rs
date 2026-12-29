@@ -25,6 +25,8 @@ pub(super) const SOURCE: &str = "factory_review_source";
 pub(super) const VERDICT: &str = "factory_record_review_verdict";
 const MUTATION: &str = "factory_review_mutation";
 
+#[path = "factory-turn-review-pages.rs"]
+mod pages;
 #[path = "factory-turn-review-tests-only.rs"]
 mod test_changes;
 
@@ -181,6 +183,7 @@ pub(super) struct ReviewTools {
     card: String,
     offered: Vec<String>,
     change: ReviewChange,
+    progress: Mutex<Option<usize>>,
     roots: AllowedRoots,
     toolchain: Option<Toolchain>,
     cancel: CancelFlag,
@@ -390,6 +393,9 @@ impl ReviewTools {
         // A merge request review diffs against its merge base with the target
         // branch; other cards keep the parent-commit range.
         let base_branch = merge_request_base_branch(pool, &project, &card).await?;
+        if base_branch.is_some() && !offered.iter().any(|name| name == SOURCE) {
+            return Err("GitLab merge request review requires factory_review_source".into());
+        }
         let change = checkout.review_change(base_branch.as_deref()).await?;
         let mut changed_tests = Vec::new();
         let needs_mutation = test_changes::requires_mutation(
@@ -412,6 +418,7 @@ impl ReviewTools {
             cancel,
             needs_mutation,
             changed_tests,
+            progress: Mutex::new(None),
             mutation_head: Mutex::new(None),
         }))
     }
@@ -425,8 +432,8 @@ impl ReviewTools {
             if name == SOURCE {
                 json!({"type":"function","function":{
                     "name":SOURCE,
-                    "description":"Return the pull request under review: its base commit, head commit and unified diff. The repository tools read files at the head commit.",
-                    "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}
+                    "description":"Required before recording a verdict. Call with {} first. Read each unified diff page, then pass nextOffset as offset until nextOffset is null. The repository tools read files at this head commit.",
+                    "parameters":{"type":"object","properties":{"offset":{"type":"integer","minimum":0}},"required":[],"additionalProperties":false}
                 }})
             } else if name == MUTATION {
                 json!({"type":"function","function":{
@@ -463,12 +470,10 @@ impl ReviewTools {
         args: &Value,
     ) -> (Value, Option<RecordedVerdict>) {
         if name == SOURCE {
-            return (
-                json!({"base":self.change.base,"head":self.change.head,
-                "diff":self.change.diff,"truncated":self.change.truncated,
-                "mutationRequired":self.needs_mutation,"changedTests":self.changed_tests}),
-                None,
-            );
+            let result = self
+                .source_page(args)
+                .unwrap_or_else(|reason| json!({"isError":true,"content":reason}));
+            return (result, None);
         }
         if name == MUTATION {
             let result = match self.mutate(args).await {
@@ -596,6 +601,7 @@ impl ReviewTools {
                 self.change.head
             ));
         }
+        self.require_complete_source()?;
         validate_approval_test_evidence(
             self.needs_mutation,
             verdict,
@@ -643,7 +649,7 @@ fn mutation_result(proven: bool, detail: &str, outcome: &JobOutcome) -> Value {
 mod tests {
     use super::*;
 
-    fn review_tools(head: &str) -> ReviewTools {
+    pub(super) fn review_tools(head: &str) -> ReviewTools {
         ReviewTools {
             pool: PgPool::connect_lazy("postgres://localhost/review_schema_test")
                 .expect("lazy PostgreSQL pool is valid"),
@@ -670,6 +676,7 @@ mod tests {
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             needs_mutation: false,
             changed_tests: Vec::new(),
+            progress: Mutex::new(None),
             mutation_head: Mutex::new(None),
         }
     }

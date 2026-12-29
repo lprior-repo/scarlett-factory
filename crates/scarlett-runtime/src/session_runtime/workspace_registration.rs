@@ -775,20 +775,16 @@ impl SessionRegistry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let cleanup = if let Some(snapshot) = snapshot {
-            let session = entry.session.clone();
-            match tokio::task::spawn_blocking(move || {
-                let stopped = session.stop_checkout();
-                let removed = snapshot.remove();
-                stopped.and(removed)
-            })
-            .await
-            {
-                Ok(result) => result,
-                Err(error) => Err(error.into()),
-            }
-        } else {
-            Ok(())
+        let session = entry.session.clone();
+        let cleanup = match tokio::task::spawn_blocking(move || {
+            let stopped = session.stop_checkout();
+            let removed = snapshot.map_or(Ok(()), |snapshot| snapshot.remove());
+            stopped.and(removed)
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => Err(error.into()),
         };
         let key = entry.binding.key();
         let removed = {

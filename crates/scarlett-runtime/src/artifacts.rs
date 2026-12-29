@@ -820,20 +820,19 @@ impl ArtifactStore {
             return Ok(shard);
         };
         #[cfg(not(unix))]
-        let path = self.root.join("indexes").join(&digest[..2]);
-        #[cfg(not(unix))]
-        if write {
-            fs::create_dir_all(&path)?;
+        {
+            let path = self.root.join("indexes").join(&digest[..2]);
+            if write {
+                fs::create_dir_all(&path)?;
+            }
+            let shard = fs::File::open(path)?;
+            if write {
+                shard.lock()?;
+            } else {
+                shard.lock_shared()?;
+            }
+            Ok(shard)
         }
-        #[cfg(not(unix))]
-        let shard = fs::File::open(path)?;
-        #[cfg(not(unix))]
-        if write {
-            shard.lock()?;
-        } else {
-            shard.lock_shared()?;
-        }
-        Ok(shard)
     }
     fn try_lock_shard(&self, digest: &str, write: bool) -> io::Result<fs::File> {
         #[cfg(unix)]
@@ -854,26 +853,25 @@ impl ArtifactStore {
             return Ok(shard);
         }
         #[cfg(not(unix))]
-        let path = self.root.join("indexes").join(&digest[..2]);
-        #[cfg(not(unix))]
-        if write {
-            fs::create_dir_all(&path)?;
+        {
+            let path = self.root.join("indexes").join(&digest[..2]);
+            if write {
+                fs::create_dir_all(&path)?;
+            }
+            let shard = fs::File::open(path)?;
+            if write {
+                shard.try_lock().map_err(|error| match error {
+                    std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                    std::fs::TryLockError::Error(error) => error,
+                })?;
+            } else {
+                shard.try_lock_shared().map_err(|error| match error {
+                    std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                    std::fs::TryLockError::Error(error) => error,
+                })?;
+            }
+            Ok(shard)
         }
-        #[cfg(not(unix))]
-        let shard = fs::File::open(path)?;
-        #[cfg(not(unix))]
-        if write {
-            shard.try_lock().map_err(|error| match error {
-                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
-                std::fs::TryLockError::Error(error) => error,
-            })?;
-        } else {
-            shard.try_lock_shared().map_err(|error| match error {
-                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
-                std::fs::TryLockError::Error(error) => error,
-            })?;
-        }
-        Ok(shard)
     }
 
     #[cfg(unix)]

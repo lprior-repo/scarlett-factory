@@ -1,0 +1,26 @@
+[Unit]
+Description=Scarlett private PostgreSQL cluster
+StartLimitIntervalSec=300
+StartLimitBurst=15
+
+[Service]
+Type=forking
+PIDFile=%h/.local/state/scarlett-pg/data/postmaster.pid
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+ExecStartPre=/usr/bin/test -f %h/.local/state/scarlett-pg/data/PG_VERSION
+ExecStartPre=/usr/bin/install -d -m 0700 %h/.local/state/scarlett-pg/socket
+ExecStart=%h/.local/scarlett-pg/bin/pg_ctl -D %h/.local/state/scarlett-pg/data -w -t 540 start -o "-c unix_socket_directories=%h/.local/state/scarlett-pg/socket -c listen_addresses= -p 54341"
+ExecStartPost=%h/.local/scarlett-pg/bin/pg_isready -h %h/.local/state/scarlett-pg/socket -p 54341 -d scarlett_native
+ExecReload=%h/.local/scarlett-pg/bin/pg_ctl -D %h/.local/state/scarlett-pg/data reload
+ExecStop=%h/.local/scarlett-pg/bin/pg_ctl -D %h/.local/state/scarlett-pg/data -w -t 270 stop
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStartSec=570
+TimeoutStopSec=300
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

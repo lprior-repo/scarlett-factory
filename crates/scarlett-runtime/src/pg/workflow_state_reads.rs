@@ -167,7 +167,7 @@ const STATE_AT_SQL: &str = r#"
 SELECT (
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'seq', x.seq, 'kind', x.kind, 'payload', CASE
-            WHEN $5::text[] IS NULL THEN x.payload
+            WHEN $5::text[] IS NULL OR x.projection_unsafe THEN x.payload
             WHEN x.kind = 'state' AND jsonb_typeof(x.payload) = 'object' THEN (
                 SELECT COALESCE(jsonb_object_agg(f.key, f.value), '{}'::jsonb)
                 FROM jsonb_each(x.payload) f WHERE f.key = ANY($5::text[]))
@@ -179,13 +179,23 @@ SELECT (
             ELSE x.payload END
     ) ORDER BY x.seq), '[]'::jsonb)
     FROM (
-        SELECT e.seq, e.kind, e.payload,
-            MAX(CASE WHEN e.kind IN ('state', 'state-base') THEN e.seq END) OVER () AS base_seq
-        FROM public.scarlett_workflow_run_entries e
-        WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id
-            AND e.kind NOT IN ('step', 'step-patch') AND ($3::int IS NULL OR e.seq <= $3::int)
+        SELECT y.seq, y.kind, y.payload,
+            CASE WHEN $5::text[] IS NULL THEN false ELSE BOOL_OR(
+                (y.kind = 'state' AND jsonb_typeof(y.payload) <> 'object')
+                OR (y.kind = 'state-patch' AND CASE WHEN jsonb_typeof(y.payload) = 'array' THEN EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(y.payload) op
+                    WHERE COALESCE(jsonb_array_length(op -> 'path'), 0) = 0
+                        OR jsonb_typeof(op -> 'path' -> 0) <> 'string'
+                        OR (op -> 'path' ->> 0) ~ '^(0|[1-9][0-9]{0,9})$') ELSE true END)) OVER () END AS projection_unsafe
+        FROM (
+            SELECT e.seq, e.kind, e.payload,
+                MAX(CASE WHEN e.kind IN ('state', 'state-base') THEN e.seq END) OVER () AS base_seq
+            FROM public.scarlett_workflow_run_entries e
+            WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id
+                AND e.kind NOT IN ('step', 'step-patch') AND ($3::int IS NULL OR e.seq <= $3::int)
+        ) y
+        WHERE $4 OR (y.kind <> 'state-draft' AND (y.base_seq IS NULL OR y.seq >= y.base_seq))
     ) x
-    WHERE $4 OR (x.kind <> 'state-draft' AND (x.base_seq IS NULL OR x.seq >= x.base_seq))
 )
 FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
 "#;
