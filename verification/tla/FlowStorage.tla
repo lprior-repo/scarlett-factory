@@ -1,7 +1,7 @@
 ---- MODULE FlowStorage ----
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Owners, Runs, MaxLeaseNo, MaxClock
+CONSTANTS Owners, Runs, Effects, MaxLeaseNo, MaxClock
 NONE == "none"
 Running == "running"
 Finished == "finished"
@@ -12,12 +12,15 @@ Launched == "launched"
 
 VARIABLES clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
   batchState, batchOwner, batchLeaseNo, batchRun, batchAck,
-  localLaunch, saveCount, staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount
+  localLaunch, saveCount, staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount,
+  effectPhase, pendingEffects, appliedEffects, inboxCount, moneyCount, timerCount, commandCount
 
 vars == <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
   batchState, batchOwner, batchLeaseNo, batchRun, batchAck,
   localLaunch, saveCount, staleRejects, staleRejected, commitOwner,
-  commitLeaseNo, commitUntil, commitClock, runSaveCount>>
+  commitLeaseNo, commitUntil, commitClock, runSaveCount, effectPhase,
+  pendingEffects, appliedEffects, inboxCount, moneyCount, timerCount,
+  commandCount>>
 
 Init ==
   /\ clock = 0
@@ -39,6 +42,13 @@ Init ==
   /\ commitUntil = 0
   /\ commitClock = 0
   /\ runSaveCount = [r \in Runs |-> 0]
+  /\ effectPhase = "none"
+  /\ pendingEffects = {}
+  /\ appliedEffects = {}
+  /\ inboxCount = 0
+  /\ moneyCount = 0
+  /\ timerCount = 0
+  /\ commandCount = 0
 
 Tick ==
   /\ clock < MaxClock
@@ -46,7 +56,9 @@ Tick ==
   /\ UNCHANGED <<shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchState, batchOwner, batchLeaseNo, batchRun, batchAck,
     localLaunch, saveCount, staleRejects, staleRejected,
-    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount>>
+    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount,
+    effectPhase, pendingEffects, appliedEffects, inboxCount, moneyCount,
+    timerCount, commandCount>>
 
 TakeShard(o) ==
   /\ o \in Owners
@@ -57,7 +69,9 @@ TakeShard(o) ==
   /\ shardUntil' = clock + 1
   /\ UNCHANGED <<clock, runStatus, batchState, batchOwner, batchLeaseNo,
     batchRun, batchAck, localLaunch, saveCount, staleRejects, staleRejected,
-    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount>>
+    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount,
+    effectPhase, pendingEffects, appliedEffects, inboxCount, moneyCount,
+    timerCount, commandCount>>
 
 RenewShard(o) ==
   /\ shardOwner = o
@@ -66,7 +80,8 @@ RenewShard(o) ==
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, runStatus, batchState,
     batchOwner, batchLeaseNo, batchRun, batchAck, localLaunch, saveCount,
     staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil,
-    commitClock, runSaveCount>>
+    commitClock, runSaveCount, effectPhase, pendingEffects, appliedEffects,
+    inboxCount, moneyCount, timerCount, commandCount>>
 
 Prepare(o) ==
   /\ o \in Owners
@@ -79,7 +94,9 @@ Prepare(o) ==
   /\ batchState' = Prepared
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchRun, batchAck, localLaunch, saveCount, staleRejects,
-    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount>>
+    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount,
+    effectPhase, pendingEffects, appliedEffects, inboxCount, moneyCount,
+    timerCount, commandCount>>
 
 ExpireShard ==
   /\ shardOwner # NONE
@@ -88,21 +105,43 @@ ExpireShard ==
   /\ UNCHANGED <<clock, shardLeaseNo, shardUntil, runStatus, batchState,
     batchOwner, batchLeaseNo, batchRun, batchAck, localLaunch, saveCount,
     staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil,
-    commitClock, runSaveCount>>
+    commitClock, runSaveCount, effectPhase, pendingEffects, appliedEffects,
+    inboxCount, moneyCount, timerCount, commandCount>>
 
 CommitBatch ==
   /\ batchState = Prepared
+  /\ effectPhase = "none"
   /\ batchOwner # NONE
   /\ (shardOwner # batchOwner \/ shardLeaseNo # batchLeaseNo \/ shardUntil <= clock)
   /\ staleRejects' = staleRejects + 1
   /\ staleRejected' = TRUE
   /\ batchState' = Idle
+  /\ effectPhase' = "none"
+  /\ pendingEffects' = {}
+  /\ appliedEffects' = {}
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchOwner, batchLeaseNo, batchRun, batchAck, localLaunch, saveCount,
-    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount>>
+    commitOwner, commitLeaseNo, commitUntil, commitClock, runSaveCount,
+    inboxCount, moneyCount, timerCount, commandCount>>
+
+StageEffects ==
+  /\ batchState = Prepared
+  /\ batchOwner = shardOwner
+  /\ batchLeaseNo = shardLeaseNo
+  /\ shardUntil > clock
+  /\ effectPhase = "none"
+  /\ pendingEffects' = Effects
+  /\ effectPhase' = "staged"
+  /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
+    batchState, batchOwner, batchLeaseNo, batchRun, batchAck, localLaunch,
+    saveCount, staleRejects, staleRejected, commitOwner, commitLeaseNo,
+    commitUntil, commitClock, runSaveCount, appliedEffects, inboxCount,
+    moneyCount, timerCount, commandCount>>
 
 CommitFresh ==
   /\ batchState = Prepared
+  /\ effectPhase = "staged"
+  /\ pendingEffects = Effects
   /\ batchOwner = shardOwner
   /\ batchLeaseNo = shardLeaseNo
   /\ shardUntil > clock
@@ -114,6 +153,13 @@ CommitFresh ==
   /\ commitUntil' = shardUntil
   /\ commitClock' = clock
   /\ batchAck' = TRUE
+  /\ effectPhase' = "committed"
+  /\ appliedEffects' = Effects
+  /\ pendingEffects' = {}
+  /\ inboxCount' = 1
+  /\ moneyCount' = 1
+  /\ timerCount' = 1
+  /\ commandCount' = 1
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchOwner, batchLeaseNo, batchRun, localLaunch, staleRejects, staleRejected>>
 
@@ -124,7 +170,8 @@ LoseAck ==
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchState, batchOwner, batchLeaseNo, batchRun, localLaunch, saveCount,
     staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil,
-    commitClock, runSaveCount>>
+    commitClock, runSaveCount, effectPhase, pendingEffects, appliedEffects,
+    inboxCount, moneyCount, timerCount, commandCount>>
 
 LaunchLocal ==
   /\ batchState = Committed
@@ -136,7 +183,8 @@ LaunchLocal ==
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchOwner, batchLeaseNo, batchRun, batchAck, saveCount, staleRejects,
     staleRejected, commitOwner, commitLeaseNo, commitUntil, commitClock,
-    runSaveCount>>
+    runSaveCount, effectPhase, pendingEffects, appliedEffects, inboxCount,
+    moneyCount, timerCount, commandCount>>
 
 FinishRuns ==
   /\ batchState = Launched
@@ -145,7 +193,8 @@ FinishRuns ==
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, batchState,
     batchOwner, batchLeaseNo, batchRun, batchAck, localLaunch, saveCount,
     staleRejects, staleRejected, commitOwner, commitLeaseNo, commitUntil,
-    commitClock, runSaveCount>>
+    commitClock, runSaveCount, effectPhase, pendingEffects, appliedEffects,
+    inboxCount, moneyCount, timerCount, commandCount>>
 
 RecoverCommitted(o) ==
   /\ batchState = Committed
@@ -161,7 +210,8 @@ RecoverCommitted(o) ==
   /\ commitClock' = clock
   /\ UNCHANGED <<clock, shardOwner, shardLeaseNo, shardUntil, runStatus,
     batchState, batchRun, localLaunch, saveCount, staleRejects,
-    staleRejected, runSaveCount>>
+    staleRejected, runSaveCount, effectPhase, pendingEffects,
+    appliedEffects, inboxCount, moneyCount, timerCount, commandCount>>
 
 Next ==
   (Tick)
@@ -170,6 +220,7 @@ Next ==
   \/ (\E o \in Owners : Prepare(o))
   \/ (ExpireShard)
   \/ (CommitBatch)
+  \/ (StageEffects)
   \/ (CommitFresh)
   \/ (LoseAck)
   \/ (LaunchLocal)
@@ -196,9 +247,16 @@ TypeOK ==
   /\ commitUntil \in 0..MaxClock + 1
   /\ commitClock \in 0..MaxClock
   /\ staleRejected \in BOOLEAN
+  /\ effectPhase \in {"none", "staged", "committed"}
+  /\ pendingEffects \subseteq Effects
+  /\ appliedEffects \subseteq Effects
+  /\ inboxCount \in 0..1
+  /\ moneyCount \in 0..1
+  /\ timerCount \in 0..1
+  /\ commandCount \in 0..1
 
 FreshCommitOwnsShard ==
-  (batchState = Committed /\ batchAck) =>
+  (batchState = Committed \/ batchState = Launched) =>
     (commitOwner = batchOwner /\ commitLeaseNo = batchLeaseNo
       /\ commitClock < commitUntil)
 
@@ -215,7 +273,24 @@ StaleCommitRejected ==
 ExpiryRequiresRollover ==
   shardOwner = NONE => shardUntil <= clock
 
-Safety == TypeOK /\ FreshCommitOwnsShard /\ NoPartialBatch /\ NoLaunchBeforeCommit /\ StaleCommitRejected /\ ExpiryRequiresRollover
+AllEffectsAtomic ==
+  /\ effectPhase = "none" => /\ pendingEffects = {} /\ appliedEffects = {}
+    /\ inboxCount = 0 /\ moneyCount = 0 /\ timerCount = 0 /\ commandCount = 0
+  /\ effectPhase = "staged" => /\ pendingEffects = Effects /\ appliedEffects = {}
+    /\ inboxCount = 0 /\ moneyCount = 0 /\ timerCount = 0 /\ commandCount = 0
+  /\ effectPhase = "committed" => /\ pendingEffects = {} /\ appliedEffects = Effects
+    /\ inboxCount = saveCount /\ moneyCount = saveCount
+    /\ timerCount = saveCount /\ commandCount = saveCount
+  /\ batchState = Launched => effectPhase = "committed"
+
+FullCommitReached ==
+  batchState = Committed /\ saveCount = 1 /\ appliedEffects = Effects
+
+ExpiredCommitRejected ==
+  staleRejected /\ staleRejects > 0
+
+Safety == TypeOK /\ FreshCommitOwnsShard /\ NoPartialBatch /\ NoLaunchBeforeCommit
+  /\ StaleCommitRejected /\ ExpiryRequiresRollover /\ AllEffectsAtomic
 
 Spec == Init /\ [][Next]_vars
 THEOREM Spec => []Safety
