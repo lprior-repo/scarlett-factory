@@ -70,3 +70,10 @@ fn semantic_firing_limit_change_changes_graph_digest() {
 
     assert_ne!(digest(baseline), digest(changed));
 }
+
+#[test]
+fn duplicate_submission_has_same_graph_digest() {
+    let graph = graph_with_config(json!({"mode": "normal"}));
+
+    assert_eq!(digest(graph.clone()), digest(graph));
+}

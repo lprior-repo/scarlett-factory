@@ -177,7 +177,10 @@ impl Program {
             ip += 1;
         }
         match stack.pop() {
-            Some(value) if stack.is_empty() => bounded_result(value),
+            Some(value) if stack.is_empty() && sizes.len() == 1 => {
+                let size = sizes.pop().ok_or_else(|| "invalid expression bytecode".to_string())?;
+                bounded_result(value, size)
+            }
             _ => Err("invalid expression bytecode".into()),
         }
     }
@@ -239,16 +242,8 @@ fn decimal_len_u64(mut value: u64) -> usize {
     len
 }
 
-fn bounded_result(value: Value) -> Result<Value, String> {
-    if matches!(value, Value::Null | Value::Bool(_)) {
-        return Ok(value);
-    }
-    let mut writer = CountingWriter {
-        count: 0,
-        limit: MAX_PAYLOAD_BYTES,
-    };
-    serde_json::to_writer(&mut writer, &value).map_err(|error| error.to_string())?;
-    if writer.count > MAX_PAYLOAD_BYTES {
+fn bounded_result(value: Value, size: usize) -> Result<Value, String> {
+    if size > MAX_PAYLOAD_BYTES {
         Err("expression output exceeds byte limit".into())
     } else {
         Ok(value)

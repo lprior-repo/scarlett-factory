@@ -11,9 +11,17 @@ impl LiveGraph {
 
     pub fn grow_with_entries(
         &mut self,
-        mut growth: Growth,
+        growth: Growth,
         entries: Vec<NodeId>,
     ) -> Result<(), Vec<Issue>> {
+        self.grow_reversible(growth, entries).map(|_| ())
+    }
+
+    pub(crate) fn grow_reversible(
+        &mut self,
+        mut growth: Growth,
+        entries: Vec<NodeId>,
+    ) -> Result<LiveGraph, Vec<Issue>> {
         crate::check::bound_configs(&mut growth.nodes)?;
         let mut staged = self.graph.clone();
         let mut withdrawn_nodes = self.withdrawn_nodes.clone();
@@ -246,14 +254,19 @@ impl LiveGraph {
         let (_, programs) = checked.into_parts();
 
         staged.entries = requested_entries;
-        self.graph = staged;
-        self.programs = programs;
-        self.withdrawn_nodes = withdrawn_nodes;
-        self.withdrawn_edges = withdrawn_edges;
-        self.next_node = node_base + (self.graph.nodes.len() - node_base as usize) as u32;
-        self.next_edge = edge_base + (self.graph.edges.len() - edge_base as usize) as u32;
-        self.next_scope = scope_base + (self.graph.scopes.len() - scope_base as usize) as u32;
-        Ok(())
+        let next_node = node_base + (staged.nodes.len() - node_base as usize) as u32;
+        let next_edge = edge_base + (staged.edges.len() - edge_base as usize) as u32;
+        let next_scope = scope_base + (staged.scopes.len() - scope_base as usize) as u32;
+        let previous = LiveGraph {
+            graph: std::mem::replace(&mut self.graph, staged),
+            programs: std::mem::replace(&mut self.programs, programs),
+            withdrawn_nodes: std::mem::replace(&mut self.withdrawn_nodes, withdrawn_nodes),
+            withdrawn_edges: std::mem::replace(&mut self.withdrawn_edges, withdrawn_edges),
+            next_node: std::mem::replace(&mut self.next_node, next_node),
+            next_edge: std::mem::replace(&mut self.next_edge, next_edge),
+            next_scope: std::mem::replace(&mut self.next_scope, next_scope),
+        };
+        Ok(previous)
     }
 }
 

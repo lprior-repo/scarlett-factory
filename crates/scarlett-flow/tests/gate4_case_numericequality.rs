@@ -108,3 +108,13 @@ fn sort_by_key_orders_numbers_numerically_and_keeps_equal_keys_stable() {
         ]))
     );
 }
+
+#[test]
+fn sort_by_key_keeps_empty_input_empty() {
+    let context = json!({"input": {"items": []}});
+
+    assert_eq!(
+        evaluate("sort_by_key(input.items, 'priority')", &context),
+        Ok(json!([]))
+    );
+}

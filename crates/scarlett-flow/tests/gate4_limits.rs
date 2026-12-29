@@ -90,6 +90,18 @@ fn graph_rejects_ten_thousand_and_one_edges() {
 }
 
 #[test]
+fn graph_accepts_empty_edge_set() {
+    let graph = graph_with_edges(0);
+
+    let checked = match check(graph) {
+        Ok(checked) => checked,
+        Err(issues) => panic!("unexpected empty edge set issues: {issues:?}"),
+    };
+
+    assert!(checked.graph().edges.is_empty());
+}
+
+#[test]
 fn node_limit_rejects_before_constructing_a_wide_edge_set() {
     let graph = graph_with_nodes(2_001);
 

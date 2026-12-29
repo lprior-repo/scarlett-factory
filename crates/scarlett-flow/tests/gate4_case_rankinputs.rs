@@ -64,3 +64,16 @@ fn invalid_rank_root_is_rejected_when_rank_selection_loads() {
     let errors = check(graph).expect_err("an unknown rank source must fail selection loading");
     assert!(errors.iter().any(|issue| issue.code == "InvalidExpression"));
 }
+
+#[test]
+fn zero_rank_boundary_is_evaluated() {
+    let checked = check(ranked_graph()).expect("rank expression should load");
+    let context = json!({
+        "params": {"enabled": true, "rank": 0, "payload": {"id": "mapped"}}
+    });
+
+    assert_eq!(
+        checked.programs()["${{ params.rank }}"].evaluate(&context),
+        Ok(json!(0))
+    );
+}

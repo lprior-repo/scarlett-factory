@@ -122,6 +122,11 @@ fn selected_field_of_large_context_remains_valid() {
 }
 
 #[test]
+fn empty_input_remains_valid() {
+    assert_eq!(evaluate("input", json!("")), Ok(json!("")));
+}
+
+#[test]
 fn lazy_branch_skips_oversized_intermediate() {
     let large = hundred_kib_string();
     let context = json!({"input": large});

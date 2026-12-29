@@ -144,6 +144,13 @@ fn choice_quorum_check_matches_independent_arm_enumeration() {
 }
 
 #[test]
+fn empty_choice_family_matches_independent_arm_enumeration() {
+    let base = family(0, false, 0);
+    let expected = oracle_accepts(&base, 1);
+    assert_eq!(check(base.graph).is_ok(), expected);
+}
+
+#[test]
 fn shared_root_choices_cannot_satisfy_two_correlated_merges() {
     let mut graph = Graph {
         nodes: Vec::new(),

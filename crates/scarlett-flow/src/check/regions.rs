@@ -91,7 +91,10 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, warnings: &mut Vec
             else {
                 continue;
             };
-            if inner_until != until && !reached.contains(&inner_until.as_usize()) {
+            if inner_until.as_usize() == inner_position
+                || inner_until == start
+                || (inner_until != until && !reached.contains(&inner_until.as_usize()))
+            {
                 valid = false;
             }
         }

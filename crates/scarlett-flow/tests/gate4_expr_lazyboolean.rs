@@ -25,6 +25,19 @@ fn lazy_boolean_operands_are_truthiness_converted() {
 }
 
 #[test]
+fn empty_operands_are_falsey_for_lazy_boolean_results() {
+    for source in ["'' && 3", "[] && 3", "'' || 3", "[] || 3"] {
+        let expected = if source.ends_with("&& 3") {
+            json!(false)
+        } else {
+            json!(true)
+        };
+        assert_eq!(direct(source), Ok(expected.clone()), "{source}");
+        assert_eq!(compiled(source), Ok(expected), "{source}");
+    }
+}
+
+#[test]
 fn failing_rhs_is_skipped_only_when_the_outer_arm_is_dead() {
     let cases = [
         ("false && (1 / 0)", true),

@@ -159,11 +159,31 @@ fn number_neg(v: &Value) -> Result<Value, String> {
 
 const MAX_STRING_BYTES: usize = 256 * 1024;
 
+fn serialized_string_len(text: &str) -> Option<usize> {
+    text.bytes().try_fold(2usize, |size, byte| {
+        let escaped = match byte {
+            b'"' | 0x5c | 0x08 | 0x0c | 0x0a | 0x0d | 0x09 => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        };
+        size.checked_add(escaped)
+    })
+}
+
 fn joined(left: &str, right: &str) -> Result<Value, String> {
-    if left.len().saturating_add(right.len()) > MAX_STRING_BYTES {
+    let serialized_len = serialized_string_len(left)
+        .and_then(|left_len| serialized_string_len(right).and_then(|right_len| {
+            left_len.checked_add(right_len).and_then(|total| total.checked_sub(2))
+        }))
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    if serialized_len > MAX_STRING_BYTES {
         return Err("string result exceeds byte limit".into());
     }
-    let mut out = String::with_capacity(left.len().saturating_add(right.len()));
+    let capacity = left
+        .len()
+        .checked_add(right.len())
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    let mut out = String::with_capacity(capacity);
     out.push_str(left);
     out.push_str(right);
     Ok(Value::String(out))

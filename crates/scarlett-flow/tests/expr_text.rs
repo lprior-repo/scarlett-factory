@@ -2,8 +2,12 @@ use scarlett_flow::expr::{evaluate, parse};
 use serde_json::{Value, json};
 
 fn eval(source: &str) -> Result<Value, String> {
+    eval_with_context(source, &json!({}))
+}
+
+fn eval_with_context(source: &str, context: &Value) -> Result<Value, String> {
     let expression = parse(source)?;
-    evaluate(&expression, &json!({}))
+    evaluate(&expression, context)
 }
 
 #[test]
@@ -59,4 +63,37 @@ fn matches_accepts_utf8_text_and_empty_pattern() {
 fn matches_returns_error_for_invalid_regex() {
     let error = eval("matches('text', '[')").expect_err("invalid regex must fail evaluation");
     assert!(error.starts_with("invalid pattern:"));
+}
+
+#[test]
+fn joined_dynamic_strings_reject_oversized_intermediate_with_escaped_content() {
+    let escaped = r#"\"#;
+    let a = escaped.repeat(65_536);
+    let b = format!("{escaped}x").repeat(65_536);
+    assert_eq!(a.len(), 131_072);
+    assert_eq!(b.len(), 196_608);
+    assert!(a.len() <= 256 * 1024);
+    assert!(b.len() <= 256 * 1024);
+
+    let context = json!({"input": {"a": a, "b": b}});
+    assert_eq!(
+        eval_with_context("len(input.a + input.b)", &context),
+        Err("string result exceeds byte limit".to_owned())
+    );
+}
+
+#[test]
+fn joined_dynamic_strings_accept_exactly_256_kibibytes_including_quotes() {
+    let a = format!("{}\"", "a".repeat(131_071));
+    let quote = r#"""#;
+    let b = format!("{}{}", "b".repeat(131_071), quote);
+    assert_eq!(a.len() + b.len(), 256 * 1024);
+    assert!(a.len() <= 256 * 1024);
+    assert!(b.len() <= 256 * 1024);
+
+    let context = json!({"input": {"a": a, "b": b}});
+    assert_eq!(
+        eval_with_context("len(input.a + input.b)", &context),
+        Ok(json!(256 * 1024))
+    );
 }

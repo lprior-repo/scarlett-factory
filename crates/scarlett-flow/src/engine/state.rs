@@ -1,0 +1,520 @@
+#![forbid(unsafe_code)]
+
+use super::protocol::{ErrorKind, Record, RunStatus};
+use crate::check::CheckedGraph;
+use crate::graph::{LiveGraph, NodeId, ScopeId};
+use crate::ids::FiringId;
+use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+
+use crate::limits::MAX_GRAPH_EDGES;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Phase {
+    New,
+    Admitting,
+    Live,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stage {
+    Admitting,
+    Running,
+    Waiting,
+    Routing,
+    Done,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Fired {
+    inline: u64,
+    extended: Vec<u64>,
+}
+
+impl Fired {
+    pub(super) fn contains(&self, generation: &u32) -> bool {
+        if *generation < 64 {
+            return self.inline & (1_u64 << generation) != 0;
+        }
+        let word = (*generation as usize / 64) - 1;
+        self.extended
+            .get(word)
+            .is_some_and(|bits| bits & (1_u64 << (generation % 64)) != 0)
+    }
+
+    pub(super) fn insert(&mut self, generation: u32) {
+        if generation < 64 {
+            self.inline |= 1_u64 << generation;
+            return;
+        }
+        let word = (generation as usize / 64) - 1;
+        if self.extended.len() <= word {
+            self.extended.resize(word + 1, 0);
+        }
+        self.extended[word] |= 1_u64 << (generation % 64);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.inline == 0 && self.extended.iter().all(|bits| *bits == 0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Slot {
+    pub(super) incoming: usize,
+    pub(super) open: usize,
+    pub(super) pending: BTreeMap<u32, Vec<super::protocol::Token>>,
+    pub(super) fired: Fired,
+    pub(super) count: u32,
+    pub(super) result: Option<super::protocol::NodeResult>,
+    pub(super) last_final: Option<FiringId>,
+    pub(super) cancelled: bool,
+    pub(super) killed: bool,
+    pub(super) band: Option<usize>,
+    pub(super) copy: usize,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            incoming: 0,
+            open: 0,
+            pending: BTreeMap::new(),
+            fired: Fired::default(),
+            count: 0,
+            result: None,
+            last_final: None,
+            cancelled: false,
+            killed: false,
+            band: None,
+            copy: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Firing {
+    pub(super) id: FiringId,
+    pub(super) node: NodeId,
+    pub(super) generation: u32,
+    pub(super) attempt: u32,
+    pub(super) inputs: Vec<super::protocol::Token>,
+    pub(super) config: Value,
+    pub(super) stage: Stage,
+    pub(super) cancelled: bool,
+    pub(super) killed: bool,
+    pub(super) started: bool,
+    pub(super) late_timer: Option<u32>,
+    pub(super) outcome: Option<super::protocol::Outcome>,
+    pub(super) groups: Vec<super::protocol::Proposal>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Band {
+    pub(super) parent: NodeId,
+    pub(super) members: Vec<Vec<NodeId>>,
+    pub(super) limit: usize,
+    pub(super) fail_fast: bool,
+    pub(super) active: Vec<bool>,
+    pub(super) closed: Vec<bool>,
+    pub(super) failed: bool,
+    pub(super) active_count: usize,
+    pub(super) items: Vec<Value>,
+}
+
+pub struct State {
+    pub(super) live: LiveGraph,
+    growth_undo: Option<Box<(LiveGraph, usize, usize, usize)>>,
+    pub(super) node_ids: BTreeMap<String, NodeId>,
+    pub(super) context: Value,
+    pub(super) entry: Option<NodeId>,
+    pub(super) execution: u32,
+    pub(super) max_executions: u32,
+    pub(super) phase: Phase,
+    pub(super) status: RunStatus,
+    pub(super) root_cancel: bool,
+    pub(super) root_kill: bool,
+    pub(super) restart: Option<NodeId>,
+    pub(super) errors: Vec<ErrorKind>,
+    pub(super) slots: Vec<Slot>,
+    pub(super) firings: Vec<Firing>,
+    pub(super) completed: Vec<FiringId>,
+    pub(super) held: Vec<bool>,
+    pub(super) scope_demand: Vec<usize>,
+    pub(super) kv: BTreeMap<String, Value>,
+    pub(super) queue: VecDeque<Record>,
+    pub(super) parked: VecDeque<(NodeId, u32)>,
+    pub(super) bands: Vec<Band>,
+    pub(super) open: usize,
+    pub(super) running: usize,
+    pub(super) pending_routes: usize,
+    pub(super) untolerated: bool,
+    pub(super) log_count: usize,
+    pub(super) log_bytes: usize,
+    pub(super) input_scratch: Vec<super::protocol::Token>,
+    pub(super) scope_marks: Vec<bool>,
+}
+
+#[must_use]
+pub fn start(graph: CheckedGraph) -> State {
+    let live = LiveGraph::new(graph);
+    let node_count = live.graph().nodes.len();
+    let entry_count = live.graph().entries.len();
+    let queue_capacity = entry_count.min(MAX_GRAPH_EDGES);
+    let scope_count = live.graph().scopes.len();
+    let node_ids = live
+        .graph()
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.name.clone(), NodeId::new(index as u32)))
+        .collect();
+    let mut slots = vec![Slot::default(); node_count];
+    for edge in &live.graph().edges {
+        if !edge.back && !edge.restart {
+            if let Some(slot) = slots.get_mut(edge.to.as_usize()) {
+                slot.incoming = slot.incoming.saturating_add(1);
+            }
+        }
+    }
+    State {
+        live,
+        growth_undo: None,
+        node_ids,
+        context: Value::Null,
+        entry: None,
+        execution: 0,
+        max_executions: 32,
+        phase: Phase::New,
+        status: RunStatus::Success,
+        root_cancel: false,
+        root_kill: false,
+        restart: None,
+        errors: Vec::new(),
+        slots,
+        firings: Vec::with_capacity(node_count),
+        completed: Vec::with_capacity(node_count),
+        held: vec![false; scope_count],
+        scope_demand: vec![0; scope_count],
+        kv: BTreeMap::new(),
+        queue: VecDeque::with_capacity(queue_capacity),
+        parked: VecDeque::new(),
+        bands: Vec::new(),
+        open: 0,
+        running: 0,
+        pending_routes: 0,
+        untolerated: false,
+        log_count: 0,
+        log_bytes: 0,
+        input_scratch: Vec::with_capacity(1),
+        scope_marks: vec![false; scope_count],
+    }
+}
+
+impl State {
+    #[must_use]
+    pub fn live(&self) -> &LiveGraph {
+        &self.live
+    }
+
+    #[must_use]
+    pub fn result(&self, node: NodeId) -> Option<&super::protocol::NodeResult> {
+        self.slots
+            .get(node.as_usize())
+            .and_then(|slot| slot.result.as_ref())
+    }
+
+    #[must_use]
+    pub fn result_outcome(&self, node: NodeId) -> Option<&super::protocol::Outcome> {
+        let firing = self.slots.get(node.as_usize())?.last_final?;
+        self.firing(firing)?.outcome.as_ref()
+    }
+
+    pub fn completions(
+        &self,
+    ) -> impl Iterator<Item = (NodeId, u32, u32, &super::protocol::Outcome)> + '_ {
+        self.completed.iter().filter_map(|id| {
+            let firing = self.firing(*id)?;
+            Some((
+                firing.node,
+                firing.generation,
+                firing.attempt,
+                firing.outcome.as_ref()?,
+            ))
+        })
+    }
+
+    pub fn held(&self) -> impl Iterator<Item = ScopeId> + '_ {
+        self.held.iter().enumerate().filter_map(|(index, held)| {
+            held.then_some(index)
+                .and_then(|index| u32::try_from(index).ok().map(ScopeId::new))
+        })
+    }
+
+    #[must_use]
+    pub fn status(&self) -> RunStatus {
+        if self.root_cancel || self.root_kill {
+            return RunStatus::Cancelled;
+        }
+        if !self.errors.is_empty() {
+            return RunStatus::Failed;
+        }
+        if let Some(node) = self.live.graph().finish {
+            return self.result(node).map_or(RunStatus::Failed, |result| {
+                if result.status.success() {
+                    RunStatus::Success
+                } else {
+                    RunStatus::Failed
+                }
+            });
+        }
+        if self.untolerated {
+            return RunStatus::Failed;
+        }
+        self.status
+    }
+
+    #[must_use]
+    pub fn finished(&self) -> bool {
+        self.phase == Phase::Finished
+    }
+
+    #[must_use]
+    pub fn errors(&self) -> &[ErrorKind] {
+        &self.errors
+    }
+
+    #[must_use]
+    pub fn kv(&self) -> &BTreeMap<String, Value> {
+        &self.kv
+    }
+
+    pub(super) fn firing(&self, id: FiringId) -> Option<&Firing> {
+        let index = id.get().checked_sub(1)? as usize;
+        self.firings.get(index).filter(|firing| firing.id == id)
+    }
+
+    pub(super) fn firing_mut(&mut self, id: FiringId) -> Option<&mut Firing> {
+        let index = id.get().checked_sub(1)? as usize;
+        self.firings.get_mut(index).filter(|firing| firing.id == id)
+    }
+
+    pub(super) fn error(&mut self, kind: ErrorKind, out: &mut super::protocol::Out) {
+        self.errors.push(kind);
+        out.records.push(Record::Error(kind));
+    }
+
+    pub(super) fn resize(&mut self) {
+        let graph = self.live.graph();
+        let old_len = self.node_ids.len();
+        for (index, node) in graph.nodes.iter().enumerate().skip(old_len) {
+            self.node_ids
+                .entry(node.name.clone())
+                .or_insert_with(|| NodeId::new(index as u32));
+        }
+        if self.slots.len() < graph.nodes.len() {
+            self.slots.resize_with(graph.nodes.len(), Slot::default);
+        }
+        if self.held.len() < graph.scopes.len() {
+            self.held.resize(graph.scopes.len(), false);
+        }
+        if self.scope_demand.len() != graph.scopes.len() {
+            self.scope_demand.resize(graph.scopes.len(), 0);
+        }
+        if self.scope_marks.len() != graph.scopes.len() {
+            self.scope_marks.resize(graph.scopes.len(), false);
+        }
+        for slot in &mut self.slots {
+            slot.incoming = 0;
+        }
+        for edge in &graph.edges {
+            if !self.live.edge_active(edge.id) || edge.back || edge.restart {
+                continue;
+            }
+            if let Some(slot) = self.slots.get_mut(edge.to.as_usize()) {
+                slot.incoming = slot.incoming.saturating_add(1);
+            }
+        }
+    }
+
+    pub(super) fn enqueue(&mut self, record: Record) {
+        self.queue.push_back(record);
+    }
+
+    pub(super) fn remember_growth(&mut self, old: LiveGraph) {
+        if self.growth_undo.is_none() {
+            self.growth_undo = Some(Box::new((
+                old,
+                self.bands.len(),
+                self.firings.len(),
+                self.completed.len(),
+            )));
+        }
+    }
+
+    pub(super) fn commit_growth(&mut self) {
+        self.growth_undo = None;
+    }
+
+    pub(super) fn rollback_growth(&mut self) {
+        let Some(undo) = self.growth_undo.take() else {
+            return;
+        };
+        let (live, bands_len, firings_len, completed_len) = *undo;
+        let old_node_count = live.graph().nodes.len();
+        let old_scope_count = live.graph().scopes.len();
+        self.live = live;
+        self.bands.truncate(bands_len);
+        self.firings.truncate(firings_len);
+        self.completed.truncate(completed_len);
+        self.slots.truncate(old_node_count);
+        self.held.truncate(old_scope_count);
+        self.scope_demand.truncate(old_scope_count);
+        self.scope_marks.truncate(old_scope_count);
+        self.node_ids
+            .retain(|_, node| node.as_usize() < old_node_count);
+        self.parked
+            .retain(|(node, _)| node.as_usize() < old_node_count);
+        self.queue.clear();
+        self.open = 0;
+        self.running = 0;
+        self.pending_routes = 0;
+        self.scope_demand.fill(0);
+        for slot in &mut self.slots {
+            slot.open = 0;
+        }
+        for index in 0..self.firings.len() {
+            let (stage, node) = {
+                let firing = &self.firings[index];
+                (firing.stage, firing.node)
+            };
+            if stage == Stage::Done {
+                continue;
+            }
+            self.open = self.open.saturating_add(1);
+            match stage {
+                Stage::Running => self.running = self.running.saturating_add(1),
+                Stage::Routing => {
+                    self.pending_routes = self.pending_routes.saturating_add(1)
+                }
+                Stage::Admitting | Stage::Waiting | Stage::Done => {}
+            }
+            if let Some(slot) = self.slots.get_mut(node.as_usize()) {
+                slot.open = slot.open.saturating_add(1);
+            }
+            if let Some(scope) = self
+                .live
+                .graph()
+                .nodes
+                .get(node.as_usize())
+                .map(|node| node.scope)
+            {
+                if let Some(demand) = self.scope_demand.get_mut(scope.as_usize()) {
+                    *demand = demand.saturating_add(1);
+                }
+            }
+        }
+        self.resize();
+    }
+
+    pub(super) fn single_input(
+        &mut self,
+        token: super::protocol::Token,
+    ) -> Vec<super::protocol::Token> {
+        let mut inputs = std::mem::take(&mut self.input_scratch);
+        inputs.push(token);
+        inputs
+    }
+}
+
+pub(super) fn opened(state: &mut State, node: NodeId) {
+    state.open = state.open.saturating_add(1);
+    if let Some(slot) = state.slots.get_mut(node.as_usize()) {
+        slot.open = slot.open.saturating_add(1);
+    }
+    let scope = state
+        .live
+        .graph()
+        .nodes
+        .get(node.as_usize())
+        .map(|node| node.scope);
+    if let Some(scope) = scope {
+        if let Some(demand) = state.scope_demand.get_mut(scope.as_usize()) {
+            *demand = demand.saturating_add(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fired;
+
+    #[test]
+    fn fired_tracks_word_boundaries_and_sparse_generations() {
+        let mut fired = Fired::default();
+        assert!(fired.is_empty());
+
+        for generation in [127, 64, 0, 10_000, 63, 64, 127] {
+            fired.insert(generation);
+        }
+
+        for generation in [0, 63, 64, 127, 10_000] {
+            assert!(fired.contains(&generation));
+        }
+        for generation in [1, 62, 65, 126, 128, 9_999] {
+            assert!(!fired.contains(&generation));
+        }
+        assert!(!fired.is_empty());
+    }
+}
+
+pub(super) fn close(state: &mut State, id: FiringId) {
+    let Some(stage) = state.firing(id).map(|firing| firing.stage) else {
+        return;
+    };
+    match stage {
+        Stage::Done => return,
+        Stage::Running => state.running = state.running.saturating_sub(1),
+        Stage::Routing => state.pending_routes = state.pending_routes.saturating_sub(1),
+        Stage::Admitting | Stage::Waiting => {}
+    }
+    let node = state.firing(id).map(|firing| firing.node);
+    let inputs = state.firing_mut(id).map(|firing| {
+        firing.stage = Stage::Done;
+        firing.groups = Vec::new();
+        firing.config = Value::Null;
+        std::mem::take(&mut firing.inputs)
+    });
+    if let Some(mut inputs) = inputs {
+        inputs.clear();
+        let graph = state.live.graph();
+        let bound = graph
+            .edges
+            .len()
+            .saturating_add(graph.entries.len())
+            .min(MAX_GRAPH_EDGES)
+            .max(4);
+        if inputs.capacity() <= bound && inputs.capacity() > state.input_scratch.capacity() {
+            state.input_scratch = inputs;
+        }
+    }
+    state.open = state.open.saturating_sub(1);
+    if let Some(node) = node {
+        if let Some(slot) = state.slots.get_mut(node.as_usize()) {
+            slot.open = slot.open.saturating_sub(1);
+        }
+    }
+    if let Some(scope) = node.and_then(|node| {
+        state
+            .live
+            .graph()
+            .nodes
+            .get(node.as_usize())
+            .map(|node| node.scope)
+    }) {
+        if let Some(demand) = state.scope_demand.get_mut(scope.as_usize()) {
+            *demand = demand.saturating_sub(1);
+        }
+    }
+}

@@ -115,6 +115,17 @@ fn entry_with_back_edge_is_valid_when_the_entry_join_is_any() {
 }
 
 #[test]
+fn a_bounded_loop_accepts_the_minimum_firing_limit() {
+    let mut nodes = vec![node("entry"), node("round")];
+    nodes[0].join = Join::Any;
+    nodes[1].join = Join::Any;
+    nodes[1].max_firings = 1;
+    let edges = vec![edge(0, 0, 1, false), edge(1, 1, 0, true)];
+
+    assert!(check(graph(nodes, edges, &[0])).is_ok());
+}
+
+#[test]
 fn ordinary_loop_header_has_no_mixed_join_warning() {
     let mut nodes = vec![node("entry"), node("outside"), node("round"), node("turn")];
     for node in &mut nodes {

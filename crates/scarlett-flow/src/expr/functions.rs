@@ -245,13 +245,44 @@ fn sort_by_key(value: &Value, field: &Value) -> Result<Value, String> {
         .map(|item| item.get(field).unwrap_or(&Value::Null))
         .collect();
     let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|a, b| compare_sort_key(keys[*a], keys[*b]).then_with(|| a.cmp(b)));
+    if keys
+        .iter()
+        .any(|key| matches!(key, Value::Array(_) | Value::Object(_)))
+    {
+        let serialized: Vec<Option<String>> = keys
+            .iter()
+            .map(|key| match key {
+                Value::Array(_) | Value::Object(_) => Some(stringify(key).unwrap_or_default()),
+                _ => None,
+            })
+            .collect();
+        order.sort_by(|a, b| {
+            compare_sort_key_cached(
+                keys[*a],
+                keys[*b],
+                serialized[*a].as_deref(),
+                serialized[*b].as_deref(),
+            )
+            .then_with(|| a.cmp(b))
+        });
+    } else {
+        order.sort_by(|a, b| compare_sort_key(keys[*a], keys[*b]).then_with(|| a.cmp(b)));
+    }
     let sorted: Vec<Value> = order.into_iter().map(|i| items[i].clone()).collect();
     bounded(&sorted)?;
     Ok(Value::Array(sorted))
 }
 
 fn compare_sort_key(left: &Value, right: &Value) -> std::cmp::Ordering {
+    compare_sort_key_cached(left, right, None, None)
+}
+
+fn compare_sort_key_cached(
+    left: &Value,
+    right: &Value,
+    left_serialized: Option<&str>,
+    right_serialized: Option<&str>,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let rank = |value: &Value| match value {
         Value::Null => 0,
@@ -269,6 +300,9 @@ fn compare_sort_key(left: &Value, right: &Value) -> std::cmp::Ordering {
         (Value::Number(a), Value::Number(b)) => numeric_key_order(a, b),
         (Value::String(a), Value::String(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_)) => {
+            left_serialized.unwrap_or_default().cmp(right_serialized.unwrap_or_default())
+        }
         _ => stringify(left)
             .unwrap_or_default()
             .cmp(&stringify(right).unwrap_or_default()),

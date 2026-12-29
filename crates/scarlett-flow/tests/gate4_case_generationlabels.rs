@@ -155,3 +155,11 @@ fn sequential_choice_cannot_count_both_incompatible_downstream_arms() {
     candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(3);
     assert!(check(candidate).is_err());
 }
+
+#[test]
+fn zero_quorum_is_rejected() {
+    let base = case();
+    let mut candidate = base.graph.clone();
+    candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(0);
+    assert!(check(candidate).is_err());
+}

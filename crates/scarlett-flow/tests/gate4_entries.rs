@@ -101,3 +101,17 @@ fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() {
     assert!(errors.iter().any(|issue| issue.code == "DuplicateEntry"));
     assert!(errors.iter().all(|issue| issue.code != "IncomingEntry"));
 }
+
+
+#[test]
+fn entry_with_empty_edge_input_is_admissible() {
+    let graph = owned(Graph {
+        nodes: vec![node("entry")],
+        edges: vec![],
+        entries: vec![NodeId::new(0)],
+        ..Graph::default()
+    });
+
+    let checked = check(graph).expect("an entry with no edges is admissible");
+    assert_eq!(checked.graph().entries, vec![NodeId::new(0)]);
+}

@@ -40,6 +40,14 @@ fn concat_keeps_nested_list_objects_and_conflicting_keys_exact() {
 }
 
 #[test]
+fn concat_returns_empty_array_for_two_empty_inputs_across_execution_paths() {
+    let (ast, bytecode) = both("concat([], [])", &json!({}));
+    let expected = json!([]);
+    assert_eq!(ast, Ok(expected.clone()));
+    assert_eq!(bytecode, Ok(expected));
+}
+
+#[test]
 fn concat_merges_conflicting_object_keys_across_execution_paths() {
     let (ast, bytecode) = both(
         "concat({key: 'left', keep: 1}, {key: 'right', add: 2})",
