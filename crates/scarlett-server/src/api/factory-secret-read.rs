@@ -133,7 +133,7 @@ fn envelope_aad(envelope: &Value, id: &str) -> Vec<u8> {
     format!("v2|{id}|{scope}").into_bytes()
 }
 
-fn value_string(value: &Value, field: &str) -> Option<&str> {
+fn value_string<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     value[field].as_str()
 }
 

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 struct Route {
@@ -179,7 +179,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         let location = format!("/signin?returnTo={}", encode_uri_component(return_to));
         return Some(redirect(&location, request.headers()));
     }
-    Some(unauthorized(AuthMode::Standard, request.headers()))
+    Some(unauthorized(RouteAuth::Standard, request.headers()))
 }
 
 pub(super) fn sanitize_return_to(raw: &str) -> &str {
@@ -373,7 +373,7 @@ fn browser_mutation_allowed(request: &Request) -> bool {
     }
     request
         .headers()
-        .get(header::SEC_FETCH_SITE)
+        .get("Sec-Fetch-Site")
         .and_then(|value| value.to_str().ok())
         .is_none_or(|site| matches!(site, "same-origin" | "none"))
         && request.headers().get_all(header::ORIGIN).iter().count() <= 1
