@@ -16,7 +16,11 @@ pub(crate) fn arity(name: &str) -> Option<(usize, usize)> {
     }
 }
 
-pub(crate) fn call(name: &str, args: &[Value], ctx: &Value) -> Result<Value, String> {
+pub(crate) fn call(
+    name: &str,
+    args: &[Value],
+    resolve: &impl Fn(&str) -> Value,
+) -> Result<Value, String> {
     let (min, max) = arity(name).ok_or_else(|| format!("unknown function: {name}"))?;
     if args.len() < min || args.len() > max {
         return Err(format!("function {name} expects {min}..{max} arguments"));
@@ -24,13 +28,13 @@ pub(crate) fn call(name: &str, args: &[Value], ctx: &Value) -> Result<Value, Str
     let value = match name {
         "always" => Value::Bool(true),
         "never" => Value::Bool(false),
-        "success" => status(args, ctx, &["success", "partial_success"]),
-        "partial_success" => status(args, ctx, &["partial_success"]),
-        "full_success" => status(args, ctx, &["success"]),
-        "failure" => status(args, ctx, &["failure"]),
-        "skipped" => status(args, ctx, &["skipped"]),
-        "cancelled" => status(args, ctx, &["cancelled"]),
-        "timed_out" => status(args, ctx, &["timed_out"]),
+        "success" => status(args, resolve, &["success", "partial_success"]),
+        "partial_success" => status(args, resolve, &["partial_success"]),
+        "full_success" => status(args, resolve, &["success"]),
+        "failure" => status(args, resolve, &["failure"]),
+        "skipped" => status(args, resolve, &["skipped"]),
+        "cancelled" => status(args, resolve, &["cancelled"]),
+        "timed_out" => status(args, resolve, &["timed_out"]),
         "not" => Value::Bool(!truthy(&args[0])),
         "len" => Value::Number(serde_json::Number::from(length(&args[0])?)),
         "to_string" => Value::String(stringify(&args[0])?),
@@ -128,13 +132,15 @@ pub(crate) fn call(name: &str, args: &[Value], ctx: &Value) -> Result<Value, Str
     Ok(value)
 }
 
-fn status(args: &[Value], ctx: &Value, accepted: &[&str]) -> Value {
-    let value = args.first().or_else(|| ctx.get("status"));
-    Value::Bool(
+fn status(args: &[Value], resolve: &impl Fn(&str) -> Value, accepted: &[&str]) -> Value {
+    let resolved;
+    let value = if let Some(value) = args.first() {
         value
-            .and_then(Value::as_str)
-            .is_some_and(|s| accepted.contains(&s)),
-    )
+    } else {
+        resolved = resolve("status");
+        &resolved
+    };
+    Value::Bool(value.as_str().is_some_and(|s| accepted.contains(&s)))
 }
 
 fn length(value: &Value) -> Result<i64, String> {

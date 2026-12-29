@@ -38,15 +38,17 @@ impl Program {
     }
 
     pub fn evaluate(&self, ctx: &Value) -> Result<Value, String> {
+        self.evaluate_with(|name| eval::resolve_name(ctx, name))
+    }
+
+    pub(crate) fn evaluate_with(&self, resolve: impl Fn(&str) -> Value) -> Result<Value, String> {
         let mut stack = Vec::new();
         let mut live_bytes = 0usize;
         let mut ip = 0usize;
         while ip < self.ops.len() {
             match &self.ops[ip] {
                 Instr::Const(v) => push_checked(&mut stack, v.clone(), &mut live_bytes)?,
-                Instr::Name(n) => {
-                    push_checked(&mut stack, eval::resolve_name(ctx, n), &mut live_bytes)?
-                }
+                Instr::Name(n) => push_checked(&mut stack, resolve(n), &mut live_bytes)?,
                 Instr::Field(field) => {
                     let base = pop_checked(&mut stack, &mut live_bytes)?;
                     push_checked(
@@ -86,7 +88,7 @@ impl Program {
                         return Err("expression stack underflow".into());
                     }
                     let start = stack.len() - *n;
-                    let value = functions::call(name, &stack[start..], ctx)?;
+                    let value = functions::call(name, &stack[start..], &resolve)?;
                     while stack.len() > start {
                         pop_checked(&mut stack, &mut live_bytes)?;
                     }
