@@ -304,6 +304,11 @@ async fn dropped_receipt_still_commits_once_and_expires_lease() -> Result<(), sq
             .await?,
         1
     );
+    drop(writer);
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .map_err(|_| sqlx::Error::Protocol("writer shutdown timed out".into()))?
+        .map_err(|error| sqlx::Error::Protocol(format!("writer join failed: {error}")))?;
     assert!(
         sqlx::query_scalar::<_, bool>(
             "SELECT lease_until <= clock_timestamp() FROM flow.shard WHERE shard = $1",
@@ -312,11 +317,6 @@ async fn dropped_receipt_still_commits_once_and_expires_lease() -> Result<(), sq
         .fetch_one(pool)
         .await?
     );
-    drop(writer);
-    tokio::time::timeout(Duration::from_secs(2), handle)
-        .await
-        .map_err(|_| sqlx::Error::Protocol("writer shutdown timed out".into()))?
-        .map_err(|error| sqlx::Error::Protocol(format!("writer join failed: {error}")))?;
     Ok(())
 }
 

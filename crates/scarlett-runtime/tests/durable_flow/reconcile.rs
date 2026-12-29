@@ -29,6 +29,30 @@ async fn insert_step(pool: &PgPool, key: StepKey, state: &str) -> Result<(), sql
     Ok(())
 }
 
+async fn insert_step_repeat(
+    pool: &PgPool,
+    key: StepKey,
+    state: &str,
+    repeat: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO flow.step
+         (run_id, execution, firing, attempt, shard, queue, body, repeat, machine, state)
+         SELECT $1, $2, $3, $4, shard, 'q', $6, $7, 'm', $5
+         FROM flow.run WHERE run_id = $1",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .bind(state)
+    .bind(super::pack("{}"))
+    .bind(repeat)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn every_step_state_is_owed_without_requeue_or_state_change() -> Result<(), sqlx::Error> {
@@ -59,10 +83,9 @@ async fn every_step_state_is_owed_without_requeue_or_state_change() -> Result<()
         assert_eq!(row.try_get::<String, _>("state")?, expected);
         assert_eq!(row.try_get::<i64, _>("claim_no")?, 0);
         assert!(row.try_get::<Option<String>, _>("claimed_by")?.is_none());
-        assert!(
-            row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
-                .is_none()
-        );
+        assert!(row
+            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
+            .is_none());
     }
     Ok(())
 }
@@ -118,19 +141,17 @@ async fn missing_key_halts_atomically_and_leaves_existing_step_untouched() -> Re
     .fetch_one(&db.pool)
     .await?;
     assert_eq!(state, "dropped");
-    assert!(
-        steps::claim(&db.pool, "q", "m", "new-worker", 60_000)
-            .await?
-            .is_none()
-    );
+    assert!(steps::claim(&db.pool, "q", "m", "new-worker", 60_000)
+        .await?
+        .is_none());
     assert!(!steps::complete(&db.pool, &late_claim, "{}").await?);
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn stale_lease_is_false_and_wrong_execution_is_error_without_interference()
--> Result<(), sqlx::Error> {
+async fn stale_lease_is_false_and_wrong_execution_is_error_without_interference(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run, lease) = start_and_claim(&db.pool, "fences").await?;
     let key = StepKey {
@@ -217,29 +238,43 @@ async fn mixed_owed_set_rejects_missing_without_requeue_or_loss() -> Result<(), 
         attempt: 0,
     };
     insert_step(&db.pool, terminal, "done").await?;
-    insert_step(&db.pool, safe, "queued").await?;
-    insert_step(&db.pool, never, "queued").await?;
+    insert_step_repeat(&db.pool, safe, "queued", "safe").await?;
+    insert_step_repeat(&db.pool, never, "queued", "never").await?;
+    let check_first = StepKey {
+        run_id: run,
+        execution: lease.execution,
+        firing: 14,
+        attempt: 0,
+    };
+    insert_step_repeat(&db.pool, check_first, "queued", "check_first").await?;
     sqlx::query("UPDATE flow.step SET repeat = 'never' WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
         .bind(never.run_id).bind(never.execution).bind(never.firing).bind(never.attempt)
         .execute(&db.pool).await?;
-    assert!(!reconcile::owed(&db.pool, &lease, &[terminal, safe, never, missing]).await?);
+    assert!(
+        !reconcile::owed(
+            &db.pool,
+            &lease,
+            &[terminal, safe, never, check_first, missing]
+        )
+        .await?
+    );
     let rows = sqlx::query("SELECT firing, state, repeat, claim_no, claimed_by, claim_until FROM flow.step WHERE run_id = $1 ORDER BY firing")
         .bind(run).fetch_all(&db.pool).await?;
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     for (row, (firing, state, repeat)) in rows.iter().zip([
         (10_i64, "done", "safe"),
         (11_i64, "dropped", "safe"),
         (12_i64, "dropped", "never"),
+        (14_i64, "dropped", "check_first"),
     ]) {
         assert_eq!(row.try_get::<i64, _>("firing")?, firing);
         assert_eq!(row.try_get::<String, _>("state")?, state);
         assert_eq!(row.try_get::<String, _>("repeat")?, repeat);
         assert_eq!(row.try_get::<i64, _>("claim_no")?, 0);
         assert!(row.try_get::<Option<String>, _>("claimed_by")?.is_none());
-        assert!(
-            row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
-                .is_none()
-        );
+        assert!(row
+            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("claim_until")?
+            .is_none());
     }
     Ok(())
 }

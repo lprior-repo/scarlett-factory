@@ -235,8 +235,8 @@ async fn out_of_order_inbox_marks_do_not_poison_healthy_peer() -> Result<(), sql
 
 #[tokio::test]
 #[ignore]
-async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands()
--> Result<(), sqlx::Error> {
+async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands(
+) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (good, gl) = run(&db.pool, "writer-good", "good").await?;
     let (bad, bl) = run(&db.pool, "writer-bad", "bad").await?;
@@ -293,5 +293,61 @@ async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands()
             .await?,
         0
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore]
+async fn writer_preserves_first_split_commit_and_reports_transient_fault() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let (first_id, first_lease) = run(&db.pool, "writer-split-first", "first").await?;
+    let (stale_id, stale_lease) = run(&db.pool, "writer-split-stale", "stale").await?;
+    let (fault_id, fault_lease) = run(&db.pool, "writer-split-fault", "fault").await?;
+    let trigger = format!("CREATE FUNCTION flow.test_writer_fault() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF EXISTS (SELECT 1 FROM new_rows WHERE run_id = '{fault_id}') THEN RAISE EXCEPTION 'forced transient fault' USING ERRCODE = '40001'; END IF; RETURN NULL; END $fn$");
+    sqlx::query(&trigger).execute(&db.pool).await?;
+    sqlx::query("CREATE TRIGGER test_writer_fault AFTER INSERT ON flow.record REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION flow.test_writer_fault()").execute(&db.pool).await?;
+    let stale_lease = Lease {
+        next_seq: stale_lease.next_seq + 1,
+        ..stale_lease
+    };
+    let (writer, handle) = Writer::spawn(db.pool.clone(), 8);
+    let (first, stale, fault) = tokio::join!(
+        writer.submit(first_lease, save("{\"first\":true}")),
+        writer.submit(stale_lease, save("{\"stale\":true}")),
+        writer.submit(fault_lease, save("{\"fault\":true}"))
+    );
+    assert!(matches!(first, Ok(Receipt::Saved)));
+    assert!(matches!(stale, Ok(Receipt::Stale)));
+    assert!(fault.is_err());
+    drop(writer);
+    let _ = handle.await;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id=$1")
+            .bind(first_id)
+            .fetch_one(&db.pool)
+            .await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id=$1")
+            .bind(stale_id)
+            .fetch_one(&db.pool)
+            .await?,
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flow.record WHERE run_id=$1")
+            .bind(fault_id)
+            .fetch_one(&db.pool)
+            .await?,
+        0
+    );
+    sqlx::query("DROP TRIGGER test_writer_fault ON flow.record")
+        .execute(&db.pool)
+        .await?;
+    sqlx::query("DROP FUNCTION flow.test_writer_fault()")
+        .execute(&db.pool)
+        .await?;
     Ok(())
 }

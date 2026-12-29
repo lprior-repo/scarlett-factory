@@ -216,7 +216,51 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
                     lease_no: old.lease_no,
                     owner: old.owner.clone(),
                 };
+                let stale_run = work
+                    .iter()
+                    .find(|item| item.shard == retained.shard)
+                    .ok_or_else(|| sqlx::Error::Protocol("missing stale save target".into()))?;
+                let stale_lease = runs::view(&pool, &retained, stale_run.run)
+                    .await?
+                    .ok_or_else(|| sqlx::Error::Protocol("missing stale run lease".into()))?;
+                let before = sqlx::query(
+                    "SELECT r.next_seq, (SELECT count(*) FROM flow.record WHERE run_id=r.run_id) AS records, (SELECT count(*) FROM flow.step WHERE run_id=r.run_id) AS steps FROM flow.run r WHERE r.run_id=$1",
+                )
+                .bind(stale_run.run)
+                .fetch_one(&*pool)
+                .await?;
                 super::expire(&pool, retained.shard).await?;
+                let stale_save = Save {
+                    records: vec![Record {
+                        origin: "engine".into(),
+                        body: format!("{{\"turn\":4,\"run\":\"{}\"}}", stale_run.run),
+                    }],
+                    steps: vec![QueuedStep {
+                        firing: 4,
+                        attempt: 0,
+                        queue: "stress".into(),
+                        body: format!("{{\"run\":\"{}\",\"turn\":4}}", stale_run.run),
+                        machine: String::new(),
+                        repeat: Repeat::Safe,
+                    }],
+                    ..Save::default()
+                };
+                assert!(!turn::save(&pool, &stale_lease, &stale_save).await?);
+                let after = sqlx::query(
+                    "SELECT r.next_seq, (SELECT count(*) FROM flow.record WHERE run_id=r.run_id) AS records, (SELECT count(*) FROM flow.step WHERE run_id=r.run_id) AS steps FROM flow.run r WHERE r.run_id=$1",
+                )
+                .bind(stale_run.run)
+                .fetch_one(&*pool)
+                .await?;
+                assert_eq!(
+                    before.get::<i64, _>("next_seq"),
+                    after.get::<i64, _>("next_seq")
+                );
+                assert_eq!(
+                    before.get::<i64, _>("records"),
+                    after.get::<i64, _>("records")
+                );
+                assert_eq!(before.get::<i64, _>("steps"), after.get::<i64, _>("steps"));
                 let lease = runs::view(
                     &pool,
                     &retained,

@@ -197,6 +197,35 @@ pub(super) async fn apply(
         }) {
             return Ok(false);
         }
+        let matched = sqlx::query(
+            "SELECT count(*) AS matched
+             FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[])
+               AS e(run_id,execution,firing,attempt)
+             WHERE EXISTS (
+                 SELECT 1 FROM flow.step s
+                 WHERE s.run_id=e.run_id AND s.execution=e.execution
+                   AND s.firing=e.firing AND s.attempt=e.attempt
+                   AND s.state IN ('queued','running')
+             ) OR EXISTS (
+                 SELECT 1 FROM unnest($5::uuid[],$6::int[],$7::bigint[],$8::int[])
+                   AS n(run_id,execution,firing,attempt)
+                 WHERE n.run_id=e.run_id AND n.execution=e.execution
+                   AND n.firing=e.firing AND n.attempt=e.attempt
+             )",
+        )
+        .bind(&control_runs)
+        .bind(&control_executions)
+        .bind(&control_firings)
+        .bind(&control_attempts)
+        .bind(&new_runs)
+        .bind(&new_executions)
+        .bind(&new_firings)
+        .bind(&new_attempts)
+        .fetch_one(&mut **tx)
+        .await?;
+        if matched.get::<i64, _>("matched") != control_runs.len() as i64 {
+            return Ok(false);
+        }
     }
     sqlx::query(
         "INSERT INTO flow.timer (run_id,execution,firing,attempt,kind,shard,due_at)\

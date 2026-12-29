@@ -191,6 +191,19 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
 }
 
 pub async fn acknowledge_cancel(pool: &PgPool, claim: &StepClaim) -> Result<bool, sqlx::Error> {
+    acknowledge_signal(pool, claim, "cancel", "cancelled").await
+}
+
+pub async fn acknowledge_kill(pool: &PgPool, claim: &StepClaim) -> Result<bool, sqlx::Error> {
+    acknowledge_signal(pool, claim, "kill", "killed").await
+}
+
+async fn acknowledge_signal(
+    pool: &PgPool,
+    claim: &StepClaim,
+    expected: &str,
+    class: &str,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let locked = sqlx::query("SELECT signal FROM flow.step WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 FOR UPDATE")
         .bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt).bind(claim.claim_no).bind(&claim.owner).fetch_optional(&mut *tx).await?;
@@ -198,7 +211,7 @@ pub async fn acknowledge_cancel(pool: &PgPool, claim: &StepClaim) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     };
-    if locked.try_get::<Option<String>, _>("signal")?.as_deref() != Some("cancel") {
+    if locked.try_get::<Option<String>, _>("signal")?.as_deref() != Some(expected) {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -209,8 +222,8 @@ pub async fn acknowledge_cancel(pool: &PgPool, claim: &StepClaim) -> Result<bool
         return Ok(false);
     }
     let body = format!(
-        "{{\"class\":\"cancelled\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
-        claim.key.execution, claim.key.firing, claim.key.attempt
+        "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
+        class, claim.key.execution, claim.key.firing, claim.key.attempt
     );
     let key = format!(
         "step:{}:{}:{}",

@@ -220,7 +220,11 @@ async fn isolate(
     Box::pin(isolate(pool, &batch[midpoint..], out)).await
 }
 
-pub async fn commit(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<GroupResult, sqlx::Error> {
+pub(super) async fn commit_into(
+    pool: &PgPool,
+    batch: &[(&Lease, &Save)],
+    out: &mut GroupResult,
+) -> Result<(), sqlx::Error> {
     if batch.is_empty() || batch.len() > 512 {
         return Err(sqlx::Error::Protocol("invalid group size".to_owned()));
     }
@@ -228,8 +232,7 @@ pub async fn commit(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<GroupRes
     if batch.iter().any(|(lease, _)| !runs.insert(lease.run_id)) {
         return Err(sqlx::Error::Protocol("duplicate run in group".to_owned()));
     }
-    let mut out = GroupResult::default();
-    if let Err(error) = isolate(pool, batch, &mut out).await {
+    if let Err(error) = isolate(pool, batch, out).await {
         let resolved: std::collections::HashSet<Uuid> = out
             .saved
             .iter()
@@ -253,5 +256,11 @@ pub async fn commit(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<GroupRes
         }
         return Err(error);
     }
+    Ok(())
+}
+
+pub async fn commit(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<GroupResult, sqlx::Error> {
+    let mut out = GroupResult::default();
+    commit_into(pool, batch, &mut out).await?;
     Ok(out)
 }

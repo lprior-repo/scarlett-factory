@@ -3,7 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use scarlett_runtime::flow::store::{
     runs, shard, timers, turn,
-    types::{Save, ShardLease},
+    types::{QueuedStep, Record, Save, ShardLease, Timer},
 };
 use sqlx::PgPool;
 
@@ -239,6 +239,93 @@ async fn separately_owned_shards_keep_colliding_timer_keys_isolated() -> Result<
     assert_eq!(remaining_b[0].0.run_id, run_b);
     Ok(())
 }
+#[tokio::test]
+#[ignore]
+async fn nonexistent_timeout_does_not_partially_save_mixed_effects() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = run(pool, "missing-timeout").await?;
+    let lease = super::lease(pool, run_id, "timer-owner").await?;
+    let pending: Vec<i64> = sqlx::query_scalar(
+        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL ORDER BY inbox_id",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    let mut save = Save::default();
+    save.applied = pending;
+    save.records.push(Record {
+        origin: "engine".to_owned(),
+        body: "{\"event\":\"mixed\"}".to_owned(),
+    });
+    save.steps.push(QueuedStep {
+        firing: 7,
+        attempt: 0,
+        queue: "cpu".to_owned(),
+        body: "{}".to_owned(),
+        machine: "machine-a".to_owned(),
+        repeat: scarlett_runtime::flow::store::types::Repeat::Safe,
+    });
+    save.timers.push(Timer {
+        firing: 999,
+        attempt: 0,
+        kind: "timeout".to_owned(),
+        delay_ms: 0,
+    });
+    assert!(!turn::save(pool, &lease, &save).await?);
+    let state: (i64, i64, i64) = sqlx::query_as(
+        "SELECT r.next_seq,
+                (SELECT count(*) FROM flow.record WHERE run_id = $1),
+                (SELECT count(*) FROM flow.step WHERE run_id = $1)
+         FROM flow.run r WHERE r.run_id = $1",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(state, (lease.next_seq, 0, 0));
+    let timers_count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(timers_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn retry_timer_can_be_saved_without_a_step_row() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = run(pool, "retry-without-step").await?;
+    let lease = super::lease(pool, run_id, "timer-owner").await?;
+    let pending: Vec<i64> = sqlx::query_scalar(
+        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL ORDER BY inbox_id",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    let mut save = Save::default();
+    save.applied = pending;
+    save.records.push(Record {
+        origin: "engine".to_owned(),
+        body: "{\"event\":\"retry\"}".to_owned(),
+    });
+    save.timers.push(Timer {
+        firing: 8,
+        attempt: 1,
+        kind: "retry".to_owned(),
+        delay_ms: 0,
+    });
+    assert!(turn::save(pool, &lease, &save).await?);
+    let timer: (i64, i32, String) =
+        sqlx::query_as("SELECT firing, attempt, kind FROM flow.timer WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(timer, (8, 1, "retry".to_owned()));
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore]
 async fn fired_timer_is_consumed_by_save_and_terminal_run_is_purged() -> Result<(), sqlx::Error> {

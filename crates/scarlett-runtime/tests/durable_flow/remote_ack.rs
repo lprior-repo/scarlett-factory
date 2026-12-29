@@ -214,3 +214,114 @@ async fn remote_completion_rolls_back_on_effect_rejection_and_reclaims_once()
     assert_eq!(super::unpack(&body), "{\"remote\":true}");
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn completed_remote_step_rejects_wrong_attempt_and_ignores_late_cancel()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = runs::start(
+        pool,
+        "remote-ack-cancel",
+        "remote-ack-cancel-run",
+        "{}",
+        1,
+        "{}",
+        None,
+    )
+    .await?;
+    let owner = super::lease(pool, run, "owner-a").await?;
+    let start_id: i64 = sqlx::query_scalar(
+        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert!(
+        turn::save(
+            pool,
+            &owner,
+            &Save {
+                applied: vec![start_id],
+                records: vec![Record {
+                    origin: "engine".to_owned(),
+                    body: "{\"kind\":\"remote_started\",\"firing\":31}".to_owned(),
+                }],
+                steps: vec![QueuedStep {
+                    firing: 31,
+                    attempt: 0,
+                    queue: "remote".to_owned(),
+                    body: "{\"input\":true}".to_owned(),
+                    machine: "remote-machine".to_owned(),
+                    repeat: Repeat::Safe,
+                }],
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+    let claim = steps::claim(pool, "remote", "remote-machine", "worker-a", 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("remote step was not claimed".into()))?;
+    assert!(steps::complete(pool, &claim, "{\"remote\":true}").await?);
+    let owner = super::lease(pool, run, "owner-a").await?;
+
+    assert!(
+        turn::save(
+            pool,
+            &owner,
+            &Save {
+                records: vec![Record {
+                    origin: "engine".to_owned(),
+                    body: "{\"kind\":\"late_cancel\",\"firing\":31}".to_owned(),
+                }],
+                signals: vec![(31, 0, "cancel".to_owned())],
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+    let owner = super::lease(pool, run, "owner-a").await?;
+    assert!(
+        turn::save(
+            pool,
+            &owner,
+            &Save {
+                records: vec![Record {
+                    origin: "engine".to_owned(),
+                    body: "{\"kind\":\"wrong_attempt\",\"firing\":31}".to_owned(),
+                }],
+                signals: vec![(31, 1, "cancel".to_owned())],
+                ..Save::default()
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    let row = sqlx::query(
+        "SELECT state, signal FROM flow.step
+         WHERE run_id = $1 AND execution = 0 AND firing = 31 AND attempt = 0",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(row.try_get::<String, _>("state")?, "done");
+    assert!(row.try_get::<Option<String>, _>("signal")?.is_none());
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:31:0'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(count, 1);
+    let body: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:31:0'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(super::unpack(&body), "{\"remote\":true}");
+    Ok(())
+}

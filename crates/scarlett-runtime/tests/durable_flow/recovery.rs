@@ -93,6 +93,50 @@ async fn cold_load_uses_valid_snapshot_and_replays_exact_tail() -> Result<(), sq
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn cold_load_rejects_middle_record_gap_at_snapshot_frontier() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = start(pool, "middle-record-gap").await?;
+    let shard_lease = claim(pool, run_id, "gap-writer").await?;
+    save(pool, &shard_lease, run_id, records("first", 250), None).await?;
+    save(
+        pool,
+        &shard_lease,
+        run_id,
+        records("second", 250),
+        Some(b"gap-state".to_vec()),
+    )
+    .await?;
+    let lease = save(pool, &shard_lease, run_id, records("tail", 2), None).await?;
+    let snapshot = snapshots::load(pool, &lease)
+        .await?
+        .expect("frontier snapshot");
+    assert_eq!(snapshot.next_seq, 500);
+    let rows = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM flow.record WHERE run_id = $1 AND execution = $2",
+    )
+    .bind(run_id)
+    .bind(lease.execution)
+    .fetch_one(pool)
+    .await?;
+    assert!(rows >= 2);
+    assert!(recovery::load(pool, &lease).await.is_ok());
+
+    sqlx::query(
+        "DELETE FROM flow.record
+         WHERE run_id = $1 AND execution = $2
+           AND first_seq > 0 AND first_seq < 500",
+    )
+    .bind(run_id)
+    .bind(lease.execution)
+    .execute(pool)
+    .await?;
+    assert!(recovery::load(pool, &lease).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn cold_load_rejects_overlapping_snapshot_tail_frontier() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

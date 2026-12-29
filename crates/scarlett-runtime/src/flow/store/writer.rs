@@ -100,17 +100,8 @@ async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
         .iter()
         .map(|item| (&item.lease, &item.save))
         .collect();
-    let result = match group::commit(pool, &batch).await {
-        Ok(result) => result,
-        Err(error) => {
-            let message = error.to_string();
-            for item in pending.drain(..) {
-                expire(pool, &item.lease).await;
-                let _ = item.reply.send(Err(sqlx::Error::Protocol(message.clone())));
-            }
-            return;
-        }
-    };
+    let mut result = group::GroupResult::default();
+    let error = group::commit_into(pool, &batch, &mut result).await.err();
     let saved = result.saved.len() as u64;
     let refused = (result.halted.len() + result.stale.len() + result.refresh.len()) as u64;
     if saved > 0 {
@@ -132,9 +123,8 @@ async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
             Receipt::Refresh
         } else {
             deferred_expiry.push(item.lease);
-            let _ = item.reply.send(Err(sqlx::Error::Protocol(
-                "writer commit outcome unknown".to_owned(),
-            )));
+            let message = error.as_ref().map_or_else(|| "writer commit outcome unknown".to_owned(), ToString::to_string);
+            let _ = item.reply.send(Err(sqlx::Error::Protocol(message)));
             continue;
         };
         if item.reply.send(Ok(receipt)).is_ok() {

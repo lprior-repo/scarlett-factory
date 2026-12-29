@@ -449,5 +449,17 @@ async fn killed_running_step_rejects_cancel_acknowledgement() -> Result<(), sqlx
     )
     .await?;
     assert!(!(steps::acknowledge_cancel(pool, &claim).await?));
+    assert!(steps::acknowledge_kill(pool, &claim).await?);
+    assert!(!(steps::acknowledge_kill(pool, &claim).await?));
+    assert!(!(steps::complete(pool, &claim, "{\"late\":true}").await?));
+    let message = sqlx::query("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+        .bind(run_id)
+        .bind("step:0:15:0")
+        .fetch_one(pool)
+        .await?;
+    let body: Vec<u8> = message.try_get("body")?;
+    let body = scarlett_runtime::flow::store::codec::unpack(&body)?;
+    assert!(body.contains("killed"));
+    assert!(body.contains("15"));
     Ok(())
 }

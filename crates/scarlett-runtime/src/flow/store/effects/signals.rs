@@ -74,7 +74,7 @@ pub(super) async fn apply(
               AND s.firing = i.firing
               AND s.attempt = i.attempt
               AND (
-                  (s.state = 'done' AND s.queue = 'wait')
+                  s.state = 'done'
                   OR (s.state = 'dropped' AND s.signal IN ('cancel', 'kill'))
               )
               AND NOT EXISTS (

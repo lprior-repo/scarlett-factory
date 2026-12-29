@@ -93,8 +93,12 @@ pub async fn renew(pool: &PgPool, claim: &ScopeClaim, ttl_ms: i64) -> Result<boo
         tx.rollback().await?;
         return Ok(false);
     }
-    sqlx::query("UPDATE flow.scope SET claim_until=clock_timestamp()+($4::bigint * interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND scope=$3")
-        .bind(claim.run_id).bind(claim.execution).bind(claim.scope).bind(ttl_ms).execute(&mut *tx).await?;
+    let result = sqlx::query("UPDATE flow.scope SET claim_until=clock_timestamp()+($7::bigint * interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND scope=$3 AND claim_no=$4 AND machine=$5 AND claimed_by=$6 AND state IN ('acquiring','held','releasing') AND claim_until IS NOT NULL AND claim_until > clock_timestamp()")
+        .bind(claim.run_id).bind(claim.execution).bind(claim.scope).bind(claim.claim_no).bind(&claim.machine).bind(&claim.owner).bind(ttl_ms).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -135,7 +139,7 @@ pub async fn complete(
             return Ok(false);
         }
     };
-    let changed = sqlx::query("UPDATE flow.scope SET state=$7, sandbox_ref=$8, claim_until=NULL, claimed_by=NULL WHERE run_id=$1 AND execution=$2 AND scope=$3 AND claim_no=$4 AND machine=$5 AND claimed_by=$6")
+    let changed = sqlx::query("UPDATE flow.scope SET state=$7, sandbox_ref=$8, claim_until=NULL, claimed_by=NULL WHERE run_id=$1 AND execution=$2 AND scope=$3 AND claim_no=$4 AND machine=$5 AND claimed_by=$6 AND claim_until IS NOT NULL AND claim_until > clock_timestamp()")
         .bind(claim.run_id).bind(claim.execution).bind(claim.scope).bind(claim.claim_no).bind(&claim.machine).bind(&claim.owner).bind(next).bind(reference).execute(&mut *tx).await?.rows_affected() == 1;
     if changed && state == "acquiring" {
         let key = format!(

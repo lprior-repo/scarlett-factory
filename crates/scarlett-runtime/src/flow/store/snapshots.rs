@@ -186,15 +186,78 @@ async fn save_batch_with_totals(
 
 pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT s.next_seq, s.log_bytes, s.engine_version, s.state, s.checksum, r.graph_digest \
-         FROM flow.snapshot s JOIN flow.run r ON r.run_id = s.run_id \
-         WHERE s.run_id = $1 AND s.execution = $2 AND s.engine_version = $3 \
-           AND r.execution = $2 AND r.engine_version = $3 AND r.graph_digest = $4 \
-           AND s.next_seq <= r.next_seq AND s.next_seq <= $5 AND s.log_bytes <= r.log_bytes \
-           AND (s.next_seq < r.next_seq OR s.log_bytes = r.log_bytes) \
-           AND (s.next_seq = r.next_seq OR EXISTS (SELECT 1 FROM flow.record f \
-                WHERE f.run_id = s.run_id AND f.execution = s.execution AND f.first_seq = s.next_seq)) \
-         ORDER BY s.next_seq DESC LIMIT 1",
+        r#"
+            WITH candidate AS (
+                SELECT s.next_seq, s.log_bytes, s.engine_version, s.state, s.checksum,
+                       r.graph_digest, r.next_seq AS run_next_seq
+                FROM flow.snapshot AS s
+                JOIN flow.run AS r ON r.run_id = s.run_id
+                WHERE s.run_id = $1
+                  AND s.execution = $2
+                  AND s.engine_version = $3
+                  AND r.execution = $2
+                  AND r.engine_version = $3
+                  AND r.graph_digest = $4
+                  AND s.next_seq <= r.next_seq
+                  AND s.next_seq <= $5
+                  AND s.log_bytes <= r.log_bytes
+                  AND (s.next_seq < r.next_seq OR s.log_bytes = r.log_bytes)
+                  AND (
+                      s.next_seq = r.next_seq
+                      OR EXISTS (
+                          SELECT 1 FROM flow.record AS f
+                          WHERE f.run_id = s.run_id
+                            AND f.execution = s.execution
+                            AND f.first_seq = s.next_seq
+                      )
+                  )
+            )
+            SELECT *
+            FROM candidate AS c
+            WHERE c.run_next_seq = 0
+               OR (
+                    EXISTS (
+                        SELECT 1 FROM flow.record AS f
+                        WHERE f.run_id = $1 AND f.execution = $2 AND f.first_seq = 0
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM flow.record AS f
+                        WHERE f.run_id = $1 AND f.execution = $2 AND f.first_seq >= c.run_next_seq
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM flow.record AS a
+                        JOIN flow.record AS b
+                          ON b.run_id = a.run_id
+                         AND b.execution = a.execution
+                         AND b.first_seq > a.first_seq
+                         AND a.first_seq + a.count > b.first_seq
+                        WHERE a.run_id = $1 AND a.execution = $2
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM flow.record AS a
+                        WHERE a.run_id = $1
+                          AND a.execution = $2
+                          AND a.first_seq + a.count < c.run_next_seq
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM flow.record AS b
+                              WHERE b.run_id = a.run_id
+                                AND b.execution = a.execution
+                                AND b.first_seq = a.first_seq + a.count
+                          )
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM flow.record AS f
+                        WHERE f.run_id = $1
+                          AND f.execution = $2
+                          AND f.first_seq + f.count = c.run_next_seq
+                    )
+               )
+            ORDER BY c.next_seq DESC
+            LIMIT 1
+        "#,
     )
     .bind(lease.run_id)
     .bind(lease.execution)

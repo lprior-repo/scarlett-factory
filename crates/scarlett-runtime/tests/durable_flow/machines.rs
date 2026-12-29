@@ -195,6 +195,8 @@ async fn lost_machine_wait_remains_answerable_while_sibling_fails() -> Result<()
     assert_eq!(scope_row.try_get::<Option<String>, _>("sandbox_ref")?, None);
     let scope_loss: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'scope:%' AND body LIKE $2").bind(run_id).bind(b"%workspace_lost%".to_vec()).fetch_one(&db.pool).await?;
     assert_eq!(scope_loss, 1);
+    let worker_loss: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%' AND body LIKE $2").bind(run_id).bind(b"%workspace_lost%".to_vec()).fetch_one(&db.pool).await?;
+    assert_eq!(worker_loss, 1);
     assert!(
         scarlett_runtime::flow::store::waits::answer(
             &db.pool,
@@ -228,12 +230,10 @@ async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_st
     let (dead_run, dead_lease) =
         setup_project(&db.pool, "machine-loss-project-a", "dead-1").await?;
     queue_step(&db.pool, &dead_lease, 31, "dead-machine").await?;
-    let dead_refreshed =
-        super::lease(&db.pool, dead_run, "lease-machine-loss-project-a-dead-1").await?;
+    let dead_refreshed = super::lease(&db.pool, dead_run, &dead_lease.owner).await?;
     queue_step(&db.pool, &dead_refreshed, 32, "dead-machine").await?;
     for firing in 33..=36 {
-        let refreshed =
-            super::lease(&db.pool, dead_run, "lease-machine-loss-project-a-dead-1").await?;
+        let refreshed = super::lease(&db.pool, dead_run, &dead_lease.owner).await?;
         queue_step(&db.pool, &refreshed, firing, "dead-machine").await?;
     }
     let running = steps::claim(
@@ -260,8 +260,7 @@ async fn lost_machine_settles_multiple_jobs_without_touching_other_project_or_st
     );
     queue_step(&db.pool, &live_lease, 33, "live-machine").await?;
     for firing in 34..=39 {
-        let refreshed =
-            super::lease(&db.pool, live_run, "lease-machine-loss-project-b-live-1").await?;
+        let refreshed = super::lease(&db.pool, live_run, &live_lease.owner).await?;
         queue_step(&db.pool, &refreshed, firing, "dead-machine").await?;
     }
     assert_eq!(machines::lost(&db.pool, "dead-machine", 20).await?, 12);
