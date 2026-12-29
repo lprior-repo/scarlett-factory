@@ -4,12 +4,16 @@
 > The exported document is the reference copy. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
 > Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust implementation.
 > **2026-12-23 — Personal factory research extension.** Sections 26 to 46 record Lewis's direction beyond revision 111. They extend the vision, not the verified implementation baseline. The v4 behavioral contracts remain in force until explicitly superseded.
+> **2026-12-27 — Runtime and delivery decisions.** [Section 19](#19-scarlett-today-what-exists-broken-links-target-architecture) distinguishes current code from the target. [Section 22](#22-build-plan-in-order) sets the build order. These decisions replace the earlier runtime selection and sequencing, not the v4 acceptance requirements.
+> **2026-12-28 — Workflow conversion plan.** [Section 22.1](#221-port-fabro-workflows-through-petri) identifies the Rust libraries, the first workflow to convert and the conditions for switching live runs.
 
 ## 1. Purpose
 
 Machine-verified, and matching what the user specified. The Output to Outcome principles are how it gets there: the spec is the input, the code is only output, and the outcome is spec clauses proven within budget (Section 17).
 
-**Scope.** The design of the loops, cycles, metrics, controls and build order for Scarlett (a self-hosted software factory) and the Rust code its lanes write. It does not change Scarlett's code. Code changes follow the build plan near the end.
+**What Lewis should experience.** Bring Scarlett an idea by voice or text. Scarlett challenges assumptions, finds counterexamples and agrees on the architecture, measurable outcomes, constraints and spending limits with Lewis. Once those are settled, it owns delivery: design, implementation, verification, integration, measurement and repair. Lewis can ask what changed, what is blocked and which decision needs him, without supervising individual workers.
+
+**Scope.** This is the design for Scarlett and the software it builds, including changes to Scarlett itself. “In Scarlett” describes intended behavior unless Section 19 identifies an existing implementation. A design decision is not evidence of deployment or permission to spend, publish or change release policy.
 
 **How to read it.**
 
@@ -18,6 +22,7 @@ Machine-verified, and matching what the user specified. The Output to Outcome pr
 - **Sections 19 to 22** are the engineering: current state, data model, review templates, build plan.
 - **Sections 23 to 25** are reference: anti-patterns, glossary, and operator decisions.
 - **Sections 26 to 46** describe the personal factory, its two research objectives, and how to test proposed improvements. Start with [the objectives](#26-two-independent-engineering-objectives) and [the research gates](#46-research-roadmap-and-promotion-criteria).
+- **Section 47** defines separate acceptance criteria for presentation and financial reporting.
 
 **Source note.** Summaries are paraphrased from the book's Introduction and Chapters 0 to 10, with special depth on Chapter 2 (The Outcome Loop), Chapter 5 (Slop to Substance) and Chapter 6 (Chaos to Cadence). Figures quoted from the book come from Kersten's Planview study of value streams, and are labeled as his.
 
@@ -87,7 +92,7 @@ The upper path feeds delivery capacity and plan-vs-actual back into planning. Th
 | Employee outcome | Lewis's load: how often Scarlett needs a human, and how calm that is |
 | Feedback | After each merge, rerun the affected goal checks and record the change |
 
-Today Scarlett runs only the delivery part. The goal of this design is to close the loop.
+Scarlett already measures some delivery outcomes. The loop closes when those measurements change the next decision and a subsequent trial verifies whether that decision helped.
 
 ## 4. Loop 2: The Planning Loop
 
@@ -517,13 +522,13 @@ The book says *what* to measure. Lean one-piece flow says *how* each bead should
 
 The smart model writes the contract, cheap models write the code, machines verify, and the mid model judges what machines can't. Each tier is spent where it has the most effect.
 
-**Temporary by design.** The tier map and the escalation ladder suit today's models. They live in `factory.yaml` and are the first candidates in the scaffolding removal experiment (Section 18, part 8).
+**Temporary by design.** The tier map and escalation ladder are policy, not workflow semantics. `factory.yaml` is a proposed policy format, not a prerequisite for the first port. Re-evaluate the mapping as costs and capabilities change (Section 18, part 8).
 
 **Why this is the core**
 
 Cheap models usually fail by drifting from what was asked, not by producing broken syntax. The fix is to make the request executable: the smart tier turns intent into locked tests and types. The cheap tier's output is then checked by machines against those, not by a model's opinion. Smart tokens are expensive. Checking compute is cheap. This is the book's control idea applied at the level of a single bead: the contract is the bead's local version of an objective and its key result.
 
-**Roles by tier** (tier assignments are assumptions until Lewis confirms them; see Section 25)
+**Roles by tier** (starting assignments from Section 25; use measured routing under Section 38)
 
 | Tier | Assumed models | Jobs | Never does |
 | --- | --- | --- | --- |
@@ -540,7 +545,7 @@ Cheap models usually fail by drifting from what was asked, not by producing brok
 
 **The escalation ladder (on failure)**
 
-1. **Cheap tier gets K tries** (default 3), each with the full gate output and the mid tier's notes.
+1. **Cheap tier gets at most K tries** (default 3), each with permitted diagnostics and the reviewer's notes. Stop earlier on repeated failures without new evidence. Private holdouts return only the failed clause ID.
 2. **Still failing → mid-tier triage.** It classifies the cause (failure taxonomy, Section 11):
    - *code problem* → one more cheap try with a sharper fix plan, or the mid tier writes it
    - *contract problem* → back to the smart tier
@@ -560,9 +565,7 @@ Cheap models usually fail by drifting from what was asked, not by producing brok
 - Each month, refit the difficulty-to-starting-tier mapping per task type and repo area from those records.
 - The target metric is **cost per unit of outcome change**, not cost per bead. A cheap model that needs 6 tries plus 2 reviews can cost more than one smart-tier pass.
 
-**Fit with today's code.** The reference implementation accepts one model per runner context: `triage`, `work`, `review`, `run`, `session`. So the mid tier for triage and review is a config change. Lanes are projects pinned to a model, so lanes become tiers, and the feeder routes and escalates by moving a bead to a higher-tier lane along with its failure history.
-
-**In the Rust version.** The same mapping is one table in `factory.yaml`, from station to model. No other code names a model.
+**Runtime boundary.** A workflow asks for a capability, independence level, deadline and cost limit. The router chooses an eligible model. Changing providers must not require rewriting workflows or reopening approved contracts. Escalation carries the failed clause, attempted fixes, remaining budget and relevant evidence.
 
 ## 17. Rust excellence through Output to Outcome
 
@@ -681,7 +684,7 @@ Lines of code are an output. Pushing them down directly invites code golf, which
 | 12 | `cargo semver-checks`, `cargo deny` | seconds | platform, core |
 | 13 | Full `moon ci` at the merge commit | as configured | all, at merge |
 
-A failure at any step stops the bead there, and the failure output plus the clause ID goes back to the worker. Cheap failures return in seconds, so most bad output never costs reviewer tokens.
+This table orders feedback during implementation. It does not replace the specification, proof and independent acceptance requirements in Section 35. Stop on a required failure and return only diagnostics permitted for that worker. A fast local pass is never a release verdict.
 
 ### 5. Code beads, written the Output to Outcome way
 
@@ -747,7 +750,7 @@ Scarlett is a feedback control system that searches for code meeting a spec. The
 
 ### 1. Scarlett as a control loop
 
-| Control term | In Scarlett | Today |
+| Control term | In Scarlett | Original reference workflow |
 | --- | --- | --- |
 | Desired state | Spec clauses, key result targets, budgets | A bead description |
 | Controlled system | The product's code on `main` | Exists |
@@ -954,9 +957,9 @@ Scaffolding built for today's models will hold back tomorrow's. Scarlett tests w
 
 ### 9. Capacity and unattended running
 
-- **Idle GPUs.** The local GPUs are a fixed cost, so an idle GPU is waste whenever preemptible work is waiting.
+- **Idle GPUs.** Hardware already owned still costs power and cooling. Fill idle capacity only with useful, budgeted work that can yield promptly to a higher priority.
 - **Three priority classes.** Verification and merge come first, then planned beads, then speculative work (extra candidates, experiments, long fuzz runs). Speculative work is preempted the moment a higher class needs the GPU.
-- **Slack sits at the constraint.** Today that is the merge lane, which takes one change per pass. Waits grow sharply as a serial station nears full load: in a simple queue model, about 2 times the service time at 50% load and about 10 times at 90%.
+- **Slack sits at the constraint.** Measure queueing before assigning capacity. The original serial merge lane is one example: in a simple single-server queue, mean time in the system can rise from twice the service time at 50% utilization to ten times at 90%.
 - **The serial share sets the ceiling.** Total speed-up from parallel lanes is capped at one over the serial share of the work. A 10% serial share caps it at 10 times, however many GPUs are added.
 - **Coupling limits parallelism.** Beads are cut along crate and module seams. Two beads touching the same files run one after the other. Tracked: files touched by more than one bead in flight.
 - **Cheapest decisive check first.** Run the cheapest check that could change the next decision. Ask Lewis when an open decision is consequential. Stop when no remaining check could change the decision. Mandatory checks are exempt from this rule.
@@ -967,7 +970,7 @@ Scaffolding built for today's models will hold back tomorrow's. Scarlett tests w
 - Explicit probability scoring for value of information. Model-guessed probabilities are poorly calibrated, and the ordering rule in part 9 is enough.
 - Proofs that compose across modules. Workspace-level tests cover this for now.
 - Trade-off reports across candidates, until candidate sets are common.
-- Scarlett changing its own code beyond `factory.yaml` experiments.
+- Unsupervised promotion of changes to Scarlett itself. Autonomous research, implementation and shadow trials are in scope under Section 42.
 - New abstraction layers for storage, scheduling or orchestration, until a second implementation exists.
 
 ### 11. Foundations: each model and where it applies
@@ -1011,71 +1014,49 @@ A model earns a place here only if it changes something that gets built.
 
 ## 19. Scarlett today: what exists, broken links, target architecture
 
-*Rewritten in this repository copy on 2026-12-15 to match the current Rust implementation. The first version described Scarlett before the existing implementation was identified. The roadmap (`docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`) is the working plan and wins where the two disagree.*
+**Source inventory at `0657306a3d`, not release evidence.** Scarlett is already a [Rust workspace](../../../Cargo.toml). Keep its useful Mastra-derived behavior. Use the [v4 implementation assessment](../../../verification/scarlett-v4/Implementation-status.yaml) at its stated revisions to locate gaps, not as a verdict on the current tree. Reproduce each claim against the revision under test.
 
-The existing software factory is the production reference, and its Rust implementation under `rust/` (about 60 standalone crates, each with its own `Cargo.lock`) reproduces its behavior and is checked against captured reference cases. The outcome layer in this design is new capability on top of the Rust implementation, not a rewrite.
-
-**What exists (from the repo)**
-
-| Part | Where | What it does |
+| Existing path | What it establishes | What still needs evidence |
 | --- | --- | --- |
-| Reference implementation | — | software factory, local auth on loopback, Postgres storage, sandbox per session, GitHub and GitLab, dispatcher lanes |
-| Native app | `rust/app` (binary `dev`) | Loopback candidate for the standalone runtime cutover. Unported routes answer `501 native_route_unavailable`. |
-| Boards and phases | `factory_board_phases`, `rust/factory-boards` | Phases are per-board data. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). |
-| Stage history | `factory_board_items.stage_history` | Every card stores `{stage, enteredAt, exitedAt, by}` for each stay |
-| Run start and end | `factory_open_runs`, written in the retired harness | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
-| Work-in-progress limits | `rust/factory-dispatcher`, `rust/scarlett-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
-| Model choice | `rust/scarlett-contracts`, `rust/scarlett-settings-core` | Per project and per mode pack, with a fallback chain |
-| Sandbox | `rust/factory-sandbox` | Bubblewrap around Cargo checks and tests |
-| Audit trail | `audit_events` | Append-only, human moves only |
-| Flow report (A1) | `rust/scarlett-flow-rs` | Flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from stage history |
-| Outcome events (A2) | `rust/scarlett-events-rs` | Append-only `scarlett.event` table: stage moves from a database trigger, run start and end from the run choke point |
+| [Work board](../../../crates/scarlett-runtime/src/boards/work_seed.rs) and [dispatch](../../../crates/scarlett-server/src/api/factory-dispatch-runtime.rs) | Configured phases, admission, leases and settlement | An approved request can finish without operator intervention, including after interruption. |
+| [Processor steps](../../../crates/scarlett-runtime/src/workflow/engine.rs) | Ordered hooks, JSON step records and stop-on-error | Preserve the input/output processor API. This helper is not the dynamic workflow executor. |
+| [Dynamic graph executor](../../../crates/scarlett-server/src/api/factory-workflow-dynamic-run/graph.rs) | Mapping, tools, agents, nested workflows, conditionals, parallel steps, iteration and timers | Compare branch decisions, join results, cancellation and restart on the same inputs before migrating each workflow type. |
+| [Events](../../../crates/scarlett-runtime/src/events/schema.sql) and [flow reader](../../../crates/scarlett-runtime/src/flow/store.rs) | Stage history and run events feed reporting | Reconcile missing ends, retries, incomplete usage and actual resource costs against live work. |
+| [Goals](../../../crates/scarlett-runtime/src/goals.rs) and [daily reporting](../../../crates/scarlett-runtime/src/daily.rs) | Started, published and unaided card counts, flow, failures and recorded costs | A publish is not a merge. Neither establishes a change in the product's key result. |
+| [Acceptance driver](../../../crates/scarlett-server/examples/acceptance.rs) and [verification guide](https://gitlab.com/blueberrychickens/scarlett-rust-port/-/blob/0657306a3da0039ea6b560e5552e1f22506a2bff/verification/README.md) | A local fixture specifies publication, refusal and replay checks | Run them on the target revision, then demonstrate the intended workload. A loopback fixture does not prove hosted delivery. |
 
-**Broken links: where each stands**
+**Target: one Scarlett-owned workflow contract, replaceable execution engines.** Port the parts of [Fabro](https://github.com/fabro-sh/fabro) that Scarlett needs, much as Scarlett adapted the Mastra factory. Start from [Cranky's verified-slice workflow](https://github.com/lprior-repo/cranky-software-factory) as a behavioral example. Keep the distinction that matters: agents write and review; independent gates decide. Do not import a second board, identity system, ledger or release authority.
 
-| # | Broken link | Book reference | State on `main` |
-| --- | --- | --- | --- |
-| 1 | No goals with key results and executable checks | Planning loop | Open. Plan A3. |
-| 2 | No outcome checks after merge | Feedback loop | Open. Plan A3. |
-| 3 | No event log with station timestamps | Flow metrics, telemetry | Mostly closed. Stage history existed; A1 reads it and A2 records stage moves and runs as events, with model, tokens and list-price cost on each run end. |
-| 4 | No Flow Item or Plan Distribution tags | Plan vs actual | Partly closed. A1 groups by the card's `triage_type`; the planned or unplanned flag waits on A3. |
-| 5 | Capacity set by hand-tuned constants | Capacity loop | Open. Lane caps exist; velocity from A1 feeds them later. |
-| 6 | No per-goal budgets or spend tracking | Tree and control | Open. Needs cost on run events (A2 follow-up) and budgets (A3). |
-| 7 | No failure cause codes | Improvement loop | Partly closed. Run events carry a failure class column; nothing classifies failures yet (A4). |
-| 8 | No locked contracts or smart-tier planning | Contract principle | Open. Plan A5. |
+1. **Compile before dispatch.** Accept a versioned graph of typed stages, conditions, bounded retries, parallel branches, joins, approvals and terminal results. Validate references, resource bounds, cancellation and failure paths. Reject unsupported semantics before reserving resources. Pin the graph and contract to each run. Record the upstream revision, license and provenance of ported code; preserve applicable notices.
+2. **Keep execution deterministic.** Given prior state and ordered inputs, compute the next state and requested actions. Time, randomness, provider replies and operator decisions arrive as recorded inputs. The kernel need not know what a model, Bead, repository or test runner is. Scarlett owns the adapters, policy and durable record. Keep Git, HTTP, JSON and model calls outside the transition loop.
+3. **Separate deciding from doing.** Persist the transition and action intent together before dispatch. Give each logical effect a stable identity across retries; fence worker attempts by generation. Accept a result once against the correct run, graph, input and generation. Reconcile a lost acknowledgement with the external system before retrying. If the outcome cannot be determined safely, hold that effect and surface the uncertainty. Replay never issues a live write.
+4. **Preserve the option to replace the engine.** If Fabro cannot satisfy a required contract, compare a similar engine against the same cases. Later, evaluate a purpose-built Scarlett kernel and Velvet Ballistics once its required durability and recovery paths are complete. Neither is a prerequisite. Compare observable decisions, effects, recovery and performance on identical inputs. Keep existing runs pinned to their engine unless migration and rollback have been demonstrated.
 
-**Target architecture: the outcome layer**
+**Engineering standard.** Borrow [TigerBeetle's discipline](https://docs.tigerbeetle.com/concepts/safety/) and Velvet's separation of compilation, execution and adapters. Start with safe Rust, explicit limits, compact numeric frames, bounded queues and timers, and one writer per shard. Batch independent I/O. Target zero steady-state heap allocations per in-memory transition, no global run lock and no task per step. Measure those properties rather than assuming them. Section 39 defines the performance comparison.
 
-The roadmap splits the remaining work into three tracks:
-
-- **Track A, the outcome layer (new code):** A1 flow report, A2 outcome events, A3 goals and key results, A4 tiered routing, A5 contracts and holdout checks, A6 daily scoreboard, A7 improvement engine. Each plan ships something that works alone.
-- **Track B, no shell and no program starts:** an inventory of `Command::new` in the Rust implementation and the library that replaces each (gix for Git, the `cargo` library, hakoniwa for isolation).
-- **Track C, standalone runtime cutover:** owned by the Rust implementation slices in `AGENTS.md`, not by this design.
-
-The pieces the first version asked for map onto these plans:
-
-- **`goals/` (repo files):** A3.
-- **Event log:** A2, as `scarlett.event` in Scarlett's own Postgres.
-- **Planner, router and escalator:** A3 and A4, on top of the existing mode packs and dispatcher lanes.
-- **Outcome runner:** A3, hooked into the merge worker.
-- **Scoreboard and loop auditor:** A6 and A7.
-- **Protected core and holdout runner:** A5.
-
-**Language: Rust only.** No TypeScript, JavaScript or Python is added. Agents and model calls use `rig-core`, which is already in `rust/factory-turn`. YAML is parsed with `serde-saphyr`.
-
-**Sandbox.** The port's sandbox is Bubblewrap started as a program. Track B replaces it with `hakoniwa` (namespaces, Landlock, seccomp and limits as a library). A microVM backend (libkrun) stays the second backend for untrusted third-party code. In every backend the protected core is not mounted, the toolchain and the crate registry are read-only, and the network is closed except for the model endpoint.
-
-**No shell.** Scarlett never runs a shell and does not start external programs for a job a crate can do. Git goes through gix and Cargo through library crates. The port still starts outside programs in 46 places across 25 source files, not counting tests; Track B lists each one and its replacement. New outcome crates deny `std::process::Command::new` in `clippy.toml`.
-
-**Crates.** The roadmap's library map is the current list. Changes from the first version: `gix` replaces `git2`, the port's `reqwest` replaces `octocrab`, `chrono` replaces `jiff` (the port's choice), the port's own dispatcher replaces `tower` and `restate-sdk`, and `cargo_metadata` and `guppy` are dropped because both start `cargo metadata` as a program.
-
-**Cutover.** The Node Factory keeps running until the port meets the cutover definition of done in `AGENTS.md`. The outcome layer does not block cutover and does not depend on it.
+**Isolation.** Keep the trusted controller shell-free. Use `gix` for Git subject to Section 25. Keep compilers and tools in constrained workers, with the protected core outside their writable scope. The existing [Bubblewrap adapter](../../../crates/scarlett-runtime/src/sandbox/bwrap.rs) is distinct from the proposed `hakoniwa` and libkrun backends. A new backend must demonstrate isolation, resource limits and recovery before replacing an existing one.
 
 ## 20. Telemetry and data model
 
-One append-only event log plus three small tables is enough to compute every metric in this doc. Everything else is a query.
+**Current operator input.** `SCARLETT_GOALS_FILE` points to a JSON file matching the [goal types](../../../crates/scarlett-core/src/goals.rs). This illustrative target is not an approved budget or a measured baseline. Substitute the actual project ID and agreed start time.
 
-**Goals file** (`goals/<product>.yaml`, one per product)
+```json
+{
+  "objectives": [{
+    "id": "aws-delivery",
+    "factory_project_id": "aws-inventory",
+    "title": "Publish verified changes without manual help",
+    "since": "2026-12-27T00:00:00Z",
+    "key_results": [{
+      "id": "aws-unaided",
+      "metric": "cards_published_unaided",
+      "target_percent": 80
+    }]
+  }]
+}
+```
+
+**Proposed goals model** (`goals/<product>.yaml`, one per product). This is a design example, not an accepted configuration. Add fields only when their checks or limits are enforced.
 
 ```yaml
 product: example-rust-crate
@@ -1111,11 +1092,7 @@ objectives:
         check: { program: cargo, args: [bench, --bench, parse, --, --save-baseline, ci] }
 ```
 
-*(Example values only.)*
-
-**As built.** The first version is one JSON file, like the other operator files, described in `docs/operations.md` section 7. It holds only fields that change what Scarlett does: project, start time, metric and target. `budget`, `budget_share`, `domain`, `stretch` and `check` are added with the feature that enforces or runs them, so the file never states a limit that nothing applies.
-
-**Tables**
+**Proposed logical tables.** These sketches describe reporting needs, not migrations or the live event schema. Reuse existing records where they already carry the required facts.
 
 ```sql
 create table bead (
@@ -1247,38 +1224,51 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 ## 22. Build plan, in order
 
-*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the Rust implementation already exists, so the plan is now the roadmap's Track A. The order of work and its status live in one place, the roadmap's "Order of work" section. This section says what each plan delivers.*
+**First prove the existing path. Then port the workflow engine, close the feedback loop and distribute the work.** Keep the workstation usable at every step. Enforce spending, access and release limits from the first run. Research in Section 46 can inform each step but cannot waive its exit criteria.
 
-Record first, then protect the rules, then align spec and code, then close the outcome loop, then control and optimize. Each plan ships something that works alone, and is written in full just before it runs.
+| Order | Deliverable | Evidence required to advance |
+| --- | --- | --- |
+| 0. Baseline | Follow one AWS Inventory request from the UI through Rig, tools, independent verification and an authorized candidate branch. Record the exact parent, policy, costs and operator actions. | Reproduce the result in a fresh checkout. Reject a stale or invalid receipt. Interrupt and restart the run. Record gaps rather than counting manual recovery as autonomy. |
+| 1. Workflow port | Run one Cranky-style slice through the Scarlett-owned Fabro port on one workstation. Freeze the specification, implement, review, repair, certify and report. | Exercise both branches of a decision, a parallel join, retry exhaustion, cancellation and restart. Compare with the reference workflow. A duplicate delivery or lost acknowledgement must not duplicate a charge, publish or completion. |
+| 2. Feedback and verification | Apply Section 35 to every generation, including Scarlett's own code. Connect search, counterexamples, the digital twin and incremental builds to the repair loop. | A planted defect must fail the intended check. The repaired tree must pass independent checks and a clean rebuild. A worker cannot approve itself, weaken a gate or retrieve a private holdout. |
+| 3. Distributed scheduler | Place the same workflow across local CPUs and GPUs, then authorized low-cost cloud workers. Keep the engine's transition semantics unchanged. | Lose a worker mid-build, return a stale result and exhaust a budget. Show safe recovery, bounded costs and the same accepted result as the single-host run. |
+| 4. Continuous improvement | Tune routing, build reuse, search and scheduling on held-out work. Compare replacement engines only once the contract is stable. | Report accepted outcomes per dollar and integrations per hour separately. Keep or roll back each experiment on evidence. Demonstrate rollback before changing the live engine. |
 
-**Phase 0: Decisions (Lewis). Done 2026-12-23** for Section 25. The roadmap's own open decisions wait for Track B.
+**First scorecard.** For one project and fixed reporting window, count distinct cards first started in that window. Count a publication only with a matching run end by the cutoff. Count it as unaided only if no human action on the card occurred after first start through that publication. Retries do not add cards. A missing end earns no success; no starts means no percentage. In the [reporting fixture](../../../crates/scarlett-runtime/tests/flow/goals.rs), one unaided publish, one assisted publish and one unfinished card give **1 of 3**, not 1 of 2. Separately verify the evidence behind each publication.
 
-**A1: Flow report. Done.** `scarlett-flow` (`crates/scarlett-core/src/flow.rs`, `crates/scarlett-runtime/src/flow/`) reads `stage_history` and reports flow time, velocity, load, dwell per phase, flow efficiency (an upper bound) and the constraint. Merged in pull request 23, with a follow-up in pull request 29.
+**Completion of the outcome loop.** Retain the original deliverables: flow and event history (A1–A2), executable goals and per-merge measurements (A3), budgeted routing (A4), locked contracts and holdouts (A5), the daily report (A6) and measured improvement (A7). Lewis gets one daily report. Every integrated change links to its hypothesis, parent comparison and verdict, including inconclusive results. At least one improvement has a measured keep-or-rollback decision. Running more workers is not an exit criterion.
 
-**A2: Outcome events. Live, with follow-ups open.** `crates/scarlett-runtime/src/events/` adds the append-only `scarlett.event` table.
+### 22.1 Port Fabro workflows through Petri
 
-- [x] Stage moves recorded by a database trigger on `factory_board_items`, so the places that update it stay untouched. A malformed history never blocks a card write.
-- [x] Run start and end recorded at the one run choke point in `factory-dispatch-runtime.rs`, keyed by run so a retry never records twice
-- [x] Existing card history backfilled once, when the table is first created
-- [x] Model, tokens and cost on each run end. The rig stream reports each reply's usage at its end; the turn sums it. Cost is the catalog list price and is left empty when any reply had no price.
-- [x] Failure class on each run that ends before a model is called (`env_failure`) or is retired because its base branch moved (`merge_conflict`). A run stopped by shutdown is recorded as interrupted.
-- [x] Failure class on each run whose turn failed: `env_failure` when the provider was busy or down, `model_capability` for a failed repair or an exhausted turn budget
-- [x] An end event with outcome `unknown`, and no failure class, for each run whose provider outcome is unknown
-- [ ] Flow report reads run events, so efficiency stops being an upper bound
+**Decision: embed the engine, port the integration, keep Scarlett in charge.** In [Fabro `f4df4ee3`](https://github.com/fabro-sh/fabro/tree/f4df4ee328ed9b094a94a4b41c079d5d214c7b98/lib/components/fabro-petri), `fabro-petri` connects the application to Petri. `fabro-workflow` handles platform operations such as Git and pull requests; it is not the execution engine. Do not launch the Fabro server, shell out to its CLI or bring its SQLite store into Scarlett.
 
-**A3: Goals and key results.** `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. Hypothesis required on planned cards. Fixes broken links 1 and 2.
+Start with [Petri `6953f647`](https://github.com/lithoscomputer/petri/tree/6953f64718626bade77fe01238e3af5fce58494e), the revision in Fabro's lockfile. Pin the full Git revision and lock transitive dependencies. Check the clean, locked build, toolchain compatibility, dependency cost and license notices before adoption. Fabro is MIT; Petri declares MIT OR Apache-2.0. These are reference revisions, not a claim that Scarlett already builds against them.
 
-**A4: Tiered routing.** Tiers mapped onto mode packs, a phase-to-model table, escalation after a set number of failed tries, typed responses per failure class and a 5% exploring share. Every setting states a reason and a removal metric. Fixes broken links 6 and 7.
+| Responsibility | Library or reference | Scarlett implementation |
+| --- | --- | --- |
+| Assemble the runtime | [`petri-runtime`](https://github.com/lithoscomputer/petri/blob/6953f64718626bade77fe01238e3af5fce58494e/crates/core/runtime/src/lib.rs) | Create one proposed `scarlett-runtime::workflow::petri` adapter. Register only approved frontends, step kinds and executors. Avoid the all-components `petri` distribution and its default provider wiring. |
+| Admit the workflow | `petri-frontend-fabro`, `petri-frontend-attractor` and `petri-ir` | Read `workflow.toml`, the `.fabro` DOT graph and referenced prompts. Resolve and validate the entire bundle, including children, before admission with `Runtime::check`. Store the exact admitted graphs and digests. |
+| Decide and replay | [`petri-engine`](https://github.com/lithoscomputer/petri/blob/6953f64718626bade77fe01238e3af5fce58494e/crates/core/engine/src/lib.rs), exposed through `petri-runtime` | Use the pure event-to-state-and-commands transition for deterministic comparisons. Never run a second scheduler that independently decides which graph node fires. |
+| Start, resume and inspect | `petri-execution` and [Fabro's host adapter](https://github.com/fabro-sh/fabro/blob/f4df4ee328ed9b094a94a4b41c079d5d214c7b98/lib/components/fabro-petri/src/engine.rs) | Use `host::run_configured` for a new run and `host::resume_configured` for a continuation. Derive the reported outcome from committed records. Reattach the same controls and observers on resume. |
+| Persist and recover | `petri-store`, with `petri-testkit` for tests only | Implement `RunStore` and `RunLogs` over Scarlett's PostgreSQL transaction and ownership rules. Test the store contract before exposing a live workflow. |
+| Execute effects | `petri-attractor-steps` as the behavioral reference | Map permitted actions to Scarlett's model router, constrained workers, operator questions and protected verifier. Reject unknown actions, host hooks and unapproved scripts before execution. |
 
-**A5: Contracts and holdout checks.** Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only; protected paths for goals, gates and holdout tests. Fixes broken link 8.
+Keep Petri types behind the adapter. Put engine-independent run identity, action identity, input limits, decisions and terminal outcomes in [the core workflow module](../../../crates/scarlett-core/src/workflows/mod.rs). The API, Dioxus UI, ledger and future distributed scheduler consume Scarlett records, not Petri internals. A replacement engine must pass the same cases without changing those consumers.
 
-**A6: Daily scoreboard.** One report per day from A1 to A3 data, in the Section 21 format, with control limits before reacting to a metric.
+### 22.2 Conversion sequence and acceptance
 
-**A7: Improvement engine.** Weekly constraint pick, failure-class counts and a scaffolding removal experiment on a replay suite. Fixes broken link 5 together with A1's velocity.
+Each step depends on the preceding one. Start with one new, isolated slice, not a blanket rewrite of active workflows. These are planned checks, not results.
 
-**Track B (after cutover, except small fixes):** replace each program start in the port with its library, keeping every crate's replay fixtures passing.
+1. **Capture the reference behavior.** Pin Cranky's [verified-slice graph](https://github.com/lprior-repo/cranky-software-factory/blob/5c6b1af9b96fabd2db832d86e4e85de58eb8f84f/.fabro/workflows/verified-slice/workflow.fabro), manifest, prompts and inputs together. Record expected decisions, limits, tree identities and verdicts for success, rejected specification, failed verification, missing review and failed certification. Replay recorded replies without a second model bill or remote push. A reference trace is evidence of routing, not a certificate.
+2. **Compile and inspect without executing.** Add a versioned workflow source discriminator alongside [existing preflight](../../../crates/scarlett-server/src/api/factory-workflow-preflight.rs). Keep stored Scarlett JSON definitions on their current path. Translate reviewed CSF operations into typed steps rather than interpreting arbitrary shell text. Reject a missing prompt, changed script, unbounded loop or unknown capability with a source location and no run, spend or worker allocation. Editing a prompt after admission must not change an in-flight run.
+3. **Prove the PostgreSQL boundary.** Add an engine version, admitted bundle reference and ordered records keyed by project, run, log and sequence. Reuse [workflow leases](../../../crates/scarlett-runtime/src/pg/workflow_execution_lease.rs) and [checkpoint fences](../../../crates/scarlett-runtime/src/pg/workflow_run_checkpoints.rs). Commit each authorized effect intent with its transition. Derive UI checkpoints from the log, never the reverse. Test two writers, duplicate append, stale generation, crash before the first invocation, lost acknowledgement and interrupted storage. A storage failure must not turn into a successful or failed business verdict.
+4. **Run the verification loop on one host.** Preflight a committed slice, draft TLA+ and Veil specifications, run the specification gates, obtain independent review and freeze the reviewed tree. Implement and self-review, then verify. Run both independent review branches against the same verified tree. Join by branch identity, not reply count. Missing verdicts wait within limits; rejection returns to repair. A repaired tree invalidates prior reviews. Only certification of the exact reviewed tree can complete the run. Prove that two replies from one reviewer, a changed tree or an exhausted retry budget cannot certify.
+5. **Integrate the operator surface.** Route new opted-in graphs at the [workflow execution boundary](../../../crates/scarlett-server/src/api/factory-scarlett-api-workflows-execution.rs), beside the [dynamic runner](../../../crates/scarlett-server/src/api/factory-workflow-dynamic-run.rs). Keep existing processor start, resume, restart and time-travel semantics. Project committed events into run detail, lists and streams. From the UI, pause, reconnect, resume and cancel across a server restart. Verify the API and UI agree on the last committed step and terminal result. A read-only replay must never invoke a tool.
+6. **Convert a real existing-repository change.** Use Cranky's [AWS Inventory workflow](https://github.com/lprior-repo/cranky-software-factory/blob/5c6b1af9b96fabd2db832d86e4e85de58eb8f84f/.fabro/workflows/aws-inventory/workflow.fabro) with a pinned Bead, brief, base tree, reviewed catalog and toolchain. Preserve `csf repo` scope checks and independent certification. Compare the reference and candidate on the same recorded inputs, then run one authorized live candidate in isolation. Recheck from a fresh checkout. Report elapsed time, total cost, interventions and verdict separately. Certification does not authorize a push or merge.
 
-- *Exit for the whole plan:* Lewis gets one daily report, every merged card has an outcome change and a verdict, and one improvement experiment has a measured result kept or rolled back.
+**Cutover and rollback.** Use additive storage changes and select the engine per workflow version at admission. Shadow runs consume recorded inputs and cannot dispatch effects. Enable new starts for one approved workflow only after reference traces, fault cases, evidence checks and the Section 39 performance budgets pass. Stop new admissions on a mismatch, unexplained charge or recovery failure. Route compatible new requests back to the incumbent; hold unsupported requests explicitly. Drain or recover existing runs on their pinned version. Never reinterpret a Petri journal as a legacy checkpoint or reissue an uncertain write. Retain the old reader and artifacts until recovery and rollback have both been demonstrated.
+
+**Boundary for the next layer.** Petri determines which graph actions are ready. Scarlett's scheduler decides where authorized actions run and how much they may spend. Prove this split first with a single local worker and bounded queues. Then repeat the same loss, duplicate and stale-result cases across local machines and approved cloud workers under Section 40.
 
 ## 23. Anti-patterns and dysfunction checklist
 
@@ -1357,7 +1347,7 @@ Check this list at every weekly review. Each item is a dysfunction the book name
 
 ## 25. Decisions for Lewis
 
-Lewis accepted these on 2026-12-23: every default below stands, except the first objective and the Git library, which are written out as decided.
+Lewis accepted the original defaults on 2026-12-23. The 2026-12-27 decisions below clarify autonomy, engine selection and cost. These are design decisions, not a record of which features are running.
 
 - [x] **Tier map.** Which models are cheap, mid and smart? *Default:* local GPU lane models are cheap, Luna is mid, Sol or Astro is smart.
 - [x] **First objective.** AWS Inventory cards reach a verified publish without manual help. *Key result:* the share of started cards that do. A run with no recorded end counts as a failure. The correctness, performance and code-economy goals follow once this one is measured.
@@ -1375,11 +1365,13 @@ Lewis accepted these on 2026-12-23: every default below stands, except the first
 * [x] **Protected paths.** Where does the core live? *Default:* its own repository, outside the agents' sandbox root.
 * [x] **Exploring share.** *Default:* 5% of beads routed to a cheaper or newer configuration.
 
-- [x] **Who builds the Rust factory.** *Default:* the current factory builds it lane by lane as its first Rust product, and is deleted at cutover.
+- [x] **Who builds the Rust factory.** Scarlett develops its own improvements under the incumbent's controls. Retire a superseded implementation only after a verified cutover and an agreed rollback window.
 - [x] **Web UI.** Retain the native Dioxus interface, central chat and interactive run inspection alongside reports and the CLI (Sections 27 and 43).
 
 * [x] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
-* [x] **Durable execution.** Restate, or `tower` stations over Postgres only? *Default:* a one-day Restate spike before the scheduler is planned. Adopt it if a killed worker resumes a bead with no duplicate events.
+* [x] **Durable execution (updated 2026-12-27).** Port Fabro's workflow behavior into Scarlett first, with a compatible alternative if necessary. This supersedes the Restate-first spike. Decide between a dedicated native engine and a qualified Velvet runtime later, against Section 19's contract.
+* [x] **Autonomy.** Once Lewis accepts intent, constraints and budget, Scarlett may redesign, implement, test, repair and integrate products within delegated release policy. It may develop improvements to itself, but the incumbent controls evaluation and Lewis approves promotion of Scarlett changes. No worker may grant itself authority.
+* [x] **Cost.** Use the least expensive eligible method that delivers independently accepted work. This applies before distributed scheduling, not just after it.
 
 ## 26. Two independent engineering objectives
 
@@ -1401,6 +1393,8 @@ One persistent conversation is Lewis's entry point across factories. It should a
 Clarity conducts a resumable interview by voice or text. Challenge ambiguous goals, ask for counterexamples, surface conflicting requirements and read back consequential choices. A transcription mistake must be correctable before it becomes an instruction. Keep private interview material out of worker prompts unless it is needed and authorized.
 
 The handoff is a validated specification, executable key results, unresolved decisions and a dependency graph of Beads. Link each bead to a clause and its acceptance check. Replaying the same interview must not create duplicate work. Routine delivery can continue unattended within factory policy; changes to intent, authority or budget return to Lewis.
+
+Before accepting a specification, ask what must never happen, what failure looks like, which workloads matter, what the hardware and spending limits are, and what evidence would convince Lewis the product works. Walk through at least one conflicting requirement or failure scenario where one exists. Read back the tradeoff and record the decision. Block only the work affected by unresolved choices. Once agreed, do not ask Lewis to make routine implementation decisions.
 
 ## 28. Collective machine intelligence
 
@@ -1442,6 +1436,10 @@ Each reusable result declares its inputs and the conditions under which it remai
 
 Continuously compare sampled incremental results with clean runs. A mismatch stops reuse for the affected class and preserves the smallest reproducing input. Measure net time saved after lookup, validation, invalidation and storage costs.
 
+**Build feedback for coding agents.** Keep a warm, isolated workspace per compatible worker. Use the dependency graph to schedule the smallest decisive check after each edit, share immutable outputs across workers and cancel obsolete speculative work. Run independent checks concurrently within reserved capacity. A predicted test selection may change the order of checks, never the required set. Before certification, compare the candidate with a clean build under the pinned toolchain.
+
+Evaluate early compiler diagnostics and targeted rollback inspired by [Trellis](https://arxiv.org/abs/2605.15238), and environment reuse inspired by [MEnvAgent](https://arxiv.org/abs/2601.22859). The former studied C/C++ and TypeScript; the latter measured environment construction. Neither establishes a Rust build speedup. Replay identical Rust edits with cold, warm and shared builds. Report setup time, median and p95 time to first useful diagnostic, time to passing tests, time to independent acceptance, wasted work and total cost. Adopt predictive compilation only if it beats simple reuse after misses and contention.
+
 ## 33. Mathematical software analysis
 
 Use mathematics to answer concrete engineering questions. Graph cuts and spectral methods can suggest boundaries; abstract interpretation can bound effects; type constraints can rule out invalid candidates; queueing models can predict congestion. Explore equality saturation only where the permitted rewrites preserve the relevant semantics, including overflow and observable effects.
@@ -1471,6 +1469,17 @@ Give the builder useful constraints before it spends a full generation on an inv
 
 Progress from the cheapest discriminating check to the required independent gates. Use minimized counterexamples to guide repairs without disclosing private holdouts. If the same tree produces the same diagnostic, change the investigation rather than buying the same answer again. Measure time to rejection, repairs per acceptance and defects that escape early checks.
 
+**Every generated change gets a feedback loop.** This includes repairs, generated tests, workflow definitions and changes to Scarlett itself. A self-review can reject a candidate; it can never certify one.
+
+1. **Specify before coding.** Freeze the intent, examples, counterexamples, architecture boundaries, resource limits and acceptance clauses. Define the TLA+ transitions, invariants, progress assumptions and failure cases for stateful behavior. Identify proof obligations and observable Rust counterparts before implementation. Require a machine-checkable contract for each component and a recorded, independently reviewed reason for any gap in formal coverage.
+2. **Generate and self-review.** Retrieve the relevant contracts, callers, past failures and evidence through Section 30. The author compares the actual diff with each clause, identifies assumptions and omitted paths, and tries to falsify the change. Record findings against the tree under review. A repair starts a new review and invalidates affected evidence.
+3. **Check the implementation.** Run focused compiler and unit checks first. Use Verus for deductive obligations, Flux for refinement constraints and Kani for bounded Rust behavior. Compare reachable model transitions with production Rust in the stated domain. Record trusted assumptions, tool versions, bounds and unexamined cases. A model check or bounded pass does not establish universal correctness.
+4. **Challenge the result.** Run property-based tests, coverage-guided fuzzing and mutation testing. Include integration and end-to-end tests with real adapters, plus the Section 44 digital twin. Use Loom for relevant interleavings and Miri for applicable memory checks. Preserve minimized failures. A surviving relevant mutant requires a stronger test or independent evidence of equivalence.
+5. **Repair or stop.** Classify each failure and return the smallest permitted diagnostic. Store new counterexamples with revision, scope and invalidation rules. Search those findings before retrying. Change strategy, escalate or stop when progress stalls, a contract is disputed or the budget runs out. Never relax a requirement to make a retry pass.
+6. **Certify independently.** A separate reviewer challenges the evidence. The protected evaluator checks every required clause against the exact candidate, parent, policy and toolchain. Missing tools, empty required runs, stale evidence and unresolved failures block acceptance. Revalidate after integration. Only an authorized publisher may act on a valid verdict.
+
+For the runtime itself, start with a stale completion arriving after reassignment. Specify why it cannot advance the workflow, charge twice or publish. Demonstrate the implementation rejects it, then deliberately remove the generation check in an isolated mutant and show that the corresponding gate fails. Keep that counterexample for every future engine.
+
 ## 36. Mathematical work partitioning
 
 Partition by shared effects and dependencies, not directory names alone. Weight edges by observed edit conflicts, invalidation cost, repeated compilation, shared context and critical-path delay. Compare simple ownership rules with graph coloring, minimum cuts and hypergraph partitioning.
@@ -1495,6 +1504,10 @@ Compare critical-path scheduling, HEFT, min-cost flow and constraint solving bef
 
 Retain Rig at the provider boundary and use Billion Token Router for eligible model selection. Scarlett owns permissions, task budgets, evidence and escalation. Distinguish an advertised deal from actual cost. Charge retries, rejected attempts, speculative branches and review to the same work-item ledger; keep unknown charges visible.
 
+**Minimize cost per accepted outcome from day one.** First ask whether deterministic Rust, an existing proof or a cached compatible result can answer the question without inference. For the remaining work, filter by permissions, context, capability, reviewer independence, deadline and budget. Compare local small models, stronger local models, low-cost hosted inference and premium reasoning by observed success and total expected cost, including repair, queueing and verification. A cheap token rate is not a cheap outcome. Escalate on evidence, not by default.
+
+Reserve the maximum authorized spend for an attempt before dispatch. Reconcile actual usage, release the unused reservation and retain an unresolved charge until accounted for. Never treat local electricity, cloud startup, idle rental, storage or data transfer as free. If no eligible route fits, pause the affected work rather than silently choosing a premium provider or weakening review.
+
 Test prefix caching, continuous batching, speculative decoding and separate prefill and decode pools where the backend supports them. Reuse model state only across compatible model weights, tokenizer, template, prefix, cache format and authorization scope. External sellers receive only approved material. Never assume a hosted provider exposes reusable internal state.
 
 For 100 requests sharing 50,000 input tokens, the naive input is five million tokens. Measure actual prefill avoided, cache memory, queue delay, generation time and accepted outcomes. Do not infer a hundredfold speedup or billing reduction from prefix identity.
@@ -1507,13 +1520,19 @@ Keep control messages small: identity, generation, authorized reference, length,
 
 At 100 Gbps, one decimal megabyte takes 80 microseconds of ideal serialization time. Measure actual end-to-end latency, copies, contention, CPU cost and useful throughput. A faster link earns adoption only when it improves the workload after authorization, validation and recovery costs.
 
+**Measure the hardware limit before optimizing the Rust kernel.** For a fixed workload, measure sustainable CPU, memory, storage, network and GPU capacity on the actual host. Estimate each resource's ceiling by dividing capacity by demand per operation. The lowest applicable ceiling bounds throughput under those assumptions. Report the assumptions and compare with observed throughput. Do not compare an in-memory transition with a durably acknowledged workflow.
+
+Measure cycles, instructions, cache misses, allocations and bytes copied per transition; track memory bandwidth, shard contention, journal flush latency, queue tails and worker utilization under load. Compare steady state, bursts and recovery. Try changes to layout, batching, locality or NUMA placement one at a time. Keep an optimization only when it improves the stated bottleneck without breaking latency, fairness, durability or correctness budgets.
+
 ## 40. Distributed runtime and heterogeneous compute
 
 **The full functional workflow must remain usable on Lewis's workstation.** Local execution is a supported deployment, not a simulation of the cluster. Additional laptops, GPU hosts and specialized nodes expand capacity; they must not be needed for correctness.
 
 Workers advertise capabilities and limits. Grant work against a pinned parent, generation and bounded resource reservation. Isolate mutable state, verify returned artifacts independently and retain a single publication authority per target. A machine that sleeps, disconnects or returns late cannot spend the same reservation twice or publish a superseded result.
 
-Progress from one host to intermittent laptops, dedicated nodes and then specialized infrastructure. Compare identical workloads at each step. Treat 100 and 400 agents as scale experiments, not established capacity or minimum hardware requirements.
+**Build the distributed scheduler after the single-host workflow and recovery checks pass.** Start with local CPU and GPU workers, then other machines Lewis owns, then explicitly authorized low-cost cloud instances. Schedule compilation, proof checking, testing and inference independently. A worker advertises toolchains, CPU, RAM, VRAM, disk, locality, trust scope, availability and price. Reject infeasible placements before ranking eligible ones by expected cost and completion time.
+
+For cloud work, include provisioning, transfer, interruption and teardown in the estimate. Enforce spending ceilings, expiry and automatic shutdown. A rental may receive only authorized inputs, never publication credentials or private evaluator data. On loss, reconcile effects and outstanding costs before redispatch. Compare against the workstation on identical workloads. Treat 100 and 400 agents as scale experiments, not established capacity or minimum hardware requirements.
 
 ## 41. Scientific experimentation and causal attribution
 
@@ -1529,6 +1548,8 @@ For example, compare retrieval strategies and model tiers independently and toge
 
 The incumbent controls the evaluator, private holdouts, release credentials and rollback. A candidate cannot change its own acceptance criteria. Run both versions on identical events with only the incumbent producing external effects. Require independent evidence and Lewis's approval before promoting changes to Scarlett itself. Record confirmed, partial, refuted and inconclusive results.
 
+**Hill climbing.** Select one measured constraint and one proposed change to retrieval, routing, decomposition, compilation, verification scheduling or runtime code. Freeze the workload, cost ceiling, primary metric, guardrails and rollback rule before the trial. Tune on development cases, then compare the candidate and incumbent on unseen work. Reject regressions in required behavior, evidence quality or resource limits. Keep the incumbent on inconclusive results. Record losing experiments so other workers do not repeat them. Recheck promoted changes on live outcomes and roll back when a guardrail trips.
+
 ## 43. Interactive execution observatory
 
 A board card opens a resizable side panel that expands to a full workspace. Show the goal, bead, attempt, model, elapsed time, cost and current blocker. Keep proposals, queued work, running processes, completed turns, verified candidates and integrated changes visibly distinct.
@@ -1540,6 +1561,8 @@ Keep the trusted core's no-shell rule. A real interactive terminal requires a se
 ## 44. Reliability, recovery and deterministic simulation
 
 Model time, randomness, network delivery, worker outcomes and external acknowledgments as controllable inputs. Record enough to reproduce a failing schedule and reduce it to a regression case. Replay historical workloads against proposed schedulers without repeating external writes.
+
+**The digital twin runs production decision code.** Substitute controllable clocks, storage, networks, providers and workers at the boundaries. An independent model predicts allowed decisions and effects. Compare the twin with a real isolated deployment on the same scenario, including a process kill between an external write and its acknowledgement. Check durable state, effect identities, charges and operator-visible results after restart. Save the build, workflow digest, seed, ordered inputs, fault schedule and smallest reproducer. Any divergence blocks the affected claim until explained and retested.
 
 Exercise duplicated messages, expired leases, lost acknowledgments, stale Git parents, verifier outages, interrupted writes, exhausted budgets and machines disappearing mid-run. Check that no stale candidate publishes, no effect is charged twice, no unverified output gains authority and recoverable work eventually resumes under stated progress assumptions.
 
@@ -1557,7 +1580,7 @@ Treat reductions in repeated prefill, irrelevant context, duplicate builds, netw
 
 ## 46. Research roadmap and promotion criteria
 
-**First establish that the existing factory works.** This extension authorizes planning, not a rollout. Start with an evidence inventory against the original Mastra workflows and v4 contracts. Separate implemented and verified behavior from disconnected paths, historical evidence, missing checks and superseded decisions.
+**Section 22 sets delivery order.** This table orders research experiments, not dependencies for the first workflow port or basic worker scheduling. Start with an evidence inventory against the original Mastra workflows and v4 contracts. Separate implemented and verified behavior from disconnected paths, historical evidence, missing checks and superseded decisions. A promising research result alone does not authorize rollout.
 
 | Order | Research program | Evidence required to advance |
 | --- | --- | --- |

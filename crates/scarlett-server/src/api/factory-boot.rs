@@ -42,6 +42,9 @@ pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
     crate::units::factory_router::ensure_github_project_schema(pool)
         .await
         .map_err(boot_error)?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(pool)
+        .await
+        .map_err(boot_error)?;
     scarlett_runtime::pg::workflow_schema::ensure_state_base_index_in(pool, "public")
         .await
         .map_err(boot_error)?;
@@ -120,6 +123,12 @@ mod tests {
         assert_eq!(tables, expected);
 
         initialize(&pool).await?;
+        let engine_events_exists: bool = sqlx::query_scalar(
+            "SELECT to_regclass('public.scarlett_workflow_engine_events') IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert!(engine_events_exists);
         Ok(())
     }
 }

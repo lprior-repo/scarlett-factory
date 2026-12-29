@@ -1,10 +1,22 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
 use super::{Execution, invoke_agent, invoke_tool};
+use scarlett_core::contracts::workflow_recovery::{
+    MAX_TIMER_DELAY_MS, timer_duration_from_ms, timer_duration_until,
+};
+
+async fn sleep_bounded(mut duration: Duration) {
+    let maximum = Duration::from_millis(MAX_TIMER_DELAY_MS as u64);
+    while duration > maximum {
+        tokio::time::sleep(maximum).await;
+        duration -= maximum;
+    }
+    tokio::time::sleep(duration).await;
+}
 
 impl Execution<'_> {
     pub(super) async fn run_graph(
@@ -19,7 +31,7 @@ impl Execution<'_> {
         Ok(previous)
     }
 
-    fn run_entry<'a>(
+    pub(super) fn run_entry<'a>(
         &'a mut self,
         entry: &'a Value,
         input: Value,
@@ -118,11 +130,9 @@ impl Execution<'_> {
                         .get("duration")
                         .and_then(Value::as_f64)
                         .ok_or_else(|| step_error(id, "Sleep duration is not a number"))?;
-                    let duration =
-                        Duration::try_from_secs_f64(duration / 1000.0).map_err(|_| {
-                            step_error(id, "Sleep duration is outside the supported range")
-                        })?;
-                    tokio::time::sleep(duration).await;
+                    let duration = timer_duration_from_ms(duration)
+                        .map_err(|error| step_error(id, &error.to_string()))?;
+                    sleep_bounded(duration).await;
                     Ok(input)
                 }
                 Some("sleepUntil") => {
@@ -131,17 +141,9 @@ impl Execution<'_> {
                         .get("date")
                         .and_then(Value::as_str)
                         .ok_or_else(|| step_error(id, "sleepUntil requires an ISO date"))?;
-                    let at = DateTime::parse_from_rfc3339(date).map_err(|error| {
-                        step_error(id, &format!("Invalid sleepUntil date: {error}"))
-                    })?;
-                    let now = Utc::now();
-                    if at > now {
-                        let duration = at
-                            .signed_duration_since(now)
-                            .to_std()
-                            .map_err(|error| step_error(id, &error.to_string()))?;
-                        tokio::time::sleep(duration).await;
-                    }
+                    let duration = timer_duration_until(date, Utc::now())
+                        .map_err(|error| step_error(id, &error.to_string()))?;
+                    sleep_bounded(duration).await;
                     Ok(input)
                 }
                 Some("parallel") => self.run_parallel(entry, input).await,
@@ -165,7 +167,7 @@ impl Execution<'_> {
             .as_array()
             .ok_or_else(|| step_error("parallel", "Parallel steps must be an array"))?;
         let mut outputs = Map::new();
-        let mut failures = Vec::new();
+        let mut failure = None;
         for batch in scarlett_core::workflows::execution_batches(children, None) {
             let mut tasks = Vec::with_capacity(batch.len());
             for child in batch {
@@ -183,12 +185,13 @@ impl Execution<'_> {
                     Ok(output) => {
                         outputs.insert(id, output);
                     }
-                    Err(error) => failures.push(error),
+                    Err(error) if failure.is_none() => failure = Some(error),
+                    Err(_) => {}
                 }
                 self.merge_branch(branch);
             }
         }
-        if let Some(error) = failures.into_iter().next() {
+        if let Some(error) = failure {
             return Err(error);
         }
         let output = Value::Object(outputs);
@@ -215,19 +218,18 @@ impl Execution<'_> {
                     (result, branch)
                 });
             }
-            let mut batch_values = Vec::with_capacity(batch.len());
-            let mut failures = Vec::new();
+            let mut failure = None;
             for (result, branch) in join_all(tasks).await {
                 match result {
-                    Ok(value) => batch_values.push(value),
-                    Err(error) => failures.push(error),
+                    Ok(value) => values.push(value),
+                    Err(error) if failure.is_none() => failure = Some(error),
+                    Err(_) => {}
                 }
                 self.merge_branch(branch);
             }
-            if let Some(error) = failures.into_iter().next() {
+            if let Some(error) = failure {
                 return Err(error);
             }
-            values.extend(batch_values);
         }
         let output = Value::Array(values);
         Ok(output)
@@ -296,209 +298,26 @@ impl Execution<'_> {
 
     fn map(&self, entry: &Value, input: &Value) -> Result<Value, Value> {
         let id = entry.get("id").and_then(Value::as_str).unwrap_or("mapping");
-        let raw = entry
-            .get("mapConfig")
-            .ok_or_else(|| step_error(id, "Mapping has no mapConfig"))?;
-        let Value::String(text) = raw else {
-            return Err(step_error(id, "mapConfig must be a JSON-encoded object"));
+        let context = scarlett_core::workflows::Evaluation {
+            init_data: &self.init_data,
+            state: &self.state,
+            request_context: &self.request_context,
+            step_results: &self.step_results,
         };
-        let map_config = serde_json::from_str::<Value>(text)
-            .map_err(|error| step_error(id, &format!("Invalid mapConfig JSON: {error}")))?;
-        let config = map_config
-            .as_object()
-            .ok_or_else(|| step_error(id, "mapConfig must decode to an object"))?;
-        let mut mapped = Map::with_capacity(config.len());
-        for (field, source) in config {
-            mapped.insert(
-                field.clone(),
-                self.map_source(source, input)
-                    .map_err(|error| step_error(id, &error))?,
-            );
-        }
-        Ok(Value::Object(mapped))
-    }
-
-    fn map_source(&self, source: &Value, input: &Value) -> Result<Value, String> {
-        if let Some(value) = source.get("value") {
-            return Ok(value.clone());
-        }
-        if let Some(path) = source.get("requestContextPath").and_then(Value::as_str) {
-            return mapping_path(Some(&self.request_context), path, "request context");
-        }
-        if let Some(path) = source.get("path").and_then(Value::as_str) {
-            if source.get("initData").and_then(Value::as_bool) == Some(true) {
-                return mapping_path(Some(&self.init_data), path, "workflow input");
-            }
-            if let Some(step) = source.get("step") {
-                let ids: Vec<&str> = match step {
-                    Value::String(id) => vec![id.as_str()],
-                    Value::Array(ids) if ids.iter().all(Value::is_string) => {
-                        ids.iter().filter_map(Value::as_str).collect()
-                    }
-                    Value::Array(_) => {
-                        return Err("Step mapping source ids must all be strings".to_owned());
-                    }
-                    _ => {
-                        return Err(
-                            "Step mapping source must be a step id or array of ids".to_owned()
-                        );
-                    }
-                };
-                let Some(id) = ids.into_iter().find(|id| {
-                    self.step_results
-                        .get(*id)
-                        .is_some_and(|result| !result.is_null())
-                }) else {
-                    return Err("No referenced step has produced a result".to_owned());
-                };
-                return mapping_path(self.step_results.get(id), path, "step result");
-            }
-            return Err("Path mapping must select initData or a preceding step".to_owned());
-        }
-        if source.get("initData").is_some()
-            && source.get("initData").and_then(Value::as_bool) != Some(true)
-        {
-            return Err("initData mapping source must be the boolean true".to_owned());
-        }
-        if let Some(template) = source.get("template").and_then(Value::as_str) {
-            return self.render_template(template, input);
-        }
-        Err("Unknown mapping source".to_owned())
-    }
-
-    fn render_template(&self, template: &str, input: &Value) -> Result<Value, String> {
-        let empty = Map::new();
-        let request_context = self.request_context.as_object().unwrap_or(&empty);
-        scarlett_core::contracts::workflow_mapping_template::resolve_template(
-            template,
-            scarlett_core::contracts::workflow_mapping_template::TemplateContext {
-                input_data: Some(input),
-                init_data: Some(&self.init_data),
-                state: Some(&self.state),
-                request_context,
-            },
-            &self.step_results,
-        )
-        .map(Value::String)
-        .map_err(|error| error.to_string())
+        scarlett_core::workflows::mapping::evaluate(context, entry, input)
+            .map_err(|error| step_error(id, &error))
     }
 
     fn evaluate_predicate(&self, predicate: &Value, input: &Value) -> Result<bool, Value> {
-        let op = predicate
-            .get("op")
-            .and_then(Value::as_str)
-            .ok_or_else(|| step_error("predicate", "Predicate has no operator"))?;
-        match op {
-            "and" | "or" => {
-                let args = predicate["args"]
-                    .as_array()
-                    .ok_or_else(|| step_error("predicate", "Predicate args must be an array"))?;
-                let mut result = op == "and";
-                for arg in args {
-                    let current = self.evaluate_predicate(arg, input)?;
-                    result = if op == "and" {
-                        result && current
-                    } else {
-                        result || current
-                    };
-                }
-                Ok(result)
-            }
-            "not" => Ok(!self.evaluate_predicate(&predicate["arg"], input)?),
-            "exists" | "notExists" => {
-                let path = predicate
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| step_error("predicate", "Predicate path is missing"))?;
-                let exists = self.predicate_path(path, input).is_some();
-                Ok(if op == "exists" { exists } else { !exists })
-            }
-            "truthy" | "falsy" => {
-                let value = self.predicate_operand(predicate.get("value"), input);
-                let truth = value.as_ref().is_some_and(js_truthy);
-                Ok(if op == "truthy" { truth } else { !truth })
-            }
-            "in" | "notIn" => {
-                let value = self
-                    .predicate_operand(predicate.get("value"), input)
-                    .unwrap_or(Value::Null);
-                let found = predicate["set"]
-                    .as_array()
-                    .is_some_and(|set| set.contains(&value));
-                Ok(if op == "in" { found } else { !found })
-            }
-            "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => {
-                let left = predicate
-                    .get("left")
-                    .and_then(|item| self.predicate_operand(Some(item), input))
-                    .unwrap_or(Value::Null);
-                let right = predicate
-                    .get("right")
-                    .and_then(|item| self.predicate_operand(Some(item), input))
-                    .unwrap_or(Value::Null);
-                let ordering = compare_values(&left, &right);
-                Ok(match op {
-                    "eq" => left == right,
-                    "ne" => left != right,
-                    "lt" => ordering == Some(std::cmp::Ordering::Less),
-                    "lte" => matches!(
-                        ordering,
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    ),
-                    "gt" => ordering == Some(std::cmp::Ordering::Greater),
-                    "gte" => matches!(
-                        ordering,
-                        Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
-                    ),
-                    _ => false,
-                })
-            }
-            _ => Err(step_error(
-                "predicate",
-                &format!("Unsupported predicate operator {op}"),
-            )),
-        }
+        let context = scarlett_core::workflows::Evaluation {
+            init_data: &self.init_data,
+            state: &self.state,
+            request_context: &self.request_context,
+            step_results: &self.step_results,
+        };
+        scarlett_core::workflows::predicate::evaluate(context, predicate, input)
+            .map_err(|error| step_error("predicate", &error))
     }
-
-    fn predicate_operand(&self, operand: Option<&Value>, input: &Value) -> Option<Value> {
-        let operand = operand?;
-        if let Some(path) = operand.get("path").and_then(Value::as_str) {
-            self.predicate_path(path, input)
-        } else {
-            operand.get("literal").cloned()
-        }
-    }
-
-    fn predicate_path(&self, path: &str, input: &Value) -> Option<Value> {
-        let (namespace, rest) = path.split_once('.').map_or((path, ""), |pair| pair);
-        match namespace {
-            "initData" => predicate_path_value(Some(&self.init_data), rest),
-            "inputData" => predicate_path_value(Some(input), rest),
-            "state" => predicate_path_value(Some(&self.state), rest),
-            "requestContext" => predicate_path_value(Some(&self.request_context), rest),
-            "stepResults" => {
-                let (id, rest) = rest.split_once('.').map_or((rest, ""), |pair| pair);
-                predicate_path_value(self.step_results.get(id), rest)
-            }
-            _ => None,
-        }
-    }
-}
-
-fn mapping_path(root: Option<&Value>, path: &str, label: &str) -> Result<Value, String> {
-    let value = scarlett_core::contracts::workflow_mapping_template::traverse_mapping_path(
-        root, path, label,
-    )
-    .map_err(|error| error.to_string())?
-    .ok_or_else(|| format!("Path {path} is missing from {label}"))?;
-    Ok(match value {
-        scarlett_core::contracts::workflow_mapping_template::MappingValue::Borrowed(value) => {
-            value.clone()
-        }
-        scarlett_core::contracts::workflow_mapping_template::MappingValue::ArrayLength(length) => {
-            json!(length)
-        }
-    })
 }
 
 fn step_id(entry: &Value) -> &str {
@@ -514,33 +333,20 @@ fn step_id(entry: &Value) -> &str {
         .unwrap_or("unknown")
 }
 
-fn predicate_path_value(root: Option<&Value>, path: &str) -> Option<Value> {
-    let value = scarlett_core::contracts::workflow_mapping_template::traverse_mapping_path(
-        root,
-        path,
-        "predicate",
-    )
-    .ok()??;
-    Some(match value {
-        scarlett_core::contracts::workflow_mapping_template::MappingValue::Borrowed(value) => {
-            value.clone()
-        }
-        scarlett_core::contracts::workflow_mapping_template::MappingValue::ArrayLength(length) => {
-            json!(length)
-        }
-    })
-}
-
-use scarlett_core::domain::js_text::js_truthy;
-
-fn compare_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
-    match (left, right) {
-        (Value::Number(left), Value::Number(right)) => left.as_f64()?.partial_cmp(&right.as_f64()?),
-        (Value::String(left), Value::String(right)) => Some(left.cmp(right)),
-        _ => None,
-    }
-}
-
 fn step_error(id: &str, message: &str) -> Value {
     json!({"message": message, "stepId": id})
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::{MAX_TIMER_DELAY_MS, sleep_bounded};
+    use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_sleep_preserves_remainder_across_chunks() {
+        let wait = Duration::from_millis(MAX_TIMER_DELAY_MS as u64 + 10);
+        let started = tokio::time::Instant::now();
+        sleep_bounded(wait).await;
+        assert_eq!(started.elapsed(), wait);
+    }
 }

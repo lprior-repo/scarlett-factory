@@ -445,6 +445,57 @@ async fn checkpoint_rejects_stale_generation_fence() -> Result<(), Box<dyn std::
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
+async fn checkpoint_rejects_unfenced_writes_to_engine_pinned_runs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = support::pool().await?;
+    let header =
+        json!({"status": "running", "scarlettEngine": "scarlett-v1", "marker": "original"});
+    let steps = Map::from_iter([("new".to_owned(), json!({"v": 9}))]);
+    for (label, status) in [("running", "running"), ("canceled", "canceled")] {
+        let id = run_id(label);
+        seed_run(&pool, "checkpoint-pinned", &id, 3, false, status).await?;
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_runs SET header = $3 WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind("checkpoint-pinned")
+        .bind(&id)
+        .bind(sqlx::types::Json(&header))
+        .execute(&pool)
+        .await?;
+        let incoming = json!({"status": "running", "marker": "replacement"});
+        let write = request("checkpoint-pinned", &id, &incoming, &steps);
+        assert!(matches!(
+            write_workflow_run_checkpoint(&pool, write).await,
+            Err(WorkflowRunCheckpointError::PinnedRunRequiresFence)
+        ));
+        let row = sqlx::query(
+            "SELECT \"lastSeq\", status, header FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind("checkpoint-pinned")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row.try_get::<i32, _>("lastSeq")?, 3);
+        assert_eq!(row.try_get::<String, _>("status")?, status);
+        assert_eq!(row.try_get::<Value, _>("header")?, header);
+        remove_run(&pool, "checkpoint-pinned", &id).await?;
+    }
+    let legacy_id = run_id("legacy-unfenced");
+    seed_run(&pool, "checkpoint-pinned", &legacy_id, 3, false, "running").await?;
+    let legacy_header = json!({"status": "running", "__scarlettNativeProcessor": true});
+    let legacy_write = request("checkpoint-pinned", &legacy_id, &legacy_header, &steps);
+    assert!(
+        write_workflow_run_checkpoint(&pool, legacy_write)
+            .await?
+            .is_some()
+    );
+    remove_run(&pool, "checkpoint-pinned", &legacy_id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
 async fn checkpoint_persists_json_null_as_a_state_payload() -> Result<(), Box<dyn std::error::Error>>
 {
     let pool = support::pool().await?;
@@ -498,5 +549,212 @@ async fn checkpoint_persists_json_null_as_a_state_payload() -> Result<(), Box<dy
         Some(Value::Null)
     );
     remove_run(&pool, "checkpoint-null", &id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn checkpoint_self_base_first_write_preserves_history_for_later_writes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = support::pool().await?;
+    let id = run_id("self-base");
+    seed_run(&pool, "checkpoint-self", &id, 2, false, "running").await?;
+    seed_entry(
+        &pool,
+        "checkpoint-self",
+        &id,
+        1,
+        "state",
+        None,
+        Some(json!({"base": true})),
+    )
+    .await?;
+    seed_entry(
+        &pool,
+        "checkpoint-self",
+        &id,
+        2,
+        "step",
+        Some("old-step"),
+        Some(json!({"old": true})),
+    )
+    .await?;
+    let header = json!({"status": "running"});
+    let steps = Map::from_iter([("new-step".to_owned(), json!({"result": 1}))]);
+    let base = json!({"workflowName": "checkpoint-self", "runId": id, "seq": 1});
+    let patch = json!([{"op": "set", "path": ["nested"], "value": "ascii"}]);
+    let mut first = request("checkpoint-self", &id, &header, &steps);
+    first.state_base = Some(&base);
+    first.state_patch = Some(&patch);
+    let result = write_workflow_run_checkpoint(&pool, first)
+        .await?
+        .ok_or("first checkpoint did not match")?;
+    assert_eq!(result.last_seq, 5);
+    assert_eq!(
+        scarlett_runtime::pg::workflow_state_reads::load_workflow_run_state(
+            &pool,
+            "checkpoint-self",
+            &id,
+            None,
+            None,
+        )
+        .await?,
+        Some(json!({"base": true, "nested": "ascii"})),
+    );
+    let shared: bool = sqlx::query_scalar(
+        "SELECT \"stateShared\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind("checkpoint-self")
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert!(shared);
+    let kinds: Vec<(i32, String)> = sqlx::query(
+        "SELECT seq, kind FROM public.scarlett_workflow_run_entries \
+         WHERE workflow_name = $1 AND run_id = $2 ORDER BY seq",
+    )
+    .bind("checkpoint-self")
+    .bind(&id)
+    .fetch_all(&pool)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok((
+            row.try_get::<i32, _>("seq")?,
+            row.try_get::<String, _>("kind")?,
+        ))
+    })
+    .collect::<Result<_, sqlx::Error>>()?;
+    assert_eq!(
+        kinds,
+        vec![
+            (1, "state".to_owned()),
+            (3, "step".to_owned()),
+            (4, "state-base".to_owned()),
+            (5, "state-patch".to_owned()),
+        ]
+    );
+
+    let replacement = json!({"replacement": true});
+    let next_steps = Map::from_iter([("next-step".to_owned(), json!({"result": 2}))]);
+    let mut second = request("checkpoint-self", &id, &header, &next_steps);
+    second.state = Some(&replacement);
+    let result = write_workflow_run_checkpoint(&pool, second)
+        .await?
+        .ok_or("second checkpoint did not match")?;
+    assert_eq!(result.last_seq, 7);
+    assert_eq!(
+        scarlett_runtime::pg::workflow_state_reads::load_workflow_run_state(
+            &pool,
+            "checkpoint-self",
+            &id,
+            Some(1),
+            None,
+        )
+        .await?,
+        Some(json!({"base": true})),
+    );
+    assert_eq!(
+        scarlett_runtime::pg::workflow_state_reads::load_workflow_run_state(
+            &pool,
+            "checkpoint-self",
+            &id,
+            None,
+            None,
+        )
+        .await?,
+        Some(json!({"replacement": true})),
+    );
+    remove_run(&pool, "checkpoint-self", &id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn checkpoint_rejects_malformed_bases_without_writes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = support::pool().await?;
+    let id = run_id("malformed-base");
+    seed_run(&pool, "checkpoint-malformed", &id, 3, false, "running").await?;
+    seed_entry(
+        &pool,
+        "checkpoint-malformed",
+        &id,
+        1,
+        "step",
+        Some("kept"),
+        Some(json!({"v": 1})),
+    )
+    .await?;
+    seed_entry(
+        &pool,
+        "checkpoint-malformed",
+        &id,
+        2,
+        "state",
+        None,
+        Some(json!({"v": 2})),
+    )
+    .await?;
+    let header = json!({"status": "running"});
+    let steps = Map::from_iter([("new".to_owned(), json!({"v": 9}))]);
+    let malformed = [
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": 1, "draft": "yes"}),
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": 1, "draft": 1}),
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": -1}),
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": 2147483648i64}),
+        json!({"workflowName": "", "runId": id, "seq": 1}),
+        json!({"workflowName": "checkpoint-malformed", "runId": "", "seq": 1}),
+        json!({"workflowName": 42, "runId": id, "seq": 1}),
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": "1"}),
+    ];
+    for base in &malformed {
+        let mut write = request("checkpoint-malformed", &id, &header, &steps);
+        write.state_base = Some(base);
+        assert!(matches!(
+            write_workflow_run_checkpoint(&pool, write).await,
+            Err(WorkflowRunCheckpointError::InvalidBase)
+        ));
+    }
+    let row = sqlx::query(
+        "SELECT \"lastSeq\", \"stateShared\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind("checkpoint-malformed")
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(row.try_get::<i32, _>("lastSeq")?, 3);
+    assert!(!row.try_get::<bool, _>("stateShared")?);
+    let entry_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind("checkpoint-malformed")
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(entry_count, 2);
+
+    let explicit = json!({"explicit": true});
+    let malformed_base =
+        json!({"workflowName": "checkpoint-malformed", "runId": id, "seq": -1, "draft": "yes"});
+    let mut precedence = request("checkpoint-malformed", &id, &header, &steps);
+    precedence.state = Some(&explicit);
+    precedence.state_base = Some(&malformed_base);
+    let result = write_workflow_run_checkpoint(&pool, precedence)
+        .await?
+        .ok_or("explicit state did not match")?;
+    assert_eq!(result.last_seq, 5);
+    assert_eq!(
+        scarlett_runtime::pg::workflow_state_reads::load_workflow_run_state(
+            &pool,
+            "checkpoint-malformed",
+            &id,
+            None,
+            None,
+        )
+        .await?,
+        Some(json!({"explicit": true})),
+    );
+    remove_run(&pool, "checkpoint-malformed", &id).await?;
     Ok(())
 }

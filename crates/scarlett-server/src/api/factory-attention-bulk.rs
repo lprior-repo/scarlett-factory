@@ -29,11 +29,11 @@ const STATUS_KINDS: [(&str, AttentionKind); 2] = [
 ];
 
 const PAGE: &str = "SELECT d.id::text, CASE WHEN d.status = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END, \
-    CASE WHEN d.status = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END \
+    CASE WHEN d.status = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END AS sort_at \
     FROM factory_deferred_decisions AS d WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-    AND ($4::int IS NULL OR (d.updated_at, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $4) \
+    AND ($4::int IS NULL OR (CASE WHEN d.status = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $4) \
         + $5::int * INTERVAL '1 millisecond') AT TIME ZONE 'UTC', $6::uuid)) \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT $7";
+    ORDER BY sort_at DESC, d.id DESC LIMIT $7";
 
 const MARK: &str = "WITH current AS (\
     SELECT d.id::text AS source_id, requested.occurrence \

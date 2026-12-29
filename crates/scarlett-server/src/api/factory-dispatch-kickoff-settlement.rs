@@ -624,8 +624,8 @@ pub(super) fn event_run(run: &FactoryOpenRun, attempt: i64) -> Run<'_> {
     }
 }
 
-async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), Error> {
+    let result = sqlx::query(
         "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
            AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
     )
@@ -634,7 +634,11 @@ async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), 
     .bind(&run.run.factory_project_id)
     .bind(&run.run.work_item_id)
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map_err(Error::Database)?;
+    if result.rows_affected() == 0 {
+        return Err(Error::OwnershipLost);
+    }
     Ok(())
 }
 

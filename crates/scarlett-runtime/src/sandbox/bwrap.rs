@@ -92,6 +92,8 @@ fn policy_ops(
     argv.extend(
         [
             "--unshare-all",
+            "--cap-drop",
+            "ALL",
             "--die-with-parent",
             "--new-session",
             "--clearenv",
@@ -463,6 +465,8 @@ fn run_probe(
     let mut command = std::process::Command::new(BWRAP);
     command
         .arg("--unshare-all")
+        .arg("--cap-drop")
+        .arg("ALL")
         .arg("--die-with-parent")
         .arg("--clearenv")
         .arg("--ro-bind")
@@ -546,6 +550,8 @@ mod tests {
         let mut expected: Vec<OsString> = vec![
             "/usr/bin/bwrap".into(),
             "--unshare-all".into(),
+            "--cap-drop".into(),
+            "ALL".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
             "--clearenv".into(),

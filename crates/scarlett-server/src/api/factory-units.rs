@@ -365,6 +365,13 @@ mod observability_traces;
 pub(crate) use factory_scarlett_api_schedules::{
     SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
 };
+
+pub(crate) async fn run_workflow_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
+}
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
 
@@ -765,6 +772,7 @@ pub struct ProjectReads {
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub(crate) github_token: Option<Arc<github_collaborator::GithubTokenAuth>>,
+    pub(crate) review_group: Option<String>,
     pub gitlab_webhook_secret: String,
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,

@@ -71,6 +71,25 @@ pub(super) fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+fn public_provider_metadata(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "accesstoken" | "refreshtoken" | "clientsecret" | "secret"
+                    )
+                })
+                .map(|(key, value)| (key.clone(), public_provider_metadata(value)))
+                .collect(),
+        ),
+        Value::Array(values) => Value::Array(values.iter().map(public_provider_metadata).collect()),
+        other => other.clone(),
+    }
+}
+
 fn connection_repository(row: &ConnectionRow) -> Option<Value> {
     row.project_repository_id.as_ref().map(|id| {
         let repository = row.repository_row_id.as_ref().map(|repository_id| {
@@ -80,7 +99,7 @@ fn connection_repository(row: &ConnectionRow) -> Option<Value> {
                 "externalId": row.repository_external_id,
                 "slug": row.slug,
                 "defaultBranch": row.default_branch,
-                "providerMetadata": row.repository_provider_metadata,
+                "providerMetadata": row.repository_provider_metadata.as_ref().map(public_provider_metadata),
                 "createdAt": row.repository_created_at.as_ref().map(date_string),
                 "updatedAt": row.repository_updated_at.as_ref().map(date_string)
             })
@@ -229,7 +248,7 @@ pub(super) async fn connections(
                         "externalId": row.installation_external_id,
                         "accountName": row.account_name,
                         "accountType": row.account_type,
-                        "providerMetadata": row.installation_provider_metadata,
+                        "providerMetadata": public_provider_metadata(&row.installation_provider_metadata),
                         "createdAt": date_string(&row.installation_created_at)
                     }),
                     repositories: repository.into_iter().collect(),

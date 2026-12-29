@@ -1091,7 +1091,6 @@ proptest! {
         };
         let mut full = Vec::new();
         pad(before, &mut full);
-        let line = full.len();
         full.extend_from_slice(b"data: {\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":20}}\n");
         pad(after, &mut full);
         let mut whole = Tail::default();
@@ -1105,7 +1104,10 @@ proptest! {
             chunked.push(&full[start..end]);
             start = end;
         }
-        prop_assert_eq!(whole.usage().is_some(), full.len() - line <= TAIL);
+        prop_assert_eq!(
+            whole.usage().map(|u| (u.prompt.get(), u.completion.get())),
+            Some((10, 20))
+        );
         prop_assert_eq!(whole.usage(), chunked.usage());
     }
 

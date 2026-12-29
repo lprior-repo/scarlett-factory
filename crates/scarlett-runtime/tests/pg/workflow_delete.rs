@@ -133,6 +133,13 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
     insert_run(&pool, fenced, "fenced-id", "2026-01-01T00:00:00Z", false).await?;
     insert_snapshot(&pool, v2_a, "same-id").await?;
     insert_snapshot(&pool, v2_b, "same-id").await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_workflow_engine_events (workflow_name, run_id, seq, digest, record, total_bytes) VALUES ($1, 'same-id', 1, 'delete-a', '{}', 2), ($2, 'same-id', 1, 'delete-b', '{}', 2)",
+    )
+    .bind(v2_a)
+    .bind(v2_b)
+    .execute(&pool)
+    .await?;
 
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_run_entries
@@ -177,6 +184,8 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
     );
     assert!(run_exists(&pool, v2_a, "same-id").await?);
     assert!(!run_exists(&pool, v2_b, "same-id").await?);
+    assert_eq!(engine_event_count(&pool, v2_a, "same-id").await?, 1);
+    assert_eq!(engine_event_count(&pool, v2_b, "same-id").await?, 0);
     assert!(snapshot_exists(&pool, v2_a, "same-id").await?);
     assert!(snapshot_exists(&pool, v2_b, "same-id").await?);
     assert_eq!(
@@ -241,4 +250,14 @@ async fn ownership_exists(pool: &PgPool, run: &str) -> Result<bool, sqlx::Error>
         .fetch_optional(pool)
         .await?;
     Ok(row.is_some())
+}
+
+async fn engine_event_count(pool: &PgPool, workflow: &str, run: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(workflow)
+    .bind(run)
+    .fetch_one(pool)
+    .await
 }

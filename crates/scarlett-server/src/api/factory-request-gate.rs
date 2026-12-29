@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 struct Route {
@@ -70,15 +70,20 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
     }
+    if request.headers().get_all(header::ORIGIN).iter().count() > 1 {
+        return Some(bad_request(request.headers()));
+    }
     let path = request.uri().path();
     let method = request.method().as_str();
     let (first, allowed) = matching_routes(path, method);
     let Some(first) = first else {
         return unmatched(request);
     };
-    if let Some(mode) = auth_mode(allowed.unwrap_or(first).path, method)
-        && !local_request(request)
-    {
+    if !browser_mutation_allowed(request) {
+        return Some(bad_request(request.headers()));
+    }
+    let mode = auth_mode(allowed.unwrap_or(first).path, method);
+    if !matches!(mode, RouteAuth::PublicReadOnly) && !local_request(request) {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
@@ -174,7 +179,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         let location = format!("/signin?returnTo={}", encode_uri_component(return_to));
         return Some(redirect(&location, request.headers()));
     }
-    Some(unauthorized(AuthMode::Standard, request.headers()))
+    Some(unauthorized(RouteAuth::Standard, request.headers()))
 }
 
 pub(super) fn sanitize_return_to(raw: &str) -> &str {
@@ -207,33 +212,27 @@ fn redirect(location: &str, request_headers: &HeaderMap) -> Response {
     response
 }
 
-#[derive(Clone, Copy)]
-enum AuthMode {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteAuth {
+    PublicReadOnly,
     Standard,
     SkillCatalog,
     AuthRequired,
 }
 
-fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
+fn auth_mode(path: &str, method: &str) -> RouteAuth {
     match path {
-        "/web/factory/skills" => Some(AuthMode::SkillCatalog),
-        "/web/config/custom-providers" => Some(AuthMode::Standard),
-        "/web/config/custom-providers/{id}" => (method == "DELETE").then_some(AuthMode::Standard),
-        "/web/config/default-model" | "/web/config/model-packs" => {
-            (method == "PUT").then_some(AuthMode::Standard)
-        }
-        "/web/factory/projects/{id}/skills" => (method == "POST").then_some(AuthMode::Standard),
-        "/web/factory/projects/{id}/skills/{name}" => {
-            matches!(method, "PUT" | "DELETE").then_some(AuthMode::Standard)
-        }
-        "/web/source-control/projects/{id}/sessions" => Some(AuthMode::AuthRequired),
-        "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
-            Some(AuthMode::AuthRequired)
-        }
-        "/web/user-sessions/{session_id}" if matches!(method, "GET" | "HEAD" | "DELETE") => {
-            Some(AuthMode::AuthRequired)
-        }
-        "/web/user-sessions/{session_id}" => None,
+        "/web/factory/skills" => RouteAuth::SkillCatalog,
+        "/web/config/custom-providers"
+        | "/web/config/custom-providers/{id}"
+        | "/web/config/default-model"
+        | "/web/config/model-packs"
+        | "/web/factory/projects/{id}/skills"
+        | "/web/factory/projects/{id}/skills/{name}" => RouteAuth::Standard,
+        "/web/source-control/projects/{id}/sessions"
+        | "/web/factory/projects/{id}/sessions"
+        | "/web/user-sessions/{session_id}/title"
+        | "/web/user-sessions/{session_id}" => RouteAuth::AuthRequired,
         "/health"
         | "/ready"
         | "/web/config/features"
@@ -241,8 +240,13 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         | "/web/config/models"
         | "/web/github/status"
         | "/web/linear/status"
-        | "/web/channel-accounts" => None,
-        _ => Some(AuthMode::Standard),
+        | "/web/channel-accounts"
+            if matches!(method, "GET" | "HEAD") =>
+        {
+            RouteAuth::PublicReadOnly
+        }
+        _ if matches!(method, "GET" | "HEAD") => RouteAuth::PublicReadOnly,
+        _ => RouteAuth::Standard,
     }
 }
 
@@ -259,7 +263,7 @@ pub(super) fn local_request(request: &Request) -> bool {
     }
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
-        return true;
+        return false;
     };
     if origins.next().is_some() {
         return false;
@@ -321,26 +325,12 @@ fn request_origin(request: &Request) -> Option<url::Url> {
 
 fn loopback(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host == "[::1]"
-        || host == "::1"
-        || ipv4_loopback(&host)
+    host == "localhost" || host == "[::1]" || host == "::1" || ipv4_loopback(&host)
 }
 
 fn ipv4_loopback(host: &str) -> bool {
-    let mut parts = host.split('.');
-    if parts.next() != Some("127") {
-        return false;
-    }
-    let remaining = parts
-        .map(|part| {
-            !part.is_empty() && part.len() <= 3 && part.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        .fold((0_u8, true), |(count, valid), part_valid| {
-            (count.saturating_add(1), valid && part_valid)
-        });
-    remaining == (3, true)
+    host.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 fn route_matches(pattern: &str, path: &str) -> bool {
@@ -368,29 +358,41 @@ fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
     let Some(first) = origins.next() else {
         return;
     };
-    let Some(second) = origins.next() else {
+    if origins.next().is_some() {
         return;
-    };
-    let combined = std::iter::once(second).chain(origins).fold(
-        first.as_bytes().to_vec(),
-        |mut combined, origin| {
-            combined.extend_from_slice(b", ");
-            combined.extend_from_slice(origin.as_bytes());
-            combined
-        },
-    );
-    if let Ok(origin) = HeaderValue::from_bytes(&combined) {
-        response.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     }
+    response.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, first.clone());
 }
 
-fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
+fn browser_mutation_allowed(request: &Request) -> bool {
+    if matches!(
+        request.method(),
+        &Method::GET | &Method::HEAD | &Method::OPTIONS
+    ) {
+        return true;
+    }
+    request
+        .headers()
+        .get("Sec-Fetch-Site")
+        .and_then(|value| value.to_str().ok())
+        .is_none_or(|site| matches!(site, "same-origin" | "none"))
+        && request.headers().get_all(header::ORIGIN).iter().count() <= 1
+}
+
+fn bad_request(headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::BAD_REQUEST, Body::from("Bad Request")).into_response();
+    add_gate_cors(headers, response.headers_mut());
+    response
+}
+
+fn unauthorized(mode: RouteAuth, headers: &HeaderMap) -> Response {
     let body = match mode {
-        AuthMode::Standard => r#"{"error":"unauthorized"}"#,
-        AuthMode::SkillCatalog => {
+        RouteAuth::Standard => r#"{"error":"unauthorized"}"#,
+        RouteAuth::SkillCatalog => {
             r#"{"error":"unauthorized","message":"Authentication required."}"#
         }
-        AuthMode::AuthRequired => r#"{"error":"unauthorized","reason":"auth_required"}"#,
+        RouteAuth::AuthRequired => r#"{"error":"unauthorized","reason":"auth_required"}"#,
+        RouteAuth::PublicReadOnly => r#"{"error":"unauthorized"}"#,
     };
     let mut response = (
         StatusCode::UNAUTHORIZED,

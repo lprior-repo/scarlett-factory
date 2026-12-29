@@ -7,6 +7,32 @@ use std::time::Duration;
 
 use crate::pg::native_database::connect_options;
 
+pub mod budget;
+pub mod codec;
+mod effects;
+pub mod expiry;
+pub mod group;
+pub mod history;
+pub mod inbox;
+pub mod machines;
+pub mod observability;
+pub mod projects;
+pub mod reconcile;
+pub mod recovery;
+pub mod retention;
+pub mod runs;
+pub mod schema;
+pub mod shard;
+pub mod snapshots;
+pub mod steps;
+pub mod takeover;
+pub mod timers;
+pub mod turn;
+pub mod types;
+pub mod waits;
+pub mod workspaces;
+pub mod writer;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub boards: Vec<Board>,
@@ -32,15 +58,26 @@ ORDER BY board_key, \"position\"";
 const CARDS_SQL: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board, b.triage_type, b.stage_history \
 FROM factory_board_items b \
 WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-  AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = b.id) \
+  AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t \
+                  WHERE t.id = b.id AND t.org_id = b.org_id AND t.factory_project_id = b.factory_project_id) \
 ORDER BY b.id";
 
 // A run event stores the card id in work_item_id. Runs closed without an end
 // event still have the time they were closed, until their row is cleaned up.
-const RUNS_SQL: &str = "SELECT COALESCE(s.work_item_id, '') AS card_id, s.at AS started_at, \
+const RUNS_SQL: &str = "SELECT COALESCE(s.work_item_id, s.card_id, '') AS card_id, s.at AS started_at, \
   e.at AS ended_at, e.outcome, o.closed_at, o.kickoff_id IS NOT NULL AS tracked \
 FROM scarlett.event s \
-LEFT JOIN scarlett.event e ON e.run_id = s.run_id AND e.kind = 'run_end' \
+LEFT JOIN LATERAL ( \
+  SELECT e.at, e.outcome \
+  FROM scarlett.event e \
+  WHERE e.run_id = s.run_id AND e.kind = 'run_end' \
+    AND e.org_id = s.org_id AND e.factory_project_id = s.factory_project_id \
+    AND (COALESCE(e.work_item_id, e.card_id) IS NULL \
+         OR COALESCE(e.work_item_id, e.card_id) = COALESCE(s.work_item_id, s.card_id)) \
+    AND e.at >= s.at \
+  ORDER BY e.at, e.id \
+  LIMIT 1 \
+) e ON TRUE \
 LEFT JOIN factory_open_runs o ON o.kickoff_id = s.run_id \
 WHERE s.kind = 'run_start' AND s.org_id = $1 AND s.factory_project_id = $2 \
 ORDER BY s.id";

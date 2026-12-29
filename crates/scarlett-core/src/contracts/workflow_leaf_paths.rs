@@ -12,7 +12,10 @@ pub(crate) fn visit_workflow_leaves<'a>(
 ) {
     for (index, entry) in graph.iter().enumerate() {
         match entry.get("type").and_then(Value::as_str) {
-            Some("step" | "agent" | "tool" | "classifier" | "mapping" | "workflow") => {
+            Some(
+                "step" | "agent" | "tool" | "classifier" | "mapping" | "workflow" | "sleep"
+                | "sleepUntil",
+            ) => {
                 visit(entry, format!("graph.{index}"), true);
             }
             Some("parallel" | "conditional") => {
@@ -20,6 +23,8 @@ pub(crate) fn visit_workflow_leaves<'a>(
                     for (child_index, child) in steps.iter().enumerate() {
                         visit(child, format!("graph.{index}.steps.{child_index}"), false);
                     }
+                } else {
+                    visit(entry, format!("graph.{index}"), true);
                 }
             }
             Some("loop" | "foreach") => {

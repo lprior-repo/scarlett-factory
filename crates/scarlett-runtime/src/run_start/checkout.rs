@@ -242,7 +242,7 @@ impl Checkout {
             Some(branch) => self.target_branch_base(branch).await?,
         };
         let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
-        let mut diff = git.local(&[
+        let diff = git.review_diff(&[
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -252,13 +252,11 @@ impl Checkout {
             head,
             "--",
         ])?;
-        let truncated = diff.len() > REVIEW_DIFF_LIMIT;
-        diff.truncate(diff.floor_char_boundary(REVIEW_DIFF_LIMIT));
         Ok(ReviewChange {
             base,
             head: head.clone(),
             diff,
-            truncated,
+            truncated: false,
         })
     }
 
@@ -2008,7 +2006,7 @@ fn fetch_mirror(
 }
 
 const START_PLACEHOLDER: &str = "{start}";
-const REVIEW_DIFF_LIMIT: usize = 100 * 1024;
+const REVIEW_DIFF_LIMIT: usize = 2 * 1024 * 1024;
 
 fn provision_workspace(
     mut mapping: Mapping,
@@ -2402,6 +2400,39 @@ impl<'a> Git<'a> {
             return Err("combined patch does not reproduce the repaired tree".into());
         }
         fs::read(path).map_err(|error| error.to_string())
+    }
+    // Keep the immutable full range for paging, or fail before any verdict can
+    // be offered. Do not buffer arbitrary git output before applying the cap.
+    fn review_diff(&self, args: &[&str]) -> Result<String, String> {
+        use std::io::Read;
+        let mut child = self
+            .command(None)?
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Git diff failed to start: {e}"))?;
+        let mut bytes = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Missing Git diff output".to_owned())
+            .and_then(|out| {
+                out.take(REVIEW_DIFF_LIMIT as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("Reading Git diff failed: {e}"))
+            });
+        let status = child
+            .wait()
+            .map_err(|e| format!("Waiting for Git diff failed: {e}"))?;
+        read?;
+        if bytes.len() > REVIEW_DIFF_LIMIT {
+            return Err("Review diff exceeds 2 MiB; refusing to review a partial change".into());
+        }
+        if !status.success() {
+            return Err(format!("Git diff failed ({status})"));
+        }
+        String::from_utf8(bytes).map_err(|_| "Review diff is not valid UTF-8".into())
     }
     fn local(&self, args: &[&str]) -> Result<String, String> {
         self.run(args, None)

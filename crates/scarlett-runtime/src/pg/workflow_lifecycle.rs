@@ -6,6 +6,7 @@ use crate::pg::{
     workflow_run_guard::lock_workflow_run,
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
+use crate::workflow::journal::{self, RunKey};
 
 const TERMINAL_STATUSES: [&str; 6] = [
     "success", "failed", "canceled", "tripwire", "bailed", "skipped",
@@ -102,7 +103,7 @@ pub async fn cancel_v2_workflow_run_in_tx(
         .await
         .map_err(map_database_error)?;
     let row = sqlx::query(
-        "SELECT status FROM public.scarlett_workflow_runs \
+        "SELECT status, header->>'scarlettEngine' AS scarlett_engine, header->>'scarlettDigest' AS scarlett_digest FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
            AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) FOR UPDATE",
     )
@@ -117,10 +118,29 @@ pub async fn cancel_v2_workflow_run_in_tx(
         return Ok(CancelV2WorkflowRunOutcome::Missing);
     };
     let status: String = row.try_get("status").map_err(map_database_error)?;
+    let scarlett_engine: Option<String> =
+        row.try_get("scarlett_engine").map_err(map_database_error)?;
+    let scarlett_digest: Option<String> =
+        row.try_get("scarlett_digest").map_err(map_database_error)?;
     if TERMINAL_STATUSES.contains(&status.as_str()) {
         return Ok(CancelV2WorkflowRunOutcome::Preserved);
     }
     ensure_no_active_owner(tx, workflow_name, run_id).await?;
+    if status == "running" && scarlett_engine.as_deref() == Some("scarlett-v1") {
+        let digest = scarlett_digest.ok_or_else(|| {
+            sqlx::Error::Protocol("scarlett-v1 workflow run is missing scarlettDigest".into())
+        })?;
+        journal::cancel_locked(
+            tx,
+            RunKey {
+                workflow: workflow_name,
+                run: run_id,
+                digest: &digest,
+            },
+        )
+        .await
+        .map_err(map_database_error)?;
+    }
     invalidate_owner_fence(tx, run_id).await?;
     sqlx::query(
         "UPDATE public.scarlett_workflow_runs \

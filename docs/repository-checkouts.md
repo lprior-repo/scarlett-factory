@@ -42,7 +42,11 @@ For a remote repository replace `mirror_path` with `remote_url`. The operator co
 
 Use a canonical HTTPS URL with no credentials, query or fragment. HTTP is accepted only on an explicit 127.0.0.1 port. For private access, set the named `SCARLETT_GIT_*` variable in the service environment to a repository-scoped token. Git uses HTTP Basic with username `x-access-token` and follows no redirects. Omit `token_env` for anonymous fetch. The server requires `/usr/bin/timeout` and limits each Git operation to 120 seconds.
 
-Omit `publish_branch` for read-only access. Local Work runs with a destination can request one unified patch to edit tracked regular files or add new regular files, including new directories. Deletions, renames, mode changes, symlinks and submodules are refused. Approve each tool call separately. Review the full diff, run a locked Cargo check or test in the read-only checkout, then compare the tree hash from `factory_apply_patch` with the `factory_publish` request. Publication creates a new branch with the pinned parent. Existing and default branches are protected. Use a fresh branch name for each publication. This workflow does not open or merge a pull request.
+Omit `publish_branch` for read-only access. Local Work runs with a destination can request one unified patch to edit tracked regular files or add new regular files, including new directories. Deletions, renames, mode changes, symlinks and submodules are refused. Approve each tool call separately.
+
+Review the full diff and run an unfiltered `run_cargo_test` for the package. A check alone, a filtered test or a run with zero tests is insufficient for [publication](../crates/scarlett-server/src/api/factory-turn-repository.rs). If the pinned base contains `.scarlett-verification-policy.json`, the required tests for that package must also pass. Compare the tree hash from `factory_apply_patch` with the `factory_publish` request. A new patch invalidates earlier evidence.
+
+For this new-branch workflow, use a fresh branch name for each publication. Publication creates the branch with the pinned parent. It does not open or merge a pull request.
 
 For a private certificate authority, set `SCARLETT_GIT_CA_FILE` to the absolute path of a readable PEM trust bundle. Git uses this bundle for HTTPS connections and still checks the server certificate. The service rejects HTTP remotes when this setting is present.
 

@@ -24,6 +24,7 @@ enum Case {
     DonePending,
     Oversized,
     BufferedTimeout,
+    BufferedUsageTimeout,
     Complete,
     LocalError(StatusCode, Option<Duration>),
     LocalConnect,
@@ -76,6 +77,12 @@ impl Upstream for Case {
                     .boxed();
             }
             Self::BufferedTimeout => reply.stream = stream::pending().boxed(),
+            Self::BufferedUsageTimeout => {
+                let body = br#"{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"buyer_cost_micro":9}}"#;
+                reply.stream = stream::iter([Ok(Bytes::from_static(body))])
+                    .chain(stream::pending())
+                    .boxed();
+            }
             Self::Stall | Self::Resume | Self::ReadError | Self::Complete | Self::Truncated => {
                 let prefix = stream::iter(
                     std::iter::once(Ok(Bytes::from_static(HEAD.as_bytes()))).chain((1..8).map({
@@ -352,6 +359,12 @@ async fn ambiguous_attempts_never_replay_or_lose_a_received_bill() -> Result<()>
     for (case, expected, spend, requests) in [
         (Case::PrecommitLost, StatusCode::BAD_GATEWAY, 9, "?=9"),
         (Case::BufferedTimeout, StatusCode::GATEWAY_TIMEOUT, 0, "?"),
+        (
+            Case::BufferedUsageTimeout,
+            StatusCode::GATEWAY_TIMEOUT,
+            9,
+            "?=9",
+        ),
     ] {
         let (router, background, _) = app(
             PathBuf::new(),

@@ -8,6 +8,7 @@ use scarlett_runtime::pg::{
     workflow_owner_leases::claim_run_ownership,
     workflow_snapshot_compat::{read_v2_workflow_run_detail, read_v2_workflow_run_detail_scoped},
 };
+use scarlett_runtime::workflow::{journal, replay};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -53,8 +54,9 @@ async fn cleanup(pool: &PgPool, workflow: &str) -> Result<(), sqlx::Error> {
     let owned_run = format!("{workflow}-owned");
     let fenced_run = format!("{owned_run}-fenced");
     let terminal_owned_run = format!("{workflow}-terminal-owned");
+    let scarlett_run = format!("{workflow}-scarlett");
     sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = ANY($1)")
-        .bind([owned_run, fenced_run, terminal_owned_run].as_slice())
+        .bind([owned_run, fenced_run, terminal_owned_run, scarlett_run].as_slice())
         .execute(pool)
         .await?;
     sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1")
@@ -97,7 +99,20 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
     seed_run(&pool, &workflow, "child", "running", None, false).await?;
     let owned_run = format!("{workflow}-owned");
     let terminal_owned_run = format!("{workflow}-terminal-owned");
+    let scarlett_run = format!("{workflow}-scarlett");
     seed_run(&pool, &workflow, &owned_run, "running", None, false).await?;
+    seed_run(&pool, &workflow, &scarlett_run, "running", None, false).await?;
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_build_object('status','running','scarlettEngine','scarlett-v1','scarlettDigest','scarlett-digest') WHERE workflow_name=$1 AND run_id=$2")
+        .bind(&workflow)
+        .bind(&scarlett_run)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO public.scarlett_workflow_engine_events (workflow_name, run_id, seq, digest, record, total_bytes) VALUES ($1,$2,1,'scarlett-digest',$3,30)")
+        .bind(&workflow)
+        .bind(&scarlett_run)
+        .bind(json!({"type":"admitted","version":"scarlett-v1","graph":[{"type":"sleep","id":"first","duration":0}],"input":{"x":1}}))
+        .execute(&pool)
+        .await?;
     seed_run(
         &pool,
         &workflow,
@@ -155,6 +170,44 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         )
         .await?,
         CancelV2WorkflowRunOutcome::Canceled
+    );
+
+    let scarlett_key = journal::RunKey {
+        workflow: &workflow,
+        run: &scarlett_run,
+        digest: "scarlett-digest",
+    };
+    assert_eq!(
+        cancel_v2_workflow_run(
+            &pool,
+            &workflow,
+            &scarlett_run,
+            WorkflowRunResourceScope::Unscoped
+        )
+        .await?,
+        CancelV2WorkflowRunOutcome::Canceled
+    );
+    assert_eq!(
+        cancel_v2_workflow_run(
+            &pool,
+            &workflow,
+            &scarlett_run,
+            WorkflowRunResourceScope::Unscoped
+        )
+        .await?,
+        CancelV2WorkflowRunOutcome::Preserved
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id=$2")
+            .bind(&workflow)
+            .bind(&scarlett_run)
+            .fetch_one(&pool)
+            .await?,
+        2
+    );
+    assert_eq!(
+        replay::inspect(&journal::read(&pool, scarlett_key).await?).unwrap()["status"],
+        "canceled"
     );
     let claim = claim_run_ownership(&pool, &owned_run, "driver", 60_000, false, None).await?;
     assert!(claim.acquired);
