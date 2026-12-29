@@ -5,7 +5,7 @@ CONSTANTS MaxClock, MaxEvents
 Attempts == {1, 2}
 ElapsedKinds == {"retry", "wrong", "duplicate"}
 StopKinds == {"none", "polite", "group_kill", "root_kill"}
-ErrorKinds == {"wrong_attempt", "unknown_firing", "after_finish"}
+ErrorKinds == {"wrong_attempt", "unexpected_retry", "unknown_firing", "after_finish"}
 Phases == {"idle", "running", "blocked", "terminal"}
 Outcomes == {"none", "cancelled", "success"}
 
@@ -153,7 +153,9 @@ RootKillWithSiblingRunning ==
         started, retryScheduled, lateElapsedCount, retryAdmissionCount>>
 
 QueueElapsed ==
-    /\ phase \in {"blocked", "terminal"}
+    /\ (phase \in {"blocked", "terminal"}
+        \/ (phase = "running" /\ attempt = 2
+            /\ Len(history) + 3 <= MaxEvents))
     /\ elapsedPending = FALSE
     /\ elapsedAttempt' \in {1, 2, 3}
     /\ Len(history) < MaxEvents
@@ -249,10 +251,26 @@ RejectLateElapsed ==
         retryScheduled, cancelObserved, cancelCount, lateElapsedCount,
         retryAdmissionCount, outcome>>
 
+RejectUnexpectedRetry ==
+    /\ phase = "running"
+    /\ attempt = 2
+    /\ elapsedPending
+    /\ elapsedAttempt = 1
+    /\ Len(history) < MaxEvents
+    /\ elapsedPending' = FALSE
+    /\ errorKinds' = errorKinds \cup {"unexpected_retry"}
+    /\ errorCount' = errorCount + 1
+    /\ history' = Append(history, "error-unexpected-retry")
+    /\ UNCHANGED <<clock, phase, attempt, retryDue, retryPending, tombstone,
+        stopKind, siblingRunning, elapsedAttempt, elapsedConsumed, admissionAttempts,
+        retryCount, started, retryScheduled, cancelObserved, cancelCount,
+        lateElapsedCount, retryAdmissionCount, outcome>>
+
 RejectElapsedAfterRetry ==
     /\ phase = "running"
     /\ attempt = 2
     /\ elapsedPending
+    /\ elapsedAttempt = 3
     /\ Len(history) < MaxEvents
     /\ elapsedPending' = FALSE
     /\ errorKinds' = errorKinds \cup {"wrong_attempt"}
@@ -310,7 +328,7 @@ Next == Tick \/ Start \/ FailAndScheduleRetry \/ CancelBlockedRetry
         \/ SiblingStartsWhileRetryBlocked \/ GroupKillBlockedRetry \/ RootKillWithSiblingRunning
         \/ QueueElapsed \/ ConsumeRetryElapsed \/ AdmitRetry \/ FinishRetry
         \/ ConsumeTombstoneElapsed \/ RejectLateElapsed \/ RejectRootLateElapsed
-        \/ RejectSecondLateElapsed \/ RejectElapsedAfterRetry \/ TerminalStutter
+        \/ RejectSecondLateElapsed \/ RejectElapsedAfterRetry \/ RejectUnexpectedRetry \/ TerminalStutter
 
 TypeOK ==
     /\ clock \in 0..MaxClock
@@ -330,6 +348,7 @@ TypeOK ==
     /\ errorCount \in 0..MaxEvents
     /\ history \in Seq({"admit-1", "retry-scheduled", "cancel", "elapsed-delivered",
         "retry-elapsed",         "admit-2", "late-elapsed-consumed", "error-wrong-attempt",
+        "error-unexpected-retry",
         "error-second-late", "error-unknown-firing", "retry-finished",
         "group-kill", "root-kill-sibling-running"})
     /\ Len(history) <= MaxEvents
@@ -363,6 +382,7 @@ TombstoneConsumesAtMostOne ==
 
 TypedLateErrors ==
     /\ (\E i \in 1..Len(history) : history[i] = "error-unknown-firing") => "unknown_firing" \in errorKinds
+    /\ (\E i \in 1..Len(history) : history[i] = "error-unexpected-retry") => "unexpected_retry" \in errorKinds
     /\ errorKinds \subseteq ErrorKinds
     /\ errorCount >= Cardinality(errorKinds)
     /\ (\E i \in 1..Len(history) : history[i] = "error-wrong-attempt") => "wrong_attempt" \in errorKinds
@@ -397,6 +417,18 @@ PreciseLateClassification ==
     ((\E i \in 1..Len(history) : history[i] = "error-second-late")) =>
         ((siblingRunning => "unknown_firing" \in errorKinds)
          /\ (~siblingRunning => "after_finish" \in errorKinds))
+
+UnexpectedRetryWitness ==
+    "unexpected_retry" \in errorKinds
+
+RepeatedDuplicateWitness ==
+    Cardinality({i \in 1..Len(history) : history[i] = "error-second-late"}) >= 2
+
+UnexpectedRetryWitnessAbsent ==
+    ~UnexpectedRetryWitness
+
+RepeatedDuplicateWitnessAbsent ==
+    ~RepeatedDuplicateWitness
 
 NoDoubleLateError ==
     Cardinality(errorKinds) <= 3
