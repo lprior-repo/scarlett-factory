@@ -216,6 +216,61 @@ pub proof fn growth_keeps_new_active_set_within_budget(
     }
 }
 
+pub proof fn growth_after_firing_preserves_single_use(
+    s: TurnState,
+    first_additions: Set<(int, nat)>,
+    n: int,
+    g: nat,
+    later_additions: Set<(int, nat)>,
+)
+    requires
+        growth_is_eligible(s, first_additions),
+        fireable(grown(s, first_additions), n, g),
+        growth_is_eligible(
+            withdrawn(fired_state(grown(s, first_additions), n, g), n, g),
+            later_additions,
+        ),
+    ensures
+        grown(
+            withdrawn(fired_state(grown(s, first_additions), n, g), n, g),
+            later_additions,
+        ).fired.contains((n, g)),
+        !grown(
+            withdrawn(fired_state(grown(s, first_additions), n, g), n, g),
+            later_additions,
+        ).active.contains((n, g)),
+        !fireable(
+            grown(
+                withdrawn(fired_state(grown(s, first_additions), n, g), n, g),
+                later_additions,
+            ),
+            n,
+            g,
+        ),
+{
+    let before_fire = grown(s, first_additions);
+    let after_fire = fired_state(before_fire, n, g);
+    let after_withdrawal = withdrawn(after_fire, n, g);
+    let after_regrowth = grown(after_withdrawal, later_additions);
+
+    reveal(grown);
+    reveal(fired_state);
+    reveal(withdrawn);
+    reveal(growth_is_eligible);
+    fire_is_single_use(before_fire, n, g);
+    assert(after_fire.fired.contains((n, g)));
+    withdrawal_preserves_history(after_fire, n, g, n, g);
+    assert(after_withdrawal.fired.contains((n, g)));
+    growth_preserves_history(after_withdrawal, later_additions, n, g);
+    assert(after_regrowth.fired.contains((n, g)));
+
+    assert(!after_withdrawal.active.contains((n, g)));
+    assert(!later_additions.contains((n, g)));
+    assert(after_regrowth.active =~= after_withdrawal.active.union(later_additions));
+    assert(!after_regrowth.active.contains((n, g)));
+    assert(!fireable(after_regrowth, n, g));
+}
+
 pub proof fn withdrawal_cannot_reenable_firing(
     s: TurnState,
     n: int,
