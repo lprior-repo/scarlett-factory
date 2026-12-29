@@ -56,6 +56,97 @@ async fn current_lease(pool: &PgPool, run_id: Uuid, owner: &str) -> Result<Lease
     Ok(lease)
 }
 
+async fn save_one_record(pool: &PgPool, lease: &Lease, state: &[u8]) -> Result<(), sqlx::Error> {
+    assert!(
+        turn::save(
+            pool,
+            lease,
+            &Save {
+                records: vec![Record {
+                    origin: "engine".into(),
+                    body: "{\"seq\":500}".into(),
+                }],
+                snapshot: Some(state.to_vec()),
+                ..Save::default()
+            },
+        )
+        .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let owner = "snapshot-owner";
+
+    let cadence_run = save_snapshot(
+        pool,
+        "identity-same-version-cadence",
+        owner,
+        1,
+        b"state-at-500",
+        "{\"seq\":499}",
+    )
+    .await?;
+    let cadence_lease = current_lease(pool, cadence_run, owner).await?;
+    save_one_record(pool, &cadence_lease, b"suppressed-at-501").await?;
+    let cadence_current = current_lease(pool, cadence_run, owner).await?;
+    let cadence_loaded = snapshots::load(pool, &cadence_current)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("same-version snapshot was lost".into()))?;
+    assert_eq!(cadence_loaded.next_seq, 500);
+    assert_eq!(cadence_loaded.state, b"state-at-500");
+
+    let run_id = save_snapshot(
+        pool,
+        "identity-wrong-version-future",
+        owner,
+        1,
+        b"state-at-500",
+        "{\"seq\":499}",
+    )
+    .await?;
+    let lease = current_lease(pool, run_id, owner).await?;
+    assert_eq!(lease.next_seq, 500);
+    let run_version: i32 =
+        sqlx::query_scalar("SELECT engine_version FROM flow.run WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(run_version, lease.version);
+
+    sqlx::query(
+        "UPDATE flow.snapshot
+         SET engine_version = $2, next_seq = $3
+         WHERE run_id = $1 AND execution = 0",
+    )
+    .bind(run_id)
+    .bind(lease.version + 1)
+    .bind(50_000_i64)
+    .execute(pool)
+    .await?;
+
+    assert!(snapshots::load(pool, &lease).await?.is_none());
+    save_one_record(pool, &lease, b"state-at-501").await?;
+    let current = current_lease(pool, run_id, owner).await?;
+    let loaded = snapshots::load(pool, &current)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("current snapshot was not loaded".into()))?;
+    assert_eq!(loaded.next_seq, 501);
+    assert_eq!(loaded.state, b"state-at-501");
+    let run_version_after: i32 =
+        sqlx::query_scalar("SELECT engine_version FROM flow.run WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(run_version_after, lease.version);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore]
 async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order()

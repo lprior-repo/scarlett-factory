@@ -87,7 +87,7 @@ async fn save_batch_with_totals(
     let run_ids: Vec<uuid::Uuid> = active.iter().map(|(_, lease, _)| lease.run_id).collect();
     let executions: Vec<i32> = active.iter().map(|(_, lease, _)| lease.execution).collect();
     let prior = sqlx::query(
-        "SELECT run_id, execution, next_seq, log_bytes FROM flow.snapshot \
+        "SELECT run_id, execution, engine_version, next_seq, log_bytes FROM flow.snapshot \
          WHERE (run_id, execution) IN (SELECT * FROM UNNEST($1::uuid[], $2::int4[]))",
     )
     .bind(&run_ids)
@@ -107,6 +107,7 @@ async fn save_batch_with_totals(
         let old = prior.iter().find(|row| {
             row.try_get::<uuid::Uuid, _>("run_id").ok() == Some(lease.run_id)
                 && row.try_get::<i32, _>("execution").ok() == Some(lease.execution)
+                && row.try_get::<i32, _>("engine_version").ok() == Some(lease.version)
         });
         let old_seq = old
             .map(|row| row.try_get::<i64, _>("next_seq"))
@@ -170,7 +171,8 @@ async fn save_batch_with_totals(
         "INSERT INTO flow.snapshot (run_id, execution, next_seq, engine_version, log_bytes, state, checksum) \
          SELECT * FROM UNNEST($1::uuid[], $2::int4[], $3::int8[], $4::int4[], $5::int8[], $6::bytea[], $7::bytea[]) \
          ON CONFLICT (run_id, execution) DO UPDATE SET next_seq = EXCLUDED.next_seq, engine_version = EXCLUDED.engine_version, log_bytes = EXCLUDED.log_bytes, state = EXCLUDED.state, checksum = EXCLUDED.checksum \
-         WHERE EXCLUDED.next_seq >= flow.snapshot.next_seq AND EXCLUDED.log_bytes >= flow.snapshot.log_bytes",
+         WHERE flow.snapshot.engine_version <> EXCLUDED.engine_version
+            OR (EXCLUDED.next_seq >= flow.snapshot.next_seq AND EXCLUDED.log_bytes >= flow.snapshot.log_bytes)",
     )
     .bind(ids)
     .bind(exs)

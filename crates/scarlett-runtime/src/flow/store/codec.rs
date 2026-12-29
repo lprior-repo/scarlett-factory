@@ -8,6 +8,7 @@ const MAX_RECORDS: usize = 100_000;
 const MAX_BODY: usize = MAX_PAYLOAD;
 const MAX_TOTAL_BODIES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_FRAME: usize = MAX_TOTAL_BODIES + 4 + MAX_RECORDS * (8 + 6);
+const MIN_RECORD_FRAME: usize = 8 + 4 + 2;
 pub(super) const MAX_GRAPH_FRAME: usize = 1_048_576 + HEADER_LEN;
 
 fn protocol(message: impl Into<String>) -> sqlx::Error {
@@ -133,6 +134,9 @@ pub fn unpack(bytes: &[u8]) -> Result<String, sqlx::Error> {
 }
 
 pub fn encode(records: &[Record]) -> Result<Vec<u8>, sqlx::Error> {
+    if records.is_empty() {
+        return Err(protocol("codec record list is empty"));
+    }
     if records.len() > MAX_RECORDS {
         return Err(protocol("codec record count too large"));
     }
@@ -201,6 +205,13 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Record>, sqlx::Error> {
     let count = get_u32(payload, 0)? as usize;
     if count > MAX_RECORDS {
         return Err(protocol("codec record count too large"));
+    }
+    let available = payload.len() - 4;
+    if count > available / MIN_RECORD_FRAME {
+        return Err(protocol("codec record count exceeds payload"));
+    }
+    if count == 0 {
+        return Err(protocol("codec record list is empty"));
     }
     let mut at = 4usize;
     let mut records = Vec::with_capacity(count);
@@ -286,6 +297,17 @@ mod tests {
             body: "{\"ok\":true}".into(),
         }];
         assert_eq!(decode(&encode(&records).unwrap()).unwrap(), records);
+    }
+    #[test]
+    fn empty_record_lists_are_rejected() {
+        assert!(encode(&[]).is_err());
+        let bytes = envelope(&0u32.to_le_bytes(), MAX_RECORD_FRAME).unwrap();
+        assert!(decode(&bytes).is_err());
+    }
+    #[test]
+    fn impossible_record_count_is_rejected_before_allocation() {
+        let bytes = envelope(&1u32.to_le_bytes(), MAX_RECORD_FRAME).unwrap();
+        assert!(decode(&bytes).is_err());
     }
     #[test]
     fn malformed_lengths_and_integrity_fail() {

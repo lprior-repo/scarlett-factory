@@ -75,7 +75,7 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
                      AND t.firing = s.firing AND t.attempt = s.attempt
                      AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
                )
-             ORDER BY s.claim_until, s.created_at, s.run_id, s.firing, s.attempt
+             ORDER BY s.claim_until, s.created_at, s.run_id, s.execution, s.firing, s.attempt
              LIMIT 1
              FOR UPDATE OF s SKIP LOCKED",
         )

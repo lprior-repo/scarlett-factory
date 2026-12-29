@@ -31,6 +31,100 @@ fn save(body: &str) -> Save {
 
 #[tokio::test]
 #[ignore]
+async fn duplicate_retry_timers_halt_only_poisoned_run_without_partial_effects()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (bad, bad_lease) = run(&db.pool, "duplicate-timer-group", "bad").await?;
+    let (good, good_lease) = run(&db.pool, "duplicate-timer-group", "good").await?;
+    let timer = || scarlett_runtime::flow::store::types::Timer {
+        firing: 17,
+        attempt: 0,
+        kind: "retry".into(),
+        delay_ms: 1_000,
+    };
+    let poisoned = Save {
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"bad\":true}".into(),
+        }],
+        timers: vec![timer(), timer()],
+        ..Save::default()
+    };
+    let healthy = Save {
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"good\":true}".into(),
+        }],
+        timers: vec![timer()],
+        ..Save::default()
+    };
+    let result = group::commit(
+        &db.pool,
+        &[(&bad_lease, &poisoned), (&good_lease, &healthy)],
+    )
+    .await?;
+    assert_eq!(result.halted, vec![bad]);
+    assert_eq!(result.saved, vec![good]);
+    assert_eq!(result.commits, 2);
+    for (run_id, records, timers) in [(bad, 0_i64, 0_i64), (good, 1, 1)] {
+        let row = sqlx::query("SELECT (SELECT count(*) FROM flow.record WHERE run_id = $1) AS records, (SELECT count(*) FROM flow.timer WHERE run_id = $1) AS timers").bind(run_id).fetch_one(&db.pool).await?;
+        assert_eq!(row.try_get::<i64, _>("records")?, records);
+        assert_eq!(row.try_get::<i64, _>("timers")?, timers);
+    }
+    assert!(sqlx::query_scalar::<_, bool>("SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1").bind(good_lease.shard).fetch_one(&db.pool).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn duplicate_dispatched_steps_halt_only_poisoned_run_without_partial_effects()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (bad, bad_lease) = run(&db.pool, "duplicate-step-group", "bad").await?;
+    let (good, good_lease) = run(&db.pool, "duplicate-step-group", "good").await?;
+    let step = || QueuedStep {
+        firing: 23,
+        attempt: 0,
+        queue: "cpu".into(),
+        body: "{}".into(),
+        machine: "machine-a".into(),
+        repeat: Repeat::Safe,
+    };
+    let poisoned = Save {
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"bad\":true}".into(),
+        }],
+        steps: vec![step(), step()],
+        ..Save::default()
+    };
+    let healthy = Save {
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{\"good\":true}".into(),
+        }],
+        steps: vec![step()],
+        ..Save::default()
+    };
+    let result = group::commit(
+        &db.pool,
+        &[(&bad_lease, &poisoned), (&good_lease, &healthy)],
+    )
+    .await?;
+    assert_eq!(result.halted, vec![bad]);
+    assert_eq!(result.saved, vec![good]);
+    assert_eq!(result.commits, 2);
+    for (run_id, records, steps) in [(bad, 0_i64, 0_i64), (good, 1, 1)] {
+        let row = sqlx::query("SELECT (SELECT count(*) FROM flow.record WHERE run_id = $1) AS records, (SELECT count(*) FROM flow.step WHERE run_id = $1) AS steps").bind(run_id).fetch_one(&db.pool).await?;
+        assert_eq!(row.try_get::<i64, _>("records")?, records);
+        assert_eq!(row.try_get::<i64, _>("steps")?, steps);
+    }
+    assert!(sqlx::query_scalar::<_, bool>("SELECT lease_until > clock_timestamp() FROM flow.shard WHERE shard = $1").bind(good_lease.shard).fetch_one(&db.pool).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn commit_isolates_one_poisoned_run_in_a_valid_group() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (good, gl) = run(&db.pool, "group-good", "good").await?;
@@ -235,8 +329,8 @@ async fn out_of_order_inbox_marks_do_not_poison_healthy_peer() -> Result<(), sql
 
 #[tokio::test]
 #[ignore]
-async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands(
-) -> Result<(), sqlx::Error> {
+async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (good, gl) = run(&db.pool, "writer-good", "good").await?;
     let (bad, bl) = run(&db.pool, "writer-bad", "bad").await?;
@@ -304,7 +398,9 @@ async fn writer_preserves_first_split_commit_and_reports_transient_fault() -> Re
     let (first_id, first_lease) = run(&db.pool, "writer-split-first", "first").await?;
     let (stale_id, stale_lease) = run(&db.pool, "writer-split-stale", "stale").await?;
     let (fault_id, fault_lease) = run(&db.pool, "writer-split-fault", "fault").await?;
-    let trigger = format!("CREATE FUNCTION flow.test_writer_fault() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF EXISTS (SELECT 1 FROM new_rows WHERE run_id = '{fault_id}') THEN RAISE EXCEPTION 'forced transient fault' USING ERRCODE = '40001'; END IF; RETURN NULL; END $fn$");
+    let trigger = format!(
+        "CREATE FUNCTION flow.test_writer_fault() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF EXISTS (SELECT 1 FROM new_rows WHERE run_id = '{fault_id}') THEN RAISE EXCEPTION 'forced transient fault' USING ERRCODE = '40001'; END IF; RETURN NULL; END $fn$"
+    );
     sqlx::query(&trigger).execute(&db.pool).await?;
     sqlx::query("CREATE TRIGGER test_writer_fault AFTER INSERT ON flow.record REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION flow.test_writer_fault()").execute(&db.pool).await?;
     let stale_lease = Lease {

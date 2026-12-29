@@ -63,6 +63,14 @@ pub(super) async fn write_batch(
             }
             validate_json(&step.body, MAX_PAYLOAD)?;
         }
+        for (index, step) in save.steps.iter().enumerate() {
+            if save.steps[index + 1..]
+                .iter()
+                .any(|other| other.firing == step.firing && other.attempt == step.attempt)
+            {
+                return Err(invalid("invalid step"));
+            }
+        }
         for timer in &save.timers {
             if timer.firing < 0
                 || timer.attempt < 0
@@ -70,6 +78,15 @@ pub(super) async fn write_batch(
                 || timer.delay_ms > 31_536_000_000
                 || !matches!(timer.kind.as_str(), "retry" | "timeout" | "cancel_grace")
             {
+                return Err(invalid("invalid timer"));
+            }
+        }
+        for (index, timer) in save.timers.iter().enumerate() {
+            if save.timers[index + 1..].iter().any(|other| {
+                other.firing == timer.firing
+                    && other.attempt == timer.attempt
+                    && other.kind == timer.kind
+            }) {
                 return Err(invalid("invalid timer"));
             }
         }

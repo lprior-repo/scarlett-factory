@@ -1,6 +1,6 @@
 use scarlett_runtime::flow::store::{
-    runs, steps, turn,
-    types::{QueuedStep, Record, Repeat, Save},
+    runs, steps, takeover, turn,
+    types::{QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::Row;
 
@@ -122,6 +122,52 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
             assert_eq!(claim_no, 0);
         }
     }
+
+    super::expire(pool, lease.shard).await?;
+    let recovered = super::lease(pool, run_id, "recovery-owner").await?;
+    let recovered_shard = ShardLease {
+        shard: recovered.shard,
+        lease_no: recovered.lease_no,
+        owner: recovered.owner,
+    };
+    assert_eq!(takeover::recover(pool, &recovered_shard, 16).await?, 2);
+
+    assert!(
+        steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
+            .await?
+            .is_none()
+    );
+    assert!(
+        steps::claim(pool, "local_lease", "machine-b", "wrong-machine", 60_000)
+            .await?
+            .is_none()
+    );
+    let local_safe = steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+        .await?
+        .ok_or_else(|| {
+            sqlx::Error::Protocol("recovered safe local step was not claimable".into())
+        })?;
+    assert_eq!(local_safe.key.firing, 3);
+    assert_eq!(local_safe.claim_no, 2);
+    assert_eq!(local_safe.repeat, Repeat::Safe);
+    let local_check = steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+        .await?
+        .ok_or_else(|| {
+            sqlx::Error::Protocol("recovered check-first local step was not claimable".into())
+        })?;
+    assert_eq!(local_check.key.firing, 4);
+    assert_eq!(local_check.claim_no, 2);
+    assert_eq!(local_check.repeat, Repeat::CheckFirst);
+    assert!(
+        steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+            .await?
+            .is_none()
+    );
+    assert!(
+        steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
+            .await?
+            .is_none()
+    );
 
     let first = steps::claim(pool, "remote", "machine-a", "remote-worker", 60_000)
         .await?

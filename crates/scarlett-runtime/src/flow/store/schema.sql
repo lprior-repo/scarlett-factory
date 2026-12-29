@@ -100,9 +100,9 @@ CREATE TABLE IF NOT EXISTS flow.step (
     CHECK (local_lease IS NULL OR claim_until IS NULL)
 ) WITH (fillfactor = 70);
 
-CREATE INDEX IF NOT EXISTS step_queued ON flow.step (queue, machine, created_at)
+CREATE INDEX IF NOT EXISTS step_queued ON flow.step (queue, machine, created_at, run_id, execution, firing, attempt)
     WHERE state = 'queued';
-CREATE INDEX IF NOT EXISTS step_expiry ON flow.step (claim_until)
+CREATE INDEX IF NOT EXISTS step_expiry ON flow.step (claim_until, created_at, run_id, execution, firing, attempt)
     WHERE state = 'running' AND claim_until IS NOT NULL;
 CREATE INDEX IF NOT EXISTS step_local ON flow.step (shard)
     WHERE state = 'running' AND local_lease IS NOT NULL;
