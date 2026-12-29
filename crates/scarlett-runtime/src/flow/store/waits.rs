@@ -34,6 +34,21 @@ pub async fn answer(
 
     let dedupe = format!("step:{}:{}:{}", key.execution, key.firing, key.attempt);
     let inserted = enqueue_locked(&mut tx, key.run_id, &dedupe, body).await?;
+    if !inserted {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "DELETE FROM flow.timer
+         WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
+           AND kind IN ('timeout', 'cancel_grace')",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE flow.step
          SET state = 'done', claimed_by = NULL, claim_until = NULL, signal = NULL

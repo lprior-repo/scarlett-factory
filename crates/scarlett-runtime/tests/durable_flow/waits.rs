@@ -253,3 +253,101 @@ async fn prior_execution_wait_is_refused_after_restart() -> Result<(), sqlx::Err
     assert_eq!(current_inbox, 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore]
+async fn conflicting_wait_reply_preserves_reserved_payload_and_timeout_scope()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let run_id = run(&db.pool, "wait-conflict", "one").await?;
+    let reserved = queue_wait(&db.pool, run_id, 7).await?;
+    sqlx::query(
+        "INSERT INTO flow.timer (run_id, execution, firing, attempt, shard, kind, due_at)
+         SELECT run_id, 0, 7, 0, shard, 'timeout', clock_timestamp() + interval '1 hour'
+         FROM flow.run WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .execute(&db.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+         SELECT shard, run_id, 'step:0:7:0', $2
+         FROM flow.run WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .bind(super::pack("{\"reserved\":true}"))
+    .execute(&db.pool)
+    .await?;
+
+    assert!(!waits::answer(&db.pool, "wait-conflict", reserved, "{\"answer\":false}").await?);
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM flow.step
+         WHERE run_id = $1 AND execution = 0 AND firing = 7 AND attempt = 0",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(state, "queued");
+    let timeout_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.timer
+         WHERE run_id = $1 AND execution = 0 AND firing = 7 AND attempt = 0
+           AND kind = 'timeout'",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(timeout_count, 1);
+    let reserved_body: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox
+         WHERE run_id = $1 AND dedupe_key = 'step:0:7:0'",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(super::unpack(&reserved_body), "{\"reserved\":true}");
+
+    let accepted = StepKey {
+        run_id,
+        execution: 0,
+        firing: 8,
+        attempt: 0,
+    };
+    sqlx::query(
+        "INSERT INTO flow.step
+         (run_id, execution, firing, attempt, shard, queue, machine, repeat, body)
+         SELECT run_id, 0, 8, 0, shard, 'wait', 'waiter', 'never', $2
+         FROM flow.run WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .bind(super::pack("{}"))
+    .execute(&db.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO flow.timer (run_id, execution, firing, attempt, shard, kind, due_at)
+         SELECT run_id, 0, 8, 0, shard, 'timeout', clock_timestamp() + interval '1 hour'
+         FROM flow.run WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .execute(&db.pool)
+    .await?;
+    assert!(waits::answer(&db.pool, "wait-conflict", accepted, "{\"answer\":true}").await?);
+    let accepted_timeout: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.timer
+         WHERE run_id = $1 AND execution = 0 AND firing = 8 AND attempt = 0
+           AND kind = 'timeout'",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(accepted_timeout, 0);
+    let reserved_timeout: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.timer
+         WHERE run_id = $1 AND execution = 0 AND firing = 7 AND attempt = 0
+           AND kind = 'timeout'",
+    )
+    .bind(run_id)
+    .fetch_one(&db.pool)
+    .await?;
+    assert_eq!(reserved_timeout, 1);
+    Ok(())
+}
