@@ -27,7 +27,7 @@ pub(crate) fn plan(
     let mut growth = Growth::default();
     let mut entries = Vec::new();
     for piece in request.pieces {
-        if piece.finish.is_some() || piece.nodes.is_empty() {
+        if piece.finish.is_some() || piece.nodes.is_empty() || piece.edges.iter().any(|edge| edge.restart) {
             return Err(());
         }
         let piece = check(piece).map_err(|_| ())?.into_graph();

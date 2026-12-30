@@ -30,6 +30,21 @@ impl State {
     pub fn attempt(&self, firing: FiringId) -> Option<(NodeId, u32)> {
         self.firing(firing).map(|item| (item.node, item.attempt))
     }
+
+    #[must_use]
+    pub fn awaits_decision(&self, event: &Event) -> bool {
+        let (id, attempt, stage) = match event {
+            Event::Admitted { firing: None, attempt, .. } => {
+                return self.phase == Phase::Admitting && *attempt == 0;
+            }
+            Event::Admitted { firing: Some(id), attempt, .. } => (*id, *attempt, Stage::Admitting),
+            Event::Routed { firing, attempt, .. } => (*firing, *attempt, Stage::Routing),
+            _ => return false,
+        };
+        self.phase == Phase::Live && self.firing(id).is_some_and(|f| {
+            !f.killed && f.attempt == attempt && f.stage == stage
+        })
+    }
 }
 
 fn acquisitions(state: &State) -> Vec<Command> {

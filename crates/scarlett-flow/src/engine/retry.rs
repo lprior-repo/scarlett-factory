@@ -1,7 +1,9 @@
 use super::{Outcome, Retry};
 
 pub(super) fn eligible(retry: &Retry, outcome: &Outcome) -> bool {
-    if !outcome.status.failed() {
+    if !outcome.status.failed()
+        || matches!(outcome.class.as_deref(), Some("uncertain" | "worker_lost" | "workspace_lost"))
+    {
         return false;
     }
     let class_match = outcome.class.as_ref().is_some_and(|class| {
@@ -84,6 +86,18 @@ mod tests {
         let mut value = Outcome::new(status, json!(null));
         value.class = class.map(str::to_owned);
         value
+    }
+
+    #[test]
+    fn lost_work_cannot_be_repeated_or_accepted_as_partial() {
+        let mut policy = retry(4, 100, 2, 1_000);
+        policy.accept_partial = true;
+        for class in ["uncertain", "worker_lost", "workspace_lost"] {
+            policy.classes.push(class.to_owned());
+            let loss = outcome(Status::Failure, Some(class));
+            assert!(!eligible(&policy, &loss));
+            assert_eq!(delay(&policy, &loss, 1), None);
+        }
     }
 
     #[test]
