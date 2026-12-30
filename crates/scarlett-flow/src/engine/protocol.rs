@@ -59,6 +59,8 @@ pub struct Outcome {
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub metrics: Map<String, Value>,
     pub original: Option<Box<Outcome>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splice: Option<crate::splice::Splice>,
 }
 
 impl Outcome {
@@ -72,6 +74,7 @@ impl Outcome {
             message: None,
             metrics: Map::new(),
             original: None,
+            splice: None,
         }
     }
 }

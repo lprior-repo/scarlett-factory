@@ -311,6 +311,7 @@ fn startup_entry_keeps_shared_scope_until_step_finishes() -> Result<(), String> 
                 message: outcome.message,
                 metrics: outcome.metrics,
                 original: outcome.original,
+                splice: None,
             },
         },
         Out::default(),

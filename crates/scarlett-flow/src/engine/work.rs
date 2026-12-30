@@ -59,6 +59,13 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
         complete(s, id, outcome, o);
         return;
     }
+    let mut outcome = outcome;
+    if let Some(request) = outcome.splice.take() {
+        if outcome.status.success() && splice::install(s, id, request).is_err() {
+            outcome = Outcome::new(Status::Failure, Value::Null);
+            outcome.class = Some("invalid_splice".to_owned());
+        }
+    }
     let Some(node) = s.live.graph().nodes.get(node_id.as_usize()) else {
         s.error(ErrorKind::UnknownFiring, o);
         return;
@@ -97,6 +104,7 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
             message: final_outcome.message.as_ref().map(String::from),
             metrics: final_outcome.metrics.to_owned(),
             original: Some(Box::new(final_outcome)),
+            splice: None,
         };
     }
     complete(s, id, final_outcome, o);

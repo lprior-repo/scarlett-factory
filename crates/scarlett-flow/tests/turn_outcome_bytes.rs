@@ -52,7 +52,7 @@ fn active_firing() -> Result<State, String> {
 }
 
 fn outcome(metrics: Map<String, Value>, message: Option<String>) -> Outcome {
-    Outcome { status: Status::Success, output: Rc::new(json!({"result": "ok"})), metrics, message, class: None, kv: Default::default(), original: None }
+    Outcome { status: Status::Success, output: Rc::new(json!({"result": "ok"})), metrics, message, class: None, kv: Default::default(), original: None, splice: None }
 }
 
 fn finished(outcome: Outcome) -> Event {

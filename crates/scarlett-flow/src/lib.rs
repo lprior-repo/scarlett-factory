@@ -10,6 +10,7 @@ pub mod limits;
 pub mod primitives;
 pub mod program;
 pub mod simulation;
+pub mod splice;
 pub mod time;
 pub mod value;
 pub mod value_store;

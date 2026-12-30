@@ -77,6 +77,7 @@ pub(super) fn resolve(s: &mut State, id: FiringId, attempt: u32, choices: &[Choi
         return;
     }
     if choices.is_empty() {
+        splice::seed(s, id);
         state::close(s, id);
         return;
     }
@@ -124,6 +125,7 @@ pub(super) fn emit(s: &mut State, id: FiringId, group: u32, edge: Option<EdgeId>
                 .is_ok_and(|group| group >= firing.groups.len().saturating_sub(1))
     });
     if last {
+        splice::seed(s, id);
         state::close(s, id);
     }
 }
@@ -135,7 +137,6 @@ fn emit_inner(s: &mut State, id: FiringId, _group: u32, edge: Option<EdgeId>, o:
         return;
     };
     if !s.live().edge_active(edge_id) {
-        s.error(ErrorKind::InvalidRouting, o);
         return;
     }
     if edge_value.restart {
@@ -199,7 +200,7 @@ fn emit_inner(s: &mut State, id: FiringId, _group: u32, edge: Option<EdgeId>, o:
     } else {
         firing_generation
     };
-    s.enqueue(Record::Emitted {
+    splice::emit(s, id, Record::Emitted {
         to,
         token: Token {
             edge: edge_id,

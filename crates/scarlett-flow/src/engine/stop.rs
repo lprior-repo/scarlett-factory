@@ -18,22 +18,13 @@ fn scope_membership(s: &State, target: &Target) -> Vec<bool> {
                     == Some(name)
             });
     }
-    for _ in 0..s.slots.len() {
-        let mut changed = false;
-        for index in 0..s.slots.len() {
-            let Some(band) = s.slots.get(index).and_then(|slot| slot.band) else {
-                continue;
-            };
-            let Some(parent) = s.bands.get(band).map(|value| value.parent) else {
-                continue;
-            };
-            if membership[parent.as_usize()] && !membership[index] {
-                membership[index] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
+    for (index, slot) in s.slots.iter().enumerate() {
+        let band = slot.band.and_then(|id| s.bands.get(id)).map(|b| b.parent);
+        let producer = slot.added_by.and_then(|id| s.firing(id)).map(|f| f.node);
+        if [band, producer].into_iter().flatten()
+            .any(|node| membership.get(node.as_usize()) == Some(&true))
+        {
+            membership[index] = true;
         }
     }
     membership

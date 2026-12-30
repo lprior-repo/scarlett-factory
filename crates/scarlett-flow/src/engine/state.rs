@@ -74,6 +74,7 @@ pub(super) struct Slot {
     pub(super) killed: bool,
     pub(super) band: Option<usize>,
     pub(super) copy: usize,
+    pub(super) added_by: Option<FiringId>,
 }
 
 impl Default for Slot {
@@ -90,6 +91,7 @@ impl Default for Slot {
             killed: false,
             band: None,
             copy: 0,
+            added_by: None,
         }
     }
 }
@@ -147,6 +149,8 @@ pub struct State {
     pub(super) queue: VecDeque<Record>,
     pub(super) parked: VecDeque<(NodeId, u32)>,
     pub(super) bands: Vec<Band>,
+    pub(super) additions: Vec<super::splice::Barrier>,
+    pub(super) issued_groups: BTreeMap<FiringId, Vec<crate::graph::Group>>,
     pub(super) open: usize,
     pub(super) running: usize,
     pub(super) pending_routes: usize,
@@ -202,6 +206,8 @@ pub fn start(graph: CheckedGraph) -> State {
         queue: VecDeque::with_capacity(queue_capacity),
         parked: VecDeque::new(),
         bands: Vec::new(),
+        additions: Vec::new(),
+        issued_groups: BTreeMap::new(),
         open: 0,
         running: 0,
         pending_routes: 0,
@@ -344,6 +350,16 @@ impl State {
     }
 
     pub(super) fn remember_growth(&mut self, old: LiveGraph) {
+        if self.pending_routes != 0 {
+            for item in self.firings.iter().filter(|item| item.stage == Stage::Routing) {
+                let index = item.node.as_usize();
+                if let Some(previous) = old.graph().nodes.get(index) {
+                    if self.live.graph().nodes.get(index).is_some_and(|node| node.groups != previous.groups) {
+                        self.issued_groups.entry(item.id).or_insert_with(|| previous.groups.to_owned());
+                    }
+                }
+            }
+        }
         if self.growth_undo.is_none() {
             self.growth_undo = Some(Box::new((
                 old,
@@ -358,6 +374,56 @@ impl State {
         self.growth_undo = None;
     }
 
+    fn rollback_completions(&mut self, completed_len: usize, old_node_count: usize) {
+        use std::collections::BTreeSet;
+
+        let (kept, discarded) = self.completed.split_at(completed_len);
+        let completion = |id: &FiringId| {
+            let firing = &self.firings[id.get() as usize - 1];
+            Some((firing, firing.outcome.as_ref()?))
+        };
+        let mut nodes = BTreeSet::new();
+        let mut keys = BTreeSet::<&String>::new();
+        for (firing, outcome) in discarded.iter().filter_map(completion) {
+            if firing.node.as_usize() < old_node_count {
+                nodes.insert(firing.node);
+            }
+            keys.extend(outcome.kv.keys());
+        }
+
+        for (firing, outcome) in kept.iter().rev().filter_map(completion) {
+            if nodes.is_empty() && keys.is_empty() {
+                break;
+            }
+            if nodes.remove(&firing.node) {
+                let slot = &mut self.slots[firing.node.as_usize()];
+                slot.result = Some(super::protocol::NodeResult {
+                    status: outcome.status,
+                    output: Rc::clone(&outcome.output),
+                    generation: firing.generation,
+                    attempts: firing.attempt,
+                });
+                slot.last_final = Some(firing.id);
+            }
+            if !keys.is_empty() {
+                for (key, value) in &outcome.kv {
+                    if let Some(current) = keys.take(key).and_then(|k| self.kv.get_mut(k)) {
+                        *current = value.to_owned();
+                    }
+                }
+            }
+        }
+        for node in nodes {
+            let slot = &mut self.slots[node.as_usize()];
+            slot.result = None;
+            slot.last_final = None;
+        }
+        for key in keys {
+            self.kv.remove(key);
+        }
+        self.completed.truncate(completed_len);
+    }
+
     pub(super) fn rollback_growth(&mut self) {
         let Some(undo) = self.growth_undo.take() else {
             return;
@@ -367,8 +433,9 @@ impl State {
         let old_scope_count = live.graph().scopes.len();
         self.live = live;
         self.bands.truncate(bands_len);
+        self.rollback_completions(completed_len, old_node_count);
         self.firings.truncate(firings_len);
-        self.completed.truncate(completed_len);
+        super::splice::rollback(self, old_node_count);
         self.slots.truncate(old_node_count);
         self.held.truncate(old_scope_count);
         self.scope_demand.truncate(old_scope_count);
@@ -478,6 +545,7 @@ pub(super) fn close(state: &mut State, id: FiringId) {
         Stage::Routing => state.pending_routes = state.pending_routes.saturating_sub(1),
         Stage::Admitting | Stage::Waiting => {}
     }
+    state.issued_groups.remove(&id);
     let node = state.firing(id).map(|firing| firing.node);
     let inputs = state.firing_mut(id).map(|firing| {
         firing.stage = Stage::Done;

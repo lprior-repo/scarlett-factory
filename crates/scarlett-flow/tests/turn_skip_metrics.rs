@@ -45,7 +45,9 @@ fn outcome() -> Outcome {
             message: Some("upstream unavailable".to_owned()),
             metrics: [("latency_ms".to_owned(), json!(17))].into_iter().collect(),
             original: None,
+            splice: None,
         })),
+        splice: None,
     }
 }
 

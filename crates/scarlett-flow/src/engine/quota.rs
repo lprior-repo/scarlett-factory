@@ -62,6 +62,12 @@ fn outcome_depth(outcome: &Outcome, depth: usize) -> bool {
                 .metrics
                 .values()
                 .all(|item| value_depth(item, current_depth))
+            || !current_outcome
+                .splice
+                .iter()
+                .flat_map(|splice| &splice.pieces)
+                .flat_map(|piece| &piece.nodes)
+                .all(|node| value_depth(&node.config, current_depth))
         {
             return false;
         }
@@ -109,35 +115,10 @@ enum Drain {
     Value(Value),
     Array(std::vec::IntoIter<Value>),
     Object(serde_json::map::IntoIter),
-    Outcome(Outcome),
-    Kv(std::collections::btree_map::IntoIter<String, Value>),
 }
 
-pub(super) fn discard(event: Event) {
-    let mut pending = Vec::new();
-    match event {
-        Event::Started { context, .. } => {
-            if let Ok(value) = Rc::try_unwrap(context) {
-                pending.push(Drain::Value(value));
-            }
-        }
-        Event::StartedWithCounts { context, .. } => {
-            if let Ok(value) = Rc::try_unwrap(context) {
-                pending.push(Drain::Value(value));
-            }
-        }
-        Event::Progress { value, .. } => pending.push(Drain::Value(value)),
-        Event::Admitted {
-            decision: Admission::Skip(outcome),
-            ..
-        }
-        | Event::Finished { outcome, .. } => {
-            pending.push(Drain::Outcome(outcome));
-        }
-        Event::Deliver { value, .. } => pending.push(Drain::Value(value)),
-        _ => return,
-    }
-
+fn discard_value(value: Value, pending: &mut Vec<Drain>) {
+    pending.push(Drain::Value(value));
     while let Some(item) = pending.pop() {
         match item {
             Drain::Value(value) => match value {
@@ -157,30 +138,48 @@ pub(super) fn discard(event: Event) {
                     pending.push(Drain::Value(value));
                 }
             }
-            Drain::Outcome(outcome) => {
-                let Outcome {
-                    output,
-                    kv,
-                    metrics,
-                    original,
-                    ..
-                } = outcome;
-                pending.push(Drain::Kv(kv.into_iter()));
-                pending.push(Drain::Object(metrics.into_iter()));
-                if let Ok(value) = Rc::try_unwrap(output) {
-                    pending.push(Drain::Value(value));
-                }
-                if let Some(original) = original {
-                    pending.push(Drain::Outcome(*original));
-                }
-            }
-            Drain::Kv(mut values) => {
-                if let Some((_, value)) = values.next() {
-                    pending.push(Drain::Kv(values));
-                    pending.push(Drain::Value(value));
-                }
+        }
+    }
+}
+
+pub(super) fn discard(event: Event) {
+    let mut pending = Vec::new();
+    match event {
+        Event::Started { context, .. } | Event::StartedWithCounts { context, .. } => {
+            if let Some(value) = Rc::into_inner(context) {
+                discard_value(value, &mut pending);
             }
         }
+        Event::Progress { value, .. } | Event::Deliver { value, .. } => {
+            discard_value(value, &mut pending);
+        }
+        Event::Admitted {
+            decision: Admission::Skip(mut outcome),
+            ..
+        }
+        | Event::Finished { mut outcome, .. } => loop {
+            if let Some(value) = Rc::into_inner(outcome.output) {
+                discard_value(value, &mut pending);
+            }
+            for value in outcome.kv.into_values() {
+                discard_value(value, &mut pending);
+            }
+            for (_, value) in outcome.metrics {
+                discard_value(value, &mut pending);
+            }
+            if let Some(splice) = outcome.splice {
+                for node in splice.pieces.into_iter().flat_map(|piece| piece.nodes) {
+                    if let Some(value) = Rc::into_inner(node.config) {
+                        discard_value(value, &mut pending);
+                    }
+                }
+            }
+            let Some(original) = outcome.original else {
+                break;
+            };
+            outcome = *original;
+        },
+        _ => {}
     }
 }
 

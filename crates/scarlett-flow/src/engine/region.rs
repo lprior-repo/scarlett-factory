@@ -96,11 +96,14 @@ fn remap_groups(
         .collect()
 }
 
-pub(super) fn piece(
-    live: &LiveGraph,
-    start: NodeId,
-    count: usize,
-) -> Result<(Growth, Vec<Vec<NodeId>>), ErrorKind> {
+#[derive(Default)]
+pub(super) struct Piece {
+    pub growth: Growth,
+    pub templates: Vec<NodeId>,
+    pub members: Vec<Vec<NodeId>>,
+}
+
+pub(super) fn piece(live: &LiveGraph, start: NodeId, count: usize) -> Result<Piece, ErrorKind> {
     if count > Limits::default().max_nodes {
         return Err(ErrorKind::Limit);
     }
@@ -145,7 +148,7 @@ pub(super) fn piece(
     }
 
     if count == 0 {
-        return Ok((Growth::default(), Vec::new()));
+        return Ok(Piece::default());
     }
     let node_base = u32::try_from(graph.nodes.len()).map_err(|_| ErrorKind::Limit)?;
     let edge_base = u32::try_from(graph.edges.len()).map_err(|_| ErrorKind::Limit)?;
@@ -244,5 +247,9 @@ pub(super) fn piece(
             node.groups = groups;
         }
     }
-    Ok((growth, members))
+    Ok(Piece {
+        growth,
+        templates: region,
+        members,
+    })
 }

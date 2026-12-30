@@ -215,11 +215,13 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
         .nodes
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
+    let issued = s.issued_groups.get(&id);
+    let groups = issued.unwrap_or(&node.groups);
     for (index, (proposal, choice)) in firing.groups.iter().zip(choices).enumerate() {
         if choice.group != index as u32 || proposal.group != choice.group {
             return Err(ErrorKind::InvalidRouting);
         }
-        let group = node.groups.get(index).ok_or(ErrorKind::InvalidRouting)?;
+        let group = groups.get(index).ok_or(ErrorKind::InvalidRouting)?;
         let explained = choice
             .reason
             .as_deref()
@@ -228,7 +230,7 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
             if let Some(edges) = trace_edges(reason).map_err(|_| ErrorKind::InvalidRouting)? {
                 for edge in edges {
                     let in_group = group.tiers.iter().any(|tier| tier.edges.contains(&edge));
-                    if !in_group || !s.live().edge_active(edge) {
+                    if !in_group || (issued.is_none() && !s.live().edge_active(edge)) {
                         return Err(ErrorKind::InvalidRouting);
                     }
                 }
@@ -250,7 +252,7 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
             return Err(ErrorKind::InvalidRouting);
         }
         let in_group = group.tiers.iter().any(|tier| tier.edges.contains(&edge));
-        if !in_group || !s.live().edge_active(edge) {
+        if !in_group || (issued.is_none() && !s.live().edge_active(edge)) {
             return Err(ErrorKind::InvalidRouting);
         }
         let graph_edge = s

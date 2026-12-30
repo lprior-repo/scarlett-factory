@@ -38,7 +38,11 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
             return;
         }
     }
-    let (growth, members) = match super::region::piece(s.live(), n, count) {
+    let super::region::Piece {
+        growth,
+        templates,
+        members,
+    } = match super::region::piece(s.live(), n, count) {
         Ok(piece) => piece,
         Err(kind) => {
             s.error(kind, o);
@@ -95,10 +99,16 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         items: value.iter().map(|item| Rc::new(item.to_owned())).collect(),
     });
     for (copy, member) in s.bands[band_index].members.iter().enumerate() {
-        for node_id in member {
-            if let Some(slot) = s.slots.get_mut(node_id.as_usize()) {
+        for (template, node_id) in templates.iter().zip(member) {
+            if let Ok([source, slot]) = s
+                .slots
+                .get_disjoint_mut([template.as_usize(), node_id.as_usize()])
+            {
                 slot.band = Some(band_index);
                 slot.copy = copy;
+                slot.cancelled = source.cancelled;
+                slot.killed = source.killed;
+                slot.added_by = source.added_by;
             }
         }
     }
@@ -166,6 +176,7 @@ fn copy_settled(s: &State, band_index: usize, copy: usize) -> bool {
         s.slots
             .get(node.as_usize())
             .is_some_and(|slot| slot.open != 0)
+            || super::splice::holds(s, *node)
     }) {
         return false;
     }

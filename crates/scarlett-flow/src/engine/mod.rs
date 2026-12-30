@@ -10,6 +10,7 @@ mod region;
 mod retry;
 mod routing;
 mod settle;
+mod splice;
 mod state;
 mod stop;
 mod template;
@@ -85,7 +86,7 @@ fn drain(state: &mut State, out: &mut Out) {
         while let Some(record) = state.queue.pop_front() {
             dispatch(state, record, out);
         }
-        if !fan::promote(state, out) {
+        if !splice::release(state) && !fan::promote(state, out) {
             break;
         }
     }
