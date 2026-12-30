@@ -164,7 +164,7 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
         firing.stage = Stage::Admitting;
         firing.started = false;
         firing.outcome = None;
-        firing.config = Rc::new(config);
+        firing.config = config;
     }
     o.commands.push(Command::Admit {
         firing: Some(id),
@@ -234,25 +234,7 @@ pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Ou
         s.error(kind, o);
     }
     if let Some(firing) = s.firing_mut(id) {
-        firing.groups = proposals
-            .iter()
-            .map(|proposal| super::protocol::Proposal {
-                group: proposal.group,
-                tier: proposal.tier,
-                rule: proposal.rule,
-                candidates: proposal
-                    .candidates
-                    .iter()
-                    .map(|candidate| super::protocol::Candidate {
-                        edge: candidate.edge,
-                        weight: candidate.weight,
-                        target: candidate.target,
-                        rank: candidate.rank,
-                        restart: candidate.restart,
-                    })
-                    .collect(),
-            })
-            .collect();
+        firing.groups = proposals.to_owned();
         firing.stage = Stage::Routing;
     }
     s.pending_routes = s.pending_routes.saturating_add(1);

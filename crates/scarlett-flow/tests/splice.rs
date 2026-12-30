@@ -22,8 +22,12 @@ fn piece(name: &str) -> Graph {
 fn chain(first: Node, last: Node) -> Graph {
     let mut graph = roots(vec![first, last]);
     graph.entries.truncate(1);
-    graph.nodes[0].groups.push(Group::first(vec![EdgeId::new(0)]));
-    graph.edges.push(Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)));
+    graph.nodes[0]
+        .groups
+        .push(Group::first(vec![EdgeId::new(0)]));
+    graph
+        .edges
+        .push(Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)));
     graph
 }
 
@@ -43,7 +47,10 @@ fn turn(state: State, event: Event) -> (State, Out) {
 #[track_caller]
 fn admissions<const N: usize>(out: &Out) -> [FiringId; N] {
     let mut requests = out.commands.iter().filter_map(|command| match command {
-        Command::Admit { firing: Some(id), attempt: 1 } => Some(*id),
+        Command::Admit {
+            firing: Some(id),
+            attempt: 1,
+        } => Some(*id),
         Command::Admit { .. } | Command::Start { .. } => panic!("unexpected {command:?}"),
         _ => None,
     });
@@ -53,29 +60,48 @@ fn admissions<const N: usize>(out: &Out) -> [FiringId; N] {
 }
 
 fn begin<const N: usize>(graph: Graph) -> (State, [FiringId; N]) {
-    let (state, out) = turn(start(check(graph).expect("valid fixture")), Event::default());
-    assert_eq!(out.commands, [Command::Admit { firing: None, attempt: 0 }]);
-    let (state, out) = turn(state, Event::Admitted {
-        firing: None,
-        attempt: 0,
-        decision: Admission::Admit,
-    });
+    let (state, out) = turn(
+        start(check(graph).expect("valid fixture")),
+        Event::default(),
+    );
+    assert_eq!(
+        out.commands,
+        [Command::Admit {
+            firing: None,
+            attempt: 0
+        }]
+    );
+    let (state, out) = turn(
+        state,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+    );
     (state, admissions(&out))
 }
 
 #[track_caller]
 fn launch(state: State, firing: FiringId, attempt: u32, name: &str) -> State {
-    let (state, out) = turn(state, Event::Admitted {
-        firing: Some(firing),
-        attempt,
-        decision: Admission::Admit,
-    });
-    assert!(out.commands.iter().any(|command| matches!(command,
-        Command::Start { firing: id, attempt: n, node, scope, .. }
-            if (*id, *n) == (firing, attempt)
-                && state.live().graph().nodes[node.as_usize()].name == name
-                && state.live().graph().nodes[node.as_usize()].scope == *scope
-    )), "{:?}", out.commands);
+    let (state, out) = turn(
+        state,
+        Event::Admitted {
+            firing: Some(firing),
+            attempt,
+            decision: Admission::Admit,
+        },
+    );
+    assert!(
+        out.commands.iter().any(|command| matches!(command,
+            Command::Start { firing: id, attempt: n, node, scope, .. }
+                if (*id, *n) == (firing, attempt)
+                    && state.live().graph().nodes[node.as_usize()].name == name
+                    && state.live().graph().nodes[node.as_usize()].scope == *scope
+        )),
+        "{:?}",
+        out.commands
+    );
     turn(state, Event::StepStarted { firing, attempt }).0
 }
 
@@ -86,28 +112,58 @@ fn running(permission: Permission) -> (State, FiringId) {
 
 #[track_caller]
 fn complete(state: State, firing: FiringId, attempt: u32, outcome: Outcome) -> (State, Out) {
-    let (state, out) = turn(state, Event::Finished { firing, attempt, outcome });
+    let (state, out) = turn(
+        state,
+        Event::Finished {
+            firing,
+            attempt,
+            outcome,
+        },
+    );
     let [] = admissions(&out);
     assert!(!out.records.iter().any(|record| matches!(record,
         Record::Emitted { token, .. } if token.from == firing
     )));
-    let groups = out.commands.iter().find_map(|command| match command {
-        Command::Resolve { firing: id, attempt: n, groups, .. }
-            if (*id, *n) == (firing, attempt) => Some(groups),
-        _ => None,
-    }).expect("missing resolve");
-    let choices = groups.iter().map(|group| Choice {
-        group: group.group,
-        edge: group.candidates.first().map(|candidate| candidate.edge),
-        draw: None,
-        reason: None,
-        blocked: false,
-    }).collect();
-    turn(state, Event::Routed { firing, attempt, choices })
+    let groups = out
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Resolve {
+                firing: id,
+                attempt: n,
+                groups,
+                ..
+            } if (*id, *n) == (firing, attempt) => Some(groups),
+            _ => None,
+        })
+        .expect("missing resolve");
+    let choices = groups
+        .iter()
+        .map(|group| Choice {
+            group: group.group,
+            edge: group.candidates.first().map(|candidate| candidate.edge),
+            draw: None,
+            reason: None,
+            blocked: false,
+        })
+        .collect();
+    turn(
+        state,
+        Event::Routed {
+            firing,
+            attempt,
+            choices,
+        },
+    )
 }
 
 fn succeed(state: State, firing: FiringId) -> (State, Out) {
-    complete(state, firing, 1, Outcome::new(Status::Success, json!("done")))
+    complete(
+        state,
+        firing,
+        1,
+        Outcome::new(Status::Success, json!("done")),
+    )
 }
 
 fn rejected(state: State, firing: FiringId, outcome: Outcome) -> State {
@@ -115,7 +171,9 @@ fn rejected(state: State, firing: FiringId, outcome: Outcome) -> State {
     let (state, out) = complete(state, firing, 1, outcome);
     let [] = admissions(&out);
     assert_eq!(state.live().counters(), before);
-    let failure = state.result_outcome(NodeId::new(0)).expect("producer failure");
+    let failure = state
+        .result_outcome(NodeId::new(0))
+        .expect("producer failure");
     assert_eq!(failure.status, Status::Failure);
     assert_eq!(failure.class.as_deref(), Some("invalid_splice"));
     assert!(state.finished());
@@ -143,7 +201,11 @@ fn denied_producer_cannot_append_a_valid_piece() {
 #[test]
 fn append_permission_cannot_request_replacement() {
     let (state, id) = running(Permission::Append);
-    rejected(state, id, splice(Permission::ReplacePending, vec![piece("audit")]));
+    rejected(
+        state,
+        id,
+        splice(Permission::ReplacePending, vec![piece("audit")]),
+    );
 }
 
 #[test]
@@ -156,11 +218,22 @@ fn append_permission_cannot_delegate_replacement_to_a_child() {
 #[test]
 fn appended_name_must_not_collide_with_the_live_graph() {
     let (state, id) = running(Permission::Append);
-    rejected(state, id, splice(Permission::Append, vec![piece("producer")]));
+    rejected(
+        state,
+        id,
+        splice(Permission::Append, vec![piece("producer")]),
+    );
 }
 
 fn retry(state: State, firing: FiringId, outcome: Outcome) -> State {
-    let (state, out) = turn(state, Event::Finished { firing, attempt: 1, outcome });
+    let (state, out) = turn(
+        state,
+        Event::Finished {
+            firing,
+            attempt: 1,
+            outcome,
+        },
+    );
     assert!(matches!(out.commands.as_slice(),
         [Command::Retry { firing: id, attempt: 1, .. }] if *id == firing
     ));
@@ -169,7 +242,13 @@ fn retry(state: State, firing: FiringId, outcome: Outcome) -> State {
 
 fn resume(state: State, firing: FiringId, name: &str) -> State {
     let (state, out) = turn(state, Event::Elapsed { firing, attempt: 1 });
-    assert_eq!(out.commands, [Command::Admit { firing: Some(firing), attempt: 2 }]);
+    assert_eq!(
+        out.commands,
+        [Command::Admit {
+            firing: Some(firing),
+            attempt: 2
+        }]
+    );
     launch(state, firing, 2, name)
 }
 
@@ -185,7 +264,11 @@ fn malformed_second_piece_rolls_back_the_batch_and_retries_with_the_same_names()
     let valid = || chain(Node::new("audit"), Node::new("verify"));
     let mut malformed = piece("invalid");
     malformed.nodes[0].scope = ScopeId::new(1);
-    let state = retry(state, id, splice(Permission::Append, vec![valid(), malformed]));
+    let state = retry(
+        state,
+        id,
+        splice(Permission::Append, vec![valid(), malformed]),
+    );
     assert_eq!(state.live().counters(), before);
     assert_eq!(state.live().graph().nodes.len(), 1);
     assert!(state.completions().next().is_none());
@@ -203,7 +286,10 @@ fn malformed_second_piece_rolls_back_the_batch_and_retries_with_the_same_names()
 
 #[test]
 fn ordered_pieces_gate_the_original_token_until_the_last_child_settles() {
-    let graph = chain(producer("producer", Permission::Append), Node::new("downstream"));
+    let graph = chain(
+        producer("producer", Permission::Append),
+        Node::new("downstream"),
+    );
     let (state, [id]) = begin(graph);
     let state = launch(state, id, 1, "producer");
     let request = splice(Permission::Append, vec![piece("audit"), piece("verify")]);
@@ -227,12 +313,18 @@ fn ordered_pieces_gate_the_original_token_until_the_last_child_settles() {
 #[test]
 fn local_scope_tree_is_rooted_under_the_producers_non_root_scope() {
     let mut graph = roots(vec![producer("producer", Permission::Append)]);
-    graph.scopes.push(Scope { name: "host".into(), parent: Some(ScopeId::new(0)) });
+    graph.scopes.push(Scope {
+        name: "host".into(),
+        parent: Some(ScopeId::new(0)),
+    });
     graph.nodes[0].scope = ScopeId::new(1);
     let (state, [id]) = begin(graph);
     let state = launch(state, id, 1, "producer");
     let mut child = piece("child");
-    child.scopes.push(Scope { name: "inner".into(), parent: Some(ScopeId::new(0)) });
+    child.scopes.push(Scope {
+        name: "inner".into(),
+        parent: Some(ScopeId::new(0)),
+    });
     child.nodes[0].scope = ScopeId::new(1);
     let (state, out) = complete(state, id, 1, splice(Permission::Append, vec![child]));
     let graph = state.live().graph();
@@ -286,15 +378,99 @@ fn late_success_from_a_killed_child_cannot_add_work() {
         firing: child,
         control: Control::Kill,
     }));
-    let (state, out) = turn(state, Event::Finished {
-        firing: child,
-        attempt: 1,
-        outcome: splice(Permission::Append, vec![piece("late")]),
-    });
+    let (state, out) = turn(
+        state,
+        Event::Finished {
+            firing: child,
+            attempt: 1,
+            outcome: splice(Permission::Append, vec![piece("late")]),
+        },
+    );
     let [] = admissions(&out);
     assert_eq!(state.live().counters(), before);
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Cancelled);
+}
+
+#[test]
+fn restart_discards_unseeded_cleanup_before_applying_the_edge() {
+    let mut graph = chain(producer("plan", Permission::Append), Node::new("next"));
+    graph.edges[0].restart = true;
+    let (state, [plan]) = begin(graph);
+    let mut cleanup = piece("cleanup");
+    cleanup.nodes[0].run_on_cancel = true;
+    let state = launch(state, plan, 1, "plan");
+    let (state, out) = complete(state, plan, 1, splice(Permission::Append, vec![cleanup]));
+    assert!(state.finished());
+    assert!(out.commands.iter().any(|c| matches!(c, Command::Finish {
+        restart: Some(node), .. } if *node == NodeId::new(1))));
+    assert!(
+        !out.commands
+            .iter()
+            .any(|c| matches!(c, Command::Admit { .. } | Command::Start { .. }))
+    );
+    assert!(
+        !out.records
+            .iter()
+            .any(|r| matches!(r, Record::Emitted { .. }))
+    );
+}
+
+#[test]
+fn pending_replacement_preserves_a_partially_satisfied_finish() {
+    let mut graph = chain(
+        producer("plan", Permission::ReplacePending),
+        Node::new("finish"),
+    );
+    graph.finish = Some(NodeId::new(1));
+    let mut peer = Node::new("peer");
+    peer.groups = vec![Group::first(vec![EdgeId::new(1)])];
+    graph.nodes.push(peer);
+    graph
+        .edges
+        .push(Edge::new(EdgeId::new(1), NodeId::new(2), NodeId::new(1)));
+    graph.entries.push(NodeId::new(2));
+    let (state, [plan, peer]) = begin(graph);
+    let (state, out) = succeed(launch(state, peer, 1, "peer"), peer);
+    let [] = admissions(&out);
+    let (state, out) = complete(
+        launch(state, plan, 1, "plan"),
+        plan,
+        1,
+        splice(Permission::ReplacePending, vec![piece("review")]),
+    );
+    let [review] = admissions(&out);
+    let (state, out) = succeed(launch(state, review, 1, "review"), review);
+    let [finish] = admissions(&out);
+    let (state, _) = succeed(launch(state, finish, 1, "finish"), finish);
+    assert!(state.finished());
+    assert_eq!(state.status(), RunStatus::Success);
+}
+
+#[test]
+fn replacement_preserves_unreached_workflow_continuation_and_retires_a_killed_admission() {
+    let mut graph = chain(
+        producer("plan", Permission::ReplacePending),
+        Node::new("finish"),
+    );
+    graph.finish = Some(NodeId::new(1));
+    let (state, [plan]) = begin(graph);
+    let mut child = piece("review");
+    child.nodes[0].cancel_group = Some("audit".into());
+    let state = launch(state, plan, 1, "plan");
+    let (state, out) = complete(
+        state,
+        plan,
+        1,
+        splice(Permission::ReplacePending, vec![child]),
+    );
+    let [_review] = admissions(&out);
+    let (state, out) = turn(state, Event::Kill(Target::Group("audit".into())));
+    let [finish] = admissions(&out);
+    let (state, _) = succeed(launch(state, finish, 1, "finish"), finish);
+    assert!(state.finished());
+    assert_eq!(state.status(), RunStatus::Success);
+    assert!(state.result(NodeId::new(2)).is_none());
 }
 
 #[test]
@@ -307,7 +483,12 @@ fn replace_pending_retires_only_unstarted_work_in_the_same_run() {
     let state = launch(state, replacer, 1, "replacer");
     let mut waiting = piece("waiting");
     waiting.nodes[0].retry.attempts = 2;
-    let children = vec![piece("history"), piece("running"), waiting, piece("pending")];
+    let children = vec![
+        piece("history"),
+        piece("running"),
+        waiting,
+        piece("pending"),
+    ];
     let (state, out) = complete(state, owner, 1, splice(Permission::Append, children));
     let [history, active, waiting, _pending] = admissions(&out);
     let (state, _) = succeed(launch(state, history, 1, "history"), history);
@@ -318,18 +499,29 @@ fn replace_pending_retires_only_unstarted_work_in_the_same_run() {
     let replacement = splice(Permission::ReplacePending, vec![piece("new")]);
     let (state, out) = complete(state, replacer, 1, replacement);
     assert!(!state.live().active(NodeId::new(5)));
-    assert_eq!(state.result(NodeId::new(2)).unwrap().output.as_str(), Some("done"));
+    assert_eq!(
+        state.result(NodeId::new(2)).unwrap().output.as_str(),
+        Some("done")
+    );
     assert!(state.live().active(NodeId::new(3)));
     assert!(state.live().active(NodeId::new(4)));
     let [new] = admissions(&out);
     let (state, _) = succeed(launch(state, new, 1, "new"), new);
     let (state, _) = succeed(state, active);
     let state = resume(state, waiting, "waiting");
-    let (state, _) = complete(state, waiting, 2, Outcome::new(Status::Success, json!("retried")));
+    let (state, _) = complete(
+        state,
+        waiting,
+        2,
+        Outcome::new(Status::Success, json!("retried")),
+    );
     assert!(state.finished());
     assert_eq!(state.status(), RunStatus::Success);
     assert!(state.result(NodeId::new(5)).is_none());
-    assert_eq!(state.result(NodeId::new(3)).unwrap().status, Status::Success);
+    assert_eq!(
+        state.result(NodeId::new(3)).unwrap().status,
+        Status::Success
+    );
     assert_eq!(state.result(NodeId::new(4)).unwrap().attempts, 2);
 }
 
@@ -338,7 +530,11 @@ fn replace_own_refiring_withdraws_its_previous_child_but_not_a_siblings() {
     let mut owner = producer("owner", Permission::ReplaceOwn);
     owner.join = Join::Any;
     owner.max_firings = 2;
-    let mut graph = roots(vec![owner, producer("sibling", Permission::Append), Node::new("driver")]);
+    let mut graph = roots(vec![
+        owner,
+        producer("sibling", Permission::Append),
+        Node::new("driver"),
+    ]);
     let mut trigger = Node::new("trigger");
     trigger.join = Join::Any;
     let mut forward = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(3));
@@ -353,10 +549,20 @@ fn replace_own_refiring_withdraws_its_previous_child_but_not_a_siblings() {
     graph.edges = vec![forward, drive, back];
     let (state, [first, sibling, driver]) = begin(graph);
     let state = launch(state, first, 1, "owner");
-    let (state, out) = complete(state, first, 1, splice(Permission::Append, vec![piece("old")]));
+    let (state, out) = complete(
+        state,
+        first,
+        1,
+        splice(Permission::Append, vec![piece("old")]),
+    );
     let [_old] = admissions(&out);
     let state = launch(state, sibling, 1, "sibling");
-    let (state, out) = complete(state, sibling, 1, splice(Permission::Append, vec![piece("other")]));
+    let (state, out) = complete(
+        state,
+        sibling,
+        1,
+        splice(Permission::Append, vec![piece("other")]),
+    );
     let [other] = admissions(&out);
     let (state, out) = succeed(launch(state, driver, 1, "driver"), driver);
     let [trigger] = admissions(&out);

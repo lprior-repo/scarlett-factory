@@ -42,7 +42,7 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         growth,
         templates,
         members,
-    } = match super::region::piece(s.live(), n, count) {
+    } = match super::region::piece(s, n, count) {
         Ok(piece) => piece,
         Err(kind) => {
             s.error(kind, o);
@@ -239,27 +239,24 @@ pub(super) fn promote(s: &mut State, o: &mut Out) -> bool {
     released || resumed
 }
 
-pub(super) fn failed(s: &mut State, n: NodeId, _o: &mut Out) {
-    let Some(slot) = s.slots.get(n.as_usize()) else {
-        return;
-    };
-    let Some(mut index) = slot.band else { return };
-    loop {
-        let Some(band) = s.bands.get_mut(index) else {
+pub(super) fn failed(s: &mut State, mut n: NodeId, _o: &mut Out) {
+    while let Some(slot) = s.slots.get(n.as_usize()) {
+        let parent = if let Some(band) = slot.band.and_then(|index| s.bands.get_mut(index)) {
+            let parent = band.parent;
+            let trigger = band.fail_fast && !band.failed;
+            band.failed = true;
+            if trigger {
+                s.enqueue(Record::FailFast(parent));
+            }
+            parent
+        } else if let Some(owner) = slot.added_by.and_then(|id| s.firing(id)) {
+            owner.node
+        } else {
             break;
         };
-        let parent = band.parent;
-        let trigger = band.fail_fast && !band.failed;
-        band.failed = true;
-        if trigger {
-            s.enqueue(Record::FailFast(parent));
+        if parent >= n {
+            break;
         }
-        let Some(parent_index) = s.slots.get(parent.as_usize()).and_then(|slot| slot.band) else {
-            break;
-        };
-        if parent_index == index {
-            break;
-        };
-        index = parent_index;
+        n = parent;
     }
 }

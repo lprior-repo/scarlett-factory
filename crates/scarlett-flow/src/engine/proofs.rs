@@ -34,6 +34,41 @@ fn proof_may_fire_handles_forced_and_duplicate_delivery() {
 }
 
 #[kani::proof]
+#[kani::unwind(1)]
+fn proof_regrowth_preserves_generation_and_admission_fences() {
+    let first = u32::from(kani::any::<u8>() % 64);
+    let next = u32::from(kani::any::<u8>() % 64);
+    let count = kani::any::<u32>();
+    let cap = kani::any::<u32>();
+    kani::assume(guards::within_budget(count, cap));
+    let mut history = Fired::default();
+    history.insert(first);
+    let present = u32::from(kani::any::<u8>());
+    let needed = u32::from(kani::any::<u8>()) + 1;
+    let forced = kani::any::<bool>();
+    let admitted = kani::any::<bool>();
+    let held = kani::any::<bool>();
+    let killed = kani::any::<bool>();
+    let finished = kani::any::<bool>();
+    let withdrawn = kani::any::<bool>();
+    let eligible = !withdrawn
+        && guards::may_fire(history.contains(&next), forced, present, needed)
+        && guards::within_budget(count + 1, cap);
+    let started = eligible && guards::can_start(admitted, held, killed, finished);
+    if started {
+        history.insert(next);
+        kani::assert(first != next, "a consumed generation must survive growth");
+        kani::assert(forced || present >= needed, "regrowth bypassed the join");
+        kani::assert(admitted && held && !killed && !finished && !withdrawn, "unfenced start");
+        kani::assert(count + 2 <= cap, "carried budget exceeded");
+        kani::assert(history.contains(&next), "second generation missing");
+    }
+    kani::assert(history.contains(&first), "growth lost prior history");
+    kani::cover!(started && forced && present < needed);
+    kani::cover!(!started && first == next && admitted && held);
+}
+
+#[kani::proof]
 fn proof_can_start_requires_lifecycle_and_scope() {
     let admitted: bool = kani::any();
     let held: bool = kani::any();
@@ -224,14 +259,9 @@ fn proof_delivery_sequence_fences_firing_and_budget() {
 }
 
 #[kani::proof]
-fn proof_fired_insert_contains_bounded_generations() {
-    let inline: u32 = kani::any();
-    let higher: u32 = kani::any();
-    let probe: u32 = kani::any();
-    kani::assume(inline < 64);
-    kani::assume(higher >= 64 && higher < 256);
-    kani::assume(probe < 256);
-
+#[kani::unwind(1)]
+fn proof_fired_duplicate_preserves_exact_inline_state() {
+    let inline = u32::from(kani::any::<u8>() & 63);
     let mut fired = Fired::default();
     kani::assert(fired.is_empty(), "new fired set is not empty");
     fired.insert(inline);
@@ -241,6 +271,19 @@ fn proof_fired_insert_contains_bounded_generations() {
     );
     fired.insert(inline);
     kani::assert(fired.contains(&inline), "duplicate inline insert was lost");
+    kani::assert(fired.only_inline(1_u64 << inline), "unexpected inline or spilled bit");
+    kani::cover!(inline == 0);
+    kani::cover!(inline == 63);
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_fired_insert_contains_bounded_generations() {
+    let inline = u32::from(kani::any::<u8>() & 63);
+    let higher = u32::from(kani::any::<u8>());
+    let probe = u32::from(kani::any::<u8>());
+    kani::assume(higher >= 64);
+    let mut fired = Fired::from_inline(1_u64 << inline);
     fired.insert(higher);
     kani::assert(fired.contains(&inline), "inline generation was lost");
     kani::assert(

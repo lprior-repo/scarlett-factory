@@ -196,7 +196,7 @@ fn process_inputs(
         generation,
         attempt: 1,
         inputs,
-        config: Rc::new(config),
+        config,
         stage: Stage::Admitting,
         cancelled,
         killed: false,

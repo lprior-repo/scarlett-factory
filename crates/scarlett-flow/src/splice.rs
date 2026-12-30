@@ -34,12 +34,24 @@ pub(crate) fn plan(
         let node_id = |id: NodeId| nodes.checked_add(id.get()).map(NodeId::new).ok_or(());
         let edge_id = |id: EdgeId| edges.checked_add(id.get()).map(EdgeId::new).ok_or(());
         let scope_id = |id: ScopeId| scopes.checked_add(id.get()).map(ScopeId::new).ok_or(());
-        let next_nodes = nodes.checked_add(u32::try_from(piece.nodes.len()).map_err(|_| ())?).ok_or(())?;
-        let next_edges = edges.checked_add(u32::try_from(piece.edges.len()).map_err(|_| ())?).ok_or(())?;
-        let next_scopes = scopes.checked_add(u32::try_from(piece.scopes.len()).map_err(|_| ())?).ok_or(())?;
+        let next_nodes = nodes
+            .checked_add(u32::try_from(piece.nodes.len()).map_err(|_| ())?)
+            .ok_or(())?;
+        let next_edges = edges
+            .checked_add(u32::try_from(piece.edges.len()).map_err(|_| ())?)
+            .ok_or(())?;
+        let next_scopes = scopes
+            .checked_add(u32::try_from(piece.scopes.len()).map_err(|_| ())?)
+            .ok_or(())?;
         for mut scope in piece.scopes {
             scope.name = format!("splice:{scopes}:{}", scope.name);
-            scope.parent = Some(scope.parent.map(scope_id).transpose()?.unwrap_or(parent.scope));
+            scope.parent = Some(
+                scope
+                    .parent
+                    .map(scope_id)
+                    .transpose()?
+                    .unwrap_or(parent.scope),
+            );
             growth.scopes.push(scope);
         }
         for mut node in piece.nodes {

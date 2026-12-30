@@ -4,13 +4,14 @@ use super::protocol::{ErrorKind, Record, RunStatus};
 use crate::check::CheckedGraph;
 use crate::graph::{LiveGraph, NodeId, ScopeId};
 use crate::ids::FiringId;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use crate::limits::MAX_GRAPH_EDGES;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     New,
     Admitting,
@@ -18,7 +19,7 @@ pub(super) enum Phase {
     Finished,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
     Admitting,
     Running,
@@ -27,13 +28,24 @@ pub(super) enum Stage {
     Done,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Fired {
     inline: u64,
     extended: Vec<u64>,
 }
 
 impl Fired {
+    #[cfg(kani)]
+    pub(super) fn from_inline(bits: u64) -> Self {
+        Self { inline: bits, extended: Vec::new() }
+    }
+
+    #[cfg(kani)]
+    pub(super) fn only_inline(&self, bits: u64) -> bool {
+        self.inline == bits && self.extended.is_empty()
+    }
+
     pub(super) fn contains(&self, generation: &u32) -> bool {
         if *generation < 64 {
             return self.inline & (1_u64 << generation) != 0;
@@ -56,18 +68,25 @@ impl Fired {
         self.extended[word] |= 1_u64 << (generation % 64);
     }
 
+    pub(super) fn bounded(&self) -> bool {
+        self.extended.len() <= crate::limits::MAX_LOG_RECORDS / 64
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.inline == 0 && self.extended.iter().all(|bits| *bits == 0)
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Slot {
+    #[serde(skip)]
     pub(super) incoming: usize,
     pub(super) open: usize,
     pub(super) pending: BTreeMap<u32, Vec<super::protocol::Token>>,
     pub(super) fired: Fired,
     pub(super) count: u32,
+    #[serde(skip)]
     pub(super) result: Option<super::protocol::NodeResult>,
     pub(super) last_final: Option<FiringId>,
     pub(super) cancelled: bool,
@@ -96,7 +115,8 @@ impl Default for Slot {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Firing {
     pub(super) id: FiringId,
     pub(super) node: NodeId,
@@ -113,7 +133,8 @@ pub(super) struct Firing {
     pub(super) groups: Vec<super::protocol::Proposal>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Band {
     pub(super) parent: NodeId,
     pub(super) members: Vec<Vec<NodeId>>,
@@ -128,6 +149,8 @@ pub(super) struct Band {
 
 pub struct State {
     pub(super) live: LiveGraph,
+    pub(super) admitted_digest: [u8; 32],
+    pub(crate) replay_pending: VecDeque<Record>,
     growth_undo: Option<Box<(LiveGraph, usize, usize, usize)>>,
     pub(super) node_ids: BTreeMap<String, NodeId>,
     pub(super) context: Rc<Value>,
@@ -161,8 +184,55 @@ pub struct State {
     pub(super) scope_marks: Vec<bool>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "State", deny_unknown_fields)]
+pub(super) struct StoredState {
+    #[serde(with = "crate::graph::snapshot")]
+    live: LiveGraph,
+    #[serde(skip)]
+    admitted_digest: [u8; 32],
+    replay_pending: VecDeque<Record>,
+    #[serde(skip)]
+    growth_undo: Option<Box<(LiveGraph, usize, usize, usize)>>,
+    #[serde(skip)]
+    node_ids: BTreeMap<String, NodeId>,
+    context: Rc<Value>,
+    entry: Option<NodeId>,
+    execution: u32,
+    max_executions: u32,
+    phase: Phase,
+    status: RunStatus,
+    root_cancel: bool,
+    root_kill: bool,
+    restart: Option<NodeId>,
+    errors: Vec<ErrorKind>,
+    slots: Vec<Slot>,
+    firings: Vec<Firing>,
+    completed: Vec<FiringId>,
+    held: Vec<bool>,
+    scope_demand: Vec<usize>,
+    kv: BTreeMap<String, Value>,
+    #[serde(skip)]
+    queue: VecDeque<Record>,
+    parked: VecDeque<(NodeId, u32)>,
+    bands: Vec<Band>,
+    additions: Vec<super::splice::Barrier>,
+    issued_groups: BTreeMap<FiringId, Vec<crate::graph::Group>>,
+    open: usize,
+    running: usize,
+    pending_routes: usize,
+    untolerated: bool,
+    log_count: usize,
+    log_bytes: usize,
+    #[serde(skip)]
+    input_scratch: Vec<super::protocol::Token>,
+    #[serde(skip)]
+    scope_marks: Vec<bool>,
+}
+
 #[must_use]
 pub fn start(graph: CheckedGraph) -> State {
+    let admitted_digest = graph.digest();
     let live = LiveGraph::new(graph);
     let node_count = live.graph().nodes.len();
     let entry_count = live.graph().entries.len();
@@ -185,6 +255,8 @@ pub fn start(graph: CheckedGraph) -> State {
     }
     State {
         live,
+        admitted_digest,
+        replay_pending: VecDeque::new(),
         growth_undo: None,
         node_ids,
         context: Rc::new(Value::Null),
@@ -220,6 +292,15 @@ pub fn start(graph: CheckedGraph) -> State {
 }
 
 impl State {
+    #[must_use]
+    pub fn record_count(&self) -> usize {
+        self.log_count
+    }
+
+    pub fn unverified(&self) -> impl Iterator<Item = &Record> {
+        self.replay_pending.iter()
+    }
+
     #[must_use]
     pub fn live(&self) -> &LiveGraph {
         &self.live
@@ -435,7 +516,7 @@ impl State {
         self.bands.truncate(bands_len);
         self.rollback_completions(completed_len, old_node_count);
         self.firings.truncate(firings_len);
-        super::splice::rollback(self, old_node_count);
+        self.issued_groups.retain(|id, _| id.as_usize() <= firings_len);
         self.slots.truncate(old_node_count);
         self.held.truncate(old_scope_count);
         self.scope_demand.truncate(old_scope_count);

@@ -198,9 +198,11 @@ fn kill_advances_epoch_so_older_admissions_are_stale() -> Result<(), String> {
     );
 
     let (state, killed) = apply_event(state, Event::Kill(Target::Root));
-    assert!(killed.commands.is_empty());
+    assert!(matches!(killed.commands.as_slice(), [Command::Finish {
+        status: RunStatus::Cancelled, restart: None, ..
+    }]));
     assert_eq!(state.status(), RunStatus::Cancelled);
-    assert!(!state.finished());
+    assert!(state.finished());
 
     let (state, stale) = apply_event(
         state,
@@ -212,6 +214,7 @@ fn kill_advances_epoch_so_older_admissions_are_stale() -> Result<(), String> {
     );
     assert!(stale.commands.is_empty());
     assert_eq!(state.status(), RunStatus::Cancelled);
-    assert!(!state.finished());
+    assert!(state.finished());
+    assert!(scarlett_flow::owed(&state).is_empty());
     Ok(())
 }

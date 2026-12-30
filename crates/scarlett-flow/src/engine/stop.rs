@@ -129,19 +129,6 @@ pub(super) fn scope(s: &mut State, target: Target, kill: bool, o: &mut Out) {
         }
         if kill {
             let root_kill = s.root_kill;
-            if stage == Stage::Admitting {
-                if let Some(scope) = s
-                    .live
-                    .graph()
-                    .nodes
-                    .get(index.as_usize())
-                    .map(|node| node.scope)
-                {
-                    if let Some(demand) = s.scope_demand.get_mut(scope.as_usize()) {
-                        *demand = demand.saturating_sub(1);
-                    }
-                }
-            }
             if let Some(firing) = s.firing_mut(id) {
                 firing.killed = true;
                 firing.cancelled = true;
@@ -165,7 +152,7 @@ pub(super) fn scope(s: &mut State, target: Target, kill: bool, o: &mut Out) {
                 if let Some(firing) = s.firing_mut(id) {
                     firing.late_timer = if root_kill { None } else { Some(attempt) };
                 }
-            } else if stage != Stage::Running && stage != Stage::Admitting {
+            } else {
                 state::close(s, id);
             }
             continue;
@@ -240,6 +227,7 @@ pub(super) fn deliver(s: &mut State, id: FiringId, value: Value, o: &mut Out) {
 
 pub(super) fn restart(s: &mut State, target: NodeId, o: &mut Out) {
     s.restart = Some(target);
+    s.additions.clear();
     s.parked.clear();
     for slot in &mut s.slots {
         slot.pending.clear();

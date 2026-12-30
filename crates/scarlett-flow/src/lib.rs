@@ -9,6 +9,7 @@ pub mod ids;
 pub mod limits;
 pub mod primitives;
 pub mod program;
+pub mod replay;
 pub mod simulation;
 pub mod splice;
 pub mod time;
@@ -18,3 +19,4 @@ pub mod yaml_guard;
 
 pub use check::{CheckedGraph, Issue, check};
 pub use engine::{Command, Event, Out, Record, State, apply, start};
+pub use replay::{ReplayMismatch, catch_up, owed, replay};

@@ -1,6 +1,8 @@
 use scarlett_flow::{
     check,
-    engine::{Admission, Command, ErrorKind, Event, Out, Outcome, Record, State, Status, apply, start},
+    engine::{
+        Admission, Command, ErrorKind, Event, Out, Outcome, Record, State, Status, apply, start,
+    },
     graph::{Graph, Node, NodeId, Permission},
     ids::FiringId,
     limits::MAX_PAYLOAD_BYTES,
@@ -32,13 +34,22 @@ fn awaiting_admission() -> (State, FiringId) {
         Out::default(),
     );
     let firing = FiringId::new(1);
-    assert_eq!(out.commands, [Command::Admit { firing: Some(firing), attempt: 1 }]);
+    assert_eq!(
+        out.commands,
+        [Command::Admit {
+            firing: Some(firing),
+            attempt: 1
+        }]
+    );
     (state, firing)
 }
 
 fn append(pieces: Vec<Graph>) -> Outcome {
     let mut outcome = Outcome::new(Status::Success, Value::Null);
-    outcome.splice = Some(Splice { mode: Permission::Append, pieces });
+    outcome.splice = Some(Splice {
+        mode: Permission::Append,
+        pieces,
+    });
     outcome
 }
 
@@ -46,7 +57,10 @@ fn rejected(state: State, event: Event) -> State {
     let (state, out) = apply(state, event, Out::default());
     assert_eq!(
         out.records,
-        [Record::Host(Event::RejectedPayload), Record::Error(ErrorKind::Limit)]
+        [
+            Record::Host(Event::RejectedPayload),
+            Record::Error(ErrorKind::Limit)
+        ]
     );
     assert!(out.commands.is_empty());
     assert_eq!(state.errors(), &[ErrorKind::Limit]);
@@ -93,10 +107,18 @@ fn oversized_splice_rejects_the_whole_event_and_leaves_firing_open() {
         },
         Out::default(),
     );
-    let (state, _) = apply(state, Event::StepStarted { firing, attempt: 1 }, Out::default());
+    let (state, _) = apply(
+        state,
+        Event::StepStarted { firing, attempt: 1 },
+        Out::default(),
+    );
     let mut child = Node::new("child");
     child.config = Rc::new(Value::String("x".repeat(MAX_PAYLOAD_BYTES - 2)));
-    let finished = |outcome| Event::Finished { firing, attempt: 1, outcome };
+    let finished = |outcome| Event::Finished {
+        firing,
+        attempt: 1,
+        outcome,
+    };
     let state = rejected(state, finished(append(vec![root(child)])));
     let (_, out) = apply(
         state,

@@ -332,7 +332,7 @@ impl LiveGraph {
     }
 }
 
-fn project_active_with_entries(
+pub(super) fn project_active_with_entries(
     graph: &Graph,
     withdrawn_nodes: &[bool],
     withdrawn_edges: &[bool],

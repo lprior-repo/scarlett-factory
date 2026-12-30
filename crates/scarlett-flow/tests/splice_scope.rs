@@ -38,17 +38,29 @@ fn send((state, out): Turn, event: Event) -> Turn {
 fn begin(graph: Graph) -> Turn {
     let state = start(check(graph).expect("valid graph"));
     let turn = send((state, Out::default()), Event::default());
-    assert_eq!(turn.1.commands, [Command::Admit { firing: None, attempt: 0 }]);
-    send(turn, Event::Admitted {
-        firing: None,
-        attempt: 0,
-        decision: Admission::Admit,
-    })
+    assert_eq!(
+        turn.1.commands,
+        [Command::Admit {
+            firing: None,
+            attempt: 0
+        }]
+    );
+    send(
+        turn,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+    )
 }
 
 fn admission(command: &Command) -> FiringId {
     match command {
-        Command::Admit { firing: Some(id), attempt: 1 } => *id,
+        Command::Admit {
+            firing: Some(id),
+            attempt: 1,
+        } => *id,
         _ => panic!("expected first admission, got {command:?}"),
     }
 }
@@ -59,12 +71,23 @@ fn only(turn: &Turn) -> FiringId {
 }
 
 fn run(turn: Turn, firing: FiringId, name: &str) -> Turn {
-    let turn = send(turn, Event::Admitted {
-        firing: Some(firing),
-        attempt: 1,
-        decision: Admission::Admit,
-    });
-    let [Command::Start { firing: id, node, attempt: 1, .. }] = turn.1.commands.as_slice() else {
+    let turn = send(
+        turn,
+        Event::Admitted {
+            firing: Some(firing),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+    );
+    let [
+        Command::Start {
+            firing: id,
+            node,
+            attempt: 1,
+            ..
+        },
+    ] = turn.1.commands.as_slice()
+    else {
         panic!("expected start of {name}, got {:?}", turn.1.commands);
     };
     assert_eq!(*id, firing);
@@ -75,19 +98,30 @@ fn run(turn: Turn, firing: FiringId, name: &str) -> Turn {
 }
 
 fn route(turn: Turn) -> Turn {
-    let [Command::Resolve { firing, attempt: 1, groups, .. }] = turn.1.commands.as_slice() else {
+    let [
+        Command::Resolve {
+            firing,
+            attempt: 1,
+            groups,
+            ..
+        },
+    ] = turn.1.commands.as_slice()
+    else {
         panic!("expected only resolution, got {:?}", turn.1.commands);
     };
     let event = Event::Routed {
         firing: *firing,
         attempt: 1,
-        choices: groups.iter().map(|group| Choice {
-            group: group.group,
-            edge: Some(group.candidates[0].edge),
-            draw: None,
-            reason: None,
-            blocked: false,
-        }).collect(),
+        choices: groups
+            .iter()
+            .map(|group| Choice {
+                group: group.group,
+                edge: Some(group.candidates[0].edge),
+                draw: None,
+                reason: None,
+                blocked: false,
+            })
+            .collect(),
     };
     send(turn, event)
 }
@@ -95,14 +129,30 @@ fn route(turn: Turn) -> Turn {
 fn finish(turn: Turn, firing: FiringId, pieces: Vec<Graph>) -> Turn {
     let mut outcome = Outcome::new(Status::Success, json!(firing.get()));
     if !pieces.is_empty() {
-        outcome.splice = Some(Splice { mode: Permission::Append, pieces });
+        outcome.splice = Some(Splice {
+            mode: Permission::Append,
+            pieces,
+        });
     }
-    route(send(turn, Event::Finished { firing, attempt: 1, outcome }))
+    route(send(
+        turn,
+        Event::Finished {
+            firing,
+            attempt: 1,
+            outcome,
+        },
+    ))
 }
 
 fn complete(turn: Turn, firing: FiringId, name: &str) {
     let (state, out) = finish(run(turn, firing, name), firing, vec![]);
-    assert!(matches!(out.commands.as_slice(), [Command::Finish { status: RunStatus::Success, .. }]));
+    assert!(matches!(
+        out.commands.as_slice(),
+        [Command::Finish {
+            status: RunStatus::Success,
+            ..
+        }]
+    ));
     assert!(state.finished());
 }
 
@@ -136,7 +186,10 @@ fn nested_additions_release_inner_then_outer_continuation() {
     let turn = finish(run(turn, child, "child"), child, vec![nested]);
     let grandchild = only(&turn);
     let turn = finish(run(turn, grandchild, "grandchild"), grandchild, vec![]);
-    assert_eq!(turn.0.completions().last().unwrap().3.status, Status::Skipped);
+    assert_eq!(
+        turn.0.completions().last().unwrap().3.status,
+        Status::Skipped
+    );
     let turn = route(turn);
     let tail = only(&turn);
     let turn = finish(run(turn, tail, "child-tail"), tail, vec![]);
@@ -167,8 +220,13 @@ fn group_cancel_settles_pending_child_without_starting_it() {
     let (turn, sibling) = with_sibling();
     let child = only(&turn);
     let turn = send(turn, Event::Cancel(Target::Group("branch".into())));
-    assert!(matches!(turn.1.commands.as_slice(), [Command::Resolve { firing, .. }] if *firing == child));
-    assert_eq!(turn.0.completions().last().unwrap().3.status, Status::Cancelled);
+    assert!(
+        matches!(turn.1.commands.as_slice(), [Command::Resolve { firing, .. }] if *firing == child)
+    );
+    assert_eq!(
+        turn.0.completions().last().unwrap().3.status,
+        Status::Cancelled
+    );
     let turn = route(turn);
     assert!(turn.1.commands.is_empty());
     let (state, _) = finish(turn, sibling, vec![]);
@@ -191,17 +249,23 @@ fn group_stop_controls_running_grandchild_but_not_disjoint_running_sibling() {
         let turn = send(run(turn, firing, "grandchild"), event);
         let kill = control == Control::Kill;
         assert_eq!(turn.1.commands, [Command::Control { firing, control }]);
-        let turn = send(turn, Event::Finished {
-            firing,
-            attempt: 1,
-            outcome: Outcome::new(Status::Cancelled, json!(null)),
-        });
+        let turn = send(
+            turn,
+            Event::Finished {
+                firing,
+                attempt: 1,
+                outcome: Outcome::new(Status::Cancelled, json!(null)),
+            },
+        );
         let turn = if kill { turn } else { route(turn) };
         assert!(turn.1.commands.is_empty());
         let (state, _) = finish(turn, sibling, vec![]);
         assert!(state.finished());
         assert_eq!(state.status(), RunStatus::Success);
-        assert_eq!(state.result(NodeId::new(1)).unwrap().status, Status::Success);
+        assert_eq!(
+            state.result(NodeId::new(1)).unwrap().status,
+            Status::Success
+        );
     }
 }
 
@@ -211,7 +275,11 @@ fn nested_request_cannot_use_the_ancestors_stronger_permission() {
     parent.splice = Permission::ReplacePending;
     let turn = begin(chain(vec![parent]));
     let parent = only(&turn);
-    let turn = finish(run(turn, parent, "parent"), parent, vec![chain(vec![producer("child")])]);
+    let turn = finish(
+        run(turn, parent, "parent"),
+        parent,
+        vec![chain(vec![producer("child")])],
+    );
     let child = only(&turn);
     let turn = run(turn, child, "child");
     let mut outcome = Outcome::new(Status::Success, json!(null));
@@ -219,7 +287,14 @@ fn nested_request_cannot_use_the_ancestors_stronger_permission() {
         mode: Permission::ReplacePending,
         pieces: vec![chain(vec![Node::new("forbidden")])],
     });
-    let (state, _) = route(send(turn, Event::Finished { firing: child, attempt: 1, outcome }));
+    let (state, _) = route(send(
+        turn,
+        Event::Finished {
+            firing: child,
+            attempt: 1,
+            outcome,
+        },
+    ));
     let rejected = state.result_outcome(NodeId::new(1)).unwrap();
     assert_eq!(rejected.status, Status::Failure);
     assert_eq!(rejected.class.as_deref(), Some("invalid_splice"));
@@ -239,9 +314,15 @@ fn continuation_waits_for_every_chain_in_reverse_and_seeded_schedules() {
 
 fn schedule(width: usize, seed: u64) {
     let mut rng = Simulation::new(seed);
-    let pieces = (0..width).map(|branch| {
-        chain((0..=branch).map(|i| Node::new(format!("b{branch}-{i}"))).collect())
-    }).collect();
+    let pieces = (0..width)
+        .map(|branch| {
+            chain(
+                (0..=branch)
+                    .map(|i| Node::new(format!("b{branch}-{i}")))
+                    .collect(),
+            )
+        })
+        .collect();
     let (mut turn, parent) = append(pieces);
     assert_eq!(turn.1.commands.len(), width);
     let entries: Vec<_> = turn.1.commands.iter().map(admission).collect();
@@ -267,11 +348,14 @@ fn schedule(width: usize, seed: u64) {
                 live.push((branch, next, firing));
                 break;
             }
-            turn = send(turn, Event::Admitted {
-                firing: Some(firing),
-                attempt: 1,
-                decision: Admission::Skip(Outcome::new(Status::Skipped, json!(null))),
-            });
+            turn = send(
+                turn,
+                Event::Admitted {
+                    firing: Some(firing),
+                    attempt: 1,
+                    decision: Admission::Skip(Outcome::new(Status::Skipped, json!(null))),
+                },
+            );
             let (node, _, _, outcome) = turn.0.completions().last().unwrap();
             assert_eq!(turn.0.live().graph().nodes[node.as_usize()].name, name);
             assert_eq!(outcome.status, Status::Skipped);

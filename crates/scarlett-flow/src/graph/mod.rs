@@ -2,6 +2,7 @@ mod digest;
 mod growth;
 pub mod live;
 mod model;
+pub(crate) mod snapshot;
 
 pub use crate::check::CheckedGraph;
 pub use crate::ids::{EdgeId, NodeId, ScopeId};

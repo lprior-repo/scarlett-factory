@@ -98,12 +98,9 @@ pub(super) fn resolve(s: &mut State, id: FiringId, attempt: u32, choices: &[Choi
             continue;
         }
         if edge.is_none() {
-            let fallthrough = s
-                .live()
-                .graph()
-                .nodes
-                .get(node.as_usize())
-                .and_then(|value| value.groups.get(index))
+            let fallthrough = s.issued_groups.get(&id)
+                .or_else(|| s.live.graph().nodes.get(node.as_usize()).map(|node| &node.groups))
+                .and_then(|groups| groups.get(index))
                 .is_some_and(|value| value.fallthrough_error);
             if fallthrough {
                 s.error(ErrorKind::Fallthrough, o);

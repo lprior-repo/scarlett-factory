@@ -16,7 +16,7 @@ fn region_nodes(
     if !live.active(start) {
         return Err(ErrorKind::Expansion);
     }
-    let Some(exit) = until.or(graph.finish) else {
+    let Some(exit) = until else {
         return Ok(vec![start]);
     };
     if exit == start || !live.active(exit) {
@@ -103,7 +103,8 @@ pub(super) struct Piece {
     pub members: Vec<Vec<NodeId>>,
 }
 
-pub(super) fn piece(live: &LiveGraph, start: NodeId, count: usize) -> Result<Piece, ErrorKind> {
+pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece, ErrorKind> {
+    let live = state.live();
     if count > Limits::default().max_nodes {
         return Err(ErrorKind::Limit);
     }
@@ -111,7 +112,10 @@ pub(super) fn piece(live: &LiveGraph, start: NodeId, count: usize) -> Result<Pie
     let Some(root) = graph.nodes.get(start.as_usize()) else {
         return Err(ErrorKind::Expansion);
     };
-    let until = root.fanout.as_ref().and_then(|fan| fan.until);
+    let until = root.fanout.as_ref().and_then(|fan| fan.until).or_else(|| {
+        let slot = state.slots.get(start.as_usize())?;
+        slot.added_by.is_none().then_some(graph.finish).flatten()
+    });
     let region = region_nodes(live, start, until)?;
     if region.is_empty() || region.len().checked_mul(count).is_none() {
         return Err(ErrorKind::Limit);

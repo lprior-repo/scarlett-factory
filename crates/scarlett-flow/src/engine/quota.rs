@@ -29,24 +29,53 @@ impl Write for Counter {
 }
 
 fn value_depth(value: &Value, depth: usize) -> bool {
-    if depth > MAX_DEPTH {
-        return false;
-    }
+    within_depth(value, MAX_DEPTH.saturating_sub(depth))
+}
+
+fn within_depth(value: &Value, remaining: usize) -> bool {
     match value {
-        Value::Array(values) => {
-            if depth == MAX_DEPTH && !values.is_empty() {
-                return false;
-            }
-            values.iter().all(|item| value_depth(item, depth + 1))
-        }
-        Value::Object(values) => {
-            if depth == MAX_DEPTH && !values.is_empty() {
-                return false;
-            }
-            values.values().all(|item| value_depth(item, depth + 1))
-        }
+        Value::Array(values) => values
+            .iter()
+            .all(|item| remaining > 0 && within_depth(item, remaining - 1)),
+        Value::Object(values) => values
+            .values()
+            .all(|item| remaining > 0 && within_depth(item, remaining - 1)),
         _ => true,
     }
+}
+
+fn generated_depth(value: &Value) -> usize {
+    match value {
+        Value::Array(values) => values.iter().map(generated_depth).max(),
+        Value::Object(values) => values.values().map(generated_depth).max(),
+        _ => None,
+    }
+    .map_or(0, |depth| depth + 1)
+}
+
+fn engine_payload(record: &Record) -> Option<&Value> {
+    match record {
+        Record::Emitted { token, .. } => Some(&token.payload),
+        Record::Expanded { items, .. } => Some(items),
+        _ => None,
+    }
+}
+
+pub(crate) fn replay_input(state: &State, record: &Record, expected: Option<&Record>) -> bool {
+    if let Record::Host(event) = record {
+        return admit(state, event).is_some();
+    }
+    let Some(payload) = engine_payload(record) else {
+        return true;
+    };
+    if !value_depth(payload, 0)
+        && !expected
+            .and_then(engine_payload)
+            .is_some_and(|trusted| within_depth(payload, generated_depth(trusted)))
+    {
+        return false;
+    }
+    size(record).is_some_and(|bytes| bytes <= MAX_LOG_BYTES)
 }
 
 fn outcome_depth(outcome: &Outcome, depth: usize) -> bool {
@@ -297,6 +326,7 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
         }
         super::state::close(state, id);
     }
+    state.additions.clear();
     state.parked.clear();
     state.queue.clear();
     out.records.truncate(1);
@@ -315,7 +345,6 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
         }
     }
     out.commands.retain(|command| match command {
-        Command::Control { firing, .. } => killed.contains(firing),
         Command::Release(scope) => !acquired_scopes.iter().any(|acquired| acquired == scope),
         _ => false,
     });
@@ -364,6 +393,101 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflowing_two_expansions_restores_without_an_orphaned_resolution() -> Result<(), String> {
+        use crate::engine::{Choice, apply, start};
+        use crate::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
+        use crate::ids::FiringId;
+
+        let graph = || {
+            let mut root = Node::new("root");
+            root.groups = (0..3).map(|id| Group::first(vec![EdgeId::new(id)])).collect();
+            let mut first = Node::new("first");
+            let mut second = Node::new("second");
+            for fan in [&mut first, &mut second] {
+                fan.join = Join::Any;
+                fan.fanout = Some(Fanout { items: "[1]".into(), ..Fanout::default() });
+            }
+            let mut skip = Node::new("skip");
+            skip.condition = Some("false".into());
+            skip.groups = vec![Group::first(vec![EdgeId::new(3)])];
+            crate::check(Graph {
+                entries: vec![NodeId::new(0)],
+                nodes: vec![root, first, skip, second],
+                edges: [(0, 1), (0, 2), (0, 3), (2, 3)].into_iter().enumerate()
+                    .map(|(id, (from, to))| Edge::new(EdgeId::new(id as u32), NodeId::new(from), NodeId::new(to)))
+                    .collect(),
+                ..Graph::default()
+            }).map_err(|issues| format!("{issues:?}"))
+        };
+        let mut state = start(graph()?);
+        let firing = FiringId::new(1);
+        let mut out = Out::default();
+        for event in [
+            Event::default(),
+            Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit },
+            Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit },
+            Event::StepStarted { firing, attempt: 1 },
+            Event::Finished { firing, attempt: 1, outcome: Outcome::new(super::super::Status::Success, Value::Null) },
+        ] {
+            (state, out) = apply(state, event, out);
+        }
+        state.log_count = MAX_LOG_RECORDS - 3;
+        state.log_bytes = MAX_LOG_RECORDS;
+        let choices = (0..3).map(|group| Choice {
+            group, edge: Some(EdgeId::new(group)), draw: None, reason: None, blocked: false,
+        }).collect();
+        let (state, _) = apply(state, Event::Routed { firing, attempt: 1, choices }, out);
+        assert_eq!(state.errors(), &[ErrorKind::Limit]);
+        let bytes = state.snapshot().map_err(|error| error.to_string())?;
+        let restored = State::restore(graph()?, &bytes).map_err(|error| error.to_string())?;
+        assert_eq!(restored.live().graph().nodes.len(), 4);
+        assert_eq!(restored.status(), RunStatus::Failed);
+        assert!(restored.finished());
+        assert!(crate::owed(&restored).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_limit_replaces_controls_instead_of_duplicating_them() -> Result<(), String> {
+        use crate::engine::{Control, Target, apply, start};
+        use crate::graph::{Graph, Node, NodeId};
+        use crate::ids::FiringId;
+
+        for stop in [Event::Cancel(Target::Root), Event::Kill(Target::Root)] {
+            let graph = crate::check(Graph {
+                nodes: vec![Node::new("running")],
+                entries: vec![NodeId::new(0)],
+                ..Graph::default()
+            }).map_err(|issues| format!("{issues:?}"))?;
+            let firing = FiringId::new(1);
+            let mut state = start(graph);
+            let mut out = Out::default();
+            for event in [
+                Event::default(),
+                Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit },
+                Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit },
+                Event::StepStarted { firing, attempt: 1 },
+            ] {
+                (state, out) = apply(state, event, out);
+            }
+            state.log_count = MAX_LOG_RECORDS - 2;
+            (state, out) = apply(state, stop, out);
+            assert!(state.finished());
+            assert_eq!(state.log_count, MAX_LOG_RECORDS);
+            assert_eq!(state.errors(), &[ErrorKind::Limit]);
+            assert!(matches!(out.commands.as_slice(), [
+                Command::Control { firing: id, control: Control::Kill },
+                Command::Release(_),
+                Command::Finish { status: RunStatus::Cancelled, .. },
+            ] if *id == firing));
+            let late = [Record::Host(Event::default())];
+            assert!(matches!(crate::catch_up(state, &late),
+                Err(crate::ReplayMismatch::SuppressedHost { index: 0 })));
+        }
+        Ok(())
+    }
 
     #[test]
     fn host_accounting_matches_serde_bytes() -> Result<(), &'static str> {

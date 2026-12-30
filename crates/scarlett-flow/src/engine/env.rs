@@ -4,6 +4,7 @@ use crate::expr::functions::truthy as expr_truthy;
 use crate::graph::NodeId;
 use crate::ids::FiringId;
 use serde_json::{Map, Value};
+use std::rc::Rc;
 
 pub(super) struct Context<'a> {
     state: &'a State,
@@ -139,13 +140,13 @@ pub(super) fn prepare(
     generation: u32,
     tokens: &[Token],
     attempt: u32,
-) -> Result<Option<Value>, ErrorKind> {
+) -> Result<Option<Rc<Value>>, ErrorKind> {
     let Some(definition) = state.live.graph().nodes.get(node.as_usize()) else {
         return Err(ErrorKind::Evaluation);
     };
     let literal = !contains_expression(&definition.config);
     if definition.condition.is_none() && literal {
-        return Ok(Some(serde_json::json!(definition.config)));
+        return Ok(Some(Rc::clone(&definition.config)));
     }
     let context = inputs(state, node, generation, tokens, attempt);
     if let Some(condition) = definition.condition.as_deref() {
@@ -154,9 +155,9 @@ pub(super) fn prepare(
         }
     }
     if literal {
-        return Ok(Some(serde_json::json!(definition.config)));
+        return Ok(Some(Rc::clone(&definition.config)));
     }
-    super::template::render(state, &definition.config, &context).map(Some)
+    super::template::render(state, &definition.config, &context).map(|value| Some(Rc::new(value)))
 }
 
 pub(super) fn inputs<'a>(

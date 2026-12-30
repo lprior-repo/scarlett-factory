@@ -94,23 +94,6 @@ fn apply_step_samples(apply_timings: &[Duration]) -> Result<Vec<Duration>, Strin
         .collect()
 }
 
-fn median_apply_ordinal(
-    repetitions: &[Vec<Duration>],
-    ordinal: usize,
-) -> Result<Option<Duration>, String> {
-    let mut samples = Vec::with_capacity(repetitions.len());
-    for timings in repetitions {
-        let steps = apply_step_samples(timings)?;
-        if let Some(sample) = ordinal.checked_sub(1).and_then(|index| steps.get(index)) {
-            samples.push(*sample);
-        }
-    }
-    if samples.is_empty() {
-        return Ok(None);
-    }
-    samples.sort_unstable();
-    Ok(samples.get(samples.len() / 2).copied())
-}
 fn command_firing(commands: &[Command]) -> Result<FiringId, String> {
     let mut found = None;
     for command in commands {
@@ -522,10 +505,10 @@ fn main() -> Result<(), String> {
     if let Some(median) = median_ordinal(&per_repetition, 10_000) {
         println!("measured_step_10000_ns_median={}", ns(median));
     }
-    if let Ok(Some(median)) = median_apply_ordinal(&apply_repetitions, 10) {
+    if let Some(median) = median_ordinal(&apply_repetitions, 10) {
         println!("measured_apply_step_10_ns_median={}", ns(median));
     }
-    if let Ok(Some(median)) = median_apply_ordinal(&apply_repetitions, 10_000) {
+    if let Some(median) = median_ordinal(&apply_repetitions, 10_000) {
         println!("measured_apply_step_10000_ns_median={}", ns(median));
     }
     println!(
@@ -540,7 +523,7 @@ fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{median_apply_ordinal, median_ordinal};
+    use super::{apply_step_samples, median_ordinal};
     use std::time::Duration;
 
     #[test]
@@ -561,7 +544,7 @@ mod tests {
         assert_eq!(median_ordinal(&repetitions, 3), None);
     }
     #[test]
-    fn apply_ordinal_median_sums_unsorted_calls() {
+    fn apply_ordinal_median_sums_unsorted_calls() -> Result<(), String> {
         let repetitions = vec![
             vec![
                 Duration::from_nanos(30),
@@ -582,9 +565,12 @@ mod tests {
                 Duration::from_nanos(4),
             ],
         ];
-        assert_eq!(
-            median_apply_ordinal(&repetitions, 1),
-            Ok(Some(Duration::from_nanos(29)))
-        );
+        let samples = repetitions
+            .iter()
+            .map(|timings| apply_step_samples(timings))
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(median_ordinal(&samples, 1), Some(Duration::from_nanos(29)));
+        assert_eq!(median_ordinal(&samples, 2), None);
+        Ok(())
     }
 }

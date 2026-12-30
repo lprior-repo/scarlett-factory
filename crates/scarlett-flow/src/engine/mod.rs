@@ -3,6 +3,7 @@ mod choose;
 mod env;
 mod fan;
 mod guards;
+mod owed;
 #[cfg(kani)]
 mod proofs;
 mod quota;
@@ -10,6 +11,7 @@ mod region;
 mod retry;
 mod routing;
 mod settle;
+mod snapshot;
 mod splice;
 mod state;
 mod stop;
@@ -17,7 +19,10 @@ mod template;
 mod tokens;
 mod work;
 
+pub use owed::owed;
 pub use protocol::*;
+pub(crate) use quota::replay_input;
+pub use snapshot::SnapshotError;
 pub use state::State;
 
 mod protocol;
@@ -29,6 +34,7 @@ use serde_json::Value;
 use std::rc::Rc;
 use state::{Band, Firing, Phase, Stage};
 pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
+    state.replay_pending.clear();
     out.records.clear();
     out.commands.clear();
     if matches!(&event, Event::RejectedPayload) {
