@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, runs, schema, shard, turn,
+    inbox, schema, shard, turn,
     types::{Lease, Save, ShardLease},
 };
 use sqlx::PgPool;
@@ -10,8 +10,11 @@ use uuid::Uuid;
 async fn setup(pool: &PgPool, key: &str) -> Result<(Uuid, Lease, ShardLease), sqlx::Error> {
     schema::install(pool).await?;
     let project = "arrival-race";
-    let run = runs::start(pool, project, key, "{}", 1, "{}", None).await?;
-    let shard_no = shard::for_project(project);
+    let run = crate::seed_run(pool, project, key, "{}", 1, "{}", None).await?;
+    let shard_no: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
     let owner = format!("arrival-{key}");
     let fence = shard::claim(pool, shard_no, &owner, &[1], 30_000)
         .await?

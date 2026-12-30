@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, projects, runs, shard, turn,
+    inbox, projects, shard, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, StepKey},
     waits,
 };
@@ -21,7 +21,7 @@ async fn colliding_projects() -> Result<(String, String), sqlx::Error> {
 }
 
 async fn start(pool: &PgPool, project: &str, input: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, "same-start-key", "{}", 1, input, None).await
+    crate::seed_run(pool, project, "same-start-key", "{}", 1, input, None).await
 }
 
 async fn pending_id(pool: &PgPool, lease: &Lease) -> Result<i64, sqlx::Error> {

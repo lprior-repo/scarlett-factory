@@ -1,13 +1,10 @@
 use scarlett_runtime::flow::store::types::{Lease, QueuedStep, Record, Repeat, Save, StepKey};
-use scarlett_runtime::flow::store::{codec, inbox, reconcile, recovery, shard, steps, turn};
+use scarlett_runtime::flow::store::{codec, inbox, reconcile, recovery, steps, turn};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-async fn start(pool: &PgPool, key: &str) -> Result<(Uuid, Lease, i16, i64), sqlx::Error> {
-    let run =
-        scarlett_runtime::flow::store::runs::start(pool, "cold-resume", key, "{}", 1, "{}", None)
-            .await?;
-    let shard_id = shard::for_project("cold-resume");
+async fn start(pool: &PgPool, key: &str) -> Result<(Uuid, Lease, i64), sqlx::Error> {
+    let run = crate::seed_run(pool, "cold-resume", key, "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "engine-a").await?;
     let inbox_id: i64 = sqlx::query_scalar(
         "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
@@ -15,7 +12,7 @@ async fn start(pool: &PgPool, key: &str) -> Result<(Uuid, Lease, i16, i64), sqlx
     .bind(run)
     .fetch_one(pool)
     .await?;
-    Ok((run, lease, shard_id, inbox_id))
+    Ok((run, lease, inbox_id))
 }
 
 #[tokio::test]
@@ -23,7 +20,7 @@ async fn start(pool: &PgPool, key: &str) -> Result<(Uuid, Lease, i16, i64), sqlx
 async fn cold_resume_replays_once_and_fences_ack_loss() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let (run, old_lease, shard_id, start_message) = start(pool, "ack-loss").await?;
+    let (run, old_lease, start_message) = start(pool, "ack-loss").await?;
     let key = StepKey {
         run_id: run,
         execution: 0,
@@ -56,9 +53,9 @@ async fn cold_resume_replays_once_and_fences_ack_loss() -> Result<(), sqlx::Erro
     let worker_claim = steps::claim(pool, "steps", "machine-a", "step-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("step was not claimed".into()))?;
-    super::expire(pool, shard_id).await?;
+    super::expire(pool, old_lease.shard).await?;
     let new_lease = super::lease(pool, run, "engine-b").await?;
-    assert_eq!(new_lease.shard, shard_id);
+    assert_eq!(new_lease.shard, old_lease.shard);
 
     let rows = sqlx::query(
         "SELECT body FROM flow.record WHERE run_id = $1 AND execution = $2 ORDER BY first_seq",
@@ -163,7 +160,7 @@ async fn cold_resume_replays_once_and_fences_ack_loss() -> Result<(), sqlx::Erro
 async fn cold_recovery_rejects_corrupt_graph_without_snapshot() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let (run, lease, _, _) = start(pool, "graph-corruption").await?;
+    let (run, lease, _) = start(pool, "graph-corruption").await?;
     let original: Vec<u8> = sqlx::query_scalar(
         "SELECT body FROM flow.graph WHERE digest = (SELECT graph_digest FROM flow.run WHERE run_id = $1)",
     )

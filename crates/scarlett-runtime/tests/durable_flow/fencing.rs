@@ -3,11 +3,12 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn start(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "fencing", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "fencing", key, "{}", 1, "{}", None).await
 }
 
 async fn fence(pool: &PgPool, owner: &str) -> Result<ShardLease, sqlx::Error> {
-    shard::claim(pool, shard::for_project("fencing"), owner, &[1], 30_000)
+    let id = shard::provision(pool, 1).await?[shard::for_project("fencing") as usize];
+    shard::claim(pool, id, owner, &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard claim missing".into()))
 }

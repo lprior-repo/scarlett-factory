@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, steps, takeover, turn,
+    steps, takeover, turn,
     types::{QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::Row;
@@ -9,7 +9,7 @@ use sqlx::Row;
 async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         "mixed-queues",
         "same-save",
@@ -111,7 +111,7 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
         } else if firing <= 4 {
             assert_eq!(queue, "local_lease");
             assert_eq!(state, "running");
-            assert_eq!(claim_no, 1);
+            assert_eq!(claim_no, 0);
         } else if firing <= 6 {
             assert_eq!(queue, "remote");
             assert_eq!(state, "queued");
@@ -130,7 +130,7 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
         lease_no: recovered.lease_no,
         owner: recovered.owner,
     };
-    assert_eq!(takeover::recover(pool, &recovered_shard, 16).await?, 2);
+    assert_eq!(takeover::recover(pool, &recovered_shard, 16).await?, 0);
 
     assert!(
         steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
@@ -148,7 +148,7 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
             sqlx::Error::Protocol("recovered safe local step was not claimable".into())
         })?;
     assert_eq!(local_safe.key.firing, 3);
-    assert_eq!(local_safe.claim_no, 2);
+    assert_eq!(local_safe.claim_no, 1);
     assert_eq!(local_safe.repeat, Repeat::Safe);
     let local_check = steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
         .await?
@@ -156,7 +156,7 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
             sqlx::Error::Protocol("recovered check-first local step was not claimable".into())
         })?;
     assert_eq!(local_check.key.firing, 4);
-    assert_eq!(local_check.claim_no, 2);
+    assert_eq!(local_check.claim_no, 1);
     assert_eq!(local_check.repeat, Repeat::CheckFirst);
     assert!(
         steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
@@ -204,10 +204,10 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn local_takeover_then_four_remote_losses_and_never_uncertain() -> Result<(), sqlx::Error> {
+async fn local_takeover_then_five_remote_losses_and_never_uncertain() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = scarlett_runtime::flow::store::runs::start(
+    let run_id = crate::seed_run(
         pool,
         "mixed-losses",
         "case",
@@ -254,7 +254,7 @@ async fn local_takeover_then_four_remote_losses_and_never_uncertain() -> Result<
     };
     assert_eq!(
         scarlett_runtime::flow::store::takeover::recover(pool, &recovered_shard, 10).await?,
-        1
+        0
     );
     let first = scarlett_runtime::flow::store::steps::claim(
         pool,
@@ -265,8 +265,8 @@ async fn local_takeover_then_four_remote_losses_and_never_uncertain() -> Result<
     )
     .await?
     .ok_or_else(|| sqlx::Error::Protocol("missing local".into()))?;
-    assert_eq!(first.claim_no, 2);
-    for expected in 2..=5 {
+    assert_eq!(first.claim_no, 1);
+    for expected in 1..=5 {
         sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second' WHERE run_id = $1 AND firing = 1 AND claim_no = $2").bind(run_id).bind(expected).execute(pool).await?;
         assert_eq!(
             scarlett_runtime::flow::store::expiry::sweep(pool, 10).await?,

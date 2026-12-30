@@ -13,11 +13,20 @@ use uuid::Uuid;
 async fn timer_save_waits_on_run_before_touching_step() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = scarlett_runtime::flow::store::runs::start(
-        pool, "controls-timer-lock", "timer-lock", "{}", 1, "{}", None,
-    ).await?;
+    let run_id = crate::seed_run(
+        pool,
+        "controls-timer-lock",
+        "timer-lock",
+        "{}",
+        1,
+        "{}",
+        None,
+    )
+    .await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
-        .bind(run_id).fetch_one(pool).await?;
+        .bind(run_id)
+        .fetch_one(pool)
+        .await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state) VALUES ($1, 0, 9, 1, $2, 'cpu', 'safe', $3, 'queued')",
     ).bind(run_id).bind(shard).bind(b"{\"before\":true}".as_slice()).execute(pool).await?;
@@ -27,13 +36,24 @@ async fn timer_save_waits_on_run_before_touching_step() -> Result<(), sqlx::Erro
     ).bind(run_id).fetch_all(pool).await?;
     let mut save = Save::default();
     save.applied = pending;
-    save.records.push(Record { origin: "engine".to_owned(), body: "{\"event\":\"timer-save\"}".to_owned() });
-    save.timers.push(Timer { firing: 9, attempt: 1, kind: "timeout".to_owned(), delay_ms: 60_000 });
+    save.records.push(Record {
+        origin: "engine".to_owned(),
+        body: "{\"event\":\"timer-save\"}".to_owned(),
+    });
+    save.timers.push(Timer {
+        firing: 9,
+        attempt: 1,
+        kind: "timeout".to_owned(),
+        delay_ms: 60_000,
+    });
     let mut run_lock = pool.begin().await?;
     sqlx::query("SELECT run_id FROM flow.run WHERE run_id = $1 FOR NO KEY UPDATE")
-        .bind(run_id).execute(&mut *run_lock).await?;
+        .bind(run_id)
+        .execute(&mut *run_lock)
+        .await?;
     let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *run_lock).await?;
+        .fetch_one(&mut *run_lock)
+        .await?;
     let save_future = turn::save(pool, &lease, &save);
     tokio::pin!(save_future);
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -66,7 +86,13 @@ async fn timer_save_waits_on_run_before_touching_step() -> Result<(), sqlx::Erro
     assert_eq!(persisted.2, 1);
     assert_eq!(persisted.3, 1);
     let records = scarlett_runtime::flow::store::codec::decode(&persisted.4)?;
-    assert_eq!(records, vec![Record { origin: "engine".to_owned(), body: "{\"event\":\"timer-save\"}".to_owned() }]);
+    assert_eq!(
+        records,
+        vec![Record {
+            origin: "engine".to_owned(),
+            body: "{\"event\":\"timer-save\"}".to_owned()
+        }]
+    );
     assert_eq!(persisted.5, "queued");
     assert_eq!(persisted.6, 1);
     Ok(())
@@ -75,11 +101,7 @@ async fn timer_save_waits_on_run_before_touching_step() -> Result<(), sqlx::Erro
 async fn run_fixture(pool: &PgPool) -> Result<(Uuid, i16), sqlx::Error> {
     let run_id = Uuid::new_v4();
     let project = format!("controls-{run_id}");
-    let shard = (run_id.as_bytes()[0] & 63) as i16;
-    sqlx::query("INSERT INTO flow.shard (shard) VALUES ($1) ON CONFLICT DO NOTHING")
-        .bind(shard)
-        .execute(pool)
-        .await?;
+    let shard = shard::provision(pool, 1).await?[shard::for_project(&project) as usize];
     let digest = [run_id.as_bytes()[0]; 32];
     sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, $2, $3)")
         .bind(digest.as_slice())

@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    machines, runs, steps, turn,
+    machines, shard, steps, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save},
 };
 use sqlx::{PgPool, Row, postgres::PgListener};
@@ -7,7 +7,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 async fn setup(pool: &PgPool, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         "machine-loss-tests",
         key,
@@ -26,19 +26,18 @@ async fn setup_project(
     project: &str,
     key: &str,
 ) -> Result<(Uuid, Lease), sqlx::Error> {
-    let run_id = runs::start(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "machine-loss-owner").await?;
     Ok((run_id, lease))
 }
 
 async fn message(pool: &PgPool, run_id: Uuid, key: &str) -> Result<serde_json::Value, sqlx::Error> {
-    let body: Vec<u8> = sqlx::query_scalar(
-        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(run_id)
-    .bind(key)
-    .fetch_one(pool)
-    .await?;
+    let body: Vec<u8> =
+        sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+            .bind(run_id)
+            .bind(key)
+            .fetch_one(pool)
+            .await?;
     Ok(serde_json::from_str(&super::unpack(&body)).expect("valid inbox message"))
 }
 
@@ -258,7 +257,10 @@ async fn lost_machine_wait_remains_answerable_while_sibling_fails() -> Result<()
     assert_eq!(scope_row.try_get::<Option<String>, _>("machine")?, None);
     assert_eq!(scope_row.try_get::<Option<String>, _>("sandbox_ref")?, None);
     for key in ["scope:0:41:1:lost", "step:0:42:0"] {
-        assert_eq!(message(&db.pool, run_id, key).await?["class"], "workspace_lost");
+        assert_eq!(
+            message(&db.pool, run_id, key).await?["class"],
+            "workspace_lost"
+        );
     }
     assert!(
         scarlett_runtime::flow::store::waits::answer(
@@ -293,8 +295,8 @@ async fn lost_machine_wait_remains_answerable_while_sibling_fails() -> Result<()
 async fn lost_machine_settles_multiple_projects_without_touching_other_stations()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    let (dead_run, dead_lease) =
-        setup_project(&db.pool, "machine-loss-project-a", "dead-1").await?;
+    let dead_project = "machine-loss-project-a";
+    let (dead_run, dead_lease) = setup_project(&db.pool, dead_project, "dead-1").await?;
     queue_step(&db.pool, &dead_lease, 31, "dead-machine").await?;
     let dead_refreshed = super::lease(&db.pool, dead_run, &dead_lease.owner).await?;
     queue_step(&db.pool, &dead_refreshed, 32, "dead-machine").await?;
@@ -311,9 +313,10 @@ async fn lost_machine_settles_multiple_projects_without_touching_other_stations(
     )
     .await?
     .ok_or(sqlx::Error::RowNotFound)?;
+    let dead_slot = shard::for_project(dead_project);
     let project = (1..10_000)
         .map(|n| format!("machine-loss-project-b-{n}"))
-        .find(|p| scarlett_runtime::flow::store::shard::for_project(p) == dead_lease.shard)
+        .find(|p| shard::for_project(p) == dead_slot)
         .expect("second project on the same shard");
     let (live_run, live_lease) = setup_project(&db.pool, &project, "live-1").await?;
     assert_eq!(live_lease.shard, dead_lease.shard);
@@ -506,7 +509,8 @@ async fn heartbeat_recovers_lost_machine_and_reports_recovery_once() -> Result<(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn sweep_bounds_machines_not_jobs_and_clears_only_control_timers() -> Result<(), sqlx::Error> {
+async fn sweep_bounds_machines_not_jobs_and_clears_only_control_timers() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, lease) = setup(pool, "sweep-machines").await?;
@@ -554,18 +558,23 @@ async fn sweep_bounds_machines_not_jobs_and_clears_only_control_timers() -> Resu
         vec![
             (71, vec!["retry".into()]),
             (72, vec!["retry".into()]),
-            (73, vec!["cancel_grace".into(), "retry".into(), "timeout".into()]),
-            (74, vec!["cancel_grace".into(), "retry".into(), "timeout".into()]),
+            (
+                73,
+                vec!["cancel_grace".into(), "retry".into(), "timeout".into()]
+            ),
+            (
+                74,
+                vec!["cancel_grace".into(), "retry".into(), "timeout".into()]
+            ),
         ]
     );
     assert_eq!(machines::sweep(pool, 10).await?, 1);
     assert_eq!(machines::sweep(pool, 10).await?, 0);
-    let queued: Vec<i64> = sqlx::query_scalar(
-        "SELECT firing FROM flow.step WHERE run_id = $1 AND state <> 'done'",
-    )
-    .bind(run_id)
-    .fetch_all(pool)
-    .await?;
+    let queued: Vec<i64> =
+        sqlx::query_scalar("SELECT firing FROM flow.step WHERE run_id = $1 AND state <> 'done'")
+            .bind(run_id)
+            .fetch_all(pool)
+            .await?;
     assert_eq!(queued, [74]);
     Ok(())
 }
@@ -587,7 +596,10 @@ async fn sweep_rolls_back_machine_and_jobs_on_inbox_conflict() -> Result<(), sql
     .bind(super::pack("{}"))
     .execute(pool)
     .await?;
-    assert!(matches!(machines::sweep(pool, 1).await, Err(sqlx::Error::Protocol(_))));
+    assert!(matches!(
+        machines::sweep(pool, 1).await,
+        Err(sqlx::Error::Protocol(_))
+    ));
     let unchanged: bool = sqlx::query_scalar(
         "SELECT m.lost_at IS NULL AND s.state = 'queued' AND s.claim_no = 0
          FROM flow.machine m JOIN flow.step s USING (machine) WHERE s.run_id = $1",
@@ -601,7 +613,8 @@ async fn sweep_rolls_back_machine_and_jobs_on_inbox_conflict() -> Result<(), sql
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn sweep_distinguishes_scope_visits_and_releases_without_failure() -> Result<(), sqlx::Error> {
+async fn sweep_distinguishes_scope_visits_and_releases_without_failure() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (run_id, lease) = setup(pool, "sweep-visits").await?;

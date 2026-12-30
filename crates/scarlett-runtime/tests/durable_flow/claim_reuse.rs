@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, steps, turn,
+    steps, turn,
     types::{QueuedStep, Record, Repeat, Save, Scope},
     workspaces,
 };
@@ -7,7 +7,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn run(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
-    runs::start(
+    crate::seed_run(
         pool,
         "claim-reuse-tests",
         "stale-release",
@@ -181,7 +181,6 @@ async fn stale_release_completions_cannot_touch_reused_scope_or_signals() -> Res
     Ok(())
 }
 
-
 fn acquiring() -> Scope {
     Scope {
         id: 32,
@@ -284,9 +283,18 @@ async fn stale_same_worker_claims_cannot_renew_or_complete_overlapping_visits()
     .fetch_one(pool)
     .await?;
     assert_eq!(row.try_get::<String, _>("state")?, "released");
-    assert_eq!(row.try_get::<Option<String>, _>("machine")?.as_deref(), Some("machine-a"));
-    assert_eq!(row.try_get::<Option<String>, _>("claimed_by")?.as_deref(), None);
-    assert_eq!(row.try_get::<Option<String>, _>("sandbox_ref")?.as_deref(), None);
+    assert_eq!(
+        row.try_get::<Option<String>, _>("machine")?.as_deref(),
+        Some("machine-a")
+    );
+    assert_eq!(
+        row.try_get::<Option<String>, _>("claimed_by")?.as_deref(),
+        None
+    );
+    assert_eq!(
+        row.try_get::<Option<String>, _>("sandbox_ref")?.as_deref(),
+        None
+    );
     assert_eq!(row.try_get::<i64, _>("claim_no")?, fresh.claim_no);
     assert!(row.try_get::<Option<String>, _>("claim_until")?.is_none());
     assert_eq!(row.try_get::<i32, _>("instance")?, fresh.instance);

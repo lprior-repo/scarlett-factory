@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, schema, turn,
+    schema, shard, turn,
     types::{Record, Save, Scope},
     workspaces,
 };
@@ -7,7 +7,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "scope-tests", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "scope-tests", key, "{}", 1, "{}", None).await
 }
 
 fn acquire(id: i32) -> Scope {
@@ -250,9 +250,6 @@ async fn upgrade_preserves_held_scope_and_allows_same_turn_reentry() -> Result<(
     sqlx::raw_sql(
         "ALTER TABLE flow.scope DROP COLUMN instance, DROP COLUMN acquire_attempts;
          ALTER TABLE flow.scope ADD PRIMARY KEY (run_id, execution, scope);
-         ALTER TABLE flow.shard DROP COLUMN slot, DROP COLUMN engine_version,
-             DROP CONSTRAINT shard_nonnegative;
-         ALTER TABLE flow.shard ADD CONSTRAINT shard_shard_check CHECK (shard >= 0 AND shard < 64);
          DROP TABLE flow.machine;",
     )
     .execute(pool)
@@ -275,14 +272,13 @@ async fn upgrade_preserves_held_scope_and_allows_same_turn_reentry() -> Result<(
     .fetch_one(pool)
     .await?;
     assert!(seen);
-    sqlx::query("INSERT INTO flow.shard (shard, slot, engine_version) VALUES (64, 0, 2)")
-        .execute(pool)
-        .await?;
+    shard::provision(pool, 2).await?;
     assert!(transition(pool, run_id, vec![release(17, "legacy"), acquire(17)]).await?);
     schema::install(pool).await?;
 
     let duplicate = sqlx::query(
-        "INSERT INTO flow.shard (shard, slot, engine_version) VALUES (65, 0, 2)
+        "INSERT INTO flow.shard (shard, slot, engine_version)
+         SELECT max(shard) + 1, 0, 2 FROM flow.shard
          ON CONFLICT (slot, engine_version) DO NOTHING",
     )
     .execute(pool)
@@ -331,7 +327,11 @@ async fn stale_scope_claim_cannot_complete_new_instance() -> Result<(), sqlx::Er
     assert!(!workspaces::complete(pool, &first, Some("stale")).await?);
     assert!(workspaces::complete(pool, &second, Some("sandbox-b")).await?);
 
-    assert!(transition(pool, run_id, vec![release(18, "sandbox-a")]).await.is_err());
+    assert!(
+        transition(pool, run_id, vec![release(18, "sandbox-a")])
+            .await
+            .is_err()
+    );
     assert_eq!(scope_row(pool, run_id, 0, 18).await?.1, "held");
     assert!(transition(pool, run_id, vec![release(18, "sandbox-b")]).await?);
     let next_release = workspaces::claim(pool, "sandbox", "machine-a", "owner", 30_000)
@@ -398,7 +398,11 @@ async fn released_scope_reacquires_same_id_with_fresh_workspace_claim() -> Resul
         visits,
         vec![
             (claim.instance, "released".into(), None),
-            (reacquired.instance, "held".into(), Some("sandbox://second".into())),
+            (
+                reacquired.instance,
+                "held".into(),
+                Some("sandbox://second".into())
+            ),
         ]
     );
     Ok(())

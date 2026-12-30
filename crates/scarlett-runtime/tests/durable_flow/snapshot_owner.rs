@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::types::{Record, Save};
-use scarlett_runtime::flow::store::{recovery, runs, turn};
+use scarlett_runtime::flow::store::{recovery, turn};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -13,7 +13,7 @@ fn records(kind: &str, count: usize) -> Vec<Record> {
 }
 
 async fn start(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "snapshot-owner", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "snapshot-owner", key, "{}", 1, "{}", None).await
 }
 
 #[tokio::test]

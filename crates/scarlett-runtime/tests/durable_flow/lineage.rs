@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn own(pool: &PgPool, project: &str) -> Result<(i16, String), sqlx::Error> {
-    let shard_id = shard::for_project(project);
+    let shard_id = shard::provision(pool, 1).await?[shard::for_project(project) as usize];
     let owner = format!("lineage-owner-{}", Uuid::new_v4());
     let lease = shard::claim(pool, shard_id, &owner, &[1], 30_000)
         .await?
@@ -24,7 +24,7 @@ async fn run(
     key: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", parent).await
+    crate::seed_run(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", parent).await
 }
 
 async fn finish(pool: &PgPool, id: Uuid, status: &str) -> Result<(), sqlx::Error> {
@@ -474,12 +474,15 @@ async fn concurrent_cross_parent_terminal_saves_wake_each_parent_once() -> Resul
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("lineage-cross-parent-race-{}", Uuid::new_v4());
-    let shard_id = shard::for_project(&project);
     let owner = String::from("cross-parent");
     let parent_p = run(pool, &project, "p", None).await?;
     let parent_q = run(pool, &project, "q", None).await?;
     let child_p = run(pool, &project, "child-p", Some(parent_p)).await?;
     let child_q = run(pool, &project, "child-q", Some(parent_q)).await?;
+    let shard_id: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(parent_p)
+        .fetch_one(pool)
+        .await?;
     let shard_lease = shard::claim(pool, shard_id, &owner, &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard unavailable".into()))?;

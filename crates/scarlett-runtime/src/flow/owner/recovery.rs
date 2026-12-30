@@ -237,7 +237,7 @@ pub(super) async fn prefetch_starts(
              JOIN flow.inbox i ON i.run_id=r.run_id AND i.shard=r.shard AND i.dedupe_key='start'
              WHERE r.run_id=ANY($1) AND r.shard=$2 AND r.engine_version=$3 AND s.engine_version=$3
                AND s.lease_no=$4 AND s.lease_owner=$5 AND s.lease_until>clock_timestamp()
-               AND $3=ANY(s.versions) AND r.status='running' AND r.execution=0
+               AND r.status='running' AND r.execution=0
                AND r.next_seq=0 AND r.log_bytes=0 AND i.applied_at IS NULL AND octet_length(i.body)<=$6
                AND NOT EXISTS (SELECT 1 FROM flow.record t WHERE t.run_id=r.run_id)
                AND NOT EXISTS (SELECT 1 FROM flow.snapshot n WHERE n.run_id=r.run_id)
@@ -319,7 +319,7 @@ pub(super) async fn load(
     lease: Lease,
     audit: bool,
 ) -> Result<Option<Active>, Error> {
-    if lease.shard < 64 || lease.version != ENGINE_VERSION {
+    if lease.version != ENGINE_VERSION {
         return Ok(None);
     }
     let recovered = async {

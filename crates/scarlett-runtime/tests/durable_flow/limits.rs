@@ -1,10 +1,10 @@
-use scarlett_runtime::flow::store::{codec, history, runs, turn, types::*};
+use scarlett_runtime::flow::store::{codec, history, turn, types::*};
 use sqlx::{PgPool, Row};
 
 const MAX_LOG_BYTES: i64 = 64 * 1024 * 1024;
 
 async fn leased(pool: &PgPool, key: &str, owner: &str) -> Result<Lease, sqlx::Error> {
-    let run_id = runs::start(pool, "limits", key, "{}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, "limits", key, "{}", 1, "{}", None).await?;
     super::lease(pool, run_id, owner).await
 }
 
@@ -222,7 +222,7 @@ async fn graph_source_exactly_one_mib_round_trips_through_history() -> Result<()
     let db = super::fixture().await?;
     let pool = &db.pool;
     let graph = json_with_bytes(1024 * 1024);
-    let run_id = runs::start(pool, "limits-graph", "exact", &graph, 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, "limits-graph", "exact", &graph, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "limits-graph-owner").await?;
     let (loaded_graph, _) = history::load(pool, &lease).await?;
     assert_eq!(loaded_graph, graph);
@@ -236,7 +236,7 @@ async fn graph_source_over_one_mib_is_rejected_without_run() -> Result<(), sqlx:
     let pool = &db.pool;
     let graph = json_with_bytes(1024 * 1024 + 1);
     assert!(
-        runs::start(pool, "limits-graph", "over", &graph, 1, "{}", None)
+        crate::seed_run(pool, "limits-graph", "over", &graph, 1, "{}", None)
             .await
             .is_err()
     );

@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    codec, group, inbox, runs, shard,
+    codec, group, inbox, shard,
     types::{Lease, QueuedStep, Record, Repeat, Save, Scope, Timer},
     writer::{Receipt, Writer},
 };
@@ -21,7 +21,7 @@ async fn distinct_projects(_pool: &PgPool) -> Result<(String, String), sqlx::Err
 }
 
 async fn start(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{}", 1, "{\"input\":1}", None).await
+    crate::seed_run(pool, project, key, "{}", 1, "{\"input\":1}", None).await
 }
 
 async fn leased(pool: &PgPool, run_id: Uuid, owner: &str) -> Result<Lease, sqlx::Error> {

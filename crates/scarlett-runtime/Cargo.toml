@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-flow-engine = ["dep:scarlett-flow", "tokio-util/rt"]
 require-pg-tests = []
 
 [dependencies]
@@ -43,7 +42,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
 ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
-scarlett-flow = { path = "../scarlett-flow", optional = true }
+scarlett-flow = { path = "../scarlett-flow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
@@ -55,7 +54,7 @@ tempfile = "3"
 thiserror = "2"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }

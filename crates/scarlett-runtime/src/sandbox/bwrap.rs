@@ -112,7 +112,6 @@ fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
     argv
 }
 
-#[cfg(feature = "flow-engine")]
 pub(crate) fn flow_command(
     workspace: fs::File,
     cwd: &Path,
@@ -132,7 +131,10 @@ pub(crate) fn flow_command(
         .args(isolation_ops(&limits))
         .args(["--bind-fd", "0", "/workspace"]);
     if let Some(binary) = judge {
-        command.args(["--ro-bind"]).arg(binary).arg("/titania-check");
+        command
+            .args(["--ro-bind"])
+            .arg(binary)
+            .arg("/titania-check");
     }
     command
         .args(["--remount-ro", "/", "--chdir"])
@@ -141,7 +143,10 @@ pub(crate) fn flow_command(
         .args(["--setenv", "HOME", "/tmp"])
         .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
         .arg("--")
-        .args(limit_ops(&limits, &["--nofile=1024", "--cpu=600", "--fsize=2147483648"]));
+        .args(limit_ops(
+            &limits,
+            &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
+        ));
     Ok(command)
 }
 

@@ -6,7 +6,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 async fn start(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "owner-handoff", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "owner-handoff", key, "{}", 1, "{}", None).await
 }
 
 async fn hold_shard_share(
@@ -93,22 +93,21 @@ async fn advertised_local_commit_survives_owner_change_without_stale_effects_or_
         lease_no: fresh.lease_no,
         owner: fresh.owner,
     };
-    assert_eq!(takeover::recover(pool, &replacement, 16).await?, 3);
-    assert_eq!(takeover::recover(pool, &replacement, 16).await?, 0);
-
-    let states: Vec<(i64, String)> =
-        sqlx::query_as("SELECT firing, state FROM flow.step WHERE run_id = $1 ORDER BY firing")
-            .bind(run)
-            .fetch_all(pool)
-            .await?;
+    let states: Vec<(i64, String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT firing, state, claim_no, local_lease FROM flow.step WHERE run_id = $1 ORDER BY firing",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
     assert_eq!(
         states,
         vec![
-            (1, "queued".into()),
-            (2, "queued".into()),
-            (3, "done".into())
+            (1, "queued".into(), 0, None),
+            (2, "queued".into(), 0, None),
+            (3, "done".into(), 0, None)
         ]
     );
+    assert_eq!(takeover::recover(pool, &replacement, 16).await?, 0);
     let effects: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT dedupe_key, body FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL",
     )
@@ -279,8 +278,18 @@ async fn takeover_recovers_bounded_stale_local_batch_exactly_once() -> Result<()
     let pool = &db.pool;
     let run = start(pool, "bounded-batch").await?;
     let old = super::lease(pool, run, "owner-a").await?;
-    sqlx::query("INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, claim_no, claimed_by) SELECT $1, 0, n, 0, $2, 'owner-handoff', '', CASE n % 3 WHEN 1 THEN 'safe' WHEN 2 THEN 'check_first' ELSE 'never' END, $4, 'running', $3, 1, 'owner-a' FROM generate_series(1, 513) AS g(n)")
-        .bind(run).bind(old.shard).bind(old.lease_no).bind(super::pack("{}")).execute(pool).await?;
+    sqlx::query(
+        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease)
+         SELECT $1, 0, n, 0, $2, 'owner-handoff', '',
+                CASE n % 3 WHEN 1 THEN 'safe' WHEN 2 THEN 'check_first' ELSE 'never' END,
+                $4, 'running', $3 FROM generate_series(1, 513) AS g(n)",
+    )
+    .bind(run)
+    .bind(old.shard)
+    .bind(old.lease_no)
+    .bind(super::pack("{}"))
+    .execute(pool)
+    .await?;
     super::expire(pool, old.shard).await?;
     let current = super::lease(pool, run, "owner-b").await?;
     let current = ShardLease {
@@ -288,10 +297,14 @@ async fn takeover_recovers_bounded_stale_local_batch_exactly_once() -> Result<()
         lease_no: current.lease_no,
         owner: current.owner,
     };
-    assert_eq!(takeover::recover(pool, &current, 512).await?, 512);
-    assert_eq!(takeover::recover(pool, &current, 512).await?, 1);
-    assert_eq!(takeover::recover(pool, &current, 512).await?, 0);
-    let states: Vec<(String, String, i64)> = sqlx::query_as("SELECT repeat, state, count(*) FROM flow.step WHERE run_id = $1 GROUP BY repeat, state ORDER BY repeat, state").bind(run).fetch_all(pool).await?;
+    let states: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT repeat, state, count(*) FROM flow.step
+         WHERE run_id = $1 AND claim_no = 0 AND local_lease IS NULL
+         GROUP BY repeat, state ORDER BY repeat, state",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
     assert_eq!(
         states,
         vec![
@@ -300,6 +313,7 @@ async fn takeover_recovers_bounded_stale_local_batch_exactly_once() -> Result<()
             ("safe".into(), "queued".into(), 171)
         ]
     );
+    assert_eq!(takeover::recover(pool, &current, 512).await?, 0);
     let uncertain_rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT dedupe_key, body FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'",
     )

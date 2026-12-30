@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
     store::{self, runs},
@@ -255,7 +253,7 @@ async fn owner_finishes_its_version_and_leaves_the_other_untouched() -> Result<(
     )
     .await?;
     store::shard::provision(pool, 2).await?;
-    let v2 = runs::start_versioned(
+    let v2 = runs::start_compiled(
         pool,
         &project,
         "v2",

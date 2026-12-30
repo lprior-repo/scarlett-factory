@@ -31,7 +31,7 @@ pub async fn inspect_execution(
                 encode(r.graph_digest, 'hex') AS digest,
                 CASE WHEN sha256(g.body) = r.graph_digest THEN g.body END AS graph
          FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest
-         WHERE r.project_id = $1 AND r.run_id = $2 AND r.shard >= 64",
+         WHERE r.project_id = $1 AND r.run_id = $2",
     )
     .bind(project)
     .bind(run)

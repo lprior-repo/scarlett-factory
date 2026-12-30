@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_runtime::flow::owner::{self, Owner, StandardPolicy};
 use scarlett_runtime::flow::store::types::StepKey;
 use serde_json::json;

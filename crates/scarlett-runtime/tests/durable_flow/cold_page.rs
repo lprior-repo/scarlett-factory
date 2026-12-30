@@ -1,9 +1,9 @@
-use scarlett_runtime::flow::store::{codec, history, projects, runs, types::Record};
+use scarlett_runtime::flow::store::{codec, history, projects, types::Record};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn started(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{\"graph\":true}", 1, "{}", None).await
+    crate::seed_run(pool, project, key, "{\"graph\":true}", 1, "{}", None).await
 }
 
 async fn write_turns(

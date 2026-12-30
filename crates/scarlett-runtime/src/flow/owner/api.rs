@@ -88,7 +88,7 @@ pub async fn start_yaml(
     if graph.len() > limits::MAX_WORKFLOW_BYTES {
         return Err(invalid("flow graph exceeds limit"));
     }
-    store::runs::start_versioned(
+    store::runs::start_compiled(
         pool,
         project,
         key,
@@ -214,7 +214,7 @@ pub(super) async fn read_log(
          JOIN flow.graph g ON g.digest = r.graph_digest AND sha256(g.body) = g.digest
          JOIN flow.shard s ON r.shard = s.shard AND s.engine_version = r.engine_version
          WHERE r.run_id = $1 AND r.project_id = $2 AND r.engine_version = $3
-           AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted' AND r.shard >= 64
+           AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted'
            AND octet_length(g.body) <= $5 AND r.execution BETWEEN 0 AND $6",
         )
         .bind(run)
@@ -434,7 +434,7 @@ pub async fn recheck(
         "WITH live AS (
             SELECT shard,run_id FROM flow.run
             WHERE project_id=$1 AND run_id=$2 AND execution=$3 AND next_seq=$4
-              AND status='running' AND engine_version=$5 AND shard>=64 FOR SHARE
+              AND status='running' AND engine_version=$5 FOR SHARE
          ), sent AS (
             INSERT INTO flow.inbox(shard,run_id,dedupe_key,body)
             SELECT shard,run_id,$6,$7 FROM live ON CONFLICT (run_id,dedupe_key) DO NOTHING
@@ -554,7 +554,7 @@ async fn submit(
     let mut tx = pool.begin().await?;
     let Some((execution, seq)) = sqlx::query_as::<_, (i32, i64)>(
         "SELECT r.execution, r.next_seq FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
-         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status = 'running' AND r.shard >= 64
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status = 'running'
            AND r.engine_version = $3 AND s.engine_version = $3 FOR NO KEY UPDATE OF r",
     )
     .bind(project)

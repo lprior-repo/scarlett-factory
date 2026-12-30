@@ -1,6 +1,5 @@
 use clap::{Parser, Subcommand};
 use scarlett_core::flow::{Window, compute_flow};
-#[cfg(feature = "flow-engine")]
 #[path = "scarlett-flow/commands.rs"]
 mod commands;
 use scarlett_runtime::flow::{StoreError, connect, load, render};
@@ -10,7 +9,7 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(
     name = "scarlett-flow",
-    about = "Flow metrics for a Factory project, read from stored stage history and run events"
+    about = "Run, inspect and control Scarlett workflows and report Factory project metrics"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -39,7 +38,6 @@ enum Cmd {
         )]
         database_url: String,
     },
-    #[cfg(feature = "flow-engine")]
     #[command(flatten)]
     Engine(commands::Command),
 }
@@ -66,8 +64,13 @@ async fn run(
 #[tokio::main]
 async fn main() -> ExitCode {
     let (org, project, hours, json, database_url) = match Cli::parse().command {
-        Cmd::Report { org, project, hours, json, database_url } => (org, project, hours, json, database_url),
-        #[cfg(feature = "flow-engine")]
+        Cmd::Report {
+            org,
+            project,
+            hours,
+            json,
+            database_url,
+        } => (org, project, hours, json, database_url),
         Cmd::Engine(command) => {
             let compare = matches!(command, commands::Command::Compare { .. });
             return match commands::execute(command).await {

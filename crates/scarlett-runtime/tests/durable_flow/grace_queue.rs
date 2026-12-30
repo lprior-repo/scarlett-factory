@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{runs, schema, steps};
+use scarlett_runtime::flow::store::{schema, steps};
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -6,7 +6,7 @@ async fn overdue_cancel_grace_head_does_not_hide_later_same_run_work() -> Result
     let db = super::fixture().await?;
     schema::install(&db.pool).await?;
     let project = "grace-queue-project";
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         &db.pool,
         project,
         "grace-queue-run",

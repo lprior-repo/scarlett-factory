@@ -6,17 +6,8 @@ use scarlett_runtime::flow::store::{
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-async fn support(pool: &PgPool, project: &str) -> Result<(), sqlx::Error> {
-    let shard = scarlett_runtime::flow::store::shard::for_project(project);
-    sqlx::query("UPDATE flow.shard SET versions = ARRAY[1]::integer[] WHERE shard = $1")
-        .bind(shard)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
 async fn run(pool: &PgPool, project: &str, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
-    support(pool, project).await?;
-    let id = runs::start(pool, project, key, "{}", 1, "{}", None).await?;
+    let id = crate::seed_run(pool, project, key, "{}", 1, "{}", None).await?;
     Ok((id, super::lease(pool, id, "group-owner").await?))
 }
 fn save(body: &str) -> Save {
@@ -230,8 +221,8 @@ async fn expired_group_is_stale_and_never_halted() -> Result<(), sqlx::Error> {
 async fn external_child_dedupe_collision_halts_only_child() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let project = "external-child-parent";
-    let parent = runs::start(&db.pool, project, "parent", "{}", 1, "{}", None).await?;
-    let child = runs::start(&db.pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let parent = crate::seed_run(&db.pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = crate::seed_run(&db.pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
     let (sibling, sibling_lease) = run(&db.pool, "external-child-sibling", "sibling").await?;
     let child_lease = super::lease(&db.pool, child, "external-child").await?;
     let child_start = inbox::pending(&db.pool, &child_lease)
@@ -241,13 +232,15 @@ async fn external_child_dedupe_collision_halts_only_child() -> Result<(), sqlx::
         .id;
     let key = format!("child:{child}");
     let reserved = codec::pack("{\"reserved\":true}")?;
-    sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) VALUES ($1, $2, $3, $4)")
-        .bind(shard::for_project(project))
-        .bind(parent)
-        .bind(&key)
-        .bind(&reserved)
-        .execute(&db.pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+         SELECT shard, run_id, $2, $3 FROM flow.run WHERE run_id = $1",
+    )
+    .bind(parent)
+    .bind(&key)
+    .bind(&reserved)
+    .execute(&db.pool)
+    .await?;
     assert!(
         inbox::send(&db.pool, parent, &key, "{\"forged\":true}")
             .await
@@ -321,18 +314,24 @@ async fn only_current_poisoned_child_cleans_up_and_wakes_parent_once() -> Result
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "halted-child";
-    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
-    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let parent = crate::seed_run(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = crate::seed_run(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
     let old = super::lease(pool, child, "group-owner").await?;
     let dispatch = local_save();
-    assert_eq!(group::commit(pool, &[(&old, &dispatch)]).await?.saved, vec![child]);
+    assert_eq!(
+        group::commit(pool, &[(&old, &dispatch)]).await?.saved,
+        vec![child]
+    );
     let poison = Save {
         finish: Some(("success".into(), "{}".into())),
         restart: Some("{}".into()),
         reserve: 1,
         ..save("{}")
     };
-    assert_eq!(group::commit(pool, &[(&old, &poison)]).await?.stale, vec![child]);
+    assert_eq!(
+        group::commit(pool, &[(&old, &poison)]).await?.stale,
+        vec![child]
+    );
     let key = format!("child:{child}");
     assert!(
         sqlx::query_scalar::<_, bool>(
@@ -348,8 +347,14 @@ async fn only_current_poisoned_child_cleans_up_and_wakes_parent_once() -> Result
         .await?
     );
     let current = super::lease(pool, child, "group-owner").await?;
-    assert_eq!(group::commit(pool, &[(&current, &poison)]).await?.halted, vec![child]);
-    assert_eq!(group::commit(pool, &[(&current, &poison)]).await?.stale, vec![child]);
+    assert_eq!(
+        group::commit(pool, &[(&current, &poison)]).await?.halted,
+        vec![child]
+    );
+    assert_eq!(
+        group::commit(pool, &[(&current, &poison)]).await?.stale,
+        vec![child]
+    );
     let notifications: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2 AND applied_at IS NULL",
     )
@@ -380,12 +385,13 @@ async fn only_current_poisoned_child_cleans_up_and_wakes_parent_once() -> Result
 
 #[tokio::test]
 #[ignore]
-async fn losing_authority_during_halt_rolls_back_status_and_parent_wake() -> Result<(), sqlx::Error> {
+async fn losing_authority_during_halt_rolls_back_status_and_parent_wake() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "halt-expiry";
-    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
-    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let parent = crate::seed_run(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = crate::seed_run(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
     let lease = super::lease(pool, child, "group-owner").await?;
     sqlx::raw_sql(
         "CREATE FUNCTION flow.expire_during_halt() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -426,7 +432,10 @@ async fn competing_budget_saves_commit_once_and_refresh_the_loser() -> Result<()
         .bind(project)
         .execute(&db.pool)
         .await?;
-    let paid = Save { reserve: 1, ..local_save() };
+    let paid = Save {
+        reserve: 1,
+        ..local_save()
+    };
     let result = group::commit(&db.pool, &[(&a, &paid), (&b, &paid)]).await?;
     assert_eq!(result.saved, vec![first]);
     assert_eq!(result.refresh, vec![second]);
@@ -651,14 +660,16 @@ fn other_project(excluded: &[i16]) -> String {
 async fn split_fault(use_writer: bool) -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let (first, a) = run(pool, "first-split", "first").await?;
+    let first_project = "first-split";
+    let (first, a) = run(pool, first_project, "first").await?;
     let first_shard = a.shard;
-    let project = other_project(&[first_shard]);
+    let first_slot = shard::for_project(first_project);
+    let project = other_project(&[first_slot]);
     let (_, mut b) = run(pool, &project, "stale").await?;
     b.next_seq += 1;
     let (fault, c) = run(pool, &project, "fault").await?;
-    let fault_shard = c.shard;
-    let (last, d) = run(pool, &other_project(&[first_shard, fault_shard]), "last").await?;
+    let last_project = other_project(&[first_slot, shard::for_project(&project)]);
+    let (last, d) = run(pool, &last_project, "last").await?;
     super::expire(pool, d.shard).await?;
     let replacement = shard::claim(pool, d.shard, &d.owner, &[1], 30_000)
         .await?
@@ -686,7 +697,12 @@ async fn split_fault(use_writer: bool) -> Result<(), sqlx::Error> {
         };
         assert_eq!(saved?, Receipt::Stale);
         assert_eq!(stale?, Receipt::Stale);
-        assert!(failed.unwrap_err().to_string().contains("split commit fault"));
+        assert!(
+            failed
+                .unwrap_err()
+                .to_string()
+                .contains("split commit fault")
+        );
         assert!(unsent.is_err());
         assert_eq!(writer.counters().counts(), (1, 1, 2));
         drop(writer);
@@ -694,11 +710,19 @@ async fn split_fault(use_writer: bool) -> Result<(), sqlx::Error> {
     } else {
         let error = group::commit(
             pool,
-            &[(&a, &local_save()), (&b, &save("{}")), (&c, &save("{}")), (&d, &save("{}"))],
+            &[
+                (&a, &local_save()),
+                (&b, &save("{}")),
+                (&c, &save("{}")),
+                (&d, &save("{}")),
+            ],
         )
         .await
         .expect_err("the caller has no per-run receipts");
-        assert_eq!(error.as_database_error().unwrap().code().as_deref(), Some(code));
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some(code)
+        );
     }
     assert!(runs::view(pool, &replacement, last).await?.is_some());
     assert!(
@@ -714,12 +738,12 @@ async fn split_fault(use_writer: bool) -> Result<(), sqlx::Error> {
     let takeover_lease = shard::claim(pool, first_shard, "replacement", &[1], 30_000)
         .await?
         .expect("unacknowledged local work must be recoverable immediately");
-    assert_eq!(takeover::recover(pool, &takeover_lease, 10).await?, 1);
     assert_eq!(takeover::recover(pool, &takeover_lease, 10).await?, 0);
     assert!(
         sqlx::query_scalar::<_, bool>(
             "SELECT r.status = 'running' AND r.next_seq = 1 AND s.state = 'queued'
-               AND s.local_lease IS NULL AND (SELECT count(*) FROM flow.record WHERE run_id = $1) = 1
+               AND s.local_lease IS NULL AND s.claim_no = 0
+               AND (SELECT count(*) FROM flow.record WHERE run_id = $1) = 1
              FROM flow.run r JOIN flow.step s USING (run_id) WHERE r.run_id = $1",
         )
         .bind(first)

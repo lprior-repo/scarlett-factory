@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, runs, steps, turn,
+    inbox, steps, turn,
     types::{Lease, Repeat, Save},
 };
 use sqlx::{PgPool, Row};
@@ -10,7 +10,7 @@ async fn fixture() -> Result<super::Db, sqlx::Error> {
 }
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "cancel-tests", key, "{\"nodes\":[]}", 1, "{}", None).await
+    crate::seed_run(pool, "cancel-tests", key, "{\"nodes\":[]}", 1, "{}", None).await
 }
 
 async fn lease(pool: &PgPool, run_id: Uuid) -> Result<Lease, sqlx::Error> {

@@ -161,7 +161,13 @@ async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool,
         tx.rollback().await?;
         return Ok(false);
     }
-    halt_locked(tx, lease, fence, serde_json::json!({"error": reason}).to_string()).await
+    halt_locked(
+        tx,
+        lease,
+        fence,
+        serde_json::json!({"error": reason}).to_string(),
+    )
+    .await
 }
 
 pub(super) async fn halt_locked(
@@ -184,7 +190,7 @@ pub(super) async fn halt_locked(
          FROM flow.shard s
          WHERE r.run_id = $2 AND r.shard = $3 AND r.execution = $4 AND r.next_seq = $5
            AND r.engine_version = $6 AND r.graph_digest = $7 AND r.status = 'running'
-           AND s.shard = r.shard AND r.engine_version = ANY(s.versions)",
+           AND s.shard = r.shard AND r.engine_version = s.engine_version",
     )
     .bind(codec::pack(&result)?)
     .bind(lease.run_id)

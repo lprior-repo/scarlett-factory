@@ -28,7 +28,6 @@ pub(super) async fn apply(
     let mut bodies = Vec::new();
     let mut states = Vec::new();
     let mut local_leases = Vec::new();
-    let mut claim_nos = Vec::new();
 
     for (lease, save) in batch {
         let mut local = std::collections::HashSet::with_capacity(save.local.len());
@@ -65,7 +64,6 @@ pub(super) async fn apply(
             bodies.push(packed);
             states.push(if is_local { "running" } else { "queued" });
             local_leases.push(if is_local { Some(lease.lease_no) } else { None });
-            claim_nos.push(i64::from(is_local && lease.shard < 64));
         }
         if !local.is_empty() {
             return Err(invalid("local dispatch key is not a step"));
@@ -77,8 +75,8 @@ pub(super) async fn apply(
     }
     let result = sqlx::query(
         "WITH input AS (
-             SELECT * FROM UNNEST($1::uuid[], $2::integer[], $3::bigint[], $4::integer[], $5::smallint[], $6::text[], $7::text[], $8::text[], $9::bytea[], $10::text[], $11::bigint[], $12::bigint[])
-                 AS e(run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, claim_no)
+             SELECT * FROM UNNEST($1::uuid[], $2::integer[], $3::bigint[], $4::integer[], $5::smallint[], $6::text[], $7::text[], $8::text[], $9::bytea[], $10::text[], $11::bigint[])
+                 AS e(run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease)
          ), added AS (
              SELECT run_id, execution, count(*)::bigint AS amount FROM input GROUP BY run_id, execution
          ), current AS (
@@ -91,8 +89,8 @@ pub(super) async fn apply(
              WHERE COALESCE(c.amount, 0) + a.amount <= 1000
          )
          INSERT INTO flow.step
-             (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, claim_no)
-         SELECT i.run_id, i.execution, i.firing, i.attempt, i.shard, i.queue, i.machine, i.repeat, i.body, i.state, i.local_lease, i.claim_no
+             (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease)
+         SELECT i.run_id, i.execution, i.firing, i.attempt, i.shard, i.queue, i.machine, i.repeat, i.body, i.state, i.local_lease
          FROM input i JOIN allowed a ON a.run_id=i.run_id AND a.execution=i.execution",
     )
     .bind(&run_ids)
@@ -106,7 +104,6 @@ pub(super) async fn apply(
     .bind(&bodies)
     .bind(&states)
     .bind(&local_leases)
-    .bind(&claim_nos)
     .execute(&mut **tx)
     .await?;
     if result.rows_affected() != run_ids.len() as u64 {

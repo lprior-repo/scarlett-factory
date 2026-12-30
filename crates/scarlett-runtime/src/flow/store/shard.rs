@@ -14,72 +14,37 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
-    if shard < 0
-        || owner.is_empty()
-        || owner.len() > 256
-        || versions.is_empty()
-        || ttl_ms <= 0
-    {
+    if shard < 0 || owner.is_empty() || owner.len() > 256 || versions.is_empty() || ttl_ms <= 0 {
         return Err(sqlx::Error::Protocol("invalid shard claim".to_owned()));
     }
     let mut tx = pool.begin().await?;
-    let row = match sqlx::query(
-        "SELECT lease_no, engine_version, COALESCE(lease_until > clock_timestamp(), false) AS live
-         FROM flow.shard WHERE shard = $1 FOR UPDATE NOWAIT",
-    )
-    .bind(shard)
-    .fetch_optional(&mut *tx)
-    .await
-    {
-        Ok(row) => row,
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    let Some(row) = row else {
-        tx.rollback().await?;
-        return Ok(None);
-    };
-    let live: bool = row.try_get("live")?;
-    if live {
-        tx.rollback().await?;
-        return Ok(None);
-    }
-    let dedicated_version: Option<i32> = row.try_get("engine_version")?;
-    if dedicated_version.is_some_and(|version| !versions.contains(&version)) {
-        tx.rollback().await?;
-        return Ok(None);
-    }
-    let unsupported: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-             SELECT 1 FROM flow.run
-             WHERE shard = $1 AND status = 'running' AND NOT (engine_version = ANY($2))
-         )",
+    let lease_no: Option<i64> = sqlx::query_scalar(
+        "SELECT lease_no FROM flow.shard
+         WHERE shard = $1 AND engine_version > 0 AND engine_version = ANY($2)
+           AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+         FOR UPDATE SKIP LOCKED",
     )
     .bind(shard)
     .bind(versions)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if unsupported {
+    let Some(lease_no) = lease_no else {
         tx.rollback().await?;
         return Ok(None);
-    }
-    let lease_no: i64 = row.try_get("lease_no")?;
+    };
     let next_no = lease_no
         .checked_add(1)
         .ok_or_else(|| sqlx::Error::Protocol("shard lease overflow".to_owned()))?;
     sqlx::query(
         "UPDATE flow.shard
          SET lease_no = $2, lease_owner = $3,
-             lease_until = clock_timestamp() + ($4::bigint * interval '1 millisecond'), versions = $5
+             lease_until = clock_timestamp() + ($4::bigint * interval '1 millisecond')
          WHERE shard = $1",
     )
     .bind(shard)
     .bind(next_no)
     .bind(owner)
     .bind(ttl_ms)
-    .bind(versions)
     .execute(&mut *tx)
     .await?;
     let lease = ShardLease {
@@ -87,9 +52,7 @@ pub async fn claim(
         lease_no: next_no,
         owner: owner.to_owned(),
     };
-    if dedicated_version.is_some() {
-        while super::takeover::recover_in(&mut tx, &lease, 512).await?.1 {}
-    }
+    while super::takeover::recover_in(&mut tx, &lease, 512).await?.1 {}
     tx.commit().await?;
     Ok(Some(lease))
 }
@@ -198,23 +161,29 @@ async fn provision_in(
     if version <= 0 {
         return Err(sqlx::Error::Protocol("invalid engine version".into()));
     }
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett.flow.shard.provision', 0))")
-        .execute(&mut **tx)
-        .await?;
-    let shards: Vec<i16> = sqlx::query_scalar(
-        "SELECT shard FROM flow.shard WHERE engine_version = $1 ORDER BY slot",
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('scarlett.flow.shard.provision', 0))",
     )
-    .bind(version)
-    .fetch_all(&mut **tx)
+    .execute(&mut **tx)
     .await?;
+    let shards: Vec<i16> =
+        sqlx::query_scalar("SELECT shard FROM flow.shard WHERE engine_version = $1 ORDER BY slot")
+            .bind(version)
+            .fetch_all(&mut **tx)
+            .await?;
     match shards.len() {
         64 => return Ok(shards),
         0 => {}
-        _ => return Err(sqlx::Error::Protocol("incomplete shard provisioning".into())),
+        _ => {
+            return Err(sqlx::Error::Protocol(
+                "incomplete shard provisioning".into(),
+            ));
+        }
     }
-    let last: i16 = sqlx::query_scalar("SELECT greatest(max(shard), 63::smallint) FROM flow.shard")
-        .fetch_one(&mut **tx)
-        .await?;
+    let last: i16 =
+        sqlx::query_scalar("SELECT coalesce(max(shard), (-1)::smallint) FROM flow.shard")
+            .fetch_one(&mut **tx)
+            .await?;
     let end = last
         .checked_add(64)
         .ok_or_else(|| sqlx::Error::Protocol("shard ID space exhausted".into()))?;
@@ -234,13 +203,12 @@ pub(super) async fn for_version(
     slot: i16,
     version: i32,
 ) -> Result<i16, sqlx::Error> {
-    let shard = sqlx::query_scalar(
-        "SELECT shard FROM flow.shard WHERE slot = $1 AND engine_version = $2",
-    )
-    .bind(slot)
-    .bind(version)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let shard =
+        sqlx::query_scalar("SELECT shard FROM flow.shard WHERE slot = $1 AND engine_version = $2")
+            .bind(slot)
+            .bind(version)
+            .fetch_optional(&mut **tx)
+            .await?;
     match shard {
         Some(id) => Ok(id),
         None => Ok(provision_in(tx, version).await?[slot as usize]),
@@ -269,7 +237,7 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
     sqlx::query(
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, r.graph_digest,
                 r.engine_version, s.lease_no
-         FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
+         FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
          WHERE r.shard = $1 AND r.status = 'running'
            AND s.lease_no = $2 AND s.lease_owner = $3
            AND COALESCE(s.lease_until > clock_timestamp(), false)

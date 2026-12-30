@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use scarlett_runtime::flow::store::{inbox, runs, shard};
+use scarlett_runtime::flow::store::{inbox, shard};
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -8,13 +8,13 @@ async fn start_wakes_idle_shard_and_duplicate_start_has_one_durable_message()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let project = "start-wake";
-    let shard_id = shard::for_project(project);
+    let shard_id = shard::provision(&db.pool, 1).await?[shard::for_project(project) as usize];
     let owner = shard::claim(&db.pool, shard_id, "start-wake-test", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard was not claimable".into()))?;
     let mut listener = inbox::listen(&db.pool).await?;
 
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         project,
         "wake-once",
@@ -24,7 +24,7 @@ async fn start_wakes_idle_shard_and_duplicate_start_has_one_durable_message()
         None,
     )
     .await?;
-    let duplicate = runs::start(
+    let duplicate = crate::seed_run(
         &db.pool,
         project,
         "wake-once",

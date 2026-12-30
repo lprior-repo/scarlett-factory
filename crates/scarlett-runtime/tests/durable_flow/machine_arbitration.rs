@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    expiry, machines, runs, steps, timers, turn,
+    expiry, machines, steps, timers, turn,
     types::{QueuedStep, Record, Repeat, Save, ShardLease, StepClaim, StepKey, Timer},
     waits,
 };
@@ -71,7 +71,7 @@ async fn machine_loss_leaves_due_controls_to_the_engine_and_live_work_answerable
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, PROJECT, "deadlines", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, PROJECT, "deadlines", "{}", 1, "{}", None).await?;
     assert!(!machines::heartbeat(pool, "healthy").await?);
     save(
         pool,
@@ -180,7 +180,7 @@ async fn pending_signals(
     pool: &PgPool,
     machine: &str,
 ) -> Result<(StepClaim, StepClaim), sqlx::Error> {
-    let run = runs::start(pool, PROJECT, machine, "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, PROJECT, machine, "{}", 1, "{}", None).await?;
     save(
         pool,
         run,

@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_runtime::flow::{
     owner::{self, ENGINE_VERSION},
     steps::{Worker, workspace::Workspaces},
@@ -16,40 +14,35 @@ const SCOPE_QUEUE: &str = "sandbox";
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 async fn run_pair(pool: &PgPool) -> Result<(Uuid, Uuid), sqlx::Error> {
-    let legacy = runs::start(pool, "owner-versions", "legacy", "{}", 7, "{}", None).await?;
-    let versioned_shards = shard::provision(pool, 7).await?;
-    let slot = shard::for_project("owner-versions") as usize;
-    let versioned = runs::start_versioned(
+    let project = "owner-versions";
+    let slot = shard::for_project(project) as usize;
+    let first = crate::seed_run(pool, project, "first", "{}", 7, "{}", None).await?;
+    let second = runs::start_compiled(
         pool,
-        "owner-versions",
-        "unsupported",
+        project,
+        "second",
         "{}",
         &super::pack("{}"),
-        7,
+        8,
         "{}",
         None,
     )
     .await?;
-    let legacy_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
-        .bind(legacy)
-        .fetch_one(pool)
-        .await?;
-    let versioned_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
-        .bind(versioned)
-        .fetch_one(pool)
-        .await?;
-    assert_eq!(legacy_shard, shard::for_project("owner-versions"));
-    assert!(legacy_shard < 64);
-    assert_eq!(versioned_shard, versioned_shards[slot]);
-    assert!(versioned_shard >= 64);
-    assert_ne!(ENGINE_VERSION, 7);
-    Ok((legacy, versioned))
+    for (run, version) in [(first, 7), (second, 8)] {
+        assert_ne!(ENGINE_VERSION, version);
+        let shard_id: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+            .bind(run)
+            .fetch_one(pool)
+            .await?;
+        assert_eq!(shard_id, shard::provision(pool, version).await?[slot]);
+    }
+    Ok((first, second))
 }
 
 async fn seed_rows(pool: &PgPool, runs: (Uuid, Uuid)) -> Test {
     let body = super::pack(&serde_json::to_string(&json!({
         "kind": "process",
-        "node": "legacy-version",
+        "node": "unsupported-version",
         "config": {},
         "inputs": [],
         "generation": 0,
@@ -160,8 +153,7 @@ async fn each_engine_recovers_its_own_work_on_a_machine_already_marked_lost() ->
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn owner_ticks_skip_legacy_and_unsupported_versions_but_unfiltered_claims_take_them() -> Test
-{
+async fn owner_ticks_skip_unsupported_versions_but_unfiltered_claims_take_them() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -180,7 +172,7 @@ async fn owner_ticks_skip_legacy_and_unsupported_versions_but_unfiltered_claims_
     let step_claims = [
         store::steps::claim(pool, STEP_QUEUE, MACHINE, "unfiltered-step-a", 30_000)
             .await?
-            .ok_or("legacy step was not claimable")?,
+            .ok_or("first unsupported step was not claimable")?,
         store::steps::claim(pool, STEP_QUEUE, MACHINE, "unfiltered-step-b", 30_000)
             .await?
             .ok_or("unsupported step was not claimable")?,
@@ -207,7 +199,7 @@ async fn owner_ticks_skip_legacy_and_unsupported_versions_but_unfiltered_claims_
     let scope_claims = [
         store::workspaces::claim(pool, SCOPE_QUEUE, MACHINE, "unfiltered-scope-a", 30_000)
             .await?
-            .ok_or("legacy scope was not claimable")?,
+            .ok_or("first unsupported scope was not claimable")?,
         store::workspaces::claim(pool, SCOPE_QUEUE, MACHINE, "unfiltered-scope-b", 30_000)
             .await?
             .ok_or("unsupported scope was not claimable")?,

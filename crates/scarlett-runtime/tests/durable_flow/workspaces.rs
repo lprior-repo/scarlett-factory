@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{runs, shard, workspaces};
+use scarlett_runtime::flow::store::{shard, workspaces};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -8,7 +8,7 @@ async fn seeded_scope(
     state: &str,
     machine: Option<&str>,
 ) -> Result<Uuid, sqlx::Error> {
-    let run_id = runs::start(pool, "workspace-tests", key, "{}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, "workspace-tests", key, "{}", 1, "{}", None).await?;
     seed_visit(pool, run_id, 1, state, machine).await?;
     Ok(run_id)
 }
@@ -57,13 +57,15 @@ async fn assert_outcome(
     claim: &workspaces::ScopeClaim,
     sandbox: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    let body: Vec<u8> = sqlx::query_scalar(
-        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(claim.run_id)
-    .bind(format!("scope:{}:{}:{}", claim.execution, claim.scope, claim.instance))
-    .fetch_one(pool)
-    .await?;
+    let body: Vec<u8> =
+        sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+            .bind(claim.run_id)
+            .bind(format!(
+                "scope:{}:{}:{}",
+                claim.execution, claim.scope, claim.instance
+            ))
+            .fetch_one(pool)
+            .await?;
     let actual: serde_json::Value = serde_json::from_str(&super::unpack(&body))
         .map_err(|error| sqlx::Error::Decode(error.into()))?;
     assert_eq!(
@@ -81,7 +83,8 @@ async fn assert_outcome(
 }
 
 async fn shard_owner(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let shard_id = shard::for_project("workspace-tests");
+    let slot = shard::for_project("workspace-tests");
+    let shard_id = shard::provision(pool, 1).await?[slot as usize];
     shard::claim(pool, shard_id, "workspace-shard-owner", &[1], 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
@@ -418,7 +421,8 @@ async fn explicit_failure_is_final_and_cannot_touch_the_next_visit() -> Result<(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn overlapping_releases_only_claim_and_complete_one_visit_at_a_time() -> Result<(), sqlx::Error> {
+async fn overlapping_releases_only_claim_and_complete_one_visit_at_a_time()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = seeded_scope(pool, "release-overlap", "releasing", Some("machine-a")).await?;
@@ -444,7 +448,8 @@ async fn overlapping_releases_only_claim_and_complete_one_visit_at_a_time() -> R
 
 #[tokio::test]
 #[ignore]
-async fn same_worker_machine_reacquisition_rejects_both_stale_outcomes() -> Result<(), sqlx::Error> {
+async fn same_worker_machine_reacquisition_rejects_both_stale_outcomes() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = seeded_scope(pool, "same-worker-machine-expiry", "acquiring", None).await?;

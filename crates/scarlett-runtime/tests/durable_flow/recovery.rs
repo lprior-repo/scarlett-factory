@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn start(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "recovery", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "recovery", key, "{}", 1, "{}", None).await
 }
 
 fn records(prefix: &str, count: usize) -> Vec<Record> {

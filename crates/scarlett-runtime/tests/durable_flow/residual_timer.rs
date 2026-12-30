@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    runs, turn,
+    turn,
     types::{Record, Save},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(
+    crate::seed_run(
         pool,
         "residual-timer",
         key,

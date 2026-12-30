@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_flow::{Event, ids::FiringId};
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},

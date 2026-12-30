@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, takeover, turn,
+    takeover, turn,
     types::{QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::{PgPool, Row};
@@ -26,7 +26,7 @@ async fn crashed_owner_handoff_reuses_committed_reservation_and_dispatch() -> Re
     )
     .execute(pool)
     .await?;
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         "reserve-handoff",
         "crashed-owner",
@@ -69,7 +69,7 @@ async fn crashed_owner_handoff_reuses_committed_reservation_and_dispatch() -> Re
         lease_no: fresh.lease_no,
         owner: fresh.owner.clone(),
     };
-    assert_eq!(takeover::recover(pool, &fresh_shard, 16).await?, 1);
+    assert_eq!(takeover::recover(pool, &fresh_shard, 16).await?, 0);
     assert!(!turn::save(pool, &old, &save).await?);
     assert_eq!(count(pool, "record", run_id).await?, 1);
     assert_eq!(count(pool, "step", run_id).await?, 1);

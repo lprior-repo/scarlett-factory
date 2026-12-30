@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use scarlett_runtime::flow::store::{
-    runs, shard, timers, turn,
+    shard, timers, turn,
     types::{QueuedStep, Record, Save, ShardLease, Timer},
 };
 use sqlx::PgPool;
@@ -12,7 +12,7 @@ async fn run(pool: &PgPool, key: &str) -> Result<uuid::Uuid, sqlx::Error> {
 }
 
 async fn run_project(pool: &PgPool, project: &str, key: &str) -> Result<uuid::Uuid, sqlx::Error> {
-    runs::start(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", None).await
+    crate::seed_run(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", None).await
 }
 
 async fn add_timer(
@@ -98,8 +98,11 @@ async fn add_timer_at(
     Ok(())
 }
 
-async fn shard_lease(pool: &PgPool, project: &str) -> Result<ShardLease, sqlx::Error> {
-    let id = shard::for_project(project);
+async fn shard_lease(pool: &PgPool, run_id: uuid::Uuid) -> Result<ShardLease, sqlx::Error> {
+    let id: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(pool)
+        .await?;
     shard::claim(pool, id, "timer-owner", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("timer shard unavailable".into()))
@@ -129,7 +132,7 @@ async fn due_returns_out_of_order_timers_in_database_due_order() -> Result<(), s
         .await?;
     add_timer_execution(pool, run_id, 1, 2, 0, "retry", "1 second").await?;
     add_timer_execution(pool, run_id, 1, 1, 0, "retry", "3 seconds").await?;
-    let lease = shard_lease(pool, "timer-tests").await?;
+    let lease = shard_lease(pool, run_id).await?;
     let due = timers::due(pool, &lease, 10).await?;
     assert_eq!(due.len(), 2);
     assert_eq!(due[0].0.execution, 1);
@@ -148,7 +151,7 @@ async fn concurrent_due_readers_preserve_exact_timer_identity() -> Result<(), sq
     let run_id = run(&pool, "concurrent").await?;
     add_timer(&pool, run_id, 7, 0, "retry", "1 second").await?;
     add_timer(&pool, run_id, 6, 0, "retry", "3 seconds").await?;
-    let lease = shard_lease(&pool, "timer-tests").await?;
+    let lease = shard_lease(&pool, run_id).await?;
     let (first, second) = tokio::join!(
         timers::due(&pool, &lease, 10),
         timers::due(&pool, &lease, 10),
@@ -178,7 +181,7 @@ async fn current_execution_timer_wins_limit_and_consumption_does_not_reveal_old_
         .await?;
     add_timer_execution(pool, run_id, 0, 4, 0, "retry", "3 seconds").await?;
     add_timer_execution(pool, run_id, 1, 4, 0, "retry", "1 second").await?;
-    let shard_lease = shard_lease(pool, "timer-tests").await?;
+    let shard_lease = shard_lease(pool, run_id).await?;
     let due = timers::due(pool, &shard_lease, 1).await?;
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].0.execution, 1);
@@ -209,8 +212,8 @@ async fn separately_owned_shards_keep_colliding_timer_keys_isolated() -> Result<
     let (project_a, project_b) = distinct_projects();
     let run_a = run_project(pool, &project_a, "same-key").await?;
     let run_b = run_project(pool, &project_b, "same-key").await?;
-    let shard_a = shard_lease(pool, &project_a).await?;
-    let shard_b = shard_lease(pool, &project_b).await?;
+    let shard_a = shard_lease(pool, run_a).await?;
+    let shard_b = shard_lease(pool, run_b).await?;
     assert_ne!(shard_a.shard, shard_b.shard);
     let due_at = Utc::now() - chrono::Duration::seconds(1);
     add_timer_at(pool, run_a, 0, 3, "retry", due_at).await?;

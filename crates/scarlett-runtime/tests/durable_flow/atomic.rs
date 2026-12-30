@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, machines, projects, runs, steps, turn,
+    inbox, machines, projects, steps, turn,
     types::{MAX_PAYLOAD, QueuedStep, Record, Repeat, Save, Scope, Timer},
     workspaces,
 };
@@ -21,7 +21,7 @@ async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Er
 async fn failed_turn_leaves_records_and_effects_invisible() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "atomic", "failed", "{}", 1, "{\"input\":1}", None).await?;
+    let run_id = crate::seed_run(pool, "atomic", "failed", "{}", 1, "{\"input\":1}", None).await?;
     assert!(
         scarlett_runtime::flow::store::inbox::send(pool, run_id, "buffered", "{\"buffered\":true}")
             .await?
@@ -134,7 +134,8 @@ async fn failed_turn_leaves_records_and_effects_invisible() -> Result<(), sqlx::
 async fn duplicate_save_after_lost_ack_has_one_effect() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "atomic", "duplicate", "{}", 1, "{\"input\":1}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "atomic", "duplicate", "{}", 1, "{\"input\":1}", None).await?;
     let lease = super::lease(pool, run_id, "atomic-duplicate").await?;
     let pending = scarlett_runtime::flow::store::inbox::pending(pool, &lease).await?;
     let message = pending
@@ -169,7 +170,7 @@ async fn duplicate_save_after_lost_ack_has_one_effect() -> Result<(), sqlx::Erro
 async fn out_of_order_applied_ids_are_rejected_without_visibility() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "atomic", "order", "{}", 1, "{\"input\":1}", None).await?;
+    let run_id = crate::seed_run(pool, "atomic", "order", "{}", 1, "{\"input\":1}", None).await?;
     assert!(
         scarlett_runtime::flow::store::inbox::send(pool, run_id, "answer-1", "{\"n\":1}").await?
     );
@@ -193,13 +194,22 @@ async fn out_of_order_applied_ids_are_rejected_without_visibility() -> Result<()
     Ok(())
 }
 
-
 #[tokio::test]
 #[ignore]
-async fn foreign_inbox_row_rolls_back_boundary_and_retries_own_row_once() -> Result<(), sqlx::Error> {
+async fn foreign_inbox_row_rolls_back_boundary_and_retries_own_row_once() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "atomic-boundary", "original", "{}", 1, "{\"input\":1}", None).await?;
+    let run_id = crate::seed_run(
+        pool,
+        "atomic-boundary",
+        "original",
+        "{}",
+        1,
+        "{\"input\":1}",
+        None,
+    )
+    .await?;
     let lease = super::lease(pool, run_id, "atomic-boundary-a").await?;
     let first = scarlett_runtime::flow::store::inbox::pending(pool, &lease).await?;
     let start = first
@@ -220,10 +230,9 @@ async fn foreign_inbox_row_rolls_back_boundary_and_retries_own_row_once() -> Res
     let lease = super::lease(pool, run_id, "atomic-boundary-a").await?;
 
     assert!(
-        scarlett_runtime::flow::store::inbox::send(pool, run_id, "own", "{\"own\":true}")
-            .await?
+        scarlett_runtime::flow::store::inbox::send(pool, run_id, "own", "{\"own\":true}").await?
     );
-    let other_run = runs::start(
+    let other_run = crate::seed_run(
         pool,
         "atomic-boundary",
         "other",
@@ -278,8 +287,18 @@ async fn foreign_inbox_row_rolls_back_boundary_and_retries_own_row_once() -> Res
     assert_eq!(count(pool, "step", run_id).await?, 0);
     assert_eq!(count(pool, "timer", run_id).await?, 0);
     assert_eq!(count(pool, "scope", run_id).await?, 0);
-    assert_eq!(scarlett_runtime::flow::store::inbox::pending(pool, &lease).await?.len(), 1);
-    assert_eq!(scarlett_runtime::flow::store::inbox::pending(pool, &other_lease).await?.len(), 1);
+    assert_eq!(
+        scarlett_runtime::flow::store::inbox::pending(pool, &lease)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        scarlett_runtime::flow::store::inbox::pending(pool, &other_lease)
+            .await?
+            .len(),
+        1
+    );
 
     let retry = Save {
         applied: vec![own.id],
@@ -303,8 +322,18 @@ async fn foreign_inbox_row_rolls_back_boundary_and_retries_own_row_once() -> Res
     assert!(!turn::save(pool, &lease, &retry).await?);
     assert_eq!(count(pool, "record", run_id).await?, 2);
     assert_eq!(count(pool, "step", run_id).await?, 1);
-    assert_eq!(scarlett_runtime::flow::store::inbox::pending(pool, &lease).await?.len(), 0);
-    assert_eq!(scarlett_runtime::flow::store::inbox::pending(pool, &other_lease).await?.len(), 1);
+    assert_eq!(
+        scarlett_runtime::flow::store::inbox::pending(pool, &lease)
+            .await?
+            .len(),
+        0
+    );
+    assert_eq!(
+        scarlett_runtime::flow::store::inbox::pending(pool, &other_lease)
+            .await?
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -336,7 +365,7 @@ fn pinned_step(firing: i64, queue: &str, machine: &str) -> QueuedStep {
 async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, "atomic", "restart", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "atomic", "restart", "{}", 1, "{}", None).await?;
     let first = super::lease(pool, run, "restart-owner").await?;
     let initial = Save {
         applied: vec![inbox::pending(pool, &first).await?[0].id],
@@ -405,7 +434,10 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
     assert_eq!(count(pool, "record", run).await?, 1);
     assert_eq!(count(pool, "snapshot", run).await?, 0);
     assert_eq!(count(pool, "timer", run).await?, 1);
-    assert_eq!(steps::renew(pool, &remote, 30_000).await?.as_deref(), Some(""));
+    assert_eq!(
+        steps::renew(pool, &remote, 30_000).await?.as_deref(),
+        Some("")
+    );
     assert!(workspaces::renew(pool, &acquiring, 30_000).await?);
 
     sqlx::query("UPDATE flow.budget SET ceiling = 1 WHERE project_id = 'atomic'")
@@ -465,14 +497,19 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
     .fetch_one(pool)
     .await?;
     assert_eq!(bytes, 0);
-    assert!(projects::records(pool, "atomic", run, 1, -1, 1).await?.is_empty());
+    assert!(
+        projects::records(pool, "atomic", run, 1, -1, 1)
+            .await?
+            .is_empty()
+    );
     let start = inbox::pending(pool, &next).await?;
     assert_eq!(start.len(), 1);
     assert_eq!(start[0].body, body);
-    let key = sqlx::query_scalar::<_, String>("SELECT dedupe_key FROM flow.inbox WHERE inbox_id = $1")
-        .bind(start[0].id)
-        .fetch_one(pool)
-        .await?;
+    let key =
+        sqlx::query_scalar::<_, String>("SELECT dedupe_key FROM flow.inbox WHERE inbox_id = $1")
+            .bind(start[0].id)
+            .fetch_one(pool)
+            .await?;
     assert_eq!(key, "restart:1");
     let resumed = Save {
         applied: vec![start[0].id],
@@ -484,7 +521,10 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
         ..Save::default()
     };
     assert!(turn::save(pool, &next, &resumed).await?);
-    assert_eq!(projects::records(pool, "atomic", run, 1, -1, 1).await?, resumed.records);
+    assert_eq!(
+        projects::records(pool, "atomic", run, 1, -1, 1).await?,
+        resumed.records
+    );
     let new_claim = steps::claim(pool, "cpu", "machine-a", "remote", 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
@@ -499,7 +539,7 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
 async fn restart_cannot_skip_a_cancel_arriving_after_the_inbox_read() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, "atomic", "cancel-restart", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "atomic", "cancel-restart", "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "cancel-restart-owner").await?;
     let start = inbox::pending(pool, &lease).await?;
     let restart = restart_save(vec![start[0].id], "{}");
@@ -523,7 +563,10 @@ async fn restart_cannot_skip_a_cancel_arriving_after_the_inbox_read() -> Result<
         ..Save::default()
     };
     assert!(turn::save(pool, &lease, &cancelled).await?);
-    assert_eq!(projects::status(pool, "atomic", run).await?.as_deref(), Some("cancelled"));
+    assert_eq!(
+        projects::status(pool, "atomic", run).await?.as_deref(),
+        Some("cancelled")
+    );
     assert_eq!(count(pool, "inbox", run).await?, 2);
     Ok(())
 }
@@ -533,8 +576,8 @@ async fn restart_cannot_skip_a_cancel_arriving_after_the_inbox_read() -> Result<
 async fn restart_key_collision_rolls_back_the_entire_batch() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let left = runs::start(pool, "atomic", "left", "{}", 1, "{}", None).await?;
-    let right = runs::start(pool, "atomic", "right", "{}", 1, "{}", None).await?;
+    let left = crate::seed_run(pool, "atomic", "left", "{}", 1, "{}", None).await?;
+    let right = crate::seed_run(pool, "atomic", "right", "{}", 1, "{}", None).await?;
     let a = super::lease(pool, left, "restart-batch").await?;
     let b = super::lease(pool, right, "restart-batch").await?;
     sqlx::query(
@@ -566,7 +609,7 @@ async fn restart_key_collision_rolls_back_the_entire_batch() -> Result<(), sqlx:
 async fn restart_rejects_invalid_input_and_stops_at_execution_31() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, "atomic", "bounded-restart", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "atomic", "bounded-restart", "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "bounded-owner").await?;
     let start = inbox::pending(pool, &lease).await?;
     let mut save = restart_save(vec![start[0].id], "{");
@@ -608,7 +651,7 @@ async fn restart_rejects_invalid_input_and_stops_at_execution_31() -> Result<(),
 async fn lost_machine_fences_pinned_dispatch_until_heartbeat() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, "atomic", "pinned", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "atomic", "pinned", "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "pinned-owner").await?;
     let pending = inbox::pending(pool, &lease).await?;
     sqlx::query(

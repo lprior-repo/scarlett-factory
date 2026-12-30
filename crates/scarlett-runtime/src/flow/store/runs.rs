@@ -6,20 +6,6 @@ use super::codec::pack;
 use super::shard;
 use super::types::{Lease, MAX_PAYLOAD, ShardLease, validate_json};
 
-pub async fn start(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    graph: &str,
-    version: i32,
-    input: &str,
-    parent: Option<Uuid>,
-) -> Result<Uuid, sqlx::Error> {
-    validate_json(graph, 1_048_576)?;
-    let compiled = super::codec::pack_graph(graph)?;
-    start_compiled(pool, project, key, graph, &compiled, version, input, parent).await
-}
-
 pub async fn start_compiled(
     pool: &PgPool,
     project: &str,
@@ -30,51 +16,14 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    start_compiled_at(
-        pool, project, key, source, compiled, version, input, parent, Routing::Legacy,
-    )
-    .await
-}
-
-pub async fn start_versioned(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    source: &str,
-    compiled: &[u8],
-    version: i32,
-    input: &str,
-    parent: Option<Uuid>,
-) -> Result<Uuid, sqlx::Error> {
-    start_compiled_at(
-        pool, project, key, source, compiled, version, input, parent, Routing::Versioned,
-    )
-    .await
-}
-
-enum Routing {
-    Legacy,
-    Versioned,
-}
-
-async fn start_compiled_at(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    source: &str,
-    compiled: &[u8],
-    version: i32,
-    input: &str,
-    parent: Option<Uuid>,
-    routing: Routing,
-) -> Result<Uuid, sqlx::Error> {
     if project.is_empty()
         || project.len() > 256
         || key.is_empty()
         || key.len() > 256
-        || source.len() > 1_048_576
+        || version <= 0
+        || source.len() > scarlett_flow::limits::MAX_WORKFLOW_BYTES
         || compiled.is_empty()
-        || compiled.len() > super::codec::MAX_GRAPH_FRAME
+        || compiled.len() > scarlett_flow::limits::MAX_WORKFLOW_BYTES
     {
         return Err(sqlx::Error::Protocol("invalid start arguments".into()));
     }
@@ -83,14 +32,10 @@ async fn start_compiled_at(
     let digest: [u8; 32] = Sha256::digest(compiled).into();
     let mut tx = pool.begin().await?;
     let slot = shard::for_project(project);
-    let shard_id = match routing {
-        Routing::Legacy => slot,
-        Routing::Versioned => shard::for_version(&mut tx, slot, version).await?,
-    };
-    let (accepting, unsupported): (bool, bool) = sqlx::query_as(
-        "SELECT accepting, lease_owner IS NOT NULL AND lease_until > clock_timestamp()
-                AND NOT ($2 = ANY(versions))
-         FROM flow.shard WHERE shard = $1 FOR NO KEY UPDATE",
+    let shard_id = shard::for_version(&mut tx, slot, version).await?;
+    let accepting: bool = sqlx::query_scalar(
+        "SELECT accepting FROM flow.shard
+         WHERE shard = $1 AND engine_version = $2 FOR NO KEY UPDATE",
     )
     .bind(shard_id)
     .bind(version)
@@ -121,11 +66,8 @@ async fn start_compiled_at(
         tx.rollback().await?;
         return Ok(run_id);
     }
-    if !accepting && matches!(routing, Routing::Versioned) {
+    if !accepting {
         return Err(sqlx::Error::Protocol("retired engine version".into()));
-    }
-    if unsupported {
-        return Err(sqlx::Error::Protocol("unsupported engine version".into()));
     }
     if let Some(parent_id) = parent {
         let parent_status: Option<String> = sqlx::query_scalar(
@@ -196,7 +138,18 @@ pub async fn view(
     lease: &ShardLease,
     run_id: Uuid,
 ) -> Result<Option<Lease>, sqlx::Error> {
-    let row = sqlx::query("SELECT r.run_id,r.shard,r.execution,r.next_seq,s.lease_no,r.graph_digest,r.engine_version FROM flow.run r JOIN flow.shard s ON s.shard=r.shard WHERE r.run_id=$1 AND r.shard=$2 AND r.status='running' AND s.lease_no=$3 AND s.lease_owner=$4 AND s.lease_until>clock_timestamp()").bind(run_id).bind(lease.shard).bind(lease.lease_no).bind(&lease.owner).fetch_optional(pool).await?;
+    let row = sqlx::query(
+        "SELECT r.run_id, r.shard, r.execution, r.next_seq, s.lease_no, r.graph_digest, r.engine_version
+         FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
+         WHERE r.run_id = $1 AND r.shard = $2 AND r.status = 'running'
+           AND s.lease_no = $3 AND s.lease_owner = $4 AND s.lease_until > clock_timestamp()",
+    )
+    .bind(run_id)
+    .bind(lease.shard)
+    .bind(lease.lease_no)
+    .bind(&lease.owner)
+    .fetch_optional(pool)
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use scarlett_runtime::flow::store::{
-    codec, inbox, reconcile, runs, turn,
+    codec, inbox, reconcile, runs, shard, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease, StepKey},
 };
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ async fn start(
     version: i32,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    runs::start_versioned(
+    runs::start_compiled(
         pool,
         "child-wake",
         key,
@@ -49,7 +49,9 @@ async fn pending_child(pool: &PgPool) -> Result<(ShardLease, Uuid, Lease), sqlx:
     let child = start(pool, "child", 2, Some(parent)).await?;
     let child = super::lease(pool, child, "child-owner").await?;
     assert_eq!((owner.version, child.version), (1, 2));
-    assert!(owner.shard >= 64 && child.shard >= 64);
+    let slot = shard::for_project("child-wake") as usize;
+    assert_eq!(owner.shard, shard::provision(pool, 1).await?[slot]);
+    assert_eq!(child.shard, shard::provision(pool, 2).await?[slot]);
     assert_ne!(owner.shard, child.shard);
     let shard = ShardLease {
         shard: owner.shard,

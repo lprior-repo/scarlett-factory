@@ -11,7 +11,7 @@ async fn dispatch(pool: &PgPool, count: i64) -> Result<(ShardLease, Lease), sqlx
     let shards = shard::provision(pool, 1).await?;
     let id = shards[shard::for_project(project) as usize];
     let graph = r#"{"nodes":[]}"#;
-    let run = runs::start_versioned(
+    let run = runs::start_compiled(
         pool,
         project,
         "run",

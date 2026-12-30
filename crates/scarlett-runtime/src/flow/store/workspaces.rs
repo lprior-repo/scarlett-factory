@@ -20,12 +20,11 @@ fn protocol(message: &str) -> sqlx::Error {
 }
 
 async fn available(tx: &mut Transaction<'_, Postgres>, machine: &str) -> Result<bool, sqlx::Error> {
-    let live: Option<bool> = sqlx::query_scalar(
-        "SELECT lost_at IS NULL FROM flow.machine WHERE machine = $1 FOR SHARE",
-    )
-    .bind(machine)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let live: Option<bool> =
+        sqlx::query_scalar("SELECT lost_at IS NULL FROM flow.machine WHERE machine = $1 FOR SHARE")
+            .bind(machine)
+            .fetch_optional(&mut **tx)
+            .await?;
     Ok(live != Some(false))
 }
 
@@ -50,7 +49,11 @@ async fn enqueue_acquisition(
 
     let key = format!("scope:{execution}:{scope}:{instance}");
     let body = serde_json::to_string(&Outcome {
-        state: if sandbox_ref.is_some() { "acquired" } else { "failed" },
+        state: if sandbox_ref.is_some() {
+            "acquired"
+        } else {
+            "failed"
+        },
         scope,
         execution,
         instance,
@@ -61,13 +64,15 @@ async fn enqueue_acquisition(
     super::inbox::enqueue_locked(tx, run_id, &key, &body).await
 }
 
-#[cfg(feature = "flow-engine")]
 pub(in crate::flow) async fn reserve_pending(
     tx: &mut Transaction<'_, Postgres>,
     lease: &super::types::Lease,
     scopes: Vec<super::types::Scope>,
 ) -> Result<bool, sqlx::Error> {
-    let save = super::types::Save { scopes, ..Default::default() };
+    let save = super::types::Save {
+        scopes,
+        ..Default::default()
+    };
     match super::effects::write(tx, lease, &save).await {
         Ok(()) => Ok(true),
         Err(sqlx::Error::Protocol(reason)) if reason == "scope acquisition conflict" => Ok(false),
@@ -109,21 +114,16 @@ pub(crate) async fn claim_for(
     let row = sqlx::query(
         "SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.state,
                 s.sandbox_ref, s.claim_no, s.acquire_attempts
-         FROM flow.scope s
+         FROM flow.scope s JOIN flow.run r USING (run_id, shard)
+         JOIN flow.shard h USING (shard, engine_version)
          WHERE (s.queue = ANY($1::text[]) OR
                 ($3::integer IS NOT NULL AND s.state='releasing'
                  AND s.queue IN ('sandbox:model','sandbox:judge','sandbox:model:judge')))
            AND s.state IN ('acquiring', 'releasing')
-           AND ($3::integer IS NULL OR EXISTS (
-               SELECT 1 FROM flow.run v WHERE v.run_id = s.run_id AND v.shard = s.shard
-                 AND v.shard >= 64 AND v.engine_version = $3
-           ))
+           AND ($3::integer IS NULL OR r.engine_version = $3)
            AND (s.claim_until IS NULL OR s.claim_until <= statement_timestamp())
            AND ((s.state = 'releasing' AND s.machine = $2) OR
-                (s.state = 'acquiring' AND EXISTS (
-                    SELECT 1 FROM flow.run r WHERE r.run_id = s.run_id
-                      AND r.execution = s.execution AND r.status = 'running'
-                )))
+                (s.state = 'acquiring' AND r.execution = s.execution AND r.status = 'running'))
          ORDER BY s.run_id, s.execution, s.scope, s.instance
          LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED",
     )
@@ -176,7 +176,9 @@ pub(crate) async fn claim_for(
         tx.commit().await?;
         return Ok(None);
     }
-    let claim_no = old_claim.checked_add(1).ok_or_else(|| protocol("scope claim overflow"))?;
+    let claim_no = old_claim
+        .checked_add(1)
+        .ok_or_else(|| protocol("scope claim overflow"))?;
     let changed = sqlx::query(
         "UPDATE flow.scope
          SET machine = $5, claimed_by = $6, claim_no = $7,

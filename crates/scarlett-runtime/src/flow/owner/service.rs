@@ -105,7 +105,7 @@ impl<P: Policy> Owner<P> {
     async fn discover(&mut self) -> Result<(), sqlx::Error> {
         let ids: Vec<i16> = sqlx::query_scalar(
             "SELECT s.shard FROM flow.shard s WHERE s.engine_version=$1
-               AND s.shard >= 64 AND (s.lease_until IS NULL OR s.lease_until <= statement_timestamp())
+               AND (s.lease_until IS NULL OR s.lease_until <= statement_timestamp())
                AND EXISTS (SELECT 1 FROM flow.run r WHERE r.shard=s.shard AND r.status='running')
              ORDER BY s.shard",
         )

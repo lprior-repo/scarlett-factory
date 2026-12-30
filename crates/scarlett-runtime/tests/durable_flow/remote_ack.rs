@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::types::{QueuedStep, Record, Repeat, Save};
-use scarlett_runtime::flow::store::{expiry, inbox, runs, steps, turn};
+use scarlett_runtime::flow::store::{expiry, inbox, steps, turn};
 use sqlx::Row;
 
 #[tokio::test]
@@ -8,7 +8,7 @@ async fn remote_completion_survives_owner_miss_and_takeover_does_not_repeat()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(pool, "remote-ack", "remote-ack-run", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "remote-ack", "remote-ack-run", "{}", 1, "{}", None).await?;
     let owner = super::lease(pool, run, "owner-a").await?;
     let start_id: i64 = sqlx::query_scalar(
         "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
@@ -100,7 +100,7 @@ async fn remote_completion_rolls_back_on_effect_rejection_and_reclaims_once()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(
+    let run = crate::seed_run(
         pool,
         "remote-ack-rollback",
         "remote-ack-rollback-run",
@@ -221,7 +221,7 @@ async fn completed_remote_step_rejects_wrong_attempt_and_ignores_late_cancel()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(
+    let run = crate::seed_run(
         pool,
         "remote-ack-cancel",
         "remote-ack-cancel-run",
@@ -326,14 +326,13 @@ async fn completed_remote_step_rejects_wrong_attempt_and_ignores_late_cancel()
     Ok(())
 }
 
-
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn remote_completion_rejects_stale_same_worker_claim_after_reclaim()
--> Result<(), sqlx::Error> {
+async fn remote_completion_rejects_stale_same_worker_claim_after_reclaim() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run = runs::start(
+    let run = crate::seed_run(
         pool,
         "remote-ack-same-worker",
         "remote-ack-same-worker-run",

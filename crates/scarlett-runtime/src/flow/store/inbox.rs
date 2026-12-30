@@ -36,7 +36,13 @@ pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
         || matches!(
             key.split_once(':'),
             Some((
-                "step" | "scope" | "child" | "restart" | "control" | "internal" | "machine"
+                "step"
+                    | "scope"
+                    | "child"
+                    | "restart"
+                    | "control"
+                    | "internal"
+                    | "machine"
                     | "external",
                 _
             ))
@@ -54,20 +60,17 @@ pub(super) async fn wake_parent(
     status: &str,
 ) -> Result<bool, sqlx::Error> {
     let key = format!("child:{child}");
-    let body = format!(
-        "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}"
-    );
+    let body =
+        format!("{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}");
     if enqueue_locked(tx, parent, &key, &body).await? {
         return Ok(true);
     }
-    sqlx::query_scalar(
-        "SELECT body = $3 FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(parent)
-    .bind(key)
-    .bind(pack(&body)?)
-    .fetch_one(&mut **tx)
-    .await
+    sqlx::query_scalar("SELECT body = $3 FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+        .bind(parent)
+        .bind(key)
+        .bind(pack(&body)?)
+        .fetch_one(&mut **tx)
+        .await
 }
 
 pub(super) async fn apply_batch(
@@ -147,7 +150,27 @@ pub async fn send(pool: &PgPool, run: Uuid, key: &str, body: &str) -> Result<boo
 }
 
 pub async fn pending(pool: &PgPool, lease: &Lease) -> Result<Vec<Message>, sqlx::Error> {
-    sqlx::query_as::<_,(i64,Vec<u8>)>("SELECT i.inbox_id,i.body FROM flow.inbox i JOIN flow.run r ON r.run_id=i.run_id WHERE i.run_id=$1 AND i.shard=$2 AND i.applied_at IS NULL AND r.status='running' AND r.execution=$3 ORDER BY i.inbox_id LIMIT 100").bind(lease.run_id).bind(lease.shard).bind(lease.execution).fetch_all(pool).await?.into_iter().map(|(id,b)|Ok(Message{id,body:unpack(&b)?})).collect()
+    sqlx::query_as::<_, (i64, Vec<u8>)>(
+        "SELECT i.inbox_id, i.body
+         FROM flow.inbox i JOIN flow.run r USING (run_id, shard)
+         WHERE i.run_id = $1 AND i.shard = $2 AND i.applied_at IS NULL
+           AND r.status = 'running' AND r.execution = $3 AND r.engine_version = $4
+         ORDER BY i.inbox_id LIMIT 100",
+    )
+    .bind(lease.run_id)
+    .bind(lease.shard)
+    .bind(lease.execution)
+    .bind(lease.version)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(id, bytes)| {
+        Ok(Message {
+            id,
+            body: unpack(&bytes)?,
+        })
+    })
+    .collect()
 }
 
 pub async fn gather(
@@ -186,7 +209,7 @@ async fn gather_with<T>(
                AND i.applied_at IS NULL
                AND r.status = 'running'
                AND r.shard = i.shard
-               AND r.engine_version = ANY(s.versions)
+               AND r.engine_version = s.engine_version
                AND s.lease_no = $2
                AND s.lease_owner = $3
                AND s.lease_until > clock_timestamp()
@@ -224,8 +247,10 @@ async fn gather_with<T>(
         .collect()
 }
 
-#[cfg(feature = "flow-engine")]
-pub(crate) async fn full_page(pool: &PgPool, lease: &Lease) -> Result<Vec<(String, Message)>, sqlx::Error> {
+pub(crate) async fn full_page(
+    pool: &PgPool,
+    lease: &Lease,
+) -> Result<Vec<(String, Message)>, sqlx::Error> {
     use scarlett_flow::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS};
 
     let rows = sqlx::query(
@@ -244,13 +269,24 @@ pub(crate) async fn full_page(pool: &PgPool, lease: &Lease) -> Result<Vec<(Strin
     .fetch_all(pool)
     .await?;
     if rows.len() > MAX_LOG_RECORDS {
-        return Err(sqlx::Error::Protocol("inbox exceeds execution limit".into()));
+        return Err(sqlx::Error::Protocol(
+            "inbox exceeds execution limit".into(),
+        ));
     }
-    rows.into_iter().map(|row| {
-        let bytes = row.try_get::<Option<&[u8]>, _>("body")?
-            .ok_or_else(|| sqlx::Error::Protocol("inbox exceeds execution byte limit".into()))?;
-        Ok((row.try_get("dedupe_key")?, Message { id: row.try_get("inbox_id")?, body: unpack(bytes)? }))
-    }).collect()
+    rows.into_iter()
+        .map(|row| {
+            let bytes = row.try_get::<Option<&[u8]>, _>("body")?.ok_or_else(|| {
+                sqlx::Error::Protocol("inbox exceeds execution byte limit".into())
+            })?;
+            Ok((
+                row.try_get("dedupe_key")?,
+                Message {
+                    id: row.try_get("inbox_id")?,
+                    body: unpack(bytes)?,
+                },
+            ))
+        })
+        .collect()
 }
 
 pub async fn listen(pool: &PgPool) -> Result<sqlx::postgres::PgListener, sqlx::Error> {

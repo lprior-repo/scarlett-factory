@@ -93,12 +93,13 @@ impl Publish {
         let key = self.authorization.key;
         let active = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (
-                SELECT 1 FROM flow.step s JOIN flow.run r USING (run_id, execution)
+                SELECT 1 FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
+                JOIN flow.shard h USING (shard, engine_version)
                 WHERE s.run_id=$1 AND s.execution=$2 AND s.firing=$3 AND s.attempt=$4
                   AND s.queue='publish' AND s.repeat='never' AND s.state='running'
                   AND s.claim_no=1 AND s.claimed_by=$5 AND s.signal IS NULL
                   AND s.claim_until > clock_timestamp() AND r.status='running'
-                  AND r.project_id=$6 AND r.shard >= 64
+                  AND r.project_id=$6 AND r.engine_version=$7
                   AND NOT EXISTS (
                       SELECT 1 FROM flow.timer t
                       WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4
@@ -112,6 +113,7 @@ impl Publish {
         .bind(key.attempt)
         .bind(&self.owner)
         .bind(&self.authorization.project)
+        .bind(crate::flow::owner::ENGINE_VERSION)
         .fetch_one(&self.pool)
         .await;
         matches!(active, Ok(true))

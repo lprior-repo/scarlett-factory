@@ -20,7 +20,7 @@ async fn resolve_inner(
         "WITH predecessors AS (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
              FROM flow.step s
-             JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
+             JOIN flow.run r USING (run_id, execution, shard)
              WHERE s.shard = $1 AND s.local_lease < $2
                AND s.state = 'running' AND r.status = 'running'
                AND NOT EXISTS (
@@ -35,10 +35,11 @@ async fn resolve_inner(
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
              FROM flow.shard h JOIN flow.step s ON s.shard = h.shard
              JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
+                            AND r.shard = h.shard AND r.engine_version = h.engine_version
              WHERE $1 IS NULL AND s.local_lease IS NULL
                AND s.state = 'running' AND r.status = 'running'
                AND s.claim_until <= statement_timestamp()
-               AND ($4::integer IS NULL OR (r.shard = h.shard AND h.shard >= 64 AND r.engine_version = $4 AND h.engine_version = $4))
+               AND ($4::integer IS NULL OR h.engine_version = $4)
                AND NOT EXISTS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
@@ -122,7 +123,6 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
     sweep_inner(pool, limit, None).await
 }
 
-#[cfg(feature = "flow-engine")]
 pub(crate) async fn sweep_version(
     pool: &PgPool,
     limit: i64,

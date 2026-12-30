@@ -7,12 +7,12 @@ async fn unsupported_reports_fresh_unknown_running_versions() -> Result<(), sqlx
     let db = super::fixture().await?;
     let pool = &db.pool;
     shard::provision(pool, 7).await?;
-    runs::start_versioned(
+    runs::start_compiled(
         pool,
         "metrics-unsupported-fresh",
         "run",
         "{}",
-        b"{}",
+        &super::pack("{}"),
         7,
         "{}",
         None,
@@ -30,12 +30,12 @@ async fn unsupported_races_expiring_owner_lease_without_stale_alerts() -> Result
     let db = super::fixture().await?;
     let pool = &db.pool;
     shard::provision(pool, 8).await?;
-    let run = runs::start_versioned(
+    let run = runs::start_compiled(
         pool,
         "metrics-unsupported-race",
         "run",
         "{}",
-        b"{}",
+        &super::pack("{}"),
         8,
         "{}",
         None,
@@ -65,7 +65,7 @@ async fn unsupported_races_expiring_owner_lease_without_stale_alerts() -> Result
 }
 
 async fn start(pool: &sqlx::PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await
+    crate::seed_run(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await
 }
 
 #[tokio::test]
@@ -75,16 +75,17 @@ async fn sample_reports_waiting_by_shard_and_queue_age_without_worker_states()
     let db = super::fixture().await?;
     let pool = &db.pool;
     let first_project = "metrics-waiting-first";
-    let first_shard = shard::for_project(first_project);
+    let shards = shard::provision(pool, 1).await?;
+    let first_slot = shard::for_project(first_project);
     let second_project = (0..100)
         .map(|n| format!("metrics-waiting-second-{n}"))
-        .find(|project| shard::for_project(project) != first_shard)
+        .find(|project| shard::for_project(project) != first_slot)
         .expect("distinct shard fixture project");
     let first = start(pool, first_project, "run").await?;
     let second = start(pool, &second_project, "run").await?;
     let halted = start(pool, "metrics-halted", "run").await?;
-    let first_shard = shard::for_project(first_project);
-    let second_shard = shard::for_project(&second_project);
+    let first_shard = shards[first_slot as usize];
+    let second_shard = shards[shard::for_project(&second_project) as usize];
 
     for (run_id, firing, queue, state, age) in [
         (first, 1_i64, "model", "queued", 11_i64),
@@ -96,11 +97,11 @@ async fn sample_reports_waiting_by_shard_and_queue_age_without_worker_states()
         (second, 2_i64, "model", "running", 3600_i64),
         (second, 3_i64, "cpu", "dropped", 3600_i64),
     ] {
-        let shard_no = shard::for_project(if run_id == first {
-            first_project
+        let shard_no = if run_id == first {
+            first_shard
         } else {
-            &second_project
-        });
+            second_shard
+        };
         sqlx::query(
             "INSERT INTO flow.step
              (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, created_at)
@@ -130,7 +131,7 @@ async fn sample_reports_waiting_by_shard_and_queue_age_without_worker_states()
         "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
          VALUES ($1, $2, 'metrics-halted', $3)",
     )
-    .bind(shard::for_project("metrics-halted"))
+    .bind(shards[shard::for_project("metrics-halted") as usize])
     .bind(halted)
     .bind(super::pack("{}"))
     .execute(pool)

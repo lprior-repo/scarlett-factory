@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
     steps::Worker,

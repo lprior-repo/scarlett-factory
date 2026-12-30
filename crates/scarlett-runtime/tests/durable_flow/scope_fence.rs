@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, turn,
+    turn,
     types::{Record, Save, Scope},
     workspaces,
 };
@@ -23,7 +23,8 @@ async fn expired_pinned_release_fences_stale_worker_before_and_after_replacement
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "scope-fence", "pinned-release", "{}", 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "scope-fence", "pinned-release", "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "scope-owner").await?;
     let start_inbox = pending_inbox(pool, run_id).await?;
     assert!(
@@ -164,7 +165,7 @@ async fn acquiring_claim_cannot_resurrect_terminal_run_or_enqueue_answer() -> Re
 {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         "scope-fence-terminal",
         "late-acquire",

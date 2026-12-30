@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    history, projects, runs, schema, shard, turn,
+    history, projects, schema, shard, turn,
     types::{Record, Save},
 };
 use sqlx::{PgPool, Row};
@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 async fn started(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
     schema::install(pool).await?;
-    runs::start(pool, project, key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, project, key, "{}", 1, "{}", None).await
 }
 
 #[tokio::test]
@@ -21,7 +21,7 @@ async fn child_start_rejects_foreign_and_missing_parents_without_request_state()
     let graph_count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.graph")
         .fetch_one(&db.pool)
         .await?;
-    let foreign = runs::start(
+    let foreign = crate::seed_run(
         &db.pool,
         &child_project,
         "foreign-parent",
@@ -32,7 +32,7 @@ async fn child_start_rejects_foreign_and_missing_parents_without_request_state()
     )
     .await
     .expect_err("foreign parent must fail");
-    let missing = runs::start(
+    let missing = crate::seed_run(
         &db.pool,
         &child_project,
         "missing-parent",
@@ -57,7 +57,7 @@ async fn child_start_rejects_foreign_and_missing_parents_without_request_state()
     assert_eq!(request_runs, 0);
     assert_eq!(request_inbox, 0);
     assert_eq!(graph_count_after, graph_count_before);
-    let child = runs::start(
+    let child = crate::seed_run(
         &db.pool,
         &parent_project,
         "same-project-child",
@@ -156,8 +156,8 @@ async fn distinct_workflows_and_inputs_replay_with_project_boundary() -> Result<
     let graph_b = r#"{"workflow":"beta","step":"b"}"#;
     let input_a = r#"{"request":"alpha-input"}"#;
     let input_b = r#"{"request":"beta-input"}"#;
-    let run_a = runs::start(&db.pool, project_a, key, graph_a, 1, input_a, None).await?;
-    let run_b = runs::start(&db.pool, &project_b, key, graph_b, 1, input_b, None).await?;
+    let run_a = crate::seed_run(&db.pool, project_a, key, graph_a, 1, input_a, None).await?;
+    let run_b = crate::seed_run(&db.pool, &project_b, key, graph_b, 1, input_b, None).await?;
     assert_ne!(run_a, run_b);
     let digests: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT graph_digest FROM flow.run WHERE run_id IN ($1, $2) ORDER BY project_id",
@@ -228,11 +228,11 @@ async fn distinct_workflows_and_inputs_replay_with_project_boundary() -> Result<
     );
     assert_eq!(projects::status(&db.pool, project_a, run_b).await?, None);
     assert_eq!(projects::status(&db.pool, &project_b, run_a).await?, None);
-    let duplicate_a = runs::start(&db.pool, project_a, key, graph_b, 1, input_b, None)
+    let duplicate_a = crate::seed_run(&db.pool, project_a, key, graph_b, 1, input_b, None)
         .await
         .expect_err("changed workflow and input must reject duplicate");
     assert!(matches!(duplicate_a, sqlx::Error::Protocol(_)));
-    let duplicate_b = runs::start(&db.pool, &project_b, key, graph_a, 1, input_a, None)
+    let duplicate_b = crate::seed_run(&db.pool, &project_b, key, graph_a, 1, input_a, None)
         .await
         .expect_err("changed workflow and input must reject duplicate");
     assert!(matches!(duplicate_b, sqlx::Error::Protocol(_)));

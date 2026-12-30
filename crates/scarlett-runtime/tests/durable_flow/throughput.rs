@@ -43,7 +43,7 @@ fn completion(lease: &Lease, firing: i64) -> (StepKey, i64) {
             firing,
             attempt: 0,
         },
-        1,
+        0,
     )
 }
 
@@ -51,7 +51,7 @@ async fn run(pool: &PgPool, workflows: usize, benchmark: bool) -> Result<Measure
     assert!(workflows > 0 && workflows <= MAX_WORKFLOWS);
     let owner = format!("throughput-{}", Uuid::new_v4());
     let project = format!("throughput-{}", Uuid::new_v4());
-    let shard_id = shard::for_project(&project);
+    let shard_id = shard::provision(pool, 1).await?[shard::for_project(&project) as usize];
     let shard_lease = shard::claim(pool, shard_id, &owner, &[1], 120_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("throughput shard unavailable".to_owned()))?;
@@ -61,7 +61,7 @@ async fn run(pool: &PgPool, workflows: usize, benchmark: bool) -> Result<Measure
     let mut starts = Vec::with_capacity(workflows);
     for n in 0..workflows {
         let run_id =
-            runs::start(pool, &project, &format!("run-{n}"), graph, 1, input, None).await?;
+            crate::seed_run(pool, &project, &format!("run-{n}"), graph, 1, input, None).await?;
         let start_id: i64 = sqlx::query_scalar(
             "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'",
         )
@@ -180,7 +180,8 @@ async fn run(pool: &PgPool, workflows: usize, benchmark: bool) -> Result<Measure
         assert_eq!(records[0].body, expected);
     }
     let done: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM flow.step WHERE run_id = ANY($1::uuid[]) AND state = 'done'",
+        "SELECT COUNT(*) FROM flow.step WHERE run_id = ANY($1::uuid[])
+         AND state = 'done' AND claim_no = 0 AND local_lease IS NULL",
     )
     .bind(&ids)
     .fetch_one(pool)

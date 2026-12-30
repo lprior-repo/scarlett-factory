@@ -277,7 +277,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
          JOIN flow.step s ON s.run_id=p.run_id AND s.queue='wait'
            AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
          WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
-           AND h.engine_version=$4 AND h.engine_version=ANY(h.versions)
+           AND h.engine_version=$4
            AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status='running'
            AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
            AND ($5::uuid IS NULL OR c.run_id>$5)
@@ -373,7 +373,7 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
              LEFT JOIN flow.run c ON c.project_id=p.project_id
                AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
              WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
-               AND h.engine_version=$4 AND h.engine_version=ANY(h.versions) AND p.status='running'
+               AND h.engine_version=$4 AND p.status='running'
                AND s.state='queued' AND s.queue='wait' AND s.signal IS NULL
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
                AND (c.status IS DISTINCT FROM 'running' OR c.parent_run IS DISTINCT FROM p.run_id

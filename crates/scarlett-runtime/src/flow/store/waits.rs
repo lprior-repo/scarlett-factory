@@ -13,7 +13,6 @@ pub async fn answer(
     resolve(pool, project, key, &dedupe, body, None).await
 }
 
-#[cfg(feature = "flow-engine")]
 pub(crate) async fn deliver(
     pool: &PgPool,
     project: &str,
@@ -25,7 +24,6 @@ pub(crate) async fn deliver(
     resolve(pool, project, key, &dedupe, body, None).await
 }
 
-#[cfg(feature = "flow-engine")]
 pub(crate) async fn child(
     pool: &PgPool,
     project: &str,
@@ -46,17 +44,19 @@ async fn resolve(
     lease: Option<&ShardLease>,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    if let Some(lease) = lease && !super::shard::fence(&mut tx, lease).await? {
+    if let Some(lease) = lease
+        && !super::shard::fence(&mut tx, lease).await?
+    {
         tx.rollback().await?;
         return Ok(false);
     }
     let pending = sqlx::query(
         "SELECT 1 FROM flow.step AS s
-         JOIN flow.run AS r ON r.run_id = s.run_id
+         JOIN flow.run AS r USING (run_id, execution, shard)
+         JOIN flow.shard h USING (shard, engine_version)
          WHERE s.run_id = $1 AND s.execution = $2 AND s.firing = $3 AND s.attempt = $4
            AND r.project_id = $5 AND r.status = 'running'
-           AND r.execution = s.execution
-           AND ($6::smallint IS NULL OR (r.shard = $6 AND s.shard = r.shard))
+           AND ($6::smallint IS NULL OR r.shard = $6)
            AND s.state = 'queued' AND s.queue = 'wait'
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
          FOR UPDATE OF s",
@@ -118,7 +118,9 @@ async fn resolve(
     .bind(key.attempt)
     .execute(&mut *tx)
     .await?;
-    if let Some(lease) = lease && !super::shard::fence(&mut tx, lease).await? {
+    if let Some(lease) = lease
+        && !super::shard::fence(&mut tx, lease).await?
+    {
         tx.rollback().await?;
         return Ok(false);
     }

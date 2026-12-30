@@ -1,11 +1,18 @@
-use scarlett_runtime::flow::store::{runs, schema, shard, steps, turn, types::*};
+use scarlett_runtime::flow::store::{schema, shard, steps, turn, types::*};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::sync::Arc;
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "renew-fences", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "renew-fences", key, "{}", 1, "{}", None).await
+}
+
+async fn run_shard(pool: &PgPool, run_id: Uuid) -> Result<i16, sqlx::Error> {
+    sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(pool)
+        .await
 }
 
 async fn pending(pool: &PgPool, run_id: Uuid) -> Result<i64, sqlx::Error> {
@@ -129,8 +136,8 @@ async fn stale_save_after_budget_wait_does_not_write_effects() -> Result<(), sql
         .execute(pool)
         .await?;
     let run_id = run(pool, "budget-lock").await?;
-    let shard_id = shard::for_project("renew-fences");
     let lease = super::lease(pool, run_id, "owner-a").await?;
+    let shard_id = lease.shard;
     let inbox_id = pending(pool, run_id).await?;
     sqlx::query("UPDATE flow.shard SET lease_until = clock_timestamp() + interval '500 milliseconds' WHERE shard = $1")
         .bind(shard_id)
@@ -211,7 +218,7 @@ async fn timer_lock_fences_expired_remote_renewal_and_completion() -> Result<(),
     let pool = &db.pool;
     schema::install(pool).await?;
     let run_id = run(pool, "timer-lock").await?;
-    let shard_id = shard::for_project("renew-fences");
+    let shard_id = run_shard(pool, run_id).await?;
     sqlx::query("INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body) VALUES ($1, $2, 0, 52, 0, 'cpu', 'machine-a', 'safe', $3), ($1, $2, 0, 53, 0, 'cpu', 'machine-a', 'safe', $3)")
         .bind(run_id).bind(shard_id).bind(super::pack("{\"work\":true}"))
         .execute(pool).await?;
@@ -276,7 +283,7 @@ async fn cancel_ack_refuses_expired_and_cross_owner_claims() -> Result<(), sqlx:
     let pool = &db.pool;
     schema::install(pool).await?;
     let run_id = run(pool, "cancel-ack").await?;
-    let shard_id = shard::for_project("renew-fences");
+    let shard_id = run_shard(pool, run_id).await?;
     sqlx::query("INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body) VALUES ($1, $2, 0, 61, 0, 'cpu', 'machine-a', 'safe', $3), ($1, $2, 0, 62, 0, 'cpu', 'machine-a', 'safe', $3)")
         .bind(run_id).bind(shard_id).bind(super::pack("{\"work\":true}"))
         .execute(pool).await?;
@@ -316,8 +323,8 @@ async fn concurrent_expiry_fences_renewal_and_save_after_shard_lock_contention()
     let pool = &db.pool;
     schema::install(pool).await?;
     let run_id = run(pool, "run-lock").await?;
-    let shard_id = shard::for_project("renew-fences");
     let lease = super::lease(pool, run_id, "owner-a").await?;
+    let shard_id = lease.shard;
     let inbox_id = pending(pool, run_id).await?;
     let blocker = lock_and_expire_shard(pool, shard_id).await?;
     let gate = Arc::new(Barrier::new(3));
@@ -384,7 +391,7 @@ async fn concurrent_expiry_fences_step_renewal_and_completion_after_shard_lock_c
     let pool = &db.pool;
     schema::install(pool).await?;
     let run_id = run(pool, "step-lock").await?;
-    let shard_id = shard::for_project("renew-fences");
+    let shard_id = run_shard(pool, run_id).await?;
     let firing = 41;
     sqlx::query("INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body) VALUES ($1, $2, 0, $3, 0, 'cpu', 'machine-a', 'safe', $4)")
         .bind(run_id).bind(shard_id).bind(firing).bind(super::pack("{\"work\":true}"))

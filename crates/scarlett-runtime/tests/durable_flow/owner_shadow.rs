@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use scarlett_flow::{Event, Record};
 use scarlett_runtime::flow::owner;
 use scarlett_runtime::flow::store::{projects, types::Record as StoredRecord};

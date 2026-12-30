@@ -1,5 +1,3 @@
-#![cfg(feature = "flow-engine")]
-
 use std::time::Duration;
 
 use scarlett_runtime::flow::{
@@ -87,11 +85,15 @@ async fn retirement_is_local_to_a_complete_dedicated_version() -> Test {
     }
     let shards = shard::provision(pool, 7).await?;
     let graph = super::pack("{}");
-    runs::start(pool, PROJECT, "legacy", "{}", 7, "{}", None).await?;
-    runs::start_versioned(pool, PROJECT, "other", "{}", &graph, 8, "{}", None).await?;
+    crate::seed_run(pool, PROJECT, "current", "{}", 1, "{}", None).await?;
+    runs::start_compiled(pool, PROJECT, "other", "{}", &graph, 8, "{}", None).await?;
     assert!(shard::set_accepting(pool, 7, false).await?);
-    runs::start(pool, PROJECT, "legacy-next", "{}", 7, "{}", None).await?;
-    runs::start_versioned(pool, PROJECT, "other-next", "{}", &graph, 8, "{}", None).await?;
+    assert!(matches!(
+        crate::seed_run(pool, PROJECT, "closed", "{}", 7, "{}", None).await,
+        Err(sqlx::Error::Protocol(reason)) if reason == "retired engine version"
+    ));
+    crate::seed_run(pool, PROJECT, "current-next", "{}", 1, "{}", None).await?;
+    runs::start_compiled(pool, PROJECT, "other-next", "{}", &graph, 8, "{}", None).await?;
     assert!(!shard::set_accepting(pool, 8, false).await?);
     sqlx::query("DELETE FROM flow.shard WHERE shard = $1")
         .bind(shards[0])
@@ -140,7 +142,7 @@ async fn concurrent_start_and_retirement_follow_shard_lock_order() -> Test {
             if !start_first {
                 wait_for_lock_queue(pool, 1).await?;
             }
-            runs::start_versioned(pool, PROJECT, key, "{}", &graph, version, "{}", None).await
+            runs::start_compiled(pool, PROJECT, key, "{}", &graph, version, "{}", None).await
         };
         let retire = async {
             if start_first {

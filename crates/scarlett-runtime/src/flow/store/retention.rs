@@ -14,7 +14,6 @@ pub async fn purge_expired(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Err
     purge(pool, 90 * 24 * 60 * 60 * 1000, limit).await
 }
 
-#[cfg(feature = "flow-engine")]
 pub(crate) async fn purge_version(
     pool: &PgPool,
     limit: i64,
@@ -42,10 +41,11 @@ async fn purge_inner(
     while deleted < limit as usize {
         let candidate = sqlx::query(
             "SELECT r.run_id, r.graph_digest FROM flow.run r \
+             JOIN flow.shard h USING (shard, engine_version) \
              WHERE r.status IN ('success', 'failed', 'cancelled') \
                AND r.finished_at IS NOT NULL \
                AND r.finished_at <= now() - make_interval(secs => ($1::bigint)::double precision / 1000.0) \
-               AND ($2::integer IS NULL OR (r.shard >= 64 AND r.engine_version = $2)) \
+               AND ($2::integer IS NULL OR r.engine_version = $2) \
                AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
                AND NOT EXISTS (SELECT 1 FROM flow.run parent \
                                WHERE parent.run_id = r.parent_run \
@@ -56,7 +56,7 @@ async fn purge_inner(
                AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id = r.run_id AND s.state IN ('queued', 'running')) \
                AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id = r.run_id) \
                AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id = r.run_id AND (sc.state IN ('acquiring', 'held', 'releasing') OR sc.sandbox_ref IS NOT NULL)) \
-             ORDER BY r.finished_at ASC, r.run_id ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
+             ORDER BY r.finished_at ASC, r.run_id ASC LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
         )
         .bind(age_ms)
         .bind(version)
@@ -66,11 +66,12 @@ async fn purge_inner(
         let run_id: Uuid = row.try_get("run_id")?;
         let graph_digest: Vec<u8> = row.try_get("graph_digest")?;
         let removed = sqlx::query(
-            "DELETE FROM flow.run r WHERE r.run_id = $1 \
+            "DELETE FROM flow.run r USING flow.shard h WHERE r.run_id = $1 \
+             AND h.shard=r.shard AND h.engine_version=r.engine_version \
              AND r.status IN ('success', 'failed', 'cancelled') \
              AND r.finished_at IS NOT NULL \
              AND r.finished_at <= now() - make_interval(secs => ($2::bigint)::double precision / 1000.0) \
-             AND ($3::integer IS NULL OR (r.shard >= 64 AND r.engine_version = $3)) \
+             AND ($3::integer IS NULL OR r.engine_version = $3) \
              AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
              AND NOT EXISTS (SELECT 1 FROM flow.run parent \
                              WHERE parent.run_id = r.parent_run \

@@ -32,10 +32,11 @@ pub(crate) async fn claim_for(
     for pinned in [true, false] {
         let row = sqlx::query(
             "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,s.claim_no,s.repeat
-             FROM flow.step s JOIN flow.run r ON r.run_id=s.run_id AND r.execution=s.execution
+             FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
+             JOIN flow.shard h USING (shard, engine_version)
              WHERE r.status='running' AND s.queue=$1 AND s.queue <> 'wait'
-               AND ($3::integer IS NULL OR (r.shard >= 64 AND r.engine_version=$3 AND s.shard=r.shard))
-               AND (s.queue <> 'local_lease' OR (s.local_lease IS NULL AND (s.shard >= 64 OR s.claim_no > 0)))
+               AND ($3::integer IS NULL OR r.engine_version=$3)
+               AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
                AND s.state='queued' AND s.machine=$2
                AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
              ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt

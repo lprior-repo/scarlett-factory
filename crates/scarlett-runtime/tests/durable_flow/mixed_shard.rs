@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    group, inbox, runs, turn,
+    group, inbox, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::{PgPool, Row};
@@ -12,7 +12,7 @@ async fn pending_count(pool: &PgPool, run: Uuid) -> Result<i64, sqlx::Error> {
         .await
 }
 async fn start(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{}", 1, "{\"input\":1}", None).await
+    crate::seed_run(pool, project, key, "{}", 1, "{\"input\":1}", None).await
 }
 
 async fn distinct_projects() -> Result<(String, String), sqlx::Error> {

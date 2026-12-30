@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, shard, steps, turn,
+    shard, steps, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, StepKey},
     waits,
 };
@@ -7,10 +7,10 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "wait-race", key, "{\"nodes\":[]}", 1, "{}", None).await
+    crate::seed_run(pool, "wait-race", key, "{\"nodes\":[]}", 1, "{}", None).await
 }
 
-async fn queue(pool: &PgPool, run_id: Uuid, firing: i64) -> Result<StepKey, sqlx::Error> {
+async fn queue(pool: &PgPool, run_id: Uuid, firing: i64) -> Result<(StepKey, i16), sqlx::Error> {
     let current: Lease = super::lease(pool, run_id, "queue-owner").await?;
     let save = Save {
         records: vec![Record {
@@ -28,12 +28,13 @@ async fn queue(pool: &PgPool, run_id: Uuid, firing: i64) -> Result<StepKey, sqlx
         ..Save::default()
     };
     assert!(turn::save(pool, &current, &save).await?);
-    Ok(StepKey {
+    let key = StepKey {
         run_id,
         execution: 0,
         firing,
         attempt: 0,
-    })
+    };
+    Ok((key, current.shard))
 }
 
 async fn cancel(pool: &PgPool, run_id: Uuid, firing: i64) -> Result<(), sqlx::Error> {
@@ -66,13 +67,14 @@ async fn state(pool: &PgPool, key: StepKey) -> Result<String, sqlx::Error> {
 #[ignore]
 async fn cancel_then_answer_has_one_cancelled_outcome() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    let key = queue(&db.pool, run(&db.pool, "cancel-first").await?, 1).await?;
+    let (key, shard) = queue(&db.pool, run(&db.pool, "cancel-first").await?, 1).await?;
     cancel(&db.pool, key.run_id, key.firing).await?;
 
     assert!(!waits::answer(&db.pool, "wait-race", key, "{\"answer\":1}").await?);
     assert_eq!(state(&db.pool, key).await?, "dropped");
-    let shard = shard::for_project("wait-race");
-    assert!(shard >= 0 && shard < 64);
+    let slot = shard::for_project("wait-race");
+    assert!((0..64).contains(&slot));
+    assert_eq!(shard, shard::provision(&db.pool, 1).await?[slot as usize]);
     assert!(
         steps::claim(&db.pool, "wait", "none", "step-worker", 30_000)
             .await?
@@ -107,7 +109,7 @@ async fn cancel_then_answer_has_one_cancelled_outcome() -> Result<(), sqlx::Erro
 #[ignore]
 async fn answer_then_cancel_has_one_answered_outcome() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    let key = queue(&db.pool, run(&db.pool, "answer-first").await?, 2).await?;
+    let (key, shard) = queue(&db.pool, run(&db.pool, "answer-first").await?, 2).await?;
 
     assert!(waits::answer(&db.pool, "wait-race", key, "{\"answer\":2}").await?);
     cancel(&db.pool, key.run_id, key.firing).await?;
@@ -122,7 +124,7 @@ async fn answer_then_cancel_has_one_answered_outcome() -> Result<(), sqlx::Error
         "SELECT dedupe_key, body FROM flow.inbox
          WHERE shard = $1 AND run_id = $2 AND dedupe_key IN ('step:0:2:0', 'control:0:2:0')",
     )
-    .bind(shard::for_project("wait-race"))
+    .bind(shard)
     .bind(key.run_id)
     .fetch_all(&db.pool)
     .await?;
@@ -137,7 +139,7 @@ async fn answer_then_cancel_has_one_answered_outcome() -> Result<(), sqlx::Error
 #[ignore]
 async fn competing_answers_have_exactly_one_outcome_and_no_worker() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    let key = queue(&db.pool, run(&db.pool, "duplicate-answer").await?, 3).await?;
+    let (key, shard) = queue(&db.pool, run(&db.pool, "duplicate-answer").await?, 3).await?;
     let (first, second) = tokio::join!(
         waits::answer(&db.pool, "wait-race", key, "{\"answer\":10}"),
         waits::answer(&db.pool, "wait-race", key, "{\"answer\":11}"),
@@ -154,7 +156,7 @@ async fn competing_answers_have_exactly_one_outcome_and_no_worker() -> Result<()
     let rows = sqlx::query(
         "SELECT body FROM flow.inbox WHERE shard = $1 AND run_id = $2 AND dedupe_key = $3",
     )
-    .bind(shard::for_project("wait-race"))
+    .bind(shard)
     .bind(key.run_id)
     .bind("step:0:3:0")
     .fetch_all(&db.pool)
@@ -176,7 +178,7 @@ async fn competing_answers_have_exactly_one_outcome_and_no_worker() -> Result<()
 async fn racing_answer_and_cancel_publish_only_the_winning_outcome() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let key = queue(pool, run(pool, "simultaneous").await?, 4).await?;
+    let (key, _) = queue(pool, run(pool, "simultaneous").await?, 4).await?;
     let (cancelled, answered) = tokio::join!(
         cancel(pool, key.run_id, key.firing),
         waits::answer(pool, "wait-race", key, r#"{"answer":4}"#),
@@ -207,10 +209,11 @@ async fn racing_answer_and_cancel_publish_only_the_winning_outcome() -> Result<(
 
 #[tokio::test]
 #[ignore]
-async fn reserved_control_receipt_fences_replies_and_deduplicates_cancel() -> Result<(), sqlx::Error> {
+async fn reserved_control_receipt_fences_replies_and_deduplicates_cancel() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let key = queue(pool, run(pool, "reserved-control").await?, 5).await?;
+    let (key, _) = queue(pool, run(pool, "reserved-control").await?, 5).await?;
     let receipt = super::pack(r#"{"class":"cancelled","execution":0,"firing":5,"attempt":0}"#);
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
@@ -238,11 +241,12 @@ async fn reserved_control_receipt_fences_replies_and_deduplicates_cancel() -> Re
 
 #[tokio::test]
 #[ignore]
-async fn wait_deadlines_that_elapse_behind_the_step_lock_block_replies() -> Result<(), sqlx::Error> {
+async fn wait_deadlines_that_elapse_behind_the_step_lock_block_replies() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     for (firing, kind) in [(6, "timeout"), (7, "cancel_grace")] {
-        let key = queue(pool, run(pool, kind).await?, firing).await?;
+        let (key, _) = queue(pool, run(pool, kind).await?, firing).await?;
         let mut blocker = pool.begin().await?;
         let pid: i32 = sqlx::query_scalar(
             "SELECT pg_backend_pid() FROM flow.step

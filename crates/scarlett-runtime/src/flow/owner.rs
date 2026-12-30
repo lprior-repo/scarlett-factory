@@ -103,9 +103,6 @@ impl<P: Policy> Owner<P> {
     }
 
     pub async fn claim(&mut self, id: i16) -> Result<bool, sqlx::Error> {
-        if id < 64 {
-            return Ok(false);
-        }
         let renewed = Instant::now();
         let Some(lease) =
             shard::claim(&self.pool, id, &self.owner, &[ENGINE_VERSION], TTL_MS).await?

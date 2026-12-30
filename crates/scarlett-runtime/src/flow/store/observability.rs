@@ -45,10 +45,7 @@ impl Counters {
     }
 }
 
-pub async fn unsupported(
-    pool: &PgPool,
-    supported: &[i32],
-) -> Result<Vec<(i32, i64)>, sqlx::Error> {
+pub async fn unsupported(pool: &PgPool, supported: &[i32]) -> Result<Vec<(i32, i64)>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT r.engine_version, count(*)::bigint AS runs
          FROM flow.run r
@@ -59,7 +56,6 @@ pub async fn unsupported(
            AND NOT (
                s.lease_owner IS NOT NULL
                AND s.lease_until > clock_timestamp()
-               AND r.engine_version = ANY(s.versions)
            )
          GROUP BY r.engine_version
          ORDER BY r.engine_version ASC",

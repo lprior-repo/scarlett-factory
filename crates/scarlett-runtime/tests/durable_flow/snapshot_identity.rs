@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    codec, history, recovery, runs, shard, snapshots, turn,
+    codec, history, recovery, shard, snapshots, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn started(pool: &PgPool, key: &str, version: i32) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "snapshot-identity", key, "{}", version, "{}", None).await
+    crate::seed_run(pool, "snapshot-identity", key, "{}", version, "{}", None).await
 }
 
 async fn save_snapshot(
@@ -230,8 +230,8 @@ async fn snapshot_is_bound_to_full_prefix_even_after_frame_checksum_repair()
 
 #[tokio::test]
 #[ignore]
-async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph(
-) -> Result<(), sqlx::Error> {
+async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = save_snapshot(
@@ -273,8 +273,8 @@ async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled
 
 #[tokio::test]
 #[ignore]
-async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
-) -> Result<(), sqlx::Error> {
+async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let owner = "snapshot-owner";
@@ -345,8 +345,8 @@ async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
 
 #[tokio::test]
 #[ignore]
-async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order(
-) -> Result<(), sqlx::Error> {
+async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"z":1,"a":2.00,"nested":{"b":true,"a":null}}"#;
@@ -394,8 +394,8 @@ async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_
 
 #[tokio::test]
 #[ignore]
-async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available(
-) -> Result<(), sqlx::Error> {
+async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"first":1,"second":[3,2,1]}"#;
@@ -425,8 +425,8 @@ async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_
 
 #[tokio::test]
 #[ignore]
-async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history(
-) -> Result<(), sqlx::Error> {
+async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"stable":true,"items":[1,2,3]}"#;

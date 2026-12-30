@@ -12,7 +12,7 @@ runtime() {
   local output
   output=$(mktemp)
   trap 'rm -f -- "$output"' RETURN
-  if ! cargo test --locked -p scarlett-runtime --features flow-engine "$@" | tee "$output"; then
+  if ! cargo test --locked -p scarlett-runtime "$@" | tee "$output"; then
     return 1
   fi
   if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$output"; then

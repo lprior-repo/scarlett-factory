@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    inbox, projects, runs, steps, turn,
+    inbox, projects, steps, turn,
     types::{Lease, Record, Save, ShardLease},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn setup(pool: &PgPool, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
-    let run = runs::start(pool, "inbox-tests", key, "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "inbox-tests", key, "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "inbox-test-owner").await?;
     Ok((run, lease))
 }
@@ -42,8 +42,8 @@ async fn duplicate_delivery_is_stored_once() -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn gather_preserves_post_start_out_of_order_commits_and_duplicate_contention(
-) -> Result<(), sqlx::Error> {
+async fn gather_preserves_post_start_out_of_order_commits_and_duplicate_contention()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run, lease) = setup(&db.pool, "ordering-contention").await?;
     let shard_lease = ShardLease {
@@ -58,12 +58,16 @@ async fn gather_preserves_post_start_out_of_order_commits_and_duplicate_contenti
     assert!(first?);
     assert!(second?);
     let initial = inbox::gather(&db.pool, &shard_lease, 20).await?;
-    assert!(initial
-        .iter()
-        .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}"));
-    assert!(initial
-        .iter()
-        .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}"));
+    assert!(
+        initial
+            .iter()
+            .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}")
+    );
+    assert!(
+        initial
+            .iter()
+            .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}")
+    );
     let (duplicate_a, duplicate_b) = tokio::join!(
         inbox::send(&db.pool, run, "same-key", "{\"winner\":\"a\"}"),
         inbox::send(&db.pool, run, "same-key", "{\"winner\":\"b\"}"),
@@ -78,12 +82,16 @@ async fn gather_preserves_post_start_out_of_order_commits_and_duplicate_contenti
         })
         .count();
     assert_eq!(duplicate_rows, 1);
-    assert!(later
-        .iter()
-        .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}"));
-    assert!(later
-        .iter()
-        .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}"));
+    assert!(
+        later
+            .iter()
+            .any(|(id, message)| *id == run && message.body == "{\"order\":\"a\"}")
+    );
+    assert!(
+        later
+            .iter()
+            .any(|(id, message)| *id == run && message.body == "{\"order\":\"b\"}")
+    );
     Ok(())
 }
 
@@ -186,19 +194,21 @@ async fn project_external_keys_cannot_impersonate_inbox_receipts() -> Result<(),
     assert_eq!(rows[1].1, "external:start");
     assert_eq!(rows[1].2.body, body);
     assert_eq!(rows[2].1, "external:external:start");
-    assert!(turn::save(
-        &db.pool,
-        &lease,
-        &Save {
-            applied: vec![rows[0].2.id, rows[1].2.id],
-            records: vec![Record {
-                origin: "host".into(),
-                body: "{}".into(),
-            }],
-            ..Save::default()
-        },
-    )
-    .await?);
+    assert!(
+        turn::save(
+            &db.pool,
+            &lease,
+            &Save {
+                applied: vec![rows[0].2.id, rows[1].2.id],
+                records: vec![Record {
+                    origin: "host".into(),
+                    body: "{}".into(),
+                }],
+                ..Save::default()
+            },
+        )
+        .await?
+    );
     assert_eq!(inbox::gather_keyed(&db.pool, &owner, 20).await?, rows[2..]);
     super::expire(&db.pool, owner.shard).await?;
     assert!(inbox::gather_keyed(&db.pool, &owner, 20).await?.is_empty());
@@ -211,8 +221,8 @@ async fn halted_child_wakes_parent_despite_identical_external_key() -> Result<()
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "inbox-tests";
-    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
-    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let parent = crate::seed_run(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = crate::seed_run(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
     let lease = super::lease(pool, child, "inbox-test-owner").await?;
     let key = format!("child:{child}");
     assert!(projects::send_external(pool, project, parent, &key, "{}").await?);
@@ -283,7 +293,7 @@ async fn gather_is_shard_scoped_oldest_first_and_capped() -> Result<(), sqlx::Er
     .await?;
     assert_eq!(waiting, 106);
 
-    let second = runs::start(&db.pool, "inbox-tests", "later", "{}", 1, "{}", None).await?;
+    let second = crate::seed_run(&db.pool, "inbox-tests", "later", "{}", 1, "{}", None).await?;
     assert!(inbox::send(&db.pool, second, "later-message", "{\"later\":true}").await?);
     let page = inbox::gather_keyed(&db.pool, &owner, 102).await?;
     assert_eq!(page.len(), 102);
@@ -312,7 +322,7 @@ async fn gather_reads_unapplied_rows_across_runs_without_high_water_mark() -> Re
 {
     let db = super::fixture().await?;
     let (first, first_lease) = setup(&db.pool, "gather-first").await?;
-    let second = runs::start(
+    let second = crate::seed_run(
         &db.pool,
         "inbox-tests",
         "gather-second",
@@ -330,12 +340,16 @@ async fn gather_reads_unapplied_rows_across_runs_without_high_water_mark() -> Re
     assert!(inbox::send(&db.pool, first, "first-late", "{\"n\":1}").await?);
     assert!(inbox::send(&db.pool, second, "second-late", "{\"n\":2}").await?);
     let gathered = inbox::gather(&db.pool, &owner, 20).await?;
-    assert!(gathered
-        .iter()
-        .any(|(run, message)| *run == first && message.body == "{\"n\":1}"));
-    assert!(gathered
-        .iter()
-        .any(|(run, message)| *run == second && message.body == "{\"n\":2}"));
+    assert!(
+        gathered
+            .iter()
+            .any(|(run, message)| *run == first && message.body == "{\"n\":1}")
+    );
+    assert!(
+        gathered
+            .iter()
+            .any(|(run, message)| *run == second && message.body == "{\"n\":2}")
+    );
     Ok(())
 }
 
@@ -396,11 +410,15 @@ async fn terminal_save_rejects_late_pending_message_without_losing_rows() -> Res
         10,
     )
     .await?;
-    assert!(gathered
-        .iter()
-        .any(|(id, message)| *id == run && message.id == start));
-    assert!(gathered
-        .iter()
-        .any(|(id, message)| *id == run && message.body == "{\"late\":true}"));
+    assert!(
+        gathered
+            .iter()
+            .any(|(id, message)| *id == run && message.id == start)
+    );
+    assert!(
+        gathered
+            .iter()
+            .any(|(id, message)| *id == run && message.body == "{\"late\":true}")
+    );
     Ok(())
 }

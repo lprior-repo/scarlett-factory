@@ -21,8 +21,11 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
     sweep_inner(pool, limit, None).await
 }
 
-#[cfg(feature = "flow-engine")]
-pub(crate) async fn sweep_version(pool: &PgPool, limit: i64, version: i32) -> Result<u64, sqlx::Error> {
+pub(crate) async fn sweep_version(
+    pool: &PgPool,
+    limit: i64,
+    version: i32,
+) -> Result<u64, sqlx::Error> {
     sweep_inner(pool, limit, Some(version)).await
 }
 
@@ -37,7 +40,7 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
              WHERE machine <> '' AND (lost_at IS NULL OR $2::integer IS NOT NULL)
                AND seen_at <= statement_timestamp() - interval '10 minutes'
                AND ($2::integer IS NULL OR EXISTS (
-                   SELECT 1 FROM flow.shard h WHERE h.shard >= 64 AND h.engine_version=$2 AND (
+                   SELECT 1 FROM flow.shard h WHERE h.engine_version=$2 AND (
                        EXISTS (SELECT 1 FROM flow.step s WHERE s.shard=h.shard AND s.machine=m.machine
                                AND s.state IN ('queued','running') AND s.queue <> 'wait')
                        OR EXISTS (SELECT 1 FROM flow.scope c WHERE c.shard=h.shard AND c.machine=m.machine
@@ -102,7 +105,7 @@ async fn recover(
              SELECT shard FROM flow.scope
              WHERE machine = ANY($1) AND state IN ('acquiring', 'held', 'releasing')
          )
-         AND ($2::integer IS NULL OR (shard >= 64 AND engine_version = $2))
+         AND engine_version > 0 AND ($2::integer IS NULL OR engine_version = $2)
          ORDER BY shard FOR NO KEY UPDATE",
     )
     .bind(machines)
@@ -116,7 +119,7 @@ async fn recover(
     let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String)>(
         "WITH targets AS MATERIALIZED (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
-             FROM flow.step s JOIN flow.run r USING (run_id, execution)
+             FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
              WHERE s.shard = ANY($1) AND s.machine = ANY($2)
                AND r.status = 'running' AND s.queue <> 'wait' AND s.state IN ('queued', 'running')
                AND NOT EXISTS (
@@ -163,7 +166,9 @@ async fn recover(
             "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
         );
         if !enqueue_locked(tx, run_id, &key, &body).await? {
-            return Err(sqlx::Error::Protocol("workspace_lost step inbox conflict".into()));
+            return Err(sqlx::Error::Protocol(
+                "workspace_lost step inbox conflict".into(),
+            ));
         }
     }
 
@@ -175,7 +180,7 @@ async fn recover(
         "WITH targets AS (
              SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.sandbox_ref,
                     s.state, r.status = 'running' AND r.execution = s.execution AS current_run
-             FROM flow.scope s JOIN flow.run r USING (run_id)
+             FROM flow.scope s JOIN flow.run r USING (run_id, shard)
              WHERE s.shard = ANY($1) AND s.machine = ANY($2)
                AND s.state IN ('acquiring', 'held', 'releasing')
              ORDER BY s.run_id, s.execution, s.scope, s.instance
@@ -199,7 +204,9 @@ async fn recover(
     .await?;
     let total = count + scopes.len();
     for row in scopes {
-        if row.try_get::<&str, _>("state")? == "releasing" || !row.try_get::<bool, _>("current_run")? {
+        if row.try_get::<&str, _>("state")? == "releasing"
+            || !row.try_get::<bool, _>("current_run")?
+        {
             continue;
         }
         let run_id: Uuid = row.try_get("run_id")?;
@@ -220,7 +227,9 @@ async fn recover(
         })
         .to_string();
         if !enqueue_locked(tx, run_id, &key, &body).await? {
-            return Err(sqlx::Error::Protocol("workspace_lost scope inbox conflict".into()));
+            return Err(sqlx::Error::Protocol(
+                "workspace_lost scope inbox conflict".into(),
+            ));
         }
     }
     Ok(total)

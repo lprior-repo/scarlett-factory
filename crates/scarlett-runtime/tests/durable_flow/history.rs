@@ -1,9 +1,9 @@
-use scarlett_runtime::flow::store::{codec, history, runs, types::Record};
+use scarlett_runtime::flow::store::{codec, history, types::Record};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn prepared_run(pool: &PgPool, key: &str, graph: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "history", key, graph, 1, "{\"input\":1}", None).await
+    crate::seed_run(pool, "history", key, graph, 1, "{\"input\":1}", None).await
 }
 
 async fn set_turns(
@@ -229,16 +229,12 @@ async fn tail_rejects_execution_and_version_drift() -> Result<(), sqlx::Error> {
         1,
     )
     .await?;
-    let lease = super::lease(pool, run_id, "history-tail-drift").await?;
-    sqlx::query("UPDATE flow.run SET execution = 1 WHERE run_id = $1")
-        .bind(run_id)
-        .execute(pool)
-        .await?;
+    let mut lease = super::lease(pool, run_id, "history-tail-drift").await?;
+    assert_eq!(history::tail(pool, &lease, 0).await?.len(), 1);
+    lease.execution += 1;
     assert!(history::tail(pool, &lease, 0).await.is_err());
-    sqlx::query("UPDATE flow.run SET execution = 0, engine_version = 2 WHERE run_id = $1")
-        .bind(run_id)
-        .execute(pool)
-        .await?;
+    lease.execution -= 1;
+    lease.version += 1;
     assert!(history::tail(pool, &lease, 0).await.is_err());
     Ok(())
 }
@@ -299,7 +295,10 @@ async fn tail_rejects_shorter_second_turn_with_stale_log_bytes() -> Result<(), s
     assert!(altered.len() < codec::encode(&turns[1].1)?.len());
     let expected: Vec<_> = turns.into_iter().flat_map(|(_, batch)| batch).collect();
     for cut in 0..=expected.len() {
-        assert_eq!(history::tail(pool, &lease, cut as i64).await?, expected[cut..]);
+        assert_eq!(
+            history::tail(pool, &lease, cut as i64).await?,
+            expected[cut..]
+        );
     }
     sqlx::query("UPDATE flow.record SET body = $2 WHERE run_id = $1 AND first_seq = 2")
         .bind(run_id)

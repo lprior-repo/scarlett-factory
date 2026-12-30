@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{runs, schema, shard, steps, types::StepKey};
+use scarlett_runtime::flow::store::{schema, shard, steps, types::StepKey};
 
 #[tokio::test]
 #[ignore]
@@ -6,8 +6,7 @@ async fn claim_scans_deep_queue_without_cross_machine_leakage() -> Result<(), sq
     let db = super::fixture().await?;
     schema::install(&db.pool).await?;
     let project = "queue-depth-project";
-    let shard_no = shard::for_project(project);
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         &db.pool,
         project,
         "scaled-queue",
@@ -18,6 +17,10 @@ async fn claim_scans_deep_queue_without_cross_machine_leakage() -> Result<(), sq
     )
     .await?;
 
+    let shard_no: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(&db.pool)
+        .await?;
     for firing in 0..300_i64 {
         sqlx::query(
             "INSERT INTO flow.step
