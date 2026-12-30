@@ -308,13 +308,7 @@ async fn bulk_restart_sweep(
     workflow_id: &str,
     workflow: &Value,
 ) -> Result<(), String> {
-    let native = workflow
-        .get("metadata")
-        .and_then(Value::as_object)
-        .and_then(|metadata| metadata.get("scarlettEngine"))
-        .and_then(Value::as_str)
-        == Some("scarlett-v1");
-    if !native {
+    if is_processor_workflow(workflow_id) {
         return execution::bulk_restart_sweep(&storage.pool, workflow_id, workflow)
             .await
             .map_err(|cause| cause.to_string());
@@ -425,6 +419,12 @@ async fn create_run(
     };
     match persist_prepared_run(run, resource_id).await {
         Ok(()) => native_json(StatusCode::OK, json!({"runId":run_id}), headers),
+        Err(execution::StartError::StartState(message)) => {
+            error(StatusCode::BAD_REQUEST, &message, headers)
+        }
+        Err(cause @ execution::StartError::EnginePinnedReplay) => {
+            error(StatusCode::CONFLICT, &cause.to_string(), headers)
+        }
         Err(cause) => {
             tracing::warn!(%cause, "Could not create workflow run");
             error(
@@ -477,6 +477,10 @@ pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
 
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
+}
+
+pub(super) fn reserved_workflow_id(id: &str) -> bool {
+    is_processor_workflow(id) || super::factory_scarlett_api_builder::reserved_workflow_id(id)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {

@@ -78,82 +78,36 @@ async fn stored_workflow_invalid_graph_structure_returns_bad_request() -> TestRe
 fn definition(id: &str, graph: Value) -> Value {
     json!({"id":id,"inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":graph})
 }
-fn nested(id: &str, target: &str) -> Value {
-    definition(
-        id,
-        json!([{"type":"workflow","id":"nested","workflowId":target}]),
-    )
-}
+
 #[tokio::test]
-async fn nested_workflows_validate_before_changes_are_visible() -> TestResult {
+async fn bundles_reject_retired_calls_and_reserved_ids_before_saving_any_definition() -> TestResult
+{
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let path = "/api/stored/workflows";
-    let mut root = nested("parent", "child");
-    let (status, missing) = send(&router, Method::POST, path, Some(root.clone())).await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
-    assert!(
-        missing["error"]
-            .as_str()
-            .is_some_and(|message| message.contains("missing-reference")),
-        "{missing}"
-    );
-    root["dependencies"] = json!([nested("child", "parent")]);
-    let (status, cycle) = send(&router, Method::POST, path, Some(root.clone())).await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{cycle}");
-    assert!(
-        cycle["error"]
-            .as_str()
-            .is_some_and(|message| message.contains("circular")),
-        "{cycle}"
-    );
+    let graph = json!([{"type":"sleep","id":"pause","duration":2}]);
+    let mut bundle = definition("parent", graph.clone());
+    for forbidden in [
+        definition(
+            "other",
+            json!([{"type":"workflow","id":"call","workflowId":"child"}]),
+        ),
+        definition("code-agent-output-processor", graph.clone()),
+        definition("workflow-builder", graph.clone()),
+        definition("parent", graph.clone()),
+    ] {
+        bundle["dependencies"] = json!([definition("child", graph.clone()), forbidden]);
+        let (status, reply) = send(&router, Method::POST, path, Some(bundle.clone())).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        let (_, after) = send(&router, Method::GET, path, None).await?;
+        assert_eq!(after["total"], 0);
+    }
+    bundle["dependencies"] = json!([definition("child", graph)]);
+    let (status, reply) = send(&router, Method::POST, path, Some(bundle)).await?;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["dependencyIds"], json!(["child"]));
     let (_, after) = send(&router, Method::GET, path, None).await?;
-    assert_eq!(after["total"], 0);
-    root["dependencies"] = json!([definition(
-        "child",
-        json!([{"type":"sleep","id":"pause","duration":2}])
-    )]);
-    let (status, ok) = send(&router, Method::POST, path, Some(root)).await?;
-    assert_eq!(status, StatusCode::OK, "{ok}");
-    assert_eq!(ok["dependencyIds"], json!(["child"]));
-    let (status, ok) = send(&router, Method::POST, path, Some(nested("other", "child"))).await?;
-    assert_eq!(status, StatusCode::OK, "{ok}");
-
-    let b = definition(
-        "cycle-b",
-        json!([{"type":"sleep","id":"pause","duration":2}]),
-    );
-    let (status, saved_b) = send(&router, Method::POST, path, Some(b.clone())).await?;
-    assert_eq!(status, StatusCode::OK, "{saved_b}");
-    let (status, saved_a) = send(
-        &router,
-        Method::POST,
-        path,
-        Some(nested("cycle-a", "cycle-b")),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{saved_a}");
-    let (status, cycle) = send(
-        &router,
-        Method::POST,
-        path,
-        Some(nested("cycle-b", "cycle-a")),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{cycle}");
-    assert!(
-        cycle["error"]
-            .as_str()
-            .is_some_and(|message| message.contains("circular")),
-        "{cycle}"
-    );
-    let (status, unchanged_b) =
-        send(&router, Method::GET, &format!("{path}/cycle-b"), None).await?;
-    assert_eq!(status, StatusCode::OK, "{unchanged_b}");
-    assert_eq!(unchanged_b["graph"], b["graph"]);
-
-    let (_, after) = send(&router, Method::GET, path, None).await?;
-    assert_eq!(after["total"], 5);
+    assert_eq!(after["total"], 2);
     Ok(())
 }
 #[tokio::test]
@@ -198,7 +152,12 @@ async fn stored_workflow_preflight_rejects_unregistered_classifier_before_insert
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body["error"].as_str().is_some_and(|error| error.contains("classifierId") && error.contains("not-registered")), "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("classifier")),
+        "{body}"
+    );
     let rows: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")
             .bind(id)

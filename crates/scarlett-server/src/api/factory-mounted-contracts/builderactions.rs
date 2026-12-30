@@ -355,6 +355,7 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
         .method(Method::POST)
         .uri(format!("{BASE}/observe?runId=held"))
         .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
         .body(Body::empty())?;
     let response = timeout(Duration::from_secs(2), router.clone().oneshot(request)).await??;
     let mut body = response.into_body().into_data_stream();

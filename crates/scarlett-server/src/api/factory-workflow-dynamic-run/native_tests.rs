@@ -132,10 +132,10 @@ async fn native_start_writes_output_path_storage_and_replay() {
 
 #[tokio::test]
 #[ignore]
-async fn legacy_start_keeps_snapshot_behavior_without_engine_journal() {
-    let id = "legacy-dynamic-integration";
-    let run_id = "legacy-run";
-    let graph = json!([{ "id":"result", "type":"mapping", "mapConfig":"{\"value\":{\"value\":\"legacy\"}}" }]);
+async fn unmarked_workflow_requires_a_pinned_run_and_journals_the_result() {
+    let id = "unmarked-dynamic-integration";
+    let run_id = "pinned-run";
+    let graph = json!([{ "id":"result", "type":"mapping", "mapConfig":"{\"value\":{\"value\":\"pinned\"}}" }]);
     let (db, storage, definition) = fixture(id, workflow(id, json!({}), graph), run_id).await;
     let run = MountedRun {
         pool: &storage.pool,
@@ -153,10 +153,54 @@ async fn legacy_start_keeps_snapshot_behavior_without_engine_journal() {
     let result = start(&services, run, &json!({"inputData":{}}), false)
         .await
         .expect("start");
-    assert_eq!(result["result"], json!({"value":"legacy"}));
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id=$2")
-        .bind(id).bind(run_id).fetch_one(&storage.pool).await.expect("events");
-    assert_eq!(count, 0);
+    assert_eq!(result["result"], json!({"value":"pinned"}));
+    let digest = engine::fingerprint(&definition).expect("digest");
+    let records = journal::read(
+        &storage.pool,
+        journal::RunKey {
+            workflow: id,
+            run: run_id,
+            digest: &digest,
+        },
+    )
+    .await
+    .expect("journal");
+    let replayed = replay::inspect(&records).expect("replay");
+    assert_eq!(replayed["status"], "success");
+    assert_eq!(replayed["result"], result["result"]);
+    let other = MountedRun {
+        run_id: "missing-pin",
+        ..run
+    };
+    super::super::persist_prepared_run(other, None)
+        .await
+        .expect("prepare");
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header = header - 'scarlettEngine' - 'scarlettDigest' WHERE run_id=$1")
+        .bind(other.run_id).execute(&storage.pool).await.expect("remove pin");
+    let rejected = start(&services, other, &json!({}), true)
+        .await
+        .expect_err("unpinned");
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    let stored: String =
+        sqlx::query_scalar("SELECT status FROM public.scarlett_workflow_runs WHERE run_id=$1")
+            .bind(other.run_id)
+            .fetch_one(&storage.pool)
+            .await
+            .expect("pending");
+    assert_eq!(stored, "pending");
+    assert!(
+        journal::read(
+            &storage.pool,
+            journal::RunKey {
+                workflow: id,
+                run: other.run_id,
+                digest: &digest
+            }
+        )
+        .await
+        .expect("journal")
+        .is_empty()
+    );
     drop(db);
 }
 

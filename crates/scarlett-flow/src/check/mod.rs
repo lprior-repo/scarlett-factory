@@ -138,7 +138,13 @@ pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<
 }
 
 pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
-    let mut graph = graph;
+    check_with_host_steps(graph, |_| false)
+}
+
+pub fn check_with_host_steps(
+    mut graph: Graph,
+    accepts: fn(&crate::graph::Node) -> bool,
+) -> Result<CheckedGraph, Vec<Issue>> {
     if let Err(errors) = bound_configs(&mut graph.nodes) {
         return Err(errors);
     }
@@ -156,7 +162,7 @@ pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
     cycles::inspect(&graph, &mut errors, &mut warnings);
     regions::inspect(&graph, &mut errors, &mut warnings);
     scopes::inspect(&graph, &mut errors, &mut warnings);
-    settings::inspect(&graph, &mut errors, &mut warnings);
+    settings::inspect(&graph, &mut errors, accepts);
     let mut programs = BTreeMap::new();
     expressions::inspect(&graph, &mut errors, &mut warnings, &mut programs);
     topology::inspect(&graph, &mut errors, &mut warnings);

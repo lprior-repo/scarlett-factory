@@ -2,47 +2,73 @@ use super::{Execution, MountedRun, StartError};
 use crate::units::factory_json_schema::matches_schema;
 use chrono::Utc;
 use scarlett_runtime::pg::workflow_run_checkpoints::RunWriteFence;
-use scarlett_runtime::workflow::{journal, native::Machine, replay};
+use scarlett_runtime::workflow::{journal, replay};
 use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::sync::LazyLock;
+use tokio_util::task::{AbortOnDropHandle, LocalPoolHandle};
+
+static OWNERS: LazyLock<LocalPoolHandle> = LazyLock::new(|| LocalPoolHandle::new(2));
+type Settled = (Execution, Result<Value, Value>, i32);
 
 pub(super) async fn run(
-    execution: &mut Execution<'_>,
+    execution: Execution,
     run: MountedRun<'_>,
     fence: RunWriteFence<'_>,
     digest: &str,
     input: Value,
     body: &Value,
-) -> Result<(Result<Value, Value>, i32), StartError> {
-    let graph = run
-        .workflow
-        .get("graph")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            StartError::StartState("Scarlett workflow graph must be an array".to_owned())
-        })?;
+) -> Result<Settled, StartError> {
     let key = journal::RunKey {
         workflow: run.workflow_id,
         run: run.run_id,
         digest,
     };
     let records = journal::read(run.pool, key).await?;
-    let mut expected = admitted(run.workflow, &input, body);
+    let expected = admitted(run.workflow, &input, body);
     let first = records.first().ok_or_else(|| {
         StartError::StartState("Scarlett workflow journal is missing admitted record".to_owned())
     })?;
-    let mut admission_matches = first == &expected;
-    if !admission_matches && first.get("pinnedDefinition").is_none() {
-        if let Some(object) = expected.as_object_mut() {
-            object.remove("pinnedDefinition");
-            admission_matches = first == &expected;
-        }
-    }
-    if !admission_matches {
+    if first != &expected {
         return Err(StartError::StartState(
             "Scarlett workflow admitted record conflicts with run input or workflow".to_owned(),
         ));
     }
-    let state = replay::inspect(&records).map_err(StartError::StartState)?;
+    let pool = run.pool.clone();
+    let workflow = run.workflow_id.to_owned();
+    let id = run.run_id.to_owned();
+    let digest = digest.to_owned();
+    let owner = fence.owner_id.to_owned();
+    let generation = fence.generation;
+    let task = OWNERS.spawn_pinned(move || async move {
+        let key = journal::RunKey {
+            workflow: &workflow,
+            run: &id,
+            digest: &digest,
+        };
+        let fence = RunWriteFence {
+            run_id: &id,
+            owner_id: &owner,
+            generation,
+        };
+        drive(execution, &pool, key, fence, input, &records).await
+    });
+    AbortOnDropHandle::new(task).await.map_err(|cause| {
+        StartError::Database(sqlx::Error::Protocol(format!(
+            "Workflow owner stopped: {cause}"
+        )))
+    })?
+}
+
+async fn drive(
+    mut execution: Execution,
+    pool: &PgPool,
+    key: journal::RunKey<'_>,
+    fence: RunWriteFence<'_>,
+    input: Value,
+    records: &[Value],
+) -> Result<Settled, StartError> {
+    let (mut machine, state) = replay::restore(records).map_err(StartError::StartState)?;
     match state["status"].as_str() {
         Some("success" | "failed" | "canceled") => {
             return Err(StartError::StartState(
@@ -57,7 +83,10 @@ pub(super) async fn run(
         }
     }
 
-    let mut machine = Machine::start(graph).map_err(StartError::StartState)?;
+    let graph = records[0]["graph"]
+        .as_array()
+        .ok_or_else(|| StartError::StartState("Missing admitted graph".into()))?;
+    let output_schema = &records[0]["pinnedDefinition"]["outputSchema"];
     let mut current = input;
     let mut sequence = i32::try_from(records.len()).map_err(|_| {
         StartError::StartState("Scarlett workflow journal sequence overflow".to_owned())
@@ -105,12 +134,15 @@ pub(super) async fn run(
                         "Scarlett workflow completed record is missing endedAtMs".to_owned(),
                     )
                 })?;
-                let step_input = current.clone();
-                machine.complete(index).map_err(StartError::StartState)?;
-                current = output.clone();
-                if let Some(entry) = graph.get(index) {
-                    restore_entry(execution, entry, &step_input, &output, started_at, ended_at);
-                }
+                restore_entry(
+                    &mut execution,
+                    &graph[index],
+                    &current,
+                    &output,
+                    started_at,
+                    ended_at,
+                );
+                current = output;
                 in_flight = None;
             }
             Some("failed") => {
@@ -128,7 +160,7 @@ pub(super) async fn run(
 
     loop {
         let Some(index) = machine.next().map_err(StartError::StartState)? else {
-            return Ok((Ok(current), sequence));
+            return Ok((execution, Ok(current), sequence));
         };
         let started_at = if let Some((pending, started)) = in_flight.take() {
             if pending != index {
@@ -140,7 +172,7 @@ pub(super) async fn run(
         } else {
             let started = Utc::now().timestamp_millis();
             journal::append(
-                run.pool,
+                pool,
                 key,
                 fence,
                 sequence,
@@ -153,35 +185,30 @@ pub(super) async fn run(
         let now = Utc::now().timestamp_millis();
         let anchored = super::durable_timer::anchored_entry(&graph[index], started_at, now)
             .map_err(StartError::StartState)?;
-        match execution.run_entry(anchored.as_ref(), current).await {
-            Ok(output) => {
-                machine.complete(index).map_err(StartError::StartState)?;
-                let ended = Utc::now().timestamp_millis();
-                if machine.next().map_err(StartError::StartState)?.is_none()
-                    && !matches_schema(
-                        &output,
-                        run.workflow.get("outputSchema").unwrap_or(&Value::Null),
-                    )
-                {
-                    return Ok((
-                        Err(json!({"message":"Workflow result does not match outputSchema"})),
-                        sequence,
-                    ));
-                }
-                if machine.next().map_err(StartError::StartState)?.is_none() {
-                    return Ok((Ok(output), sequence));
-                }
-                journal::append(run.pool, key, fence, sequence, &json!({"type":"completed","index":index,"output":&output,"startedAtMs":started_at,"endedAtMs":ended})).await?;
-                sequence += 1;
-                current = output;
-            }
-            Err(error) => return Ok((Err(error), sequence)),
+        let mut outcome = execution.run_entry(anchored.as_ref(), current).await;
+        if index + 1 == graph.len()
+            && let Ok(output) = &outcome
+            && !matches_schema(output, output_schema)
+        {
+            outcome = Err(json!({"message":"Workflow result does not match outputSchema"}));
         }
+        machine
+            .complete(index, outcome.as_ref())
+            .map_err(StartError::StartState)?;
+        let ended = Utc::now().timestamp_millis();
+        if machine.next().map_err(StartError::StartState)?.is_none() {
+            return Ok((execution, outcome, sequence));
+        }
+        let output = outcome
+            .map_err(|_| StartError::StartState("Failure routed to another operation".into()))?;
+        journal::append(pool, key, fence, sequence, &json!({"type":"completed","index":index,"output":&output,"startedAtMs":started_at,"endedAtMs":ended})).await?;
+        sequence += 1;
+        current = output;
     }
 }
 
 fn restore_entry(
-    execution: &mut Execution<'_>,
+    execution: &mut Execution,
     entry: &Value,
     input: &Value,
     output: &Value,
@@ -194,8 +221,7 @@ fn restore_entry(
         .filter(|id| !id.is_empty());
     if let Some(id) = id {
         execution.path.push(id.to_owned());
-        execution.step_results.insert(id.to_owned(), output.clone());
-        execution.steps.insert(id.to_owned(), json!({"startedAt": started_at, "endedAt": ended_at, "status":"success", "input": input, "output": output}));
+        execution.record_output(id, started_at, ended_at, input, output);
     }
     if entry.get("type").and_then(Value::as_str) == Some("parallel") {
         if let (Some(children), Some(outputs)) = (

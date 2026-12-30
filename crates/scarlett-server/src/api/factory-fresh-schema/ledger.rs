@@ -19,8 +19,9 @@ struct Step {
 
 /// Also repeated whenever an older server left tables behind. See `initialize`.
 pub(super) const STORED_VALUES: &str = "0003-rename-stored-values";
+pub(super) const WORKFLOW_CUTOVER: &str = "0004-pin-native-workflows";
 
-const STEPS: [Step; 3] = [
+const STEPS: [Step; 4] = [
     Step {
         name: "0001-baseline",
         definition: &["additive startup schema of December 2026"],
@@ -32,6 +33,12 @@ const STEPS: [Step; 3] = [
     Step {
         name: STORED_VALUES,
         definition: &["mastra keys and values stored inside rows become scarlett"],
+    },
+    Step {
+        name: WORKFLOW_CUTOVER,
+        definition: &[
+            "live native dynamic workflows require scarlett-v1 pins and admission records after start",
+        ],
     },
 ];
 

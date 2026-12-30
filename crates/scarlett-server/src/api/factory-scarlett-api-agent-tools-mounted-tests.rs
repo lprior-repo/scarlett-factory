@@ -24,7 +24,8 @@ async fn send(method: Method, path: &str, body: Option<Value>) -> Response {
     let builder = Request::builder()
         .method(method)
         .uri(path)
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost");
     let request = match body {
         Some(value) => builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -76,6 +77,7 @@ async fn builder_lists_registered_workflows_with_supported_input_contexts()
             .method(Method::POST)
             .uri(WORKFLOW_BUILDER_EXECUTE)
             .header(header::HOST, "localhost")
+            .header(header::ORIGIN, "http://localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(payload.to_string()))?;
         let response = timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??;

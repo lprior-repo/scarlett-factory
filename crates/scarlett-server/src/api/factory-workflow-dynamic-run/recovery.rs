@@ -1,8 +1,8 @@
 use super::{MountedRun, Services};
-use crate::units::{ProjectReads, factory_workflow_live_catalog};
+use crate::units::ProjectReads;
 use axum::http::{Extensions, HeaderMap};
 use chrono::Utc;
-use scarlett_core::workflows::engine::{self, Engine};
+use scarlett_core::workflows::engine;
 use serde_json::{Map, Value};
 use sqlx::Row;
 use tokio::{
@@ -186,22 +186,14 @@ pub(in crate::units) async fn recover_one(
         .get("graph")
         .and_then(Value::as_array)
         .ok_or_else(|| "workflow admission graph is invalid".to_owned())?;
-    let workflow = if admission.get("pinnedDefinition").is_some() {
-        let pinned = admission
-            .get("pinnedDefinition")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "workflow pinned definition is invalid".to_owned())?;
-        let mut definition = pinned.clone();
-        definition.insert("graph".to_owned(), Value::Array(graph.clone()));
-        Value::Object(definition)
-    } else {
-        factory_workflow_live_catalog::get_active(&storage.pool, workflow_id)
-            .await
-            .map_err(|_| "active workflow lookup failed".to_owned())?
-            .ok_or_else(|| "active workflow is missing".to_owned())?
-    };
-    if engine::admit(&workflow).map_err(|_| "workflow engine is invalid".to_owned())?
-        != Engine::ScarlettV1
+    let mut pinned = admission
+        .get("pinnedDefinition")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "workflow pinned definition is invalid".to_owned())?
+        .clone();
+    pinned.insert("graph".to_owned(), Value::Array(graph.clone()));
+    let workflow = Value::Object(pinned);
+    if workflow["id"] != workflow_id
         || engine::fingerprint(&workflow).map_err(|_| "workflow fingerprint failed".to_owned())?
             != digest
     {
@@ -210,7 +202,7 @@ pub(in crate::units) async fn recover_one(
     let input = admission
         .get("input")
         .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
+        .ok_or_else(|| "workflow admission input is missing".to_owned())?;
     let mut body = Map::new();
     body.insert("inputData".to_owned(), input);
     for field in ["initialState", "requestContext", "resourceId"] {

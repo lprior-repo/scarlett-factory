@@ -73,17 +73,22 @@ async fn seed_run(
     run_id: &str,
     status: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let header = json!({
+    let mut header = json!({
         "runId": run_id,
         "status": status,
         "timestamp": 0,
         "result": {"seeded": true},
         "activeStepsPath": {},
-        "serializedStepGraph": [],
+        "serializedStepGraph": super::builder_graph(workflow).ok_or("missing builder graph")?,
         "suspendedPaths": {},
         "resumeLabels": {},
         "waitingPaths": {}
     });
+    if workflow == TEMPLATE_WORKFLOW {
+        header[super::TEMPLATE_OWNER] = json!("local");
+    } else {
+        header[super::MARKER] = json!("seed-project");
+    }
     let steps = Map::new();
     write_workflow_run_checkpoint(
         pool,

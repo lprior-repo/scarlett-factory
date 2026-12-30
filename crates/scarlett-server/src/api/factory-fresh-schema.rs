@@ -78,6 +78,25 @@ pub enum StartupSchemaError {
          copy the rows into the public tables, then empty the copies. Nothing was changed"
     )]
     ShadowTablesPopulated { tables: String },
+    #[error(
+        "native workflow {workflow:?}, run {run:?} ({status}) has no valid scarlett-v1 pin or \
+         admission record. Drain or cancel it with the previous server, then stop all old \
+         writers before upgrading. Nothing was changed"
+    )]
+    WorkflowDrainRequired {
+        workflow: String,
+        run: String,
+        status: String,
+    },
+    #[error(
+        "native workflow {workflow:?}, run {run:?} requires unsupported engine {engine:?}. \
+         Start a server that supports that engine. Nothing was changed"
+    )]
+    UnsupportedWorkflowEngine {
+        workflow: String,
+        run: String,
+        engine: String,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -234,6 +253,20 @@ async fn initialize(
     };
     // Last, because the steps above may only now have created the public copy of a table.
     shadow::check(&mut transaction).await?;
+    if existing.iter().any(|name| name == "scarlett_workflow_runs") {
+        if let Err(error) = check_workflow_cutover(
+            &mut transaction,
+            !applied.iter().any(|step| step == ledger::WORKFLOW_CUTOVER),
+            existing
+                .iter()
+                .any(|name| name == "scarlett_workflow_engine_events"),
+        )
+        .await
+        {
+            transaction.rollback().await?;
+            return Err(error);
+        }
+    }
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
     if renamed > 0 {
@@ -243,6 +276,104 @@ async fn initialize(
         eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
     }
     Ok(outcome)
+}
+
+async fn check_workflow_cutover(
+    connection: &mut PgConnection,
+    first_upgrade: bool,
+    has_events: bool,
+) -> Result<(), StartupSchemaError> {
+    use futures_util::TryStreamExt;
+    use scarlett_core::workflows::engine;
+
+    #[derive(sqlx::FromRow)]
+    struct LiveRun {
+        workflow_name: String,
+        run_id: String,
+        status: String,
+        engine: Option<String>,
+        digest: Option<String>,
+        definition: Option<serde_json::Value>,
+    }
+
+    if first_upgrade {
+        sqlx::query("LOCK TABLE public.scarlett_workflow_runs IN SHARE MODE")
+            .execute(&mut *connection)
+            .await?;
+    }
+    let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut *connection)
+        .await?;
+    if timeout == "0" {
+        sqlx::query("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *connection)
+            .await?;
+    }
+    let definition = if has_events {
+        "(SELECT (e.record->'pinnedDefinition') || jsonb_build_object('graph', e.record->'graph')
+          FROM public.scarlett_workflow_engine_events e
+          WHERE r.status <> 'pending' AND e.workflow_name = r.workflow_name
+            AND e.run_id = r.run_id AND e.seq = 1 AND e.digest = r.header->>'scarlettDigest'
+            AND e.record->>'type' = 'admitted' AND e.record->>'version' = 'scarlett-v1'
+            AND e.record #> '{pinnedDefinition,id}' = to_jsonb(r.workflow_name))"
+    } else {
+        "NULL::jsonb"
+    };
+    let sql = format!(
+        "SELECT r.workflow_name, r.run_id, r.status,
+                CASE WHEN jsonb_typeof(r.header->'scarlettEngine') = 'string'
+                     THEN r.header->>'scarlettEngine' END AS engine,
+                CASE WHEN jsonb_typeof(r.header->'scarlettDigest') = 'string'
+                     THEN r.header->>'scarlettDigest' END AS digest,
+                {definition} AS definition
+         FROM public.scarlett_workflow_runs r
+         WHERE r.status IN ('pending', 'running', 'waiting', 'suspended')
+           AND r.workflow_name <> ALL($1::text[])
+           AND r.header->'__scarlettNativeProcessor' = 'true'::jsonb"
+    );
+    let processors = crate::units::WORKFLOW_PROCESSORS.map(|(name, _)| name);
+    let mut runs = sqlx::query_as::<_, LiveRun>(&sql)
+        .bind(processors.as_slice())
+        .fetch(&mut *connection);
+    while let Some(row) = runs.try_next().await? {
+        let version = row.engine.unwrap_or_default();
+        if !version.is_empty() && version != "scarlett-v1" {
+            return Err(StartupSchemaError::UnsupportedWorkflowEngine {
+                workflow: row.workflow_name,
+                run: row.run_id,
+                engine: version,
+            });
+        }
+        if version == "scarlett-v1"
+            && let Some(digest) = row.digest
+        {
+            let valid = if row.status == "pending" {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            } else {
+                row.definition.is_some_and(|definition| {
+                    engine::fingerprint(&definition).as_deref() == Ok(digest.as_str())
+                })
+            };
+            if valid {
+                continue;
+            }
+        }
+        return Err(StartupSchemaError::WorkflowDrainRequired {
+            workflow: row.workflow_name,
+            run: row.run_id,
+            status: row.status,
+        });
+    }
+    drop(runs);
+    if timeout == "0" {
+        sqlx::query("SET LOCAL statement_timeout = '0'")
+            .execute(connection)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn ensure_claim_generation_column(

@@ -4,15 +4,16 @@ use serde_json::Value;
 
 use super::Issue;
 
-pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Vec<Issue>) {
+pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, accepts: fn(&Node) -> bool) {
     for (index, node) in graph.nodes.iter().enumerate() {
         let id = crate::ids::NodeId::new(index as u32);
-        if !known_kind(&node.kind) {
+        if known_kind(&node.kind) {
+            if !valid_settings(node) {
+                errors.push(Issue::new("InvalidSettings", Some(id)));
+            }
+        } else if !accepts(node) {
             errors.push(Issue::new("UnknownKind", Some(id)));
             continue;
-        }
-        if !valid_settings(node) {
-            errors.push(Issue::new("InvalidSettings", Some(id)));
         }
         if payload_size(&node.config).is_some_and(|size| size > MAX_PAYLOAD_BYTES) {
             errors.push(Issue::new("PayloadLimit", Some(id)));
