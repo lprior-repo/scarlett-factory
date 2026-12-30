@@ -184,6 +184,11 @@ async fn corrupt_history_is_rejected_then_restored_history_is_valid() -> Result<
     .await?;
     let invalid = owner::inspect(pool, &project, run).await?;
     assert_eq!(invalid["history_error"], "invalid_history");
+    assert!(
+        owner::compare_run(pool, &project, run, None, "nodes: {work: {step: noop}}")
+            .await
+            .is_err()
+    );
     sqlx::query(
         "UPDATE flow.record SET body = $2
          WHERE run_id = $1 AND first_seq = 0",

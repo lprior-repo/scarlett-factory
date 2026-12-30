@@ -53,6 +53,64 @@ async fn shadow_replays_real_log_and_rejects_mutation_and_incomplete_admission()
     let finished = owner::shadow(source, &log).await?;
     assert!(finished.finished());
     assert_eq!(finished.status(), scarlett_flow::engine::RunStatus::Success);
+    let same = owner::compare_run(&db.pool, &project, run, None, source).await?;
+    assert_eq!(same["matched"], true);
+    assert_eq!(same["records"], log.len());
+    assert!(
+        owner::compare_run(&db.pool, "another", run, None, source)
+            .await
+            .is_err()
+    );
+    assert!(
+        owner::compare_run(&db.pool, &project, run, Some(1), source)
+            .await
+            .is_err()
+    );
+
+    let changed =
+        "nodes: {first: {step: noop, config: {message: private}, next: last}, last: {step: noop}}";
+    let delta = owner::compare_run(&db.pool, &project, run, Some(0), changed).await?;
+    let dispatched = log
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                Record::Host(Event::Admitted {
+                    firing: Some(_),
+                    ..
+                })
+            )
+        })
+        .ok_or("no step admission")?;
+    assert_eq!(delta["matched"], false);
+    assert_eq!(
+        delta["first_difference"],
+        json!({"record":dispatched,"kind":"command"})
+    );
+    assert!(!delta.to_string().contains("private"));
+    let remapped =
+        "nodes: {first: {step: noop, next: {to: last, map: '${{ 17 }}'}}, last: {step: noop}}";
+    let route = owner::compare_run(&db.pool, &project, run, Some(0), remapped).await?;
+    let emission = log
+        .iter()
+        .position(|r| matches!(r, Record::Emitted{token,..} if token.from.get()!=0))
+        .ok_or("no emitted token")?;
+    assert_eq!(
+        route["first_difference"],
+        json!({"record":emission,"kind":"record"})
+    );
+    let other_kind =
+        "nodes: {first: {step: model, config: {prompt: compute}, next: last}, last: {step: noop}}";
+    let paid = owner::compare_run(&db.pool, &project, run, None, other_kind).await?;
+    assert_eq!(paid["matched"], false);
+    let after = projects::records(&db.pool, &project, run, 0, -1, 100).await?;
+    assert_eq!(decode(&after)?, log);
+    let effects:(i64,i64,i64)=sqlx::query_as(
+        "SELECT (SELECT count(*) FROM flow.step WHERE run_id=$1 AND queue='model'),
+                (SELECT count(*) FROM flow.inbox WHERE run_id=$1 AND applied_at IS NULL),
+                (SELECT coalesce(sum(reserved_microusd),0)::bigint FROM flow.record WHERE run_id=$1)")
+        .bind(run).fetch_one(&db.pool).await?;
+    assert_eq!(effects, (0, 0, 0));
 
     let mut mutated = log.clone();
     let token = mutated

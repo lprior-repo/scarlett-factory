@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+use scarlett_flow::graph::{Graph, ScopeId};
 use sqlx::{Error, PgPool};
 use uuid::Uuid;
 
@@ -38,10 +39,17 @@ impl Capabilities {
             ],
         }
     }
+}
 
-    pub(crate) fn required_queue(self) -> &'static str {
-        self.queues()[0]
+pub(crate) fn scope_queue(graph: &Graph, scope: ScopeId) -> Option<&'static str> {
+    let mut needs_workspace = false;
+    let mut required = Capabilities::default();
+    for node in graph.nodes.iter().filter(|node| node.scope == scope) {
+        needs_workspace |= super::requires_workspace(&node.kind);
+        required.model |= node.kind == "model";
+        required.judge |= node.kind == "judge";
     }
+    needs_workspace.then(|| required.queues()[0])
 }
 
 pub struct Workspaces {

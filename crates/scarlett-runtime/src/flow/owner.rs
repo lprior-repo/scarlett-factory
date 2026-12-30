@@ -17,6 +17,7 @@ use super::store::{
 
 mod api;
 mod children;
+mod comparison;
 pub mod policy;
 mod recovery;
 mod report;
@@ -25,6 +26,7 @@ mod turn;
 mod wire;
 
 pub use api::*;
+pub use comparison::compare_run;
 pub use policy::*;
 pub use report::{inspect, inspect_execution};
 

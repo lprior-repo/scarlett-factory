@@ -21,7 +21,7 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
-fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
+pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
     if source.is_empty() || source.len() > limits::MAX_WORKFLOW_BYTES || source.contains('\0') {
         return Err(invalid("invalid flow definition"));
     }
@@ -182,21 +182,69 @@ async fn decision_state(
     project: &str,
     run: Uuid,
 ) -> Result<Option<(i32, i64, State)>, sqlx::Error> {
-    let Some((graph, execution, length, bytes)) = sqlx::query_as::<_, (Vec<u8>, i32, i64, i64)>(
-        "SELECT g.body, r.execution, r.next_seq, r.log_bytes FROM flow.run r
+    let Some(history) = read_log(pool, project, run, None, true).await? else {
+        return Ok(None);
+    };
+    let state = replay(history.graph, &history.records)?;
+    Ok(Some((
+        history.execution,
+        history.records.len() as i64,
+        state,
+    )))
+}
+
+pub(super) struct ExecutionLog {
+    pub graph: CheckedGraph,
+    pub execution: i32,
+    pub records: Vec<Record>,
+    pub status: Option<String>,
+}
+
+pub(super) async fn read_log(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    requested: Option<i32>,
+    running_only: bool,
+) -> Result<Option<ExecutionLog>, sqlx::Error> {
+    let Some((graph, current, mut length, mut bytes, status)) =
+        sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
+            "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
+         FROM flow.run r
          JOIN flow.graph g ON g.digest = r.graph_digest AND sha256(g.body) = g.digest
          JOIN flow.shard s ON r.shard = s.shard AND s.engine_version = r.engine_version
          WHERE r.run_id = $1 AND r.project_id = $2 AND r.engine_version = $3
-           AND r.status = 'running' AND r.shard >= 64",
-    )
-    .bind(run)
-    .bind(project)
-    .bind(ENGINE_VERSION)
-    .fetch_optional(pool)
-    .await?
+           AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted' AND r.shard >= 64
+           AND octet_length(g.body) <= $5 AND r.execution BETWEEN 0 AND $6",
+        )
+        .bind(run)
+        .bind(project)
+        .bind(ENGINE_VERSION)
+        .bind(running_only)
+        .bind(limits::MAX_WORKFLOW_BYTES as i32)
+        .bind(limits::MAX_EXECUTIONS as i32 - 1)
+        .fetch_optional(pool)
+        .await?
     else {
         return Ok(None);
     };
+    let execution = requested.unwrap_or(current);
+    if !(0..=current).contains(&execution) {
+        return Ok(None);
+    }
+    if execution != current {
+        (length, bytes) = sqlx::query_as(
+            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+             FROM flow.record t JOIN flow.run r USING (run_id)
+             WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
+             GROUP BY t.execution",
+        )
+        .bind(run)
+        .bind(project)
+        .bind(execution)
+        .fetch_one(pool)
+        .await?;
+    }
     if !(0..=limits::MAX_LOG_RECORDS as i64).contains(&length)
         || !(0..=limits::MAX_LOG_BYTES as i64).contains(&bytes)
     {
@@ -210,7 +258,7 @@ async fn decision_state(
         "SELECT t.first_seq, t.count,
                 CASE WHEN sum(octet_length(t.body)) OVER (ORDER BY t.first_seq) <= $3 THEN t.body END
          FROM flow.record t JOIN flow.run r USING (run_id)
-         WHERE t.run_id = $1 AND t.execution = $2 AND t.first_seq < $4 AND r.project_id = $5
+         WHERE t.run_id = $1 AND t.execution = $2 AND (t.first_seq < $4 OR $6) AND r.project_id = $5
          ORDER BY t.first_seq LIMIT $4 + 1",
     )
     .bind(run)
@@ -218,6 +266,7 @@ async fn decision_state(
     .bind(bytes)
     .bind(length)
     .bind(project)
+    .bind(execution != current || status != "running")
     .fetch(pool);
     let mut log = Vec::with_capacity(length as usize);
     let mut total = 0;
@@ -243,9 +292,12 @@ async fn decision_state(
     {
         return Err(invalid("invalid flow execution"));
     }
-    drop(frames);
-    let state = replay(checked, &log)?;
-    Ok(Some((execution, length, state)))
+    Ok(Some(ExecutionLog {
+        graph: checked,
+        records: log,
+        execution,
+        status: (execution == current).then_some(status),
+    }))
 }
 
 fn pending(state: State, event: &Event) -> bool {

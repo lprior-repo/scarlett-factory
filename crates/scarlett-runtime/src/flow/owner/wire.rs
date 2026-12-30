@@ -32,6 +32,21 @@ impl Write for Compare<'_> {
     }
 }
 
+pub(super) fn same_bytes<T: Serialize + ?Sized>(
+    expected: &T,
+    actual: &T,
+    scratch: &mut Vec<u8>,
+) -> Result<bool, Error> {
+    scratch.clear();
+    serde_json::to_writer(&mut *scratch, expected).map_err(|_| invalid())?;
+    let mut comparison = Compare(scratch);
+    match serde_json::to_writer(&mut comparison, actual) {
+        Ok(()) => Ok(comparison.0.is_empty()),
+        Err(error) if error.io_error_kind() == Some(io::ErrorKind::InvalidData) => Ok(false),
+        Err(_) => Err(invalid()),
+    }
+}
+
 fn canonical<'a, T: Deserialize<'a> + Serialize>(body: &'a str) -> Result<T, Error> {
     if body.len() > MAX_PAYLOAD {
         return Err(invalid());

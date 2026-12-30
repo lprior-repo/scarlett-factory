@@ -68,16 +68,23 @@ async fn main() -> ExitCode {
     let (org, project, hours, json, database_url) = match Cli::parse().command {
         Cmd::Report { org, project, hours, json, database_url } => (org, project, hours, json, database_url),
         #[cfg(feature = "flow-engine")]
-        Cmd::Engine(command) => return match commands::execute(command).await {
-            Ok(value) => {
-                let _ = writeln!(std::io::stdout().lock(), "{value}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let _ = writeln!(std::io::stderr().lock(), "{error}");
-                ExitCode::FAILURE
-            }
-        },
+        Cmd::Engine(command) => {
+            let compare = matches!(command, commands::Command::Compare { .. });
+            return match commands::execute(command).await {
+                Ok(value) => {
+                    let _ = writeln!(std::io::stdout().lock(), "{value}");
+                    if compare && value["matched"] != true {
+                        ExitCode::from(2)
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(error) => {
+                    let _ = writeln!(std::io::stderr().lock(), "{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
     };
     match run(&org, &project, hours, json, &database_url).await {
         Ok(text) => {

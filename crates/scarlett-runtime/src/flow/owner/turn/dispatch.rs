@@ -31,26 +31,12 @@ impl<P: Policy> Turn<'_, P> {
         if active.spaces.contains_key(&scope.get()) || self.acquiring.contains(&scope) {
             return Ok(());
         }
-        let mut needs_workspace = false;
-        let mut required = steps::workspace::Capabilities::default();
-        for node in active
-            .state
-            .live()
-            .graph()
-            .nodes
-            .iter()
-            .filter(|node| node.scope == scope)
-        {
-            needs_workspace |= steps::requires_workspace(&node.kind);
-            required.model |= node.kind == "model";
-            required.judge |= node.kind == "judge";
-        }
-        if needs_workspace {
+        if let Some(queue) = steps::workspace::scope_queue(active.state.live().graph(), scope) {
             self.acquiring.insert(scope);
             self.save.scopes.push(Scope {
                 id: scope_id(scope)?,
                 state: "acquiring".to_owned(),
-                queue: required.required_queue().to_owned(),
+                queue: queue.to_owned(),
                 machine: None,
                 sandbox_ref: None,
             });

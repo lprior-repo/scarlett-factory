@@ -65,6 +65,15 @@ pub(crate) enum Command {
         #[arg(long)]
         records: PathBuf,
     },
+    #[command(about = "Compare candidate YAML against a recorded run without dispatching any work")]
+    Compare {
+        #[command(flatten)]
+        target: Run,
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..32))]
+        execution: Option<i32>,
+        #[arg(long)]
+        yaml: PathBuf,
+    },
     Serve {
         #[command(flatten)]
         identity: Identity,
@@ -145,6 +154,22 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 .await
                 .map_err(|_| "workflow replay rejected")?;
             Ok(json!({"records": state.record_count(), "finished": state.finished()}))
+        }
+        Command::Compare {
+            target,
+            execution,
+            yaml,
+        } => {
+            let source = read(&yaml, limits::MAX_WORKFLOW_BYTES).await?;
+            owner::compare_run(
+                &connect().await?,
+                &target.project,
+                target.run,
+                execution,
+                &source,
+            )
+            .await
+            .map_err(failed)
         }
         Command::Install => {
             let shards = owner::install(&connect().await?).await.map_err(failed)?;

@@ -326,7 +326,14 @@ impl State {
     pub fn completions(
         &self,
     ) -> impl Iterator<Item = (NodeId, u32, u32, &super::protocol::Outcome)> + '_ {
-        self.completed.iter().filter_map(|id| {
+        self.completions_from(0)
+    }
+
+    pub fn completions_from(
+        &self,
+        offset: usize,
+    ) -> impl Iterator<Item = (NodeId, u32, u32, &super::protocol::Outcome)> + '_ {
+        self.completed.iter().skip(offset).filter_map(|id| {
             let firing = self.firing(*id)?;
             Some((
                 firing.node,
