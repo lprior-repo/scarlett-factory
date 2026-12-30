@@ -91,12 +91,18 @@ async fn recover(
         return Ok(0);
     }
 
-    let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32)>(
-        "WITH targets AS (
-             SELECT s.run_id, s.execution, s.firing, s.attempt
+    let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String)>(
+        "WITH targets AS MATERIALIZED (
+             SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
              FROM flow.step s JOIN flow.run r USING (run_id, execution)
              WHERE s.shard = ANY($1) AND s.machine = ANY($2)
                AND r.status = 'running' AND s.queue <> 'wait' AND s.state IN ('queued', 'running')
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer t
+                   WHERE (t.run_id, t.execution, t.firing, t.attempt) =
+                         (s.run_id, s.execution, s.firing, s.attempt)
+                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
+               )
              ORDER BY s.run_id, s.execution, s.firing, s.attempt
              LIMIT $3 FOR UPDATE OF s
          ), settled AS (
@@ -106,7 +112,15 @@ async fn recover(
              FROM targets t
              WHERE (s.run_id, s.execution, s.firing, s.attempt) =
                    (t.run_id, t.execution, t.firing, t.attempt)
-             RETURNING s.run_id, s.execution, s.firing, s.attempt
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer due
+                   WHERE (due.run_id, due.execution, due.firing, due.attempt) =
+                         (t.run_id, t.execution, t.firing, t.attempt)
+                     AND due.kind IN ('timeout', 'cancel_grace') AND due.due_at <= clock_timestamp()
+               )
+             RETURNING s.run_id, s.execution, s.firing, s.attempt,
+                CASE t.signal WHEN 'cancel' THEN 'cancelled' WHEN 'kill' THEN 'killed'
+                     ELSE 'workspace_lost' END AS class
          ), cleared AS (
              DELETE FROM flow.timer t USING settled s
              WHERE (t.run_id, t.execution, t.firing, t.attempt) =
@@ -121,10 +135,10 @@ async fn recover(
     .fetch_all(&mut **tx)
     .await?;
     let count = steps.len();
-    for (run_id, execution, firing, attempt) in steps {
+    for (run_id, execution, firing, attempt, class) in steps {
         let key = format!("step:{execution}:{firing}:{attempt}");
         let body = format!(
-            "{{\"class\":\"workspace_lost\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
+            "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
         );
         if !enqueue_locked(tx, run_id, &key, &body).await? {
             return Err(sqlx::Error::Protocol("workspace_lost step inbox conflict".into()));

@@ -161,6 +161,15 @@ async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool,
         tx.rollback().await?;
         return Ok(false);
     }
+    halt_locked(tx, lease, fence, serde_json::json!({"error": reason}).to_string()).await
+}
+
+pub(super) async fn halt_locked(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    lease: &Lease,
+    fence: ShardLease,
+    result: String,
+) -> Result<bool, sqlx::Error> {
     let locked = sqlx::query_scalar::<_, Uuid>(
         "SELECT r.run_id FROM flow.run c
          JOIN flow.run r ON r.run_id IN (c.run_id, c.parent_run) AND r.project_id = c.project_id
@@ -170,7 +179,6 @@ async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool,
     .bind(lease.run_id)
     .fetch_all(&mut *tx)
     .await?;
-    let result = serde_json::json!({"error": reason}).to_string();
     let changed = sqlx::query(
         "UPDATE flow.run r SET status = 'halted', result = $1, finished_at = clock_timestamp()
          FROM flow.shard s

@@ -6,7 +6,7 @@ pub(super) async fn resolve(
     tx: &mut Transaction<'_, Postgres>,
     takeover: Option<&ShardLease>,
     limit: i64,
-) -> Result<u64, sqlx::Error> {
+) -> Result<(u64, bool), sqlx::Error> {
     let rows = sqlx::query(
         "WITH predecessors AS (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
@@ -72,7 +72,8 @@ pub(super) async fn resolve(
                     SELECT 1 FROM flow.inbox i WHERE i.run_id = c.run_id
                       AND i.dedupe_key = concat('step:', c.execution, ':', c.firing, ':', c.attempt)
                 ) AS already_completed
-         FROM changed c ORDER BY c.run_id, c.execution, c.firing, c.attempt",
+         FROM candidates selected LEFT JOIN changed c USING (run_id, execution, firing, attempt)
+         ORDER BY selected.run_id, selected.execution, selected.firing, selected.attempt",
     )
     .bind(takeover.map(|lease| lease.shard))
     .bind(takeover.map(|lease| lease.lease_no))
@@ -80,14 +81,18 @@ pub(super) async fn resolve(
     .fetch_all(&mut **tx)
     .await?;
 
+    let mut resolved = 0;
     for row in &rows {
+        let Some(run_id) = row.try_get::<Option<uuid::Uuid>, _>("run_id")? else {
+            continue;
+        };
+        resolved += 1;
         if row.try_get::<bool, _>("already_completed")? {
             return Err(sqlx::Error::Protocol("requeue inbox conflict".into()));
         }
         let Some(class) = row.try_get::<Option<&str>, _>("failure")? else {
             continue;
         };
-        let run_id = row.try_get("run_id")?;
         let execution: i32 = row.try_get("execution")?;
         let firing: i64 = row.try_get("firing")?;
         let attempt: i32 = row.try_get("attempt")?;
@@ -99,7 +104,7 @@ pub(super) async fn resolve(
             return Err(sqlx::Error::Protocol("expiry inbox conflict".into()));
         }
     }
-    Ok(rows.len() as u64)
+    Ok((resolved, rows.len() as i64 == limit))
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
@@ -107,7 +112,7 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
         return Ok(0);
     }
     let mut tx = pool.begin().await?;
-    let handled = resolve(&mut tx, None, limit).await?;
+    let (handled, _) = resolve(&mut tx, None, limit).await?;
     tx.commit().await?;
     Ok(handled as usize)
 }

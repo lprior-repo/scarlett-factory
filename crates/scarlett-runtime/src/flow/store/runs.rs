@@ -90,7 +90,7 @@ async fn start_compiled_at(
     let unsupported: bool = sqlx::query_scalar(
         "SELECT lease_owner IS NOT NULL AND lease_until > clock_timestamp()
                 AND NOT ($2 = ANY(versions))
-         FROM flow.shard WHERE shard = $1 FOR UPDATE",
+         FROM flow.shard WHERE shard = $1 FOR NO KEY UPDATE",
     )
     .bind(shard_id)
     .bind(version)

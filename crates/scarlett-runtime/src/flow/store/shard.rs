@@ -88,7 +88,7 @@ pub async fn claim(
         owner: owner.to_owned(),
     };
     if dedicated_version.is_some() {
-        while super::takeover::recover_in(&mut tx, &lease, 512).await? != 0 {}
+        while super::takeover::recover_in(&mut tx, &lease, 512).await?.1 {}
     }
     tx.commit().await?;
     Ok(Some(lease))

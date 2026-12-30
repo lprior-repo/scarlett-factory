@@ -46,6 +46,19 @@ pub(super) async fn apply(
         }
     }
 
+    sqlx::query(
+        "SELECT 1 FROM flow.step s
+         JOIN unnest($1::uuid[], $2::int[], $3::bigint[], $4::int[])
+           AS e(run_id, execution, firing, attempt) USING (run_id, execution, firing, attempt)
+         ORDER BY s.run_id, s.execution, s.firing, s.attempt FOR UPDATE OF s",
+    )
+    .bind(&runs)
+    .bind(&executions)
+    .bind(&firings)
+    .bind(&attempts)
+    .execute(&mut **tx)
+    .await?;
+
     let row = sqlx::query(
         r#"WITH expected AS (
              SELECT * FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[],$5::bigint[],$6::bigint[])
