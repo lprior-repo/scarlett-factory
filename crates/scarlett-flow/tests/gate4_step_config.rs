@@ -61,6 +61,14 @@ fn noop_accepts_legitimate_shallow_config() {
 }
 
 #[test]
+fn whole_expression_noop_config_preserves_typed_values_only_for_noop() {
+    assert!(codes(graph_with("noop", json!("${{ inputs[0] }}"))).is_empty());
+    assert!(has_code(graph_with("noop", json!("${{ unknown }}")), "InvalidExpression"));
+    assert!(has_code(graph_with("noop", json!("plain")), "InvalidSettings"));
+    assert!(has_code(graph_with("process", json!("${{ inputs[0] }}")), "InvalidSettings"));
+}
+
+#[test]
 fn deep_invalid_identity_is_reported_before_settings() {
     for kind in ["noop", "process"] {
         let issues = codes(deep_config_with_invalid_entry(kind));

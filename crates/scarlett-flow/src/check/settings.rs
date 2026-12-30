@@ -52,6 +52,7 @@ fn valid_settings(node: &Node) -> bool {
     let settings = match &*node.config {
         Value::Object(settings) => settings,
         Value::Null if node.kind == "noop" => return true,
+        value if node.kind == "noop" && is_expression(value) => return true,
         _ => return false,
     };
     if settings.keys().any(|key| key.trim().is_empty()) {

@@ -15,6 +15,7 @@ pub mod splice;
 pub mod time;
 pub mod value;
 pub mod value_store;
+pub mod yaml;
 pub mod yaml_guard;
 
 pub use check::{CheckedGraph, Issue, check};

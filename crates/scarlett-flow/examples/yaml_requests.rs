@@ -18,62 +18,62 @@ fn cases() -> Vec<Value> {
         request(
             "yaml-reference-minimal-step",
             "reference",
-            "name: build\nsteps:\n  - id: compile\n    run: cargo build\n",
+            "name: build\nentry: compile\nnodes:\n  compile:\n    run: cargo build\n",
         ),
         request(
             "yaml-reference-step-input-output",
             "reference",
-            "name: transform\nsteps:\n  - id: fetch\n    run: fetch-data\n    input:\n      source: catalog\n    output: result.json\n",
+            "name: transform\nnodes:\n  fetch:\n    run: fetch-data\n    next:\n      to: encode\n      map: ${{ output }}\n  encode:\n    step: noop\n    config:\n      data: ${{ token }}\n",
         ),
         request(
             "yaml-reference-conditional-and-routing",
             "reference",
-            "name: deploy\nsteps:\n  - id: check\n    if: ${{ inputs.ready }}\n    run: check\n  - id: publish\n    routing:\n      - if: ${{ steps.check.success }}\n        to: production\n      - to: staging\n",
+            "name: deploy\nnodes:\n  check:\n    if: ${{ input.ready }}\n    run: check\n    select:\n      - when: ${{ status == 'success' }}\n        to: production\n      - to: staging\n  production: {step: noop}\n  staging: {step: noop}\n",
         ),
         request(
             "yaml-reference-join-all",
             "reference",
-            "name: aggregate\nsteps:\n  - id: merge\n    join: all\n    needs: [left, right]\n    run: merge\n",
+            "name: aggregate\nnodes:\n  left: {step: noop, next: merge}\n  right: {step: noop, next: merge}\n  merge: {join: all, run: merge}\n",
         ),
         request(
             "yaml-reference-join-any",
             "reference",
-            "name: fallback\nsteps:\n  - id: recover\n    join: any\n    needs: [primary, backup]\n    run: recover\n",
+            "name: fallback\nnodes:\n  primary: {step: noop, next: recover}\n  backup: {step: noop, next: recover}\n  recover: {join: any, run: recover}\n",
         ),
         request(
             "yaml-reference-loop",
             "reference",
-            "name: polling\nsteps:\n  - id: poll\n    run: poll\n    loop:\n      until: ${{ steps.poll.output.ready }}\n      max: 5\n      backoff: 1s\n",
+            "name: polling\nnodes:\n  poll:\n    join: any\n    budget: {max_firings: 5}\n    run: poll\n    select:\n      - when: ${{ !output.ready && generation < 4 }}\n        to: poll\n        back: true\n      - to: done\n  done: {step: noop}\n",
         ),
         request(
             "yaml-reference-select-first",
             "reference",
-            "name: choose\nselect:\n  policy: first\n  arms:\n    - when: ${{ inputs.kind == 'fast' }}\n      to: fast\n    - when: true\n      to: safe\n",
+            "name: choose\nnodes:\n  decide:\n    step: noop\n    select:\n      - when: ${{ input.kind == 'fast' }}\n        to: fast\n      - to: safe\n  fast: {step: noop}\n  safe: {step: noop}\n",
         ),
         request(
             "yaml-reference-select-tiers",
             "reference",
-            "name: tiered\nselect:\n  policy: tiers\n  tiers:\n    - rule: highest_weight\n      arms:\n        - to: primary\n          weight: 10\n        - to: secondary\n          weight: 5\n    - rule: first\n      arms:\n        - to: fallback\n",
+            "name: tiered\nnodes:\n  pick:\n    step: noop\n    tiers:\n      - rule: highest_weight\n        arms:\n          - {to: primary, weight: 10, when: 'params.high'}\n          - {to: secondary, weight: 5, when: 'params.low'}\n      - rule: first\n        arms: [{to: fallback}]\n  primary: {step: noop}\n  secondary: {step: noop}\n  fallback: {step: noop}\n",
         ),
         request(
             "yaml-reference-parallel-branches",
             "reference",
-            "name: fanout\nparallel:\n  - steps:\n      - id: linux\n        run: test-linux\n  - steps:\n      - id: windows\n        run: test-windows\n",
+            "name: branches\nnodes:\n  build:\n    run: build\n    parallel: [linux, windows]\n  linux: {run: test-linux}\n  windows: {run: test-windows}\n",
         ),
         request(
             "yaml-reference-for-each",
             "reference",
-            "name: matrix\nsteps:\n  - id: test\n    for_each: ${{ inputs.targets }}\n    run: test\n    with:\n      target: ${{ item }}\n      index: ${{ index }}\n",
+            "name: matrix\nnodes:\n  test:\n    for_each:\n      items: ${{ input.targets }}\n      max_parallel: 2\n    step: noop\n    config:\n      target: ${{ item }}\n      index: ${{ index }}\n",
         ),
         request(
             "yaml-reference-retry-and-budget",
             "reference",
-            "name: resilient\nsteps:\n  - id: request\n    run: call-service\n    retry:\n      attempts: 3\n      delay: 1s\n      factor: 2\n      max: 30s\n    budget:\n      firings: 2\n      timeout: 60s\n",
+            "name: resilient\nnodes:\n  request:\n    run: call-service\n    retry: {attempts: 3, initial: 1s, factor: 2, max: 30s}\n    budget: {max_firings: 2, timeout: 60s}\n",
         ),
         request(
             "yaml-reference-source-location-nested",
             "reference",
-            "name: located\nsteps:\n  - id: nested\n    run:\n      command: echo hi\n      env:\n        REGION: us-east\n",
+            "name: located\nnodes:\n  nested:\n    run:\n      command: echo hi\n      env:\n        REGION: us-east\n",
         ),
         request(
             "yaml-syntax-duplicate-key",
@@ -98,27 +98,42 @@ fn cases() -> Vec<Value> {
         request(
             "yaml-extension-run-on-cancel",
             "extension",
-            "name: cleanup\nsteps:\n  - id: release\n    run: release-resource\n    run_on_cancel: true\n",
+            "name: cleanup\nnodes:\n  release:\n    run: release-resource\n    run_on_cancel: true\n    if: ${{ scope_cancelled }}\n",
         ),
         request(
             "yaml-extension-cancel-group",
             "extension",
-            "name: grouped\nsteps:\n  - id: first\n    run: first\n    cancel_group: deploy\n  - id: second\n    run: second\n    cancel_group: deploy\n",
+            "name: grouped\nnodes:\n  first: {run: first, cancel_group: deploy}\n  second: {run: second, cancel_group: deploy}\n",
         ),
         request(
             "yaml-extension-tolerates-failure",
             "extension",
-            "name: tolerant\nsteps:\n  - id: optional\n    run: optional-check\n    tolerates_failure: true\n",
+            "name: tolerant\nnodes:\n  optional:\n    run: optional-check\n    tolerates_failure: true\n",
         ),
         request(
             "yaml-extension-splice-policy",
             "extension",
-            "name: dynamic\nsteps:\n  - id: planner\n    run: plan\n    splice: append\n",
+            "name: dynamic\nnodes:\n  planner: {run: plan, splice: append}\n",
         ),
         request(
             "yaml-extension-weighted-selection",
             "extension",
-            "name: weighted\nselect:\n  policy: weighted_random\n  arms:\n    - to: a\n      weight: 1\n    - to: b\n      weight: 3\n",
+            "name: weighted\nnodes:\n  pick:\n    step: noop\n    tiers:\n      - rule: weighted_random\n        arms: [{to: a, weight: 1}, {to: b, weight: 3}]\n  a: {step: noop}\n  b: {step: noop}\n",
+        ),
+        request(
+            "yaml-reference-serial-values",
+            "reference",
+            "name: serial\nnodes:\n  collect:\n    for_each: {items: [red, blue], parallel: false, max_iterations: 2}\n    step: noop\n    config: {label: '${{ item }}', position: '${{ index }}'}\n",
+        ),
+        request(
+            "yaml-extension-workspace-return",
+            "extension",
+            "name: return\nscopes: [source, review]\nfinish: fix\nnodes:\n  edit: {run: edit, scope: source, next: inspect}\n  inspect: {run: inspect, scope: review, next: fix}\n  fix: {run: fix, scope: source, fresh_workspace: true}\n",
+        ),
+        request(
+            "yaml-extension-ranked-restart",
+            "extension",
+            "name: decide\nnodes:\n  begin:\n    step: noop\n    tiers:\n      - rule: lowest_rank\n        arms: [{to: begin, rank: 'input.rank', restart: true}, {to: exit, rank: 3}]\n  exit: {step: noop}\n",
         ),
     ]
 }
@@ -168,10 +183,20 @@ mod tests {
     }
 
     #[test]
+    fn compiler_accepts_supplied_workflows_and_rejects_syntax_errors() {
+        for case in cases() {
+            let yaml = case["input"]["yaml"].as_str().unwrap_or_default();
+            let negative = case["input"]["classification"] == "syntax-negative";
+            let checked = scarlett_flow::yaml::load(yaml);
+            assert_eq!(checked.is_err(), negative, "{}: {checked:?}", case["id"]);
+        }
+    }
+
+    #[test]
     fn coverage_includes_reference_constructs_negatives_locations_and_extensions() {
         let all = cases();
         let has = |needle: &str| all.iter().any(|case| case.to_string().contains(needle));
-        assert!(has("loop:"));
+        assert!(has("back: true"));
         assert!(has("select:"));
         assert!(has("parallel:"));
         assert!(has("for_each:"));
