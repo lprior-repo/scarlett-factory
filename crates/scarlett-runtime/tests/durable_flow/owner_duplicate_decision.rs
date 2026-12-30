@@ -64,8 +64,13 @@ async fn duplicate_delayed_admissions_start_the_next_step_once() -> Result<(), s
         attempt: 0,
         decision: Admission::Admit,
     };
-    assert!(owner::control(pool, project, run, "admit-first", &admission).await?);
-    assert!(!owner::control(pool, project, run, "admit-second", &admission).await?);
+    assert!(
+        owner::control(pool, project, run, "unpinned", &admission)
+            .await
+            .is_err()
+    );
+    assert!(owner::decide(pool, project, run, 0, "admit-first", &admission).await?);
+    assert!(!owner::decide(pool, project, run, 0, "admit-second", &admission).await?);
 
     driver.tick().await?;
     driver.tick().await?;

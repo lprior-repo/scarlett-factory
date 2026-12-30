@@ -453,10 +453,38 @@ pub async fn recheck(
     Ok(sent.is_some())
 }
 
+pub async fn decide(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+    request_id: &str,
+    event: &Event,
+) -> Result<bool, sqlx::Error> {
+    if !matches!(event, Event::Admitted { .. } | Event::Routed { .. }) {
+        return Err(invalid("not a policy decision"));
+    }
+    submit(pool, project, run, Some(execution), request_id, event).await
+}
+
 pub async fn control(
     pool: &PgPool,
     project: &str,
     run: Uuid,
+    request_id: &str,
+    event: &Event,
+) -> Result<bool, sqlx::Error> {
+    if matches!(event, Event::Admitted { .. } | Event::Routed { .. }) {
+        return Err(invalid("policy decisions require an execution"));
+    }
+    submit(pool, project, run, None, request_id, event).await
+}
+
+async fn submit(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    expected_execution: Option<i32>,
     request_id: &str,
     event: &Event,
 ) -> Result<bool, sqlx::Error> {
@@ -515,7 +543,9 @@ pub async fn control(
             let Some((execution, seq, state)) = decision_state(pool, project, run).await? else {
                 return Ok(false);
             };
-            if !pending(state, event) {
+            if expected_execution.is_some_and(|expected| expected != execution)
+                || !pending(state, event)
+            {
                 return Ok(false);
             }
             Some((execution, seq))

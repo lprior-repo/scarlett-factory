@@ -142,6 +142,55 @@ pub async fn provision(pool: &PgPool, version: i32) -> Result<Vec<i16>, sqlx::Er
     Ok(shards)
 }
 
+pub async fn set_accepting(
+    pool: &PgPool,
+    version: i32,
+    accepting: bool,
+) -> Result<bool, sqlx::Error> {
+    if version <= 0 {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    let provisioned: bool = sqlx::query_scalar(
+        "SELECT count(*) = 64 FROM (
+             SELECT shard FROM flow.shard
+             WHERE engine_version = $1 ORDER BY shard FOR NO KEY UPDATE
+         ) AS locked",
+    )
+    .bind(version)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !provisioned {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if !accepting {
+        let running: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM flow.run r JOIN flow.shard s USING (shard)
+                 WHERE s.engine_version = $1 AND r.status = 'running'
+             )",
+        )
+        .bind(version)
+        .fetch_one(&mut *tx)
+        .await?;
+        if running {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+    sqlx::query(
+        "UPDATE flow.shard SET accepting = $2
+         WHERE engine_version = $1 AND accepting <> $2",
+    )
+    .bind(version)
+    .bind(accepting)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 async fn provision_in(
     tx: &mut Transaction<'_, Postgres>,
     version: i32,

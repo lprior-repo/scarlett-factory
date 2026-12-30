@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS flow.shard (
 ALTER TABLE flow.shard
     DROP CONSTRAINT IF EXISTS shard_shard_check,
     ADD COLUMN IF NOT EXISTS slot smallint,
-    ADD COLUMN IF NOT EXISTS engine_version integer;
+    ADD COLUMN IF NOT EXISTS engine_version integer,
+    ADD COLUMN IF NOT EXISTS accepting boolean NOT NULL DEFAULT true;
 
 DO $$
 BEGIN

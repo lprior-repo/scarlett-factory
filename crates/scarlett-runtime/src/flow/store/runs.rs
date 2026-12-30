@@ -87,8 +87,8 @@ async fn start_compiled_at(
         Routing::Legacy => slot,
         Routing::Versioned => shard::for_version(&mut tx, slot, version).await?,
     };
-    let unsupported: bool = sqlx::query_scalar(
-        "SELECT lease_owner IS NOT NULL AND lease_until > clock_timestamp()
+    let (accepting, unsupported): (bool, bool) = sqlx::query_as(
+        "SELECT accepting, lease_owner IS NOT NULL AND lease_until > clock_timestamp()
                 AND NOT ($2 = ANY(versions))
          FROM flow.shard WHERE shard = $1 FOR NO KEY UPDATE",
     )
@@ -120,6 +120,9 @@ async fn start_compiled_at(
         let run_id = check_pins(row)?;
         tx.rollback().await?;
         return Ok(run_id);
+    }
+    if !accepting && matches!(routing, Routing::Versioned) {
+        return Err(sqlx::Error::Protocol("retired engine version".into()));
     }
     if unsupported {
         return Err(sqlx::Error::Protocol("unsupported engine version".into()));

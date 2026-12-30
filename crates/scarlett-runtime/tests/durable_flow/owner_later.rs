@@ -65,9 +65,9 @@ async fn later_decisions_are_project_scoped_single_use_across_takeover() -> Resu
         attempt: 0,
         decision: Admission::Admit,
     };
-    assert!(!owner::control(pool, "other", run, "admit", &admission).await?);
-    assert!(owner::control(pool, project, run, "admit", &admission).await?);
-    assert!(!owner::control(pool, project, run, "admit", &admission).await?);
+    assert!(!owner::decide(pool, "other", run, 0, "admit", &admission).await?);
+    assert!(owner::decide(pool, project, run, 0, "admit", &admission).await?);
+    assert!(!owner::decide(pool, project, run, 0, "admit", &admission).await?);
     first.tick().await?;
     first.tick().await?;
     assert_eq!(count(pool, run).await?, 1);
@@ -83,8 +83,9 @@ async fn later_decisions_are_project_scoped_single_use_across_takeover() -> Resu
         attempt: 1,
         choices: vec![],
     };
-    assert!(owner::control(pool, project, run, "route", &route).await?);
-    assert!(!owner::control(pool, project, run, "route", &route).await?);
+    assert!(!owner::decide(pool, project, run, 1, "route", &route).await?);
+    assert!(owner::decide(pool, project, run, 0, "route", &route).await?);
+    assert!(!owner::decide(pool, project, run, 0, "route", &route).await?);
     second.tick().await?;
     assert_eq!(
         projects::status(pool, project, run).await?.as_deref(),
@@ -123,7 +124,7 @@ async fn an_inbox_decision_cannot_commit_an_unreserved_paid_step() -> Result<(),
         attempt: 0,
         decision: Admission::Admit,
     };
-    assert!(owner::control(pool, "manual", run, "admit", &admission).await?);
+    assert!(owner::decide(pool, "manual", run, 0, "admit", &admission).await?);
     driver.tick().await?;
     let paid = Event::Admitted {
         firing: Some(FiringId::new(1)),
@@ -131,7 +132,7 @@ async fn an_inbox_decision_cannot_commit_an_unreserved_paid_step() -> Result<(),
         decision: Admission::Admit,
     };
     assert!(!matches!(
-        owner::control(pool, "manual", run, "free-model", &paid).await,
+        owner::decide(pool, "manual", run, 0, "free-model", &paid).await,
         Ok(true)
     ));
     driver.tick().await?;

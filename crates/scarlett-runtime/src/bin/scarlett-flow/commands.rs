@@ -2,7 +2,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use scarlett_flow::{Event, Record, engine::Target, limits};
+use scarlett_flow::{
+    Event, Record,
+    engine::{Admission, Choice, Target},
+    ids::FiringId,
+    limits,
+};
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
     steps::{
@@ -11,7 +16,7 @@ use scarlett_runtime::flow::{
         sandbox::Judge,
         workspace::{Capabilities, Workspaces},
     },
-    store::types::StepKey,
+    store::{shard, types::StepKey},
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -24,6 +29,12 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
 #[derive(Subcommand)]
 pub(crate) enum Command {
     Install,
+    #[command(
+        about = "Refuse new starts on a provisioned version after its last live run has finished"
+    )]
+    Retire(Version),
+    #[command(about = "Re-enable new starts on a retired version")]
+    Reopen(Version),
     Start {
         #[arg(long)]
         project: String,
@@ -57,6 +68,36 @@ pub(crate) enum Command {
         #[arg(long)]
         request_id: String,
     },
+    #[command(
+        about = "Approve or block a pending admission; omit firing and attempt for run admission"
+    )]
+    Admit {
+        #[command(flatten)]
+        decision: Decision,
+        #[arg(long, requires = "attempt", value_parser = clap::value_parser!(u32).range(1..))]
+        firing: Option<u32>,
+        #[arg(long, requires = "firing", value_parser = clap::value_parser!(u32).range(1..))]
+        attempt: Option<u32>,
+        #[arg(long, required_unless_present = "block", conflicts_with = "block")]
+        approve: bool,
+        #[arg(long, value_name = "REASON")]
+        block: Option<String>,
+    },
+    #[command(about = "Resolve pending routing groups with an ordered JSON array of choices")]
+    Route {
+        #[command(flatten)]
+        decision: Decision,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        firing: u32,
+        #[arg(long)]
+        attempt: u32,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Array of {group, edge, blocked, reason, draw} decisions"
+        )]
+        choices: PathBuf,
+    },
     Cancel(Control),
     Kill(Control),
     Shadow {
@@ -79,6 +120,11 @@ pub(crate) enum Command {
         identity: Identity,
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         model_cost_microusd: Option<i64>,
+        #[arg(
+            long,
+            help = "Require an explicit admit for each execution and a route for nonempty routing groups"
+        )]
+        manual_decisions: bool,
     },
     Worker {
         #[command(flatten)]
@@ -94,6 +140,43 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=16), help = "Maximum concurrent steps on this worker")]
         jobs: u8,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct Version {
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
+    version: i32,
+}
+
+#[derive(Args)]
+pub(crate) struct Decision {
+    #[command(flatten)]
+    control: Control,
+    #[arg(long, value_parser = clap::value_parser!(i32).range(0..32))]
+    execution: i32,
+}
+
+struct ServicePolicy {
+    standard: StandardPolicy,
+    manual: bool,
+}
+
+impl owner::Policy for ServicePolicy {
+    fn admit(&self, view: &owner::PolicyView, request: &owner::AdmitRequest) -> owner::Reply {
+        if self.manual && request.firing.is_none() {
+            owner::Reply::Later
+        } else {
+            self.standard.admit(view, request)
+        }
+    }
+
+    fn route(&self, view: &owner::PolicyView, request: &owner::RouteRequest) -> owner::Reply {
+        if self.manual && !request.groups.is_empty() {
+            owner::Reply::Later
+        } else {
+            self.standard.route(view, request)
+        }
+    }
 }
 
 #[derive(Args)]
@@ -175,6 +258,49 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             let shards = owner::install(&connect().await?).await.map_err(failed)?;
             Ok(json!({"version": owner::ENGINE_VERSION, "shards": shards}))
         }
+        Command::Retire(version) => set_accepting(version, false).await,
+        Command::Reopen(version) => set_accepting(version, true).await,
+        Command::Admit {
+            decision,
+            firing,
+            attempt,
+            approve,
+            block,
+        } => {
+            let answer = match (approve, block) {
+                (true, None) => Admission::Admit,
+                (false, Some(reason)) if !reason.trim().is_empty() => Admission::Block(reason),
+                _ => return Err("provide --approve or a nonempty --block reason"),
+            };
+            decide(
+                decision,
+                Event::Admitted {
+                    firing: firing.map(FiringId::new),
+                    attempt: attempt.unwrap_or(0),
+                    decision: answer,
+                },
+            )
+            .await
+        }
+        Command::Route {
+            decision,
+            firing,
+            attempt,
+            choices,
+        } => {
+            let input = read(&choices, limits::MAX_PAYLOAD_BYTES).await?;
+            let choices: Vec<Choice> =
+                serde_json::from_str(&input).map_err(|_| "invalid routing choices")?;
+            decide(
+                decision,
+                Event::Routed {
+                    firing: FiringId::new(firing),
+                    attempt,
+                    choices,
+                },
+            )
+            .await
+        }
         Command::Start {
             project,
             key,
@@ -224,10 +350,14 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
         Command::Serve {
             identity,
             model_cost_microusd,
+            manual_decisions,
         } => {
-            let policy = StandardPolicy {
-                model_cost: model_cost_microusd.unwrap_or_default(),
-                ..StandardPolicy::default()
+            let policy = ServicePolicy {
+                standard: StandardPolicy {
+                    model_cost: model_cost_microusd.unwrap_or_default(),
+                    ..StandardPolicy::default()
+                },
+                manual: manual_decisions,
             };
             let mut owner = Owner::new(connect().await?, identity.owner, identity.machine, policy);
             let stop = CancellationToken::new();
@@ -327,6 +457,30 @@ async fn poll_spaces(spaces: &Workspaces) -> Result<(), sqlx::Error> {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
+}
+
+async fn set_accepting(Version { version }: Version, accepting: bool) -> Result<Value> {
+    if !shard::set_accepting(&connect().await?, version, accepting)
+        .await
+        .map_err(failed)?
+    {
+        return Err("version not fully provisioned or still has live runs");
+    }
+    Ok(json!({"version": version, "accepting": accepting}))
+}
+
+async fn decide(args: Decision, event: Event) -> Result<Value> {
+    let accepted = owner::decide(
+        &connect().await?,
+        &args.control.target.project,
+        args.control.target.run,
+        args.execution,
+        &args.control.request_id,
+        &event,
+    )
+    .await
+    .map_err(failed)?;
+    Ok(json!({"accepted": accepted}))
 }
 
 async fn control(args: Control, event: Event) -> Result<Value> {

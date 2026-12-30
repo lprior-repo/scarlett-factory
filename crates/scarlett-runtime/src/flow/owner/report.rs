@@ -1,4 +1,6 @@
-use scarlett_flow::{Command, Event, Record, State, check, graph::NodeId, limits, owed, replay};
+use scarlett_flow::engine::Proposal;
+use scarlett_flow::graph::{Graph, NodeId};
+use scarlett_flow::{Command, Event, Record, State, check, limits, owed, replay};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -185,10 +187,12 @@ fn projection(
         }
         outcomes.push(value);
     }
-    Ok(
-        json!({"active": active, "never_ran": never_ran, "timeline": timeline,
-        "outcomes": outcomes, "errors": state.errors()}),
-    )
+    let mut report = json!({"errors": state.errors()});
+    report["active"] = Value::Array(active);
+    report["never_ran"] = Value::Array(never_ran);
+    report["timeline"] = Value::Array(timeline);
+    report["outcomes"] = Value::Array(outcomes);
+    Ok(report)
 }
 
 fn event_summary(event: &Event, seq: usize) -> Value {
@@ -228,6 +232,24 @@ fn event_summary(event: &Event, seq: usize) -> Value {
     }
 }
 
+fn route_group(graph: &Graph, group: Proposal) -> Value {
+    let mut value = json!({"group": group.group, "tier": group.tier, "rule": group.rule});
+    value["candidates"] = group
+        .candidates
+        .into_iter()
+        .map(|candidate| {
+            json!({
+                "edge": candidate.edge.get(),
+                "target": graph.nodes[candidate.target.as_usize()].name,
+                "rank": candidate.rank,
+                "weight": candidate.weight,
+                "restart": candidate.restart,
+            })
+        })
+        .collect();
+    value
+}
+
 fn activity(state: &State, log: &[Record]) -> (Vec<Value>, Vec<Value>) {
     let live = state.live();
     let graph = live.graph();
@@ -235,6 +257,15 @@ fn activity(state: &State, log: &[Record]) -> (Vec<Value>, Vec<Value>) {
     let mut busy = vec![false; graph.nodes.len()];
     for command in owed(state).into_iter().chain(state.pending_starts()) {
         let (id, phase) = match command {
+            Command::Admit {
+                firing: None,
+                attempt,
+            } => {
+                active.push(json!({
+                    "phase": "admission", "node": null, "firing": null, "attempt": attempt
+                }));
+                continue;
+            }
             Command::Admit {
                 firing: Some(id), ..
             } => (id, "admission"),
@@ -245,10 +276,21 @@ fn activity(state: &State, log: &[Record]) -> (Vec<Value>, Vec<Value>) {
         };
         if let Some((node, attempt)) = state.attempt(id) {
             busy[node.as_usize()] = true;
-            active.push(
-                json!({"node": graph.nodes[node.as_usize()].name, "firing":id.get(),
-                "attempt":attempt, "phase":phase}),
-            );
+            let mut value = json!({"node": graph.nodes[node.as_usize()].name, "firing":id.get(),
+                "attempt":attempt, "phase":phase});
+            if let Command::Resolve {
+                groups,
+                restart_allowed,
+                ..
+            } = command
+            {
+                value["restart_allowed"] = json!(restart_allowed);
+                value["groups"] = groups
+                    .into_iter()
+                    .map(|group| route_group(graph, group))
+                    .collect();
+            }
+            active.push(value);
         }
     }
     let mut arrivals = vec![None; graph.edges.len()];
