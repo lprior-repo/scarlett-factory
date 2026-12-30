@@ -28,6 +28,7 @@ impl Issue {
     }
 }
 
+#[derive(Clone)]
 pub struct CheckedGraph {
     graph: Graph,
     digest: [u8; 32],

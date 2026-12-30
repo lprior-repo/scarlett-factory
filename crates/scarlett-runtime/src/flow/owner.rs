@@ -169,6 +169,18 @@ impl<P: Policy> Owner<P> {
         for run in part.local.keys().chain(part.cold.keys()).take(*remaining) {
             inputs.entry(*run).or_default();
         }
+        let fresh: Vec<_> = inputs
+            .iter()
+            .take(*remaining)
+            .filter(|(run, input)| {
+                !part.active.contains_key(run)
+                    && input.inbox.first().is_some_and(|(key, _)| key == "start")
+            })
+            .map(|(&run, _)| run)
+            .collect();
+        if !fresh.is_empty() {
+            recovery::prefetch_starts(&self.pool, part, &fresh).await?;
+        }
         let mut views = BTreeMap::<String, PolicyView>::new();
         let mut pending = Vec::new();
         for (run, input) in inputs.into_iter().take(*remaining) {

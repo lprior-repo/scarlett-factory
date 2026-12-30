@@ -62,7 +62,12 @@ pub(super) fn finish(s: &mut State, o: &mut Out) {
 }
 
 fn release_idle_scopes(s: &mut State, o: &mut Out) {
-    if !s.queue.is_empty() {
+    if !s.queue.is_empty()
+        || s.held
+            .iter()
+            .zip(&s.scope_demand)
+            .all(|(held, demand)| !held || *demand != 0)
+    {
         return;
     }
     s.scope_marks.fill(false);

@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use futures_util::TryStreamExt;
+
 use scarlett_flow::{
     CheckedGraph, Command, Event, Record, State, catch_up, check, limits, owed, replay,
 };
 use serde_json::Value;
 use sqlx::{Error, PgPool, Row};
 
-use super::{Active, ENGINE_VERSION, wire};
+use super::{Active, ENGINE_VERSION, Partition, wire};
 use crate::flow::steps::results;
 use crate::flow::store::{self, codec, group, history, reconcile, shard, types};
 use types::{Lease, StepKey};
@@ -222,6 +224,96 @@ fn started(lease: &Lease, state: &State) -> Result<Vec<StepKey>, Error> {
     Ok(keys)
 }
 
+pub(super) async fn prefetch_starts(
+    pool: &PgPool,
+    part: &mut Partition,
+    ids: &[uuid::Uuid],
+) -> Result<(), Error> {
+    let mut rows = sqlx::query(
+        "WITH fresh AS (
+             SELECT r.graph_digest, r.project_id, array_agg(r.run_id ORDER BY r.run_id) AS runs,
+                    array_agg(i.body ORDER BY r.run_id) AS inputs, s.slot
+             FROM flow.run r JOIN flow.shard s USING (shard)
+             JOIN flow.inbox i ON i.run_id=r.run_id AND i.shard=r.shard AND i.dedupe_key='start'
+             WHERE r.run_id=ANY($1) AND r.shard=$2 AND r.engine_version=$3 AND s.engine_version=$3
+               AND s.lease_no=$4 AND s.lease_owner=$5 AND s.lease_until>clock_timestamp()
+               AND $3=ANY(s.versions) AND r.status='running' AND r.execution=0
+               AND r.next_seq=0 AND r.log_bytes=0 AND i.applied_at IS NULL AND octet_length(i.body)<=$6
+               AND NOT EXISTS (SELECT 1 FROM flow.record t WHERE t.run_id=r.run_id)
+               AND NOT EXISTS (SELECT 1 FROM flow.snapshot n WHERE n.run_id=r.run_id)
+               AND NOT EXISTS (SELECT 1 FROM flow.step w WHERE w.run_id=r.run_id)
+               AND NOT EXISTS (SELECT 1 FROM flow.scope c WHERE c.run_id=r.run_id)
+               AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=r.run_id)
+             GROUP BY r.graph_digest, r.project_id, s.slot
+         )
+         SELECT f.*, g.body FROM fresh f JOIN flow.graph g ON g.digest=f.graph_digest
+         WHERE octet_length(g.body)<=$6 AND sha256(g.body)=g.digest",
+    )
+    .bind(ids)
+    .bind(part.lease.shard)
+    .bind(ENGINE_VERSION)
+    .bind(part.lease.lease_no)
+    .bind(&part.lease.owner)
+    .bind(limits::MAX_WORKFLOW_BYTES as i32)
+    .fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        let project: String = row.try_get("project_id")?;
+        if !valid_project(&project, row.try_get("slot")?) {
+            continue;
+        }
+        let Ok(graph) = checked(row.try_get("body")?) else {
+            continue;
+        };
+        let runs: Vec<uuid::Uuid> = row.try_get("runs")?;
+        let inputs: Vec<Vec<u8>> = row.try_get("inputs")?;
+        let digest: Vec<u8> = row.try_get("graph_digest")?;
+        let graphs = std::iter::repeat_n(graph, runs.len());
+        for ((run_id, input), graph) in runs.into_iter().zip(inputs).zip(graphs) {
+            let Ok(context) = start_context(&input) else {
+                continue;
+            };
+            let lease = Lease {
+                run_id,
+                shard: part.lease.shard,
+                execution: 0,
+                next_seq: 0,
+                lease_no: part.lease.lease_no,
+                owner: part.lease.owner.to_owned(),
+                digest: digest.to_owned(),
+                version: ENGINE_VERSION,
+            };
+            if part
+                .cold
+                .get(&run_id)
+                .is_some_and(|expected| *expected != lease)
+            {
+                continue;
+            }
+            part.cold.remove(&run_id);
+            part.active.insert(
+                run_id,
+                Active {
+                    lease,
+                    project: project.to_owned(),
+                    context,
+                    state: scarlett_flow::start(graph),
+                    spaces: BTreeMap::new(),
+                    records_since_snapshot: 0,
+                    bytes_since_snapshot: 0,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn valid_project(project: &str, slot: i16) -> bool {
+    !project.is_empty()
+        && project.len() <= 256
+        && !project.chars().any(char::is_control)
+        && slot == shard::for_project(project)
+}
+
 pub(super) async fn load(
     pool: &PgPool,
     lease: Lease,
@@ -255,9 +347,7 @@ pub(super) async fn load(
         .await?
         .ok_or_else(invalid)?;
         let project: String = row.try_get("project_id")?;
-        if project.is_empty() || project.len() > 256 || project.chars().any(char::is_control)
-            || row.try_get::<i16, _>("slot")? != shard::for_project(&project)
-        {
+        if !valid_project(&project, row.try_get("slot")?) {
             return Err(invalid());
         }
         let context = start_context(row.try_get("input")?)?;

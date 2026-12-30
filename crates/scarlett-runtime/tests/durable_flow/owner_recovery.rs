@@ -36,6 +36,52 @@ async fn status(pool: &PgPool, run: Uuid) -> Result<String, sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn starts_share_a_definition_without_sharing_context_or_accepting_a_broken_pin()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = "start-pins";
+    let source = "nodes: {echo: {step: noop, config: {v: '${{ params.name }}'}}}";
+    let mut inputs = Vec::new();
+    for key in ["first", "second", "third"] {
+        let run =
+            owner::start_yaml(pool, project, key, source, json!({"params":{"name":key}})).await?;
+        inputs.push((run, key));
+    }
+    let (mut driver, _) = owner_for(pool, inputs[0].0, "start-owner").await?;
+    let broken = owner::start_yaml(
+        pool,
+        project,
+        "bad",
+        "nodes: {bad: {step: noop}}",
+        json!({}),
+    )
+    .await?;
+    sqlx::query("UPDATE flow.graph SET body=convert_to('{}','UTF8') WHERE digest=(SELECT graph_digest FROM flow.run WHERE run_id=$1)")
+        .bind(broken).execute(pool).await?;
+    let after = owner::start_yaml(
+        pool,
+        project,
+        "fourth",
+        source,
+        json!({"params":{"name":"fourth"}}),
+    )
+    .await?;
+    inputs.push((after, "fourth"));
+    driver.tick().await?;
+    driver.tick().await?;
+    for (run, key) in inputs {
+        let report = owner::inspect(pool, project, run).await?;
+        assert_eq!(report["status"], "success", "{report}");
+        assert_eq!(report["result"], json!({"v":key}));
+    }
+    assert_eq!(status(pool, broken).await?, "halted");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn deleted_owed_step_halts_only_that_run_after_owner_takeover() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

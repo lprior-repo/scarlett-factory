@@ -10,7 +10,7 @@ const MAX_LIVE_BYTES: usize = MAX_PAYLOAD_BYTES * 4;
 
 #[derive(Debug, Clone)]
 enum Instr {
-    Const(Vec<u8>),
+    Const(Box<Value>, usize),
     Name(String),
     Field(String),
     Index,
@@ -57,9 +57,21 @@ impl Program {
         let mut ip = 0usize;
         while ip < self.ops.len() {
             match &self.ops[ip] {
-                Instr::Const(bytes) => {
-                    let value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?
+                Instr::Const(value, size) => {
+                    let next = live_bytes.saturating_add(*size);
+                    if next > MAX_LIVE_BYTES {
+                        return Err("expression live value limit exceeded".into());
+                    }
+                    if let Some(Instr::Binary(op)) = self.ops.get(ip + 1) {
+                        let a = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                        let result = binary(op, &a, value)?;
+                        push_checked(&mut stack, &mut sizes, result, &mut live_bytes)?;
+                        ip += 1;
+                    } else {
+                        stack.push(value.as_ref().to_owned());
+                        sizes.push(*size);
+                        live_bytes = next;
+                    }
                 }
                 Instr::Name(n) => {
                     if let Some(Instr::Field(field)) = self.ops.get(ip + 1) {
@@ -110,7 +122,7 @@ impl Program {
                 Instr::Binary(op) => {
                     let b = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     let a = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
-                    push_checked(&mut stack, &mut sizes, binary(op, a, b)?, &mut live_bytes)?;
+                    push_checked(&mut stack, &mut sizes, binary(op, &a, &b)?, &mut live_bytes)?;
                 }
                 Instr::Call(name, n) => {
                     if *n > stack.len() {
@@ -211,10 +223,7 @@ fn json_size(value: &Value) -> Result<usize, String> {
         Value::Null => Some(4),
         Value::Bool(true) => Some(4),
         Value::Bool(false) => Some(5),
-        Value::Number(number) => number
-            .as_i64()
-            .map(decimal_len_i64)
-            .or_else(|| number.as_u64().map(decimal_len_u64)),
+        Value::Number(number) => Some(number.as_str().len()),
         Value::String(text) if text.is_empty() => Some(2),
         _ => None,
     };
@@ -227,19 +236,6 @@ fn json_size(value: &Value) -> Result<usize, String> {
     };
     serde_json::to_writer(&mut writer, value).map_err(|error| error.to_string())?;
     Ok(writer.count)
-}
-
-fn decimal_len_i64(value: i64) -> usize {
-    decimal_len_u64(value.unsigned_abs()) + usize::from(value < 0)
-}
-
-fn decimal_len_u64(mut value: u64) -> usize {
-    let mut len = 1;
-    while value >= 10 {
-        value /= 10;
-        len += 1;
-    }
-    len
 }
 
 fn bounded_result(value: Value, size: usize) -> Result<Value, String> {
@@ -423,13 +419,13 @@ fn pop_checked(
     Ok(value)
 }
 
-fn binary(op: &str, a: Value, b: Value) -> Result<Value, String> {
+fn binary(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
     match op {
-        "==" => Ok(Value::Bool(eval::exact_equal(&a, &b))),
-        "!=" => Ok(Value::Bool(!eval::exact_equal(&a, &b))),
-        "+" => eval::add(&a, &b),
-        "-" | "*" | "/" | "%" => eval::arithmetic(op, &a, &b),
-        "<" | "<=" | ">" | ">=" => eval::compare(op, &a, &b),
+        "==" => Ok(Value::Bool(eval::exact_equal(a, b))),
+        "!=" => Ok(Value::Bool(!eval::exact_equal(a, b))),
+        "+" => eval::add(a, b),
+        "-" | "*" | "/" | "%" => eval::arithmetic(op, a, b),
+        "<" | "<=" | ">" | ">=" => eval::compare(op, a, b),
         _ => Err(format!("unknown binary operator {op}")),
     }
 }
@@ -461,8 +457,9 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
     }
     match e {
         Expr::Literal(v) => {
-            let bytes = serde_json::to_vec(v).map_err(|error| error.to_string())?;
-            push(ops, Instr::Const(bytes));
+            let mut size = CountingWriter { count: 0, limit: usize::MAX };
+            serde_json::to_writer(&mut size, v).map_err(|error| error.to_string())?;
+            push(ops, Instr::Const(Box::new(v.to_owned()), size.count));
             Ok(())
         }
         Expr::Name(n) => {
