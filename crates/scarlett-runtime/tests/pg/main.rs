@@ -10,6 +10,7 @@ mod factory_dispatch_loop;
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]
 mod factory_schema;
+mod formal_invariants;
 mod funded_controller_spend;
 mod memory_settings;
 mod notification_receipt;

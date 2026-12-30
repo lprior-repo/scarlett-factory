@@ -30,6 +30,74 @@ CREATE TABLE IF NOT EXISTS factory_work_item_attempt_archive (
             OR (outcome = 'exhausted-budget' AND terminal_reason = 'budget-exhausted'))
 );
 
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'factory_work_item_attempt_archive'::regclass
+          AND conname = 'factory_work_item_attempt_archive_time_order_check'
+    ) THEN
+        ALTER TABLE factory_work_item_attempt_archive
+            ADD CONSTRAINT factory_work_item_attempt_archive_time_order_check
+            CHECK ((outcome = 'retrying' AND available_at >= retired_at)
+                OR (outcome IN ('exhausted-generation', 'exhausted-budget')
+                    AND available_at <= retired_at));
+    END IF;
+END
+$migration$;
+
+CREATE OR REPLACE FUNCTION factory_work_item_attempt_archive_reject_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $function$
+BEGIN
+    RAISE EXCEPTION 'factory_work_item_attempt_archive is append-only'
+        USING ERRCODE = '23514';
+END
+$function$;
+
+DROP TRIGGER IF EXISTS factory_work_item_attempt_archive_reject_mutation
+    ON factory_work_item_attempt_archive;
+
+CREATE TRIGGER factory_work_item_attempt_archive_reject_mutation
+    BEFORE UPDATE OR DELETE ON factory_work_item_attempt_archive
+    FOR EACH ROW
+    EXECUTE FUNCTION factory_work_item_attempt_archive_reject_mutation();
+
+CREATE OR REPLACE FUNCTION factory_attempt_archive_terminal_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $function$
+BEGIN
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(NEW.pending_start_id::text, 0)
+    );
+
+    IF EXISTS (
+        SELECT 1
+        FROM factory_work_item_attempt_archive
+        WHERE pending_start_id = NEW.pending_start_id
+          AND outcome IN ('exhausted-generation', 'exhausted-budget')
+    ) THEN
+        RAISE EXCEPTION
+            'pending start % already reached an absorbing terminal outcome',
+            NEW.pending_start_id
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NEW;
+END
+$function$;
+
+DROP TRIGGER IF EXISTS factory_attempt_archive_terminal_guard
+    ON factory_work_item_attempt_archive;
+
+CREATE TRIGGER factory_attempt_archive_terminal_guard
+    BEFORE INSERT ON factory_work_item_attempt_archive
+    FOR EACH ROW
+    EXECUTE FUNCTION factory_attempt_archive_terminal_guard();
+
 CREATE INDEX IF NOT EXISTS factory_work_item_attempt_archive_scope_idx
     ON factory_work_item_attempt_archive
        (org_id, factory_project_id, work_item_id, retired_at);

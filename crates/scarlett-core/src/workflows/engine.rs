@@ -59,11 +59,6 @@ pub fn validate_graph(graph: &[Value]) -> Result<(), String> {
             &mut leaves,
         )?;
     }
-    if leaves > MAX_LEAVES {
-        return Err(format!(
-            "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
-        ));
-    }
     Ok(())
 }
 
@@ -110,11 +105,16 @@ fn validate_entry<'a>(
             ));
         }
     }
+    if kind != "parallel" {
+        if *leaves >= MAX_LEAVES {
+            return Err(format!(
+                "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
+            ));
+        }
+        *leaves += 1;
+    }
     match kind {
         "mapping" => {
-            if !top_level {
-                return Err(format!("{path}: mappings must be top-level."));
-            }
             let raw = object
                 .get("mapConfig")
                 .and_then(Value::as_str)
@@ -124,12 +124,6 @@ fn validate_entry<'a>(
             if !parsed.is_object() {
                 return Err(format!("{path}.mapConfig must be a JSON object."));
             }
-            *leaves = leaves
-                .checked_add(1)
-                .filter(|count| *count <= MAX_LEAVES)
-                .ok_or_else(|| {
-                    format!("Scarlett workflow graph may contain at most {MAX_LEAVES} leaves.")
-                })?;
         }
         "sleep" => {
             let duration = object
@@ -137,12 +131,6 @@ fn validate_entry<'a>(
                 .and_then(Value::as_f64)
                 .ok_or_else(|| format!("{path}.duration must be a finite non-negative number."))?;
             timer_duration_from_ms(duration).map_err(|e| format!("{path}.duration: {e}"))?;
-            *leaves = leaves
-                .checked_add(1)
-                .filter(|count| *count <= MAX_LEAVES)
-                .ok_or_else(|| {
-                    format!("Scarlett workflow graph may contain at most {MAX_LEAVES} leaves.")
-                })?;
         }
         "sleepUntil" => {
             let date = object
@@ -151,9 +139,6 @@ fn validate_entry<'a>(
                 .ok_or_else(|| format!("{path}.date must be an RFC3339 timestamp."))?;
             chrono::DateTime::parse_from_rfc3339(date)
                 .map_err(|_| format!("{path}.date must be an RFC3339 timestamp."))?;
-            *leaves = leaves
-                .checked_add(1)
-                .ok_or_else(|| "Leaf count overflow.".to_owned())?;
         }
         "parallel" => {
             let steps = object
@@ -236,5 +221,35 @@ fn canonical(value: &Value) -> Value {
         }
         Value::Array(values) => Value::Array(values.iter().map(canonical).collect()),
         _ => value.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Engine, MAX_LEAVES, admit};
+    use serde_json::json;
+
+    #[test]
+    fn parallel_timers_share_the_leaf_limit_before_date_parsing() {
+        let steps: Vec<_> = (0..MAX_LEAVES - 2)
+            .map(|i| json!({"type":"sleepUntil","id":format!("date-{i}"),"date":"2030-01-01T00:00:00Z"}))
+            .collect();
+        let mut definition = json!({
+            "metadata":{"scarlettEngine":"scarlett-v1"},
+            "graph":[
+                {"type":"mapping","id":"data","mapConfig":"{}"},
+                {"type":"sleep","id":"short","duration":1},
+                {"type":"parallel","steps":steps}
+            ]
+        });
+        assert_eq!(admit(&definition), Ok(Engine::ScarlettV1));
+        let excess = json!({"type":"sleepUntil","id":"excess","date":"invalid"});
+        definition["graph"][2]["steps"].as_array_mut().expect("parallel steps").push(excess);
+        assert_eq!(
+            admit(&definition),
+            Err(format!("Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."))
+        );
+        definition["graph"][2]["steps"][MAX_LEAVES - 2]["date"] = json!("2030-01-01T00:00:00Z");
+        assert!(admit(&definition).is_err());
     }
 }
