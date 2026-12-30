@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS flow.record (
     PRIMARY KEY (run_id, execution, first_seq)
 );
 
+ALTER TABLE flow.record
+    ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0);
+
+CREATE INDEX IF NOT EXISTS record_cost ON flow.record (run_id) WHERE reserved_microusd > 0;
+
 CREATE TABLE IF NOT EXISTS flow.snapshot (
     run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
     execution integer NOT NULL CHECK (execution >= 0),
@@ -245,3 +250,6 @@ CREATE TABLE IF NOT EXISTS flow.budget (
     ceiling bigint NOT NULL CHECK (ceiling >= 0),
     reserved bigint NOT NULL DEFAULT 0 CHECK (reserved >= 0 AND reserved <= ceiling)
 );
+
+ALTER TABLE flow.budget
+    ADD COLUMN IF NOT EXISTS spent bigint NOT NULL DEFAULT 0 CHECK (spent >= 0 AND spent <= ceiling - reserved);

@@ -226,10 +226,15 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
     }
     let mut restart_runs = Vec::new();
     let mut restart_bodies = Vec::new();
+    let mut charges = Vec::with_capacity(batch.len());
     let mut rec_body = Vec::with_capacity(batch.len());
     let mut rec_counts = Vec::with_capacity(batch.len());
     let mut total_bytes = Vec::with_capacity(batch.len());
     for (index, (lease, save)) in batch.iter().enumerate() {
+        if save.reserve < 0 {
+            return Err(invalid("negative budget reserve"));
+        }
+        charges.push(save.reserve);
         if let Some(body) = &save.restart {
             if lease.execution >= MAX_EXECUTIONS - 1 {
                 return Err(invalid("execution limit exceeded"));
@@ -291,9 +296,9 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
              SELECT v.*, v.run_id = ANY($12::uuid[]) AS restarting
              FROM unnest($1::uuid[], $2::integer[], $3::integer[], $4::smallint[],
                          $5::bytea[], $6::bigint[], $7::bigint[], $8::integer[],
-                         $9::bytea[], $10::text[], $11::bytea[])
+                         $9::bytea[], $10::text[], $11::bytea[], $13::bigint[])
                 AS v(run_id, execution, engine_version, shard, digest, old_seq,
-                     log_bytes, record_count, record_body, status, result)
+                     log_bytes, record_count, record_body, status, result, charge)
          ), updated AS (
              UPDATE flow.run AS r
              SET execution = CASE WHEN i.restarting THEN i.execution + 1 ELSE i.execution END,
@@ -308,8 +313,8 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
                AND r.graph_digest = i.digest AND r.status = 'running' AND r.next_seq = i.old_seq
              RETURNING r.run_id
          )
-         INSERT INTO flow.record (run_id, execution, first_seq, count, body)
-         SELECT i.run_id, i.execution, i.old_seq, i.record_count, i.record_body
+         INSERT INTO flow.record (run_id, execution, first_seq, count, body, reserved_microusd)
+         SELECT i.run_id, i.execution, i.old_seq, i.record_count, i.record_body, i.charge
          FROM input i JOIN updated u ON u.run_id = i.run_id",
     )
     .bind(&run_ids)
@@ -324,6 +329,7 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
     .bind(&statuses)
     .bind(&results)
     .bind(&restart_runs)
+    .bind(&charges)
     .execute(&mut *tx)
     .await?;
     if updates.rows_affected() != batch.len() as u64 {
@@ -335,7 +341,7 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
     if !restart_runs.is_empty() {
         enqueue_restarts(&mut tx, &restart_runs, &restart_bodies).await?;
     }
-    if !super::budget::reserve_batch(&mut tx, batch).await? {
+    if !super::budget::reserve_batch(&mut tx, &run_ids, &charges, &terminal).await? {
         tx.rollback().await?;
         return Err(invalid("budget_conflict"));
     }

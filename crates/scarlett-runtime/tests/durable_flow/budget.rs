@@ -70,6 +70,47 @@ async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Er
 }
 
 #[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn terminal_settlement_is_logged_once_and_preserves_other_reservations() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "settlement";
+    let slot = shard::for_project(project);
+    let id = shard::provision(pool, 1).await?[slot as usize];
+    sqlx::query("INSERT INTO flow.budget (project_id,ceiling,reserved) VALUES ($1,20,5)")
+        .bind(project).execute(pool).await?;
+    let lease = shard::claim(pool, id, "owner", &[1], 30_000).await?.ok_or(sqlx::Error::RowNotFound)?;
+    let run = runs::start_versioned(pool, project, "paid", "{}", b"{}", 1, "{}", None).await?;
+    let first = view(pool, &lease, run).await?;
+    let mut save = save_for(message(pool, &lease, run).await?, 7);
+    save.steps.clear();
+    assert!(turn::save(pool, &first, &save).await?);
+    assert!(!turn::save(pool, &first, &save).await?);
+    let balances = || sqlx::query_as::<_, (i64, i64)>(
+        "SELECT reserved, spent FROM flow.budget WHERE project_id = $1"
+    ).bind(project).fetch_one(pool);
+    assert_eq!(balances().await?, (12, 0));
+    let last = view(pool, &lease, run).await?;
+    save.applied.clear();
+    save.records[0].body = r#"{"event":"finished"}"#.into();
+    save.finish = Some(("success".into(), "{}".into()));
+    save.reserve = 9;
+    assert!(matches!(turn::save(pool, &last, &save).await,
+        Err(sqlx::Error::Protocol(reason)) if reason == "budget_conflict"));
+    assert_eq!(balances().await?, (12, 0));
+    save.reserve = 3;
+    assert!(turn::save(pool, &last, &save).await?);
+    assert!(!turn::save(pool, &last, &save).await?);
+    assert_eq!(balances().await?, (5, 10));
+    assert_eq!(budget::remaining(pool, project).await?, Some(5));
+    let logged: Vec<i64> = sqlx::query_scalar(
+        "SELECT reserved_microusd FROM flow.record WHERE run_id = $1 ORDER BY first_seq"
+    ).bind(run).fetch_all(pool).await?;
+    assert_eq!(logged, [7, 3]);
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore]
 async fn concurrent_turns_race_for_last_allowance_and_loser_rolls_back() -> Result<(), sqlx::Error>
 {
