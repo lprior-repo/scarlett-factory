@@ -319,6 +319,22 @@ pub(super) fn inbox(
     } else if let Some(value) = key.strip_prefix("child:") {
         child(value, body)?;
         None
+    } else if let Some(value) = key.strip_prefix("external:recheck:") {
+        let (version, request) = component(value)?;
+        let (firing, attempt): (FiringId, u32) = canonical(body)?;
+        if request.is_empty()
+            || request.len() > 256
+            || request.chars().any(char::is_control)
+            || firing.get() == 0
+            || attempt == 0
+            || version > execution
+        {
+            return Err(invalid());
+        }
+        if version == execution {
+            ready.recheck.insert((firing, attempt));
+        }
+        None
     } else {
         let (kind, value) = key.split_once(':').ok_or_else(invalid)?;
         let value = if kind == "external" {

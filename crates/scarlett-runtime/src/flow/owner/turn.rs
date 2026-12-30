@@ -64,6 +64,7 @@ pub(super) fn prepare(
         running: BTreeSet::new(),
     };
     let mut inputs = ready.events.into_iter().peekable();
+    let mut recheck = ready.recheck.into_iter();
     let mut out = Out::default();
     loop {
         let incoming_stop = matches!(inputs.peek(), Some(Event::Cancel(_) | Event::Kill(_)));
@@ -76,6 +77,17 @@ pub(super) fn prepare(
             Some(event) => event,
             None if active.state.finished() => break,
             None => {
+                if let Some((id, attempt)) = recheck.next() {
+                    let firing = Some(id);
+                    if active.state.awaits_decision(&Event::Admitted {
+                        firing,
+                        attempt,
+                        decision: Admission::Admit,
+                    }) {
+                        turn.command(&mut active, Command::Admit { firing, attempt })?;
+                    }
+                    continue;
+                }
                 turn.dispatch(&active)?;
                 let Some(event) = turn.replies.pop_front() else {
                     break;

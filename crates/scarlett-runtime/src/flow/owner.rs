@@ -11,7 +11,8 @@ use super::store::{
     budget, group, inbox,
     observability::Counters,
     runs, shard, timers,
-    types::{Lease, Message, Save, ShardLease, StepKey},
+    types::{Lease, Message, Save, Scope, ShardLease, StepKey},
+    workspaces,
 };
 
 mod api;
@@ -44,6 +45,7 @@ pub(super) struct Active {
 #[derive(Default)]
 pub(super) struct Ready {
     pub events: Vec<Event>,
+    pub recheck: BTreeSet<(FiringId, u32)>,
     pub applied: Vec<i64>,
     pub completed: Vec<(StepKey, i64)>,
     pub fired: Vec<(i64, i32, String)>,
@@ -208,10 +210,17 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
-            if ready.events.is_empty() {
+            if ready.events.is_empty() && ready.recheck.is_empty() {
                 part.local.remove(&run);
                 if ready.applied.is_empty()
-                    || acknowledge(&self.pool, &part.lease, &active.lease, &ready.applied).await?
+                    || acknowledge(
+                        &self.pool,
+                        &part.lease,
+                        &active.lease,
+                        &ready.applied,
+                        Vec::new(),
+                    )
+                    .await?
                 {
                     part.active.insert(run, active);
                 }
@@ -241,6 +250,7 @@ impl<P: Policy> Owner<P> {
                         &part.lease,
                         &item.active.lease,
                         &item.save.applied,
+                        item.save.scopes,
                     )
                     .await?
                     {
@@ -495,6 +505,7 @@ async fn acknowledge(
     authority: &ShardLease,
     lease: &Lease,
     ids: &[i64],
+    scopes: Vec<Scope>,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     if !shard::fence(&mut tx, authority).await? {
@@ -520,7 +531,10 @@ async fn acknowledge(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    if count != ids.len() as u64 || !shard::fence(&mut tx, authority).await? {
+    if count != ids.len() as u64
+        || (!scopes.is_empty() && !workspaces::reserve_pending(&mut tx, lease, scopes).await?)
+        || !shard::fence(&mut tx, authority).await?
+    {
         tx.rollback().await?;
         return Ok(false);
     }

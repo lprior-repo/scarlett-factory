@@ -61,6 +61,20 @@ async fn enqueue_acquisition(
     super::inbox::enqueue_locked(tx, run_id, &key, &body).await
 }
 
+#[cfg(feature = "flow-engine")]
+pub(in crate::flow) async fn reserve_pending(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &super::types::Lease,
+    scopes: Vec<super::types::Scope>,
+) -> Result<bool, sqlx::Error> {
+    let save = super::types::Save { scopes, ..Default::default() };
+    match super::effects::write(tx, lease, &save).await {
+        Ok(()) => Ok(true),
+        Err(sqlx::Error::Protocol(reason)) if reason == "scope acquisition conflict" => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn claim(
     pool: &PgPool,
     queue: &str,

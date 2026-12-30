@@ -39,15 +39,18 @@ pub(crate) enum Command {
     },
     Answer {
         #[command(flatten)]
-        target: Run,
-        #[arg(long)]
-        execution: i32,
-        #[arg(long)]
-        firing: i64,
-        #[arg(long)]
-        attempt: i32,
+        step: Attempt,
         #[arg(long)]
         value: PathBuf,
+    },
+    #[command(
+        about = "Ask the owner to reconsider a pending admission against current policy and funds"
+    )]
+    Recheck {
+        #[command(flatten)]
+        step: Attempt,
+        #[arg(long)]
+        request_id: String,
     },
     Cancel(Control),
     Kill(Control),
@@ -91,6 +94,29 @@ pub(crate) struct Run {
     project: String,
     #[arg(long)]
     run: Uuid,
+}
+
+#[derive(Args)]
+pub(crate) struct Attempt {
+    #[command(flatten)]
+    target: Run,
+    #[arg(long)]
+    execution: i32,
+    #[arg(long)]
+    firing: i64,
+    #[arg(long)]
+    attempt: i32,
+}
+
+impl Attempt {
+    fn key(&self) -> StepKey {
+        StepKey {
+            run_id: self.target.run,
+            execution: self.execution,
+            firing: self.firing,
+            attempt: self.attempt,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -139,23 +165,22 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 .await
                 .map_err(failed)
         }
-        Command::Answer {
-            target,
-            execution,
-            firing,
-            attempt,
-            value,
-        } => {
-            let key = StepKey {
-                run_id: target.run,
-                execution,
-                firing,
-                attempt,
-            };
+        Command::Recheck { step, request_id } => {
+            let accepted = owner::recheck(
+                &connect().await?,
+                &step.target.project,
+                step.key(),
+                &request_id,
+            )
+            .await
+            .map_err(failed)?;
+            Ok(json!({"accepted": accepted}))
+        }
+        Command::Answer { step, value } => {
             let accepted = owner::answer(
                 &connect().await?,
-                &target.project,
-                key,
+                &step.target.project,
+                step.key(),
                 read_value(&value).await?,
             )
             .await

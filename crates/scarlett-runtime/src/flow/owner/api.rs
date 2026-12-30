@@ -350,6 +350,57 @@ async fn already_queued(
     Ok(false)
 }
 
+pub async fn recheck(
+    pool: &PgPool,
+    project: &str,
+    key: StepKey,
+    request_id: &str,
+) -> Result<bool, sqlx::Error> {
+    if !valid_name(project) || !valid_name(request_id) {
+        return Err(invalid("invalid review identity"));
+    }
+    let (Ok(firing), Ok(attempt)) = (u32::try_from(key.firing), u32::try_from(key.attempt)) else {
+        return Ok(false);
+    };
+    let firing = FiringId::new(firing);
+    let Some((execution, seq, state)) = decision_state(pool, project, key.run_id).await? else {
+        return Ok(false);
+    };
+    if execution != key.execution
+        || !state.awaits_decision(&Event::Admitted {
+            firing: Some(firing),
+            attempt,
+            decision: Admission::Admit,
+        })
+    {
+        return Ok(false);
+    }
+    let label = format!("external:recheck:{execution}:{request_id}");
+    let body =
+        serde_json::to_string(&(firing, attempt)).map_err(|_| invalid("invalid review key"))?;
+    let sent = sqlx::query(
+        "WITH live AS (
+            SELECT shard,run_id FROM flow.run
+            WHERE project_id=$1 AND run_id=$2 AND execution=$3 AND next_seq=$4
+              AND status='running' AND engine_version=$5 AND shard>=64 FOR SHARE
+         ), sent AS (
+            INSERT INTO flow.inbox(shard,run_id,dedupe_key,body)
+            SELECT shard,run_id,$6,$7 FROM live ON CONFLICT (run_id,dedupe_key) DO NOTHING
+            RETURNING shard
+         ) SELECT pg_notify('scarlett_flow',shard::text) FROM sent",
+    )
+    .bind(project)
+    .bind(key.run_id)
+    .bind(execution)
+    .bind(seq)
+    .bind(ENGINE_VERSION)
+    .bind(label)
+    .bind(codec::pack(&body)?)
+    .fetch_optional(pool)
+    .await?;
+    Ok(sent.is_some())
+}
+
 pub async fn control(
     pool: &PgPool,
     project: &str,

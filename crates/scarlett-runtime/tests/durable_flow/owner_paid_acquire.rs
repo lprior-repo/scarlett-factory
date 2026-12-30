@@ -32,6 +32,54 @@ async fn driver(pool: &PgPool, run: Uuid, name: &str) -> Result<(Driver, i16), s
 
 #[tokio::test]
 #[ignore]
+async fn recheck_waits_for_shared_workspace_before_charging_the_project() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = "delayed";
+    let run = owner::start_yaml(pool, project, "fund", "nodes: {agent: {step: model, config: {prompt: answer}, next: verify}, verify: {run: 'exit 0'}}", json!({})).await?;
+    let (mut first, shard) = driver(pool, run, "delayed-a").await?;
+    first.tick().await?;
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+        .bind(project)
+        .bind(PRICE)
+        .execute(pool)
+        .await?;
+    let key = scarlett_runtime::flow::store::types::StepKey {
+        run_id: run,
+        execution: 0,
+        firing: 1,
+        attempt: 1,
+    };
+    assert!(owner::recheck(pool, project, key, "funded").await?);
+    first.tick().await?;
+    let reserved: i64 = sqlx::query_scalar("SELECT reserved FROM flow.budget WHERE project_id=$1")
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(reserved, 0);
+    super::expire(pool, shard).await?;
+    let (mut second, _) = driver(pool, run, "delayed-b").await?;
+    let root = tempfile::tempdir()?;
+    let spaces = Workspaces::new(
+        pool.to_owned(),
+        "pin".into(),
+        "pin-owner".into(),
+        root.path().to_owned(),
+        None,
+    )
+    .await?;
+    spaces.heartbeat().await?;
+    assert!(spaces.tick().await?);
+    second.tick().await?;
+    let result: (String,i64) = sqlx::query_as("SELECT s.machine,b.reserved FROM flow.step s JOIN flow.run r USING(run_id) JOIN flow.budget b USING(project_id) WHERE s.run_id=$1 AND s.queue='model'")
+        .bind(run).fetch_one(pool).await?;
+    assert_eq!(result, ("pin".into(), PRICE));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn paid_scope_acquire_survives_owner_takeover_with_one_machine_pin_and_reservation() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

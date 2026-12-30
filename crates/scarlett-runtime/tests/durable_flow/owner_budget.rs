@@ -1,6 +1,7 @@
 #![cfg(feature = "flow-engine")]
 
 use scarlett_runtime::flow::owner::{self, Owner, StandardPolicy};
+use scarlett_runtime::flow::store::types::StepKey;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -29,6 +30,113 @@ async fn driver(
     );
     assert!(owner.claim(shard).await?);
     Ok((owner, shard))
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn rechecking_a_wait_does_not_grant_funds_or_dispatch_an_attempt_twice() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = "review-money";
+    let run = owner::start_yaml(
+        pool,
+        project,
+        "first",
+        "nodes: {agent: {step: model, config: {prompt: score}}}",
+        json!({}),
+    )
+    .await?;
+    let (mut first, shard) = driver(pool, run, "before").await?;
+    first.tick().await?;
+    let key = StepKey {
+        run_id: run,
+        execution: 0,
+        firing: 1,
+        attempt: 1,
+    };
+    assert!(!owner::recheck(pool, "other", key, "wrong").await?);
+    assert!(
+        !owner::recheck(
+            pool,
+            project,
+            StepKey {
+                execution: 1,
+                ..key
+            },
+            "wrong"
+        )
+        .await?
+    );
+    assert!(!owner::recheck(pool, project, StepKey { attempt: 2, ..key }, "wrong").await?);
+    assert!(owner::recheck(pool, project, key, "out").await?);
+    first.tick().await?;
+    assert_eq!(
+        owner::inspect(pool, project, run).await?["active"][0]["phase"],
+        "admission"
+    );
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+        .bind(project)
+        .bind(2 * MODEL_COST)
+        .execute(pool)
+        .await?;
+    assert!(!owner::recheck(pool, project, key, "out").await?);
+    assert!(owner::recheck(pool, project, key, "funded").await?);
+    assert!(owner::recheck(pool, project, key, "parallel").await?);
+    super::expire(pool, shard).await?;
+    let (mut second, _) = driver(pool, run, "after").await?;
+    second.tick().await?;
+    assert!(!owner::recheck(pool, project, key, "late").await?);
+    let result: (i64,i64,i64) = sqlx::query_as(
+        "SELECT reserved, (SELECT count(*) FROM flow.step WHERE run_id=$2 AND queue='model' AND state='queued'),
+                (SELECT count(*) FROM flow.inbox WHERE run_id=$2 AND applied_at IS NULL)
+         FROM flow.budget WHERE project_id=$1")
+        .bind(project).bind(run).fetch_one(pool).await?;
+    assert_eq!(result, (MODEL_COST, 1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn stopped_admissions_cannot_be_revived_by_a_queued_review() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = "withdrawn";
+    let run = owner::start_yaml(
+        pool,
+        project,
+        "stop",
+        "nodes: {agent: {step: model, config: {prompt: review}}}",
+        json!({}),
+    )
+    .await?;
+    let (mut owner, _) = driver(pool, run, "stop").await?;
+    owner.tick().await?;
+    let key = StepKey {
+        run_id: run,
+        execution: 0,
+        firing: 1,
+        attempt: 1,
+    };
+    assert!(owner::recheck(pool, project, key, "funded").await?);
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+        .bind(project)
+        .bind(MODEL_COST)
+        .execute(pool)
+        .await?;
+    let stop = scarlett_flow::Event::Cancel(scarlett_flow::engine::Target::Root);
+    assert!(owner::control(pool, project, run, "cancel", &stop).await?);
+    owner.tick().await?;
+    let result: (String, i64, i64) = sqlx::query_as(
+        "SELECT r.status, b.reserved + b.spent, (SELECT count(*) FROM flow.step WHERE run_id=$1)
+         FROM flow.run r JOIN flow.budget b USING (project_id) WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(result, ("cancelled".to_owned(), 0, 0));
+    Ok(())
 }
 
 #[tokio::test]
