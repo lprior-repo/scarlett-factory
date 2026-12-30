@@ -107,3 +107,100 @@ async fn unsupported_version_while_lease_active_starts_after_dual_version_takeov
     assert_eq!(rows, 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn same_project_slot_has_independent_version_owners() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "versioned-project";
+    let slot = shard::for_project(project) as usize;
+    let (v1, v2, again) = tokio::try_join!(
+        shard::provision(pool, 1),
+        shard::provision(pool, 2),
+        shard::provision(pool, 1),
+    )?;
+    assert_eq!(v1, again);
+    assert_eq!(v1.len(), 64);
+    assert_eq!(v2.len(), 64);
+    assert!(v1.iter().chain(&v2).all(|&id| id >= 64));
+    assert!(v1.iter().all(|id| !v2.contains(id)));
+    let first = shard::claim(pool, v1[slot], "v1", &[1], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("v1 owner missing".into()))?;
+    let second = shard::claim(pool, v2[slot], "v2", &[2], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("v2 owner missing".into()))?;
+    let graph = super::pack("{}");
+    let one = runs::start_versioned(pool, project, "a", "{}", &graph, 1, "{}", None).await?;
+    let two = runs::start_versioned(pool, project, "b", "{}", &graph, 2, "{}", None).await?;
+    let duplicate = runs::start_versioned(pool, project, "a", "{}", &graph, 1, "{}", None).await?;
+    assert_eq!(one, duplicate);
+    let one_live = shard::live(pool, &first).await?;
+    let two_live = shard::live(pool, &second).await?;
+    assert_eq!(one_live.len(), 1);
+    assert_eq!(two_live.len(), 1);
+    assert_eq!((one_live[0].run_id, one_live[0].version), (one, 1));
+    assert_eq!((two_live[0].run_id, two_live[0].version), (two, 2));
+    let legacy = runs::start(pool, project, "legacy", "{}", 1, "{}", None).await?;
+    let legacy_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(legacy)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(legacy_shard, slot as i16);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn dedicated_shard_rejects_unsupported_engine_even_when_empty() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "version-guard";
+    let id = shard::provision(pool, 2).await?[shard::for_project(project) as usize];
+    assert!(shard::claim(pool, id, "v1", &[1], 30_000).await?.is_none());
+    let graph = super::pack("{}");
+    let run = runs::start_versioned(pool, project, "run", "{}", &graph, 2, "{}", None).await?;
+    assert!(shard::claim(pool, id, "v1", &[1], 30_000).await?.is_none());
+    let owner = shard::claim(pool, id, "v2", &[2], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("v2 owner missing".into()))?;
+    assert!(runs::view(pool, &owner, run).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn dedicated_takeover_recovers_every_stale_local_batch() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let graph = super::pack("{}");
+    let run = runs::start_versioned(pool, "takeover", "run", "{}", &graph, 3, "{}", None).await?;
+    let old = super::lease(pool, run, "old").await?;
+    sqlx::query(
+        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat,
+                                body, state, local_lease, claim_no, claimed_by)
+         SELECT $1, 0, n, 0, $2, 'local', 'safe', $3, 'running', $4, 1, 'old'
+         FROM generate_series(1, 513) AS steps(n)",
+    )
+    .bind(run)
+    .bind(old.shard)
+    .bind(&graph)
+    .bind(old.lease_no)
+    .execute(pool)
+    .await?;
+    super::expire(pool, old.shard).await?;
+    let replacement = shard::claim(pool, old.shard, "new", &[3], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("new owner missing".into()))?;
+    assert_eq!(replacement.lease_no, old.lease_no + 1);
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.step
+         WHERE run_id = $1 AND state = 'queued' AND local_lease IS NULL AND claimed_by IS NULL",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(queued, 513);
+    Ok(())
+}

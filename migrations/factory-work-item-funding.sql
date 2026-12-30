@@ -109,8 +109,6 @@ BEGIN
                 USING ERRCODE = '23514';
         END IF;
 
-        -- Settlement annotations may arrive after the charge, but the economic
-        -- facts, identity, and any future unclassified fields are immutable.
         IF (to_jsonb(NEW) - ARRAY['settled_reason','provider_requests','cost_checked_at','updated_at'])
            IS DISTINCT FROM
            (to_jsonb(OLD) - ARRAY['settled_reason','provider_requests','cost_checked_at','updated_at']) THEN

@@ -30,7 +30,7 @@ pub(super) async fn apply(
             if key.run_id != lease.run_id || key.execution != lease.execution {
                 return Err(invalid("completion run mismatch"));
             }
-            if *claim_no <= 0 {
+            if *claim_no < 0 || (*claim_no == 0 && lease.shard < 64) {
                 return Err(invalid("invalid completion claim"));
             }
             let identity = (key.run_id, key.execution, key.firing, key.attempt);

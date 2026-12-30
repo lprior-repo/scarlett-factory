@@ -114,6 +114,7 @@ pub struct Save {
     pub scopes: Vec<Scope>,
     pub signals: Vec<(i64, i32, String)>,
     pub finish: Option<(String, String)>,
+    pub restart: Option<String>,
     pub reserve: i64,
     pub snapshot: Option<Vec<u8>>,
     pub local: Vec<(i64, i32)>,

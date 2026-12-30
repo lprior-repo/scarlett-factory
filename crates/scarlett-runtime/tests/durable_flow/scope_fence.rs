@@ -83,16 +83,20 @@ async fn expired_pinned_release_fences_stale_worker_before_and_after_replacement
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     assert_eq!(release.sandbox_ref.as_deref(), Some("sandbox://pinned"));
+    assert_eq!(release.instance, acquire.instance);
+    assert!(workspaces::current(pool, &release).await?);
     sqlx::query(
         "UPDATE flow.scope SET claim_until = clock_timestamp() - interval '1 second'
-         WHERE run_id = $1 AND execution = $2 AND scope = $3",
+         WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4",
     )
     .bind(run_id)
     .bind(release.execution)
     .bind(release.scope)
+    .bind(release.instance)
     .execute(pool)
     .await?;
 
+    assert!(!workspaces::current(pool, &release).await?);
     assert!(!workspaces::renew(pool, &release, 30_000).await?);
     assert!(!workspaces::complete(pool, &release, None).await?);
     assert!(
@@ -105,7 +109,10 @@ async fn expired_pinned_release_fences_stale_worker_before_and_after_replacement
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     assert_eq!(replacement.claim_no, release.claim_no + 1);
+    assert_eq!(replacement.instance, release.instance);
+    assert!(workspaces::renew(pool, &replacement, 30_000).await?);
     assert_eq!(replacement.machine, "machine-a");
+    assert!(!workspaces::current(pool, &release).await?);
     assert!(!workspaces::renew(pool, &release, 30_000).await?);
     assert!(!workspaces::complete(pool, &release, None).await?);
     assert!(workspaces::complete(pool, &replacement, None).await?);
@@ -117,11 +124,12 @@ async fn expired_pinned_release_fences_stale_worker_before_and_after_replacement
 
     let row = sqlx::query(
         "SELECT state, machine, sandbox_ref, claimed_by
-         FROM flow.scope WHERE run_id = $1 AND execution = $2 AND scope = $3",
+         FROM flow.scope WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4",
     )
     .bind(run_id)
     .bind(release.execution)
     .bind(release.scope)
+    .bind(release.instance)
     .fetch_one(pool)
     .await?;
     assert_eq!(row.try_get::<String, _>("state")?, "released");
@@ -133,11 +141,12 @@ async fn expired_pinned_release_fences_stale_worker_before_and_after_replacement
     assert_eq!(row.try_get::<Option<String>, _>("claimed_by")?, None);
     let claim_until_is_null: bool = sqlx::query_scalar(
         "SELECT claim_until IS NULL FROM flow.scope
-         WHERE run_id = $1 AND execution = $2 AND scope = $3",
+         WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4",
     )
     .bind(run_id)
     .bind(release.execution)
     .bind(release.scope)
+    .bind(release.instance)
     .fetch_one(pool)
     .await?;
     assert!(claim_until_is_null);
@@ -209,6 +218,8 @@ async fn acquiring_claim_cannot_resurrect_terminal_run_or_enqueue_answer() -> Re
         )
         .await?
     );
+    assert!(!workspaces::current(pool, &claim).await?);
+    assert!(!workspaces::renew(pool, &claim, 30_000).await?);
     assert!(!workspaces::complete(pool, &claim, Some("sandbox://late")).await?);
     assert!(
         workspaces::claim(pool, "sandbox", "machine-a", "worker-b", 30_000)
@@ -218,9 +229,10 @@ async fn acquiring_claim_cannot_resurrect_terminal_run_or_enqueue_answer() -> Re
 
     let scope = sqlx::query(
         "SELECT state, machine, sandbox_ref, claimed_by
-         FROM flow.scope WHERE run_id = $1 AND execution = 0 AND scope = 9",
+         FROM flow.scope WHERE run_id = $1 AND execution = 0 AND scope = 9 AND instance = $2",
     )
     .bind(run_id)
+    .bind(claim.instance)
     .fetch_one(pool)
     .await?;
     assert_eq!(scope.try_get::<String, _>("state")?, "released");
@@ -230,9 +242,10 @@ async fn acquiring_claim_cannot_resurrect_terminal_run_or_enqueue_answer() -> Re
     assert!(
         sqlx::query_scalar::<_, bool>(
             "SELECT claim_until IS NULL FROM flow.scope
-             WHERE run_id = $1 AND execution = 0 AND scope = 9",
+             WHERE run_id = $1 AND execution = 0 AND scope = 9 AND instance = $2",
         )
         .bind(run_id)
+        .bind(claim.instance)
         .fetch_one(pool)
         .await?
     );

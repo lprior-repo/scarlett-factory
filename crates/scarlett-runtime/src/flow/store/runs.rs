@@ -30,6 +30,44 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
+    start_compiled_at(
+        pool, project, key, source, compiled, version, input, parent, Routing::Legacy,
+    )
+    .await
+}
+
+pub async fn start_versioned(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+) -> Result<Uuid, sqlx::Error> {
+    start_compiled_at(
+        pool, project, key, source, compiled, version, input, parent, Routing::Versioned,
+    )
+    .await
+}
+
+enum Routing {
+    Legacy,
+    Versioned,
+}
+
+async fn start_compiled_at(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    routing: Routing,
+) -> Result<Uuid, sqlx::Error> {
     if project.is_empty()
         || project.len() > 256
         || key.is_empty()
@@ -43,25 +81,47 @@ pub async fn start_compiled(
     validate_json(input, MAX_PAYLOAD)?;
     let input_bytes = pack(input)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
-    let shard_id = shard::for_project(project);
     let mut tx = pool.begin().await?;
-    let shard_row = sqlx::query("SELECT versions, (lease_owner IS NOT NULL AND lease_until > clock_timestamp()) AS live FROM flow.shard WHERE shard = $1 FOR UPDATE")
-        .bind(shard_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let versions: Vec<i32> = shard_row.try_get("versions")?;
-    let live_owner: bool = shard_row.try_get("live")?;
-    if let Some(row) = sqlx::query("SELECT run_id, graph_digest, engine_version, parent_run FROM flow.run WHERE project_id = $1 AND start_key = $2 FOR SHARE").bind(project).bind(key).fetch_optional(&mut *tx).await? {
-        let run_id: Uuid = row.try_get("run_id")?;
-        let old_digest: Vec<u8> = row.try_get("graph_digest")?;
-        let old_version: i32 = row.try_get("engine_version")?;
-        let old_parent: Option<Uuid> = row.try_get("parent_run")?;
-        let old_input: Option<Vec<u8>> = sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'").bind(run_id).fetch_optional(&mut *tx).await?;
-        if old_digest != digest || old_version != version || old_parent != parent || old_input.as_deref() != Some(input_bytes.as_slice()) { return Err(sqlx::Error::Protocol("start conflict".into())); }
-        tx.commit().await?;
+    let slot = shard::for_project(project);
+    let shard_id = match routing {
+        Routing::Legacy => slot,
+        Routing::Versioned => shard::for_version(&mut tx, slot, version).await?,
+    };
+    let unsupported: bool = sqlx::query_scalar(
+        "SELECT lease_owner IS NOT NULL AND lease_until > clock_timestamp()
+                AND NOT ($2 = ANY(versions))
+         FROM flow.shard WHERE shard = $1 FOR UPDATE",
+    )
+    .bind(shard_id)
+    .bind(version)
+    .fetch_one(&mut *tx)
+    .await?;
+    let existing = || {
+        sqlx::query(
+            "SELECT r.run_id, r.graph_digest, r.engine_version, r.parent_run, i.body
+             FROM flow.run r
+             LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
+             WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
+        )
+        .bind(project)
+        .bind(key)
+    };
+    let check_pins = |row: sqlx::postgres::PgRow| -> Result<Uuid, sqlx::Error> {
+        if row.try_get::<&[u8], _>("graph_digest")? != digest
+            || row.try_get::<i32, _>("engine_version")? != version
+            || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
+            || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes.as_slice())
+        {
+            return Err(sqlx::Error::Protocol("start conflict".into()));
+        }
+        row.try_get("run_id")
+    };
+    if let Some(row) = existing().fetch_optional(&mut *tx).await? {
+        let run_id = check_pins(row)?;
+        tx.rollback().await?;
         return Ok(run_id);
     }
-    if live_owner && !versions.contains(&version) {
+    if unsupported {
         return Err(sqlx::Error::Protocol("unsupported engine version".into()));
     }
     if let Some(parent_id) = parent {
@@ -110,8 +170,9 @@ pub async fn start_compiled(
     let run_id = Uuid::new_v4();
     let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING").bind(run_id).bind(shard_id).bind(project).bind(key).bind(digest.as_slice()).bind(version).bind(parent).execute(&mut *tx).await?;
     if inserted.rows_affected() == 0 {
+        let run_id = check_pins(existing().fetch_one(&mut *tx).await?)?;
         tx.rollback().await?;
-        return Err(sqlx::Error::Protocol("concurrent start conflict".into()));
+        return Ok(run_id);
     }
     sqlx::query("INSERT INTO flow.inbox (shard,run_id,dedupe_key,body) VALUES ($1,$2,'start',$3)")
         .bind(shard_id)

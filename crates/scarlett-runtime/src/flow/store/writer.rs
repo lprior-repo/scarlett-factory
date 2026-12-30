@@ -2,7 +2,6 @@ use super::group;
 use super::observability::Counters;
 use super::types::{Lease, Save};
 use sqlx::PgPool;
-use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 const MAX_GROUP: usize = 512;
@@ -102,33 +101,8 @@ async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
         .map(|item| (&item.lease, &item.save))
         .collect();
     let mut result = group::GroupResult::default();
-    let error = group::commit_into(pool, &batch, &mut result).await.err();
-    let uncertain_shards: HashSet<i16> = if error.is_some() {
-        let resolved: HashSet<_> = result
-            .saved
-            .iter()
-            .chain(result.halted.iter())
-            .chain(result.stale.iter())
-            .chain(result.refresh.iter())
-            .copied()
-            .collect();
-        pending
-            .iter()
-            .filter(|item| !resolved.contains(&item.lease.run_id))
-            .map(|item| item.lease.shard)
-            .collect()
-    } else {
-        HashSet::new()
-    };
-    let uncertain_saved = result
-        .saved
-        .iter()
-        .filter(|run_id| {
-            pending.iter().any(|item| {
-                item.lease.run_id == **run_id && uncertain_shards.contains(&item.lease.shard)
-            })
-        })
-        .count() as u64;
+    let failure = group::commit_into(pool, &batch, &mut result, true).await.err();
+    let uncertain_saved = failure.as_ref().map_or(0, |e| e.revoked_saved.len() as u64);
     let saved = result.saved.len() as u64;
     let refused =
         (result.halted.len() + result.stale.len() + result.refresh.len()) as u64 + uncertain_saved;
@@ -142,7 +116,7 @@ async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
     let mut deferred_expiry = Vec::new();
     for item in pending.drain(..) {
         let receipt = if result.saved.contains(&item.lease.run_id) {
-            if uncertain_shards.contains(&item.lease.shard) {
+            if failure.as_ref().is_some_and(|e| e.revoked_saved.contains(&item.lease.run_id)) {
                 Receipt::Stale
             } else {
                 Receipt::Saved
@@ -154,10 +128,9 @@ async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
         } else if result.refresh.contains(&item.lease.run_id) {
             Receipt::Refresh
         } else {
-            deferred_expiry.push(item.lease);
-            let message = error.as_ref().map_or_else(
+            let message = failure.as_ref().map_or_else(
                 || "writer commit outcome unknown".to_owned(),
-                ToString::to_string,
+                |e| e.error.to_string(),
             );
             let _ = item.reply.send(Err(sqlx::Error::Protocol(message)));
             continue;

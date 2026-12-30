@@ -144,6 +144,109 @@ async fn reserved_start_key_is_rejected_without_replacing_start_event() -> Resul
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn project_external_keys_cannot_impersonate_inbox_receipts() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let (run, lease) = setup(&db.pool, "external-keys").await?;
+    let owner = ShardLease {
+        shard: lease.shard,
+        lease_no: lease.lease_no,
+        owner: lease.owner.clone(),
+    };
+    let project = "inbox-tests";
+    for key in [
+        "start",
+        "step:0:1:0",
+        "scope:0:1:1",
+        "restart:1",
+        "internal:test",
+        "control:0:1:0",
+        "machine:worker",
+        "child:run",
+        "external:start",
+    ] {
+        assert!(matches!(
+            projects::send(&db.pool, project, run, key, "{}").await,
+            Err(sqlx::Error::Protocol(_))
+        ));
+        assert!(matches!(
+            inbox::send(&db.pool, run, key, "{}").await,
+            Err(sqlx::Error::Protocol(_))
+        ));
+    }
+    let body = r#"{"source": "outside"}"#;
+    assert!(!projects::send_external(&db.pool, "other", run, "start", body).await?);
+    assert!(projects::send_external(&db.pool, project, run, "start", body).await?);
+    assert!(!projects::send_external(&db.pool, project, run, "start", "{}").await?);
+    assert!(projects::send_external(&db.pool, project, run, "external:start", "{}").await?);
+    let rows = inbox::gather_keyed(&db.pool, &owner, 20).await?;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|(id, _, _)| *id == run));
+    assert_eq!(rows[0].1, "start");
+    assert_eq!(rows[0].2.body, "{}");
+    assert_eq!(rows[1].1, "external:start");
+    assert_eq!(rows[1].2.body, body);
+    assert_eq!(rows[2].1, "external:external:start");
+    assert!(turn::save(
+        &db.pool,
+        &lease,
+        &Save {
+            applied: vec![rows[0].2.id, rows[1].2.id],
+            records: vec![Record {
+                origin: "host".into(),
+                body: "{}".into(),
+            }],
+            ..Save::default()
+        },
+    )
+    .await?);
+    assert_eq!(inbox::gather_keyed(&db.pool, &owner, 20).await?, rows[2..]);
+    super::expire(&db.pool, owner.shard).await?;
+    assert!(inbox::gather_keyed(&db.pool, &owner, 20).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn halted_child_wakes_parent_despite_identical_external_key() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "inbox-tests";
+    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let lease = super::lease(pool, child, "inbox-test-owner").await?;
+    let key = format!("child:{child}");
+    assert!(projects::send_external(pool, project, parent, &key, "{}").await?);
+    let start = inbox::pending(pool, &lease).await?[0].id;
+    let finish = Save {
+        applied: vec![start],
+        records: vec![Record {
+            origin: "host".into(),
+            body: "{}".into(),
+        }],
+        finish: Some(("halted".into(), "{}".into())),
+        ..Save::default()
+    };
+    assert!(turn::save(pool, &lease, &finish).await?);
+    assert!(!turn::save(pool, &lease, &finish).await?);
+    let owner = ShardLease {
+        shard: lease.shard,
+        lease_no: lease.lease_no,
+        owner: lease.owner,
+    };
+    let rows = inbox::gather_keyed(pool, &owner, 20).await?;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|(id, _, _)| *id == parent));
+    assert_eq!(rows[1].1, format!("external:{key}"));
+    assert_eq!(rows[2].1, key);
+    assert_eq!(
+        rows[2].2.body,
+        format!("{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"halted\"}}")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn gather_is_shard_scoped_oldest_first_and_capped() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run, lease) = setup(&db.pool, "gather-batch").await?;
@@ -179,6 +282,27 @@ async fn gather_is_shard_scoped_oldest_first_and_capped() -> Result<(), sqlx::Er
     .fetch_one(&db.pool)
     .await?;
     assert_eq!(waiting, 106);
+
+    let second = runs::start(&db.pool, "inbox-tests", "later", "{}", 1, "{}", None).await?;
+    assert!(inbox::send(&db.pool, second, "later-message", "{\"later\":true}").await?);
+    let page = inbox::gather_keyed(&db.pool, &owner, 102).await?;
+    assert_eq!(page.len(), 102);
+    for ((id, _, message), (expected_id, expected_message)) in page.iter().zip(&gathered) {
+        assert_eq!(id, expected_id);
+        assert_eq!(message, expected_message);
+    }
+    assert_eq!(page[100].0, second);
+    assert_eq!(page[100].1, "start");
+    assert_eq!(page[101].0, second);
+    assert_eq!(page[101].1, "later-message");
+    assert!(page.windows(2).all(|pair| pair[0].2.id < pair[1].2.id));
+    let unkeyed = inbox::gather(&db.pool, &owner, 102).await?;
+    assert_eq!(
+        unkeyed,
+        page.into_iter()
+            .map(|(id, _, message)| (id, message))
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }
 

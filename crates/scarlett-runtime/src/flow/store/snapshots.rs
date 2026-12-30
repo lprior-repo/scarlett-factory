@@ -1,3 +1,4 @@
+use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
@@ -18,27 +19,72 @@ pub struct Snapshot {
     pub state: Vec<u8>,
 }
 
-fn checksum(
-    run_id: uuid::Uuid,
-    execution: i32,
-    version: i32,
-    graph_digest: &[u8],
+async fn checksum(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &Lease,
     next_seq: i64,
     log_bytes: i64,
     state: &[u8],
-) -> Vec<u8> {
+    run_next_seq: i64,
+    run_log_bytes: i64,
+) -> Result<Option<[u8; 32]>, sqlx::Error> {
     let mut hasher = Sha256::new();
-    hasher.update(b"scarlett.flow.snapshot.v1\0");
-    hasher.update(run_id.as_bytes());
-    hasher.update(execution.to_be_bytes());
-    hasher.update(version.to_be_bytes());
-    hasher.update((graph_digest.len() as u64).to_be_bytes());
-    hasher.update(graph_digest);
+    hasher.update(b"scarlett.flow.snapshot.v2\0");
+    hasher.update(lease.run_id.as_bytes());
+    hasher.update(lease.execution.to_be_bytes());
+    hasher.update(lease.version.to_be_bytes());
+    hasher.update((lease.digest.len() as u64).to_be_bytes());
+    hasher.update(&lease.digest);
     hasher.update(next_seq.to_be_bytes());
     hasher.update(log_bytes.to_be_bytes());
+
+    let mut frames = sqlx::query(
+        r#"SELECT first_seq, count,
+                  CASE WHEN sum(octet_length(body)) OVER (ORDER BY first_seq) <= $3
+                       THEN body END AS body
+           FROM flow.record
+           WHERE run_id = $1 AND execution = $2
+           ORDER BY first_seq LIMIT $4"#,
+    )
+    .bind(lease.run_id)
+    .bind(lease.execution)
+    .bind(run_log_bytes)
+    .bind(run_next_seq + 1)
+    .fetch(&mut **tx);
+    let mut expected = 0_i64;
+    let mut bytes = 0_i64;
+    let mut prefix_bytes = 0_i64;
+    while let Some(frame) = frames.try_next().await? {
+        let first: i64 = frame.try_get("first_seq")?;
+        let count: i32 = frame.try_get("count")?;
+        let Some(body) = frame.try_get::<Option<&[u8]>, _>("body")? else {
+            return Ok(None);
+        };
+        if first != expected || count <= 0 || i64::from(count) > run_next_seq - first {
+            return Ok(None);
+        }
+        expected += i64::from(count);
+        if first < next_seq && expected > next_seq {
+            return Ok(None);
+        }
+        if !super::codec::decode(body).is_ok_and(|records| records.len() == count as usize) {
+            return Ok(None);
+        }
+        bytes += body.len() as i64;
+        if first < next_seq {
+            prefix_bytes = bytes;
+            hasher.update(first.to_be_bytes());
+            hasher.update(count.to_be_bytes());
+            hasher.update((body.len() as u64).to_be_bytes());
+            hasher.update(body);
+        }
+    }
+    if expected != run_next_seq || bytes != run_log_bytes || prefix_bytes != log_bytes {
+        return Ok(None);
+    }
     hasher.update((state.len() as u64).to_be_bytes());
     hasher.update(state);
-    hasher.finalize().to_vec()
+    Ok(Some(hasher.finalize().into()))
 }
 
 pub(super) async fn save_batch(
@@ -139,22 +185,17 @@ async fn save_batch_with_totals(
         if !should_save {
             continue;
         }
+        let digest = checksum(tx, lease, next_seq, log_bytes, state, next_seq, log_bytes)
+            .await?
+            .ok_or_else(|| sqlx::Error::Protocol("invalid snapshot record prefix".into()))?;
         rows.push((
             lease.run_id,
             lease.execution,
             next_seq,
             lease.version,
             log_bytes,
-            state.to_vec(),
-            checksum(
-                lease.run_id,
-                lease.execution,
-                lease.version,
-                &lease.digest,
-                next_seq,
-                log_bytes,
-                state,
-            ),
+            state,
+            digest,
         ));
     }
     if rows.is_empty() {
@@ -167,14 +208,14 @@ async fn save_batch_with_totals(
     let mut bytes = Vec::with_capacity(rows.len());
     let mut states = Vec::with_capacity(rows.len());
     let mut checksums = Vec::with_capacity(rows.len());
-    for (id, execution, seq, version, log_bytes, state, checksum) in rows {
-        ids.push(id);
-        exs.push(execution);
-        seqs.push(seq);
-        versions.push(version);
-        bytes.push(log_bytes);
-        states.push(state);
-        checksums.push(checksum);
+    for (id, execution, seq, version, log_bytes, state, checksum) in &rows {
+        ids.push(*id);
+        exs.push(*execution);
+        seqs.push(*seq);
+        versions.push(*version);
+        bytes.push(*log_bytes);
+        states.push(*state);
+        checksums.push(checksum.as_slice());
     }
     sqlx::query(
         "INSERT INTO flow.snapshot (run_id, execution, next_seq, engine_version, log_bytes, state, checksum) \
@@ -196,104 +237,55 @@ async fn save_batch_with_totals(
 }
 
 pub async fn load(pool: &PgPool, lease: &Lease) -> Result<Option<Snapshot>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let row = sqlx::query(
-        r#"
-            WITH record_window AS (
-                SELECT first_seq,
-                       lag(CAST(first_seq AS numeric) + count) OVER (ORDER BY first_seq) AS prior_end,
-                       CAST(first_seq AS numeric) + count AS end_seq,
-                       CASE WHEN octet_length(body) >= 64 THEN
-                           encode(substring(body FROM 61 FOR 4), 'hex') =
-                           lpad(to_hex(count & 255), 2, '0') ||
-                           lpad(to_hex((count >> 8) & 255), 2, '0') ||
-                           lpad(to_hex((count >> 16) & 255), 2, '0') ||
-                           lpad(to_hex((count >> 24) & 255), 2, '0')
-                       ELSE false END AS body_valid
-                FROM flow.record
-                WHERE run_id = $1 AND execution = $2
-            ), record_cover AS (
-                SELECT count(*) AS record_count,
-                       min(first_seq) AS first_seq,
-                       bool_and(prior_end IS NULL OR CAST(first_seq AS numeric) = prior_end) AS contiguous,
-                       bool_and(body_valid) AS bodies_valid,
-                       max(end_seq) AS end_seq
-                FROM record_window
-            ), candidate AS (
-                SELECT s.next_seq, s.log_bytes, s.engine_version, s.state, s.checksum,
-                       r.graph_digest, r.next_seq AS run_next_seq
-                FROM flow.snapshot AS s
-                JOIN flow.run AS r ON r.run_id = s.run_id
-                WHERE s.run_id = $1
-                  AND s.execution = $2
-                  AND s.engine_version = $3
-                  AND r.execution = $2
-                  AND r.engine_version = $3
-                  AND r.graph_digest = $4
-                  AND octet_length(s.state) <= 67108864
-                  AND s.next_seq <= r.next_seq
-                  AND s.next_seq <= $5
-                  AND s.log_bytes <= r.log_bytes
-                  AND (s.next_seq < r.next_seq OR s.log_bytes = r.log_bytes)
-                  AND (
-                      s.next_seq = r.next_seq
-                      OR EXISTS (
-                          SELECT 1 FROM flow.record AS f
-                          WHERE f.run_id = s.run_id
-                            AND f.execution = s.execution
-                            AND f.first_seq = s.next_seq
-                      )
-                  )
-            )
-            SELECT c.*
-            FROM candidate AS c
-            CROSS JOIN record_cover AS rc
-            WHERE (c.run_next_seq = 0 AND rc.record_count = 0)
-               OR (
-                    c.run_next_seq > 0
-                    AND rc.record_count > 0
-                    AND rc.bodies_valid
-                    AND rc.first_seq = 0
-                    AND rc.contiguous
-                    AND rc.end_seq = CAST(c.run_next_seq AS numeric)
-               )
-            ORDER BY c.next_seq DESC
-            LIMIT 1
-        "#,
+        r#"SELECT s.next_seq, s.log_bytes, s.state, s.checksum,
+                  r.next_seq AS run_next_seq, r.log_bytes AS run_log_bytes
+           FROM flow.snapshot s
+           JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
+                          AND r.engine_version = s.engine_version
+           WHERE s.run_id = $1 AND s.execution = $2 AND s.engine_version = $3
+             AND r.graph_digest = $4 AND s.next_seq <= $5
+             AND octet_length(s.state) <= $6
+             AND s.next_seq BETWEEN 0 AND r.next_seq AND r.next_seq <= 100000
+             AND s.log_bytes BETWEEN 0 AND r.log_bytes"#,
     )
     .bind(lease.run_id)
     .bind(lease.execution)
     .bind(lease.version)
     .bind(&lease.digest)
     .bind(lease.next_seq)
-    .fetch_optional(pool)
+    .bind(SNAPSHOT_MAX_BYTES as i32)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
+        tx.commit().await?;
         return Ok(None);
     };
-    let next_seq: i64 = row.try_get("next_seq")?;
-    let log_bytes: i64 = row.try_get("log_bytes")?;
-    let version: i32 = row.try_get("engine_version")?;
-    let state: Vec<u8> = row.try_get("state")?;
-    let stored: Vec<u8> = row.try_get("checksum")?;
-    let graph_digest: Vec<u8> = row.try_get("graph_digest")?;
-    if version != lease.version || stored.len() != 32 || next_seq < 0 || log_bytes < 0 {
-        return Ok(None);
-    }
-    if checksum(
-        lease.run_id,
-        lease.execution,
-        version,
-        &graph_digest,
+    let next_seq = row.try_get("next_seq")?;
+    let log_bytes = row.try_get("log_bytes")?;
+    let state: &[u8] = row.try_get("state")?;
+    let stored: &[u8] = row.try_get("checksum")?;
+    let digest = checksum(
+        &mut tx,
+        lease,
         next_seq,
         log_bytes,
-        &state,
-    ) != stored
-    {
+        state,
+        row.try_get("run_next_seq")?,
+        row.try_get("run_log_bytes")?,
+    )
+    .await?;
+    tx.commit().await?;
+    if digest.as_ref().map(<[u8; 32]>::as_slice) != Some(stored) {
         return Ok(None);
     }
     Ok(Some(Snapshot {
         next_seq,
         log_bytes,
-        state,
+        state: state.to_vec(),
     }))
 }

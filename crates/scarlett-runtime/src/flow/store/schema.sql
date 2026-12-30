@@ -8,12 +8,45 @@ CREATE TABLE IF NOT EXISTS flow.graph (
 );
 
 CREATE TABLE IF NOT EXISTS flow.shard (
-    shard smallint PRIMARY KEY CHECK (shard >= 0 AND shard < 64),
+    shard smallint PRIMARY KEY CONSTRAINT shard_nonnegative CHECK (shard >= 0),
     lease_no bigint NOT NULL DEFAULT 0 CHECK (lease_no >= 0),
     lease_owner text,
     lease_until timestamptz,
     versions integer[] NOT NULL DEFAULT '{}'
 );
+
+ALTER TABLE flow.shard
+    DROP CONSTRAINT IF EXISTS shard_shard_check,
+    ADD COLUMN IF NOT EXISTS slot smallint,
+    ADD COLUMN IF NOT EXISTS engine_version integer;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'flow.shard'::regclass AND conname = 'shard_nonnegative'
+    ) THEN
+        ALTER TABLE flow.shard ADD CONSTRAINT shard_nonnegative CHECK (shard >= 0);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'flow.shard'::regclass AND conname = 'shard_slot_engine_version_key'
+    ) THEN
+        ALTER TABLE flow.shard ADD CONSTRAINT shard_slot_engine_version_key
+            UNIQUE (slot, engine_version);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'flow.shard'::regclass AND conname = 'shard_placement'
+    ) THEN
+        ALTER TABLE flow.shard ADD CONSTRAINT shard_placement CHECK (
+            (shard < 64 AND slot IS NULL AND engine_version IS NULL)
+            OR (shard >= 64 AND slot IS NOT NULL AND slot BETWEEN 0 AND 63
+                AND engine_version IS NOT NULL AND engine_version > 0)
+        );
+    END IF;
+END
+$$;
 
 INSERT INTO flow.shard (shard)
 SELECT n::smallint FROM generate_series(0, 63) AS n
@@ -158,10 +191,17 @@ CREATE TABLE IF NOT EXISTS flow.timer (
 CREATE INDEX IF NOT EXISTS timer_shard_due
     ON flow.timer (shard, due_at, run_id, execution, firing, attempt, kind);
 
+CREATE TABLE IF NOT EXISTS flow.machine (
+    machine text PRIMARY KEY,
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    lost_at timestamptz
+);
+
 CREATE TABLE IF NOT EXISTS flow.scope (
     run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
     execution integer NOT NULL CHECK (execution >= 0),
     scope integer NOT NULL CHECK (scope >= 0),
+    instance integer NOT NULL DEFAULT 1 CHECK (instance >= 1),
     shard smallint NOT NULL REFERENCES flow.shard,
     queue text NOT NULL,
     state text NOT NULL DEFAULT 'acquiring'
@@ -169,11 +209,33 @@ CREATE TABLE IF NOT EXISTS flow.scope (
     machine text,
     sandbox_ref text,
     claim_no bigint NOT NULL DEFAULT 0 CHECK (claim_no >= 0),
+    acquire_attempts integer NOT NULL DEFAULT 0 CHECK (acquire_attempts >= 0),
     claimed_by text,
     claim_until timestamptz,
-    PRIMARY KEY (run_id, execution, scope),
+    PRIMARY KEY (run_id, execution, scope, instance),
     CHECK (state NOT IN ('held', 'releasing') OR machine IS NOT NULL)
 );
+
+ALTER TABLE flow.scope
+    ADD COLUMN IF NOT EXISTS instance integer NOT NULL DEFAULT 1 CHECK (instance >= 1),
+    ADD COLUMN IF NOT EXISTS acquire_attempts integer NOT NULL DEFAULT 0 CHECK (acquire_attempts >= 0);
+
+DO $$
+DECLARE
+    old_key name;
+BEGIN
+    SELECT conname INTO old_key FROM pg_constraint
+    WHERE conrelid = 'flow.scope'::regclass AND contype = 'p' AND cardinality(conkey) = 3;
+    IF old_key IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE flow.scope DROP CONSTRAINT %I', old_key);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'flow.scope'::regclass AND contype = 'p'
+    ) THEN
+        ALTER TABLE flow.scope ADD PRIMARY KEY (run_id, execution, scope, instance);
+    END IF;
+END
+$$;
 
 CREATE INDEX IF NOT EXISTS scope_work ON flow.scope (queue)
     WHERE state IN ('acquiring', 'releasing');

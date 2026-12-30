@@ -1,6 +1,6 @@
 use scarlett_runtime::flow::store::{
-    expiry, runs, steps, takeover,
-    types::{Repeat, ShardLease, StepClaim, StepKey},
+    expiry, inbox, runs, shard, steps, takeover, turn,
+    types::{QueuedStep, Record, Repeat, Save, ShardLease, StepClaim, StepKey, Timer},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -499,5 +499,175 @@ async fn takeover_deadline_dominance_preserves_due_claims_and_fences_never()
         repeat: Repeat::Never,
     };
     assert!(!steps::complete(pool, &stale, "{\"late\":true}").await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn dedicated_claim_rolls_back_on_lost_result_collision_and_retries_once()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let graph = r#"{"nodes":[]}"#;
+    let id = runs::start_versioned(
+        pool,
+        "takeover-tests",
+        "dedicated-claim",
+        graph,
+        &super::pack(graph),
+        1,
+        "{}",
+        None,
+    )
+    .await?;
+    let old = super::lease(pool, id, "owner-a").await?;
+    assert!(old.shard >= 64);
+    let save = Save {
+        applied: vec![inbox::pending(pool, &old).await?[0].id],
+        records: vec![Record {
+            origin: "engine".into(),
+            body: r#"{"dispatched":true}"#.into(),
+        }],
+        steps: [(1, Repeat::CheckFirst), (2, Repeat::Never)]
+            .into_iter()
+            .map(|(firing, repeat)| QueuedStep {
+                firing,
+                attempt: 0,
+                queue: "takeover".into(),
+                machine: String::new(),
+                repeat,
+                body: "{}".into(),
+            })
+            .collect(),
+        local: vec![(1, 0), (2, 0)],
+        timers: vec![Timer {
+            firing: 2,
+            attempt: 0,
+            kind: "timeout".into(),
+            delay_ms: 3_600_000,
+        }],
+        ..Save::default()
+    };
+    assert!(turn::save(pool, &old, &save).await?);
+    sqlx::query(
+        "INSERT INTO flow.inbox (run_id, shard, dedupe_key, body)
+         VALUES ($1, $2, 'step:0:2:0', $3)",
+    )
+    .bind(id)
+    .bind(old.shard)
+    .bind(super::pack(r#"{"conflict":true}"#))
+    .execute(pool)
+    .await?;
+    super::expire(pool, old.shard).await?;
+    assert!(matches!(
+        shard::claim(pool, old.shard, "owner-b", &[1], 30_000).await,
+        Err(sqlx::Error::Protocol(_))
+    ));
+    for firing in [1, 2] {
+        assert_eq!(
+            state(pool, id, firing).await?,
+            ("running".into(), 0, Some(old.lease_no))
+        );
+    }
+    let timers: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(timers, 1);
+    let conflict: Vec<u8> = sqlx::query_scalar(
+        "DELETE FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:2:0' RETURNING body",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(super::unpack(&conflict), r#"{"conflict":true}"#);
+
+    let fresh = shard::claim(pool, old.shard, "owner-b", &[1], 30_000)
+        .await?
+        .expect("claim after rollback");
+    assert_eq!(fresh.lease_no, old.lease_no + 1);
+    assert_eq!(state(pool, id, 1).await?, ("queued".into(), 0, None));
+    assert_eq!(state(pool, id, 2).await?, ("done".into(), 0, None));
+    assert_eq!(takeover::recover(pool, &fresh, 10).await?, 0);
+    let results: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(
+        results,
+        vec![super::pack(
+            r#"{"class":"uncertain","execution":0,"firing":2,"attempt":0}"#
+        )]
+    );
+    for claim_no in 1..=5 {
+        let claim = steps::claim(pool, "takeover", "worker", "worker", 30_000)
+            .await?
+            .expect("lost local work offered to worker");
+        assert_eq!(claim.claim_no, claim_no);
+        assert_eq!(claim.repeat, Repeat::CheckFirst);
+        sqlx::query(
+            "UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second'
+             WHERE run_id = $1 AND firing = 1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?;
+        assert_eq!(expiry::sweep(pool, 1).await?, 1);
+        assert!(!steps::complete(pool, &claim, "{}").await?);
+    }
+    assert_eq!(state(pool, id, 1).await?, ("done".into(), 5, None));
+    assert_eq!(expiry::sweep(pool, 1).await?, 0);
+    let lost: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:1:0'",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(
+        lost,
+        vec![super::pack(
+            r#"{"class":"worker_lost","execution":0,"firing":1,"attempt":0}"#
+        )]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn stale_owners_and_existing_results_cannot_requeue_running_steps()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (id, old) = run(pool, "stale-requeue").await?;
+    insert_local(pool, id, old.shard, 1, Repeat::Safe, old.lease_no, 1).await?;
+    assert_eq!(takeover::recover(pool, &old, 1).await?, 0);
+    super::expire(pool, old.shard).await?;
+    let fresh = shard::claim(pool, old.shard, "owner-b", &[1], 30_000)
+        .await?
+        .expect("successor lease");
+    insert_local(pool, id, old.shard, 2, Repeat::Safe, fresh.lease_no, 1).await?;
+    assert_eq!(takeover::recover(pool, &old, 2).await?, 0);
+    assert_eq!(takeover::recover(pool, &fresh, 2).await?, 1);
+    assert_eq!(
+        state(pool, id, 2).await?,
+        ("running".into(), 1, Some(fresh.lease_no))
+    );
+    insert_remote(pool, id, old.shard, 3, Repeat::Safe, 2).await?;
+    sqlx::query(
+        "INSERT INTO flow.inbox (run_id, shard, dedupe_key, body)
+         VALUES ($1, $2, 'step:0:3:0', $3)",
+    )
+    .bind(id)
+    .bind(old.shard)
+    .bind(super::pack("{}"))
+    .execute(pool)
+    .await?;
+    assert!(matches!(
+        expiry::sweep(pool, 1).await,
+        Err(sqlx::Error::Protocol(_))
+    ));
+    assert_eq!(state(pool, id, 3).await?, ("running".into(), 2, None));
     Ok(())
 }

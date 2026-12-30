@@ -283,3 +283,58 @@ async fn tail_rejects_same_count_altered_length_with_stale_log_bytes() -> Result
     assert!(result.is_err());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore]
+async fn tail_rejects_shorter_second_turn_with_stale_log_bytes() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = prepared_run(pool, "tail-second-length-drift", "{}").await?;
+    let turns = [(0, records()), (2, records()), (4, records())];
+    set_turns(pool, run_id, &turns, 6).await?;
+    let lease = super::lease(pool, run_id, "history-tail-second-length-drift").await?;
+    let mut shorter = records();
+    shorter[0].body = "{}".into();
+    let altered = codec::encode(&shorter)?;
+    assert!(altered.len() < codec::encode(&turns[1].1)?.len());
+    let expected: Vec<_> = turns.into_iter().flat_map(|(_, batch)| batch).collect();
+    for cut in 0..=expected.len() {
+        assert_eq!(history::tail(pool, &lease, cut as i64).await?, expected[cut..]);
+    }
+    sqlx::query("UPDATE flow.record SET body = $2 WHERE run_id = $1 AND first_seq = 2")
+        .bind(run_id)
+        .bind(altered)
+        .execute(pool)
+        .await?;
+    for cut in 0..=lease.next_seq {
+        assert!(
+            matches!(
+                history::tail(pool, &lease, cut).await,
+                Err(sqlx::Error::Protocol(message)) if message == "log byte count mismatch"
+            ),
+            "expected byte mismatch at cut {cut}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn tail_rejects_same_length_corruption_in_skipped_prefix() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = prepared_run(pool, "tail-prefix-corrupt", "{}").await?;
+    set_turns(pool, run_id, &[(0, records()), (2, records())], 4).await?;
+    let lease = super::lease(pool, run_id, "history-tail-prefix-corrupt").await?;
+    sqlx::query(
+        "UPDATE flow.record SET body = set_byte(body, 0, get_byte(body, 0) # 1)
+         WHERE run_id = $1 AND first_seq = 0",
+    )
+    .bind(run_id)
+    .execute(pool)
+    .await?;
+    for cut in 2..=4 {
+        assert!(history::tail(pool, &lease, cut).await.is_err(), "cut {cut}");
+    }
+    Ok(())
+}

@@ -1,10 +1,12 @@
 use std::time::Duration;
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::codec::{pack, unpack};
 use super::types::{Lease, Message, Save, ShardLease};
+
+pub(super) const MAX_DEDUPE_KEY: usize = 1024;
 
 pub(super) async fn enqueue_locked(
     tx: &mut Transaction<'_, Postgres>,
@@ -12,7 +14,7 @@ pub(super) async fn enqueue_locked(
     key: &str,
     body: &str,
 ) -> Result<bool, sqlx::Error> {
-    if key.is_empty() || key.len() > 1024 {
+    if key.is_empty() || key.len() > MAX_DEDUPE_KEY {
         return Err(sqlx::Error::Protocol("invalid dedupe key".into()));
     }
     let inserted = sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) SELECT r.shard, r.run_id, $2, $3 FROM flow.run r WHERE r.run_id = $1 AND r.status = 'running' ON CONFLICT (run_id, dedupe_key) DO NOTHING")
@@ -28,15 +30,44 @@ pub(super) async fn enqueue_locked(
 
 pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
     if key.is_empty()
-        || key.len() > 1024
+        || key.len() > MAX_DEDUPE_KEY
+        || key.contains('\0')
         || key == "start"
-        || key.starts_with("step:")
-        || key.starts_with("scope:")
-        || key.starts_with("child:")
+        || matches!(
+            key.split_once(':'),
+            Some((
+                "step" | "scope" | "child" | "restart" | "control" | "internal" | "machine"
+                    | "external",
+                _
+            ))
+        )
     {
         return Err(sqlx::Error::Protocol("invalid external dedupe key".into()));
     }
     Ok(())
+}
+
+pub(super) async fn wake_parent(
+    tx: &mut Transaction<'_, Postgres>,
+    parent: Uuid,
+    child: Uuid,
+    status: &str,
+) -> Result<bool, sqlx::Error> {
+    let key = format!("child:{child}");
+    let body = format!(
+        "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}"
+    );
+    if enqueue_locked(tx, parent, &key, &body).await? {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        "SELECT body = $3 FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
+    )
+    .bind(parent)
+    .bind(key)
+    .bind(pack(&body)?)
+    .fetch_one(&mut **tx)
+    .await
 }
 
 pub(super) async fn apply_batch(
@@ -76,22 +107,21 @@ pub(super) async fn apply_batch(
         .collect();
     if !terminal.is_empty() {
         if sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? { return Err(sqlx::Error::Protocol("terminal save has unapplied inbox messages".into())); }
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>("SELECT p.run_id, c.run_id, c.status FROM flow.run c JOIN flow.run p ON p.run_id=c.parent_run AND p.project_id=c.project_id WHERE c.run_id=ANY($1::uuid[]) AND c.status IN ('success','failed','cancelled') AND p.status='running' AND p.run_id <> ALL($1::uuid[]) ORDER BY p.run_id, c.run_id FOR SHARE OF p").bind(&terminal).fetch_all(&mut **tx).await?;
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            "SELECT p.run_id, c.run_id, c.status
+             FROM flow.run c
+             JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id
+             WHERE c.run_id = ANY($1::uuid[])
+               AND c.status IN ('success', 'failed', 'cancelled', 'halted')
+               AND p.status = 'running' AND p.run_id <> ALL($1::uuid[])
+             ORDER BY p.run_id, c.run_id FOR SHARE OF p",
+        )
+        .bind(&terminal)
+        .fetch_all(&mut **tx)
+        .await?;
         for (parent, child, status) in rows {
-            let body = format!(
-                "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}"
-            );
-            if !enqueue_locked(tx, parent, &format!("child:{child}"), &body).await? {
-                let existing = sqlx::query_scalar::<_, Vec<u8>>(
-                    "SELECT body FROM flow.inbox WHERE run_id=$1 AND dedupe_key=$2",
-                )
-                .bind(parent)
-                .bind(format!("child:{child}"))
-                .fetch_one(&mut **tx)
-                .await?;
-                if existing != pack(&body)? {
-                    return Err(sqlx::Error::Protocol("inbox dedupe collision".into()));
-                }
+            if !wake_parent(tx, parent, child, &status).await? {
+                return Err(sqlx::Error::Protocol("inbox dedupe collision".into()));
             }
         }
     }
@@ -125,30 +155,69 @@ pub async fn gather(
     shard: &ShardLease,
     limit: i64,
 ) -> Result<Vec<(Uuid, Message)>, sqlx::Error> {
-    let rows = sqlx::query_as::<_, (Uuid, i64, Vec<u8>)>(
-        "SELECT i.run_id, i.inbox_id, i.body
-         FROM flow.inbox i
-         JOIN flow.run r ON r.run_id = i.run_id
-         JOIN flow.shard s ON s.shard = i.shard
-         WHERE i.shard = $1 AND i.applied_at IS NULL AND r.status = 'running'
-           AND s.lease_no = $2 AND s.lease_owner = $3
-           AND s.lease_until > clock_timestamp()
-         ORDER BY i.inbox_id
-         LIMIT $4",
+    gather_with(pool, shard, limit, |run, _, message| (run, message)).await
+}
+
+pub async fn gather_keyed(
+    pool: &PgPool,
+    lease: &ShardLease,
+    limit: i64,
+) -> Result<Vec<(Uuid, String, Message)>, sqlx::Error> {
+    gather_with(pool, lease, limit, |run, key, message| {
+        (run, key.to_owned(), message)
+    })
+    .await
+}
+
+async fn gather_with<T>(
+    pool: &PgPool,
+    lease: &ShardLease,
+    limit: i64,
+    item: impl Fn(Uuid, &str, Message) -> T,
+) -> Result<Vec<T>, sqlx::Error> {
+    let rows = sqlx::query(
+        "WITH eligible AS (
+             SELECT i.inbox_id,
+                    row_number() OVER (PARTITION BY i.run_id ORDER BY i.inbox_id) AS run_row
+             FROM flow.inbox i
+             JOIN flow.run r ON r.run_id = i.run_id
+             JOIN flow.shard s ON s.shard = r.shard
+             WHERE i.shard = $1
+               AND i.applied_at IS NULL
+               AND r.status = 'running'
+               AND r.shard = i.shard
+               AND r.engine_version = ANY(s.versions)
+               AND s.lease_no = $2
+               AND s.lease_owner = $3
+               AND s.lease_until > clock_timestamp()
+               AND (
+                   (i.dedupe_key NOT LIKE 'step:%' AND i.dedupe_key NOT LIKE 'scope:%')
+                   OR split_part(i.dedupe_key, ':', 2) = r.execution::text
+               )
+         ), page AS (
+             SELECT inbox_id FROM eligible
+             WHERE run_row <= 100
+             ORDER BY inbox_id
+             LIMIT $4
+         )
+         SELECT i.run_id, i.dedupe_key, i.inbox_id, i.body
+         FROM page JOIN flow.inbox i USING (inbox_id)
+         ORDER BY i.inbox_id",
     )
-    .bind(shard.shard)
-    .bind(shard.lease_no)
-    .bind(&shard.owner)
+    .bind(lease.shard)
+    .bind(lease.lease_no)
+    .bind(&lease.owner)
     .bind(limit.clamp(0, 512))
     .fetch_all(pool)
     .await?;
     rows.into_iter()
-        .map(|(r, id, b)| {
-            Ok((
-                r,
+        .map(|row| {
+            Ok(item(
+                row.try_get("run_id")?,
+                row.try_get("dedupe_key")?,
                 Message {
-                    id,
-                    body: unpack(&b)?,
+                    id: row.try_get("inbox_id")?,
+                    body: unpack(row.try_get("body")?)?,
                 },
             ))
         })

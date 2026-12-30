@@ -65,7 +65,7 @@ pub(super) async fn apply(
             bodies.push(packed);
             states.push(if is_local { "running" } else { "queued" });
             local_leases.push(if is_local { Some(lease.lease_no) } else { None });
-            claim_nos.push(if is_local { 1_i64 } else { 0_i64 });
+            claim_nos.push(i64::from(is_local && lease.shard < 64));
         }
         if !local.is_empty() {
             return Err(invalid("local dispatch key is not a step"));

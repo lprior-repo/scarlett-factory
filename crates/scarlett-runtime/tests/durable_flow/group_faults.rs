@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    codec, group, inbox, runs, shard,
+    codec, group, inbox, runs, shard, takeover,
     types::{Lease, QueuedStep, Record, Repeat, Save},
     writer::{Receipt, Writer},
 };
@@ -317,6 +317,138 @@ async fn external_child_dedupe_collision_halts_only_child() -> Result<(), sqlx::
 
 #[tokio::test]
 #[ignore]
+async fn only_current_poisoned_child_cleans_up_and_wakes_parent_once() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "halted-child";
+    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let old = super::lease(pool, child, "group-owner").await?;
+    let dispatch = local_save();
+    assert_eq!(group::commit(pool, &[(&old, &dispatch)]).await?.saved, vec![child]);
+    let poison = Save {
+        finish: Some(("success".into(), "{}".into())),
+        restart: Some("{}".into()),
+        reserve: 1,
+        ..save("{}")
+    };
+    assert_eq!(group::commit(pool, &[(&old, &poison)]).await?.stale, vec![child]);
+    let key = format!("child:{child}");
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT state = 'running' AND local_lease = $1
+               AND NOT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id = $2 AND dedupe_key = $3)
+             FROM flow.step WHERE run_id = $4",
+        )
+        .bind(old.lease_no)
+        .bind(parent)
+        .bind(&key)
+        .bind(child)
+        .fetch_one(pool)
+        .await?
+    );
+    let current = super::lease(pool, child, "group-owner").await?;
+    assert_eq!(group::commit(pool, &[(&current, &poison)]).await?.halted, vec![child]);
+    assert_eq!(group::commit(pool, &[(&current, &poison)]).await?.stale, vec![child]);
+    let notifications: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2 AND applied_at IS NULL",
+    )
+    .bind(parent)
+    .bind(key)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(
+        notifications,
+        vec![codec::pack(&format!(
+            "{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"halted\"}}"
+        ))?]
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT r.status = 'halted' AND r.finished_at IS NOT NULL AND r.execution = 0
+               AND r.next_seq = 1 AND s.state = 'dropped' AND s.local_lease IS NULL
+               AND (SELECT count(*) FROM flow.record WHERE run_id = $1) = 1
+               AND (SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL) = 1
+             FROM flow.run r JOIN flow.step s USING (run_id) WHERE r.run_id = $1",
+        )
+        .bind(child)
+        .fetch_one(pool)
+        .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn losing_authority_during_halt_rolls_back_status_and_parent_wake() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "halt-expiry";
+    let parent = runs::start(pool, project, "parent", "{}", 1, "{}", None).await?;
+    let child = runs::start(pool, project, "child", "{}", 1, "{}", Some(parent)).await?;
+    let lease = super::lease(pool, child, "group-owner").await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION flow.expire_during_halt() RETURNS trigger LANGUAGE plpgsql AS $fn$
+         BEGIN
+             UPDATE flow.shard SET lease_until = clock_timestamp() WHERE shard = NEW.shard;
+             RETURN NULL;
+         END $fn$;
+         CREATE TRIGGER expire_during_halt AFTER UPDATE ON flow.run
+         FOR EACH ROW WHEN (NEW.status = 'halted') EXECUTE FUNCTION flow.expire_during_halt();",
+    )
+    .execute(pool)
+    .await?;
+    let result = group::commit(pool, &[(&lease, &save("invalid"))]).await?;
+    assert_eq!(result.stale, vec![child]);
+    assert_eq!(result.commits, 0);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT status = 'running' AND result IS NULL AND finished_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id = $2 AND dedupe_key LIKE 'child:%')
+             FROM flow.run WHERE run_id = $1",
+        )
+        .bind(child)
+        .bind(parent)
+        .fetch_one(pool)
+        .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn competing_budget_saves_commit_once_and_refresh_the_loser() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let project = "split-budget";
+    let (first, a) = run(&db.pool, project, "first").await?;
+    let (second, b) = run(&db.pool, project, "second").await?;
+    sqlx::query("INSERT INTO flow.budget(project_id, ceiling) VALUES ($1, 1)")
+        .bind(project)
+        .execute(&db.pool)
+        .await?;
+    let paid = Save { reserve: 1, ..local_save() };
+    let result = group::commit(&db.pool, &[(&a, &paid), (&b, &paid)]).await?;
+    assert_eq!(result.saved, vec![first]);
+    assert_eq!(result.refresh, vec![second]);
+    assert_eq!(result.commits, 1);
+    assert!(result.halted.is_empty());
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT b.reserved = 1 AND r.status = 'running' AND r.next_seq = 0
+               AND s.lease_until > clock_timestamp()
+               AND NOT EXISTS (SELECT 1 FROM flow.step WHERE run_id = r.run_id)
+             FROM flow.run r JOIN flow.budget b USING (project_id)
+             JOIN flow.shard s USING (shard) WHERE r.run_id = $1",
+        )
+        .bind(second)
+        .fetch_one(&db.pool)
+        .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn failed_budget_group_refreshes_and_never_halts() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (id, l) = run(&db.pool, "group-budget", "budget").await?;
@@ -492,6 +624,121 @@ async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands()
         0
     );
     Ok(())
+}
+
+fn local_save() -> Save {
+    Save {
+        steps: vec![QueuedStep {
+            firing: 11,
+            attempt: 0,
+            queue: "cpu".into(),
+            body: "{}".into(),
+            machine: "local".into(),
+            repeat: Repeat::Safe,
+        }],
+        local: vec![(11, 0)],
+        ..save("{}")
+    }
+}
+
+fn other_project(excluded: &[i16]) -> String {
+    (0..100)
+        .map(|n| format!("group-split-{n}"))
+        .find(|name| !excluded.contains(&shard::for_project(name)))
+        .expect("distinct project shard")
+}
+
+async fn split_fault(use_writer: bool) -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (first, a) = run(pool, "first-split", "first").await?;
+    let first_shard = a.shard;
+    let project = other_project(&[first_shard]);
+    let (_, mut b) = run(pool, &project, "stale").await?;
+    b.next_seq += 1;
+    let (fault, c) = run(pool, &project, "fault").await?;
+    let fault_shard = c.shard;
+    let (last, d) = run(pool, &other_project(&[first_shard, fault_shard]), "last").await?;
+    super::expire(pool, d.shard).await?;
+    let replacement = shard::claim(pool, d.shard, &d.owner, &[1], 30_000)
+        .await?
+        .expect("replacement owner");
+    let code = if use_writer { "08007" } else { "40001" };
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION flow.fail_commit() RETURNS trigger LANGUAGE plpgsql AS $fn$
+         BEGIN
+             RAISE EXCEPTION 'split commit fault' USING ERRCODE = '{code}';
+         END $fn$;
+         CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT ON flow.record
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.run_id = '{fault}')
+         EXECUTE FUNCTION flow.fail_commit();"
+    ))
+    .execute(pool)
+    .await?;
+    if use_writer {
+        let (writer, handle) = Writer::spawn(pool.clone(), 8);
+        let (saved, stale, failed, unsent) = tokio::join! {
+            biased;
+            writer.submit(a, local_save()),
+            writer.submit(b, save("{}")),
+            writer.submit(c, save("{}")),
+            writer.submit(d, save("{}")),
+        };
+        assert_eq!(saved?, Receipt::Stale);
+        assert_eq!(stale?, Receipt::Stale);
+        assert!(failed.unwrap_err().to_string().contains("split commit fault"));
+        assert!(unsent.is_err());
+        assert_eq!(writer.counters().counts(), (1, 1, 2));
+        drop(writer);
+        handle.await.expect("writer shutdown");
+    } else {
+        let error = group::commit(
+            pool,
+            &[(&a, &local_save()), (&b, &save("{}")), (&c, &save("{}")), (&d, &save("{}"))],
+        )
+        .await
+        .expect_err("the caller has no per-run receipts");
+        assert_eq!(error.as_database_error().unwrap().code().as_deref(), Some(code));
+    }
+    assert!(runs::view(pool, &replacement, last).await?.is_some());
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT status = 'running' AND next_seq = 0 AND lease_until <= clock_timestamp()
+               AND NOT EXISTS (SELECT 1 FROM flow.record WHERE run_id = $1)
+             FROM flow.run JOIN flow.shard USING (shard) WHERE run_id = $1",
+        )
+        .bind(fault)
+        .fetch_one(pool)
+        .await?
+    );
+    let takeover_lease = shard::claim(pool, first_shard, "replacement", &[1], 30_000)
+        .await?
+        .expect("unacknowledged local work must be recoverable immediately");
+    assert_eq!(takeover::recover(pool, &takeover_lease, 10).await?, 1);
+    assert_eq!(takeover::recover(pool, &takeover_lease, 10).await?, 0);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT r.status = 'running' AND r.next_seq = 1 AND s.state = 'queued'
+               AND s.local_lease IS NULL AND (SELECT count(*) FROM flow.record WHERE run_id = $1) = 1
+             FROM flow.run r JOIN flow.step s USING (run_id) WHERE r.run_id = $1",
+        )
+        .bind(first)
+        .fetch_one(pool)
+        .await?
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore]
+async fn unknown_writer_commit_revokes_saved_prefix_but_not_new_owner() -> Result<(), sqlx::Error> {
+    split_fault(true).await
+}
+
+#[tokio::test]
+#[ignore]
+async fn failed_direct_group_revokes_saved_prefix_without_receipts() -> Result<(), sqlx::Error> {
+    split_fault(false).await
 }
 
 #[tokio::test(flavor = "current_thread")]

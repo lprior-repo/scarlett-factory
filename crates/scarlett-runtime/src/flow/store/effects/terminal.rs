@@ -6,17 +6,14 @@ pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     batch: &[(&Lease, &Save)],
 ) -> Result<(), sqlx::Error> {
-    let terminal: Vec<(&Lease, &Save)> = batch
+    let (run_ids, executions): (Vec<_>, Vec<_>) = batch
         .iter()
-        .copied()
-        .filter(|(_, save)| save.finish.is_some())
-        .collect();
-    if terminal.is_empty() {
+        .filter(|(_, save)| save.finish.is_some() || save.restart.is_some())
+        .map(|(lease, _)| (lease.run_id, lease.execution))
+        .unzip();
+    if run_ids.is_empty() {
         return Ok(());
     }
-
-    let run_ids: Vec<uuid::Uuid> = terminal.iter().map(|(lease, _)| lease.run_id).collect();
-    let executions: Vec<i32> = terminal.iter().map(|(lease, _)| lease.execution).collect();
 
     sqlx::query(
         "WITH keys AS MATERIALIZED (

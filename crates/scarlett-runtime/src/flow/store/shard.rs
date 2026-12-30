@@ -14,7 +14,7 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
-    if !(0..64).contains(&shard)
+    if shard < 0
         || owner.is_empty()
         || owner.len() > 256
         || versions.is_empty()
@@ -24,8 +24,8 @@ pub async fn claim(
     }
     let mut tx = pool.begin().await?;
     let row = match sqlx::query(
-        "SELECT lease_no, lease_owner, COALESCE(lease_until > clock_timestamp(), false) AS live FROM flow.shard
-         WHERE shard = $1 FOR UPDATE NOWAIT",
+        "SELECT lease_no, engine_version, COALESCE(lease_until > clock_timestamp(), false) AS live
+         FROM flow.shard WHERE shard = $1 FOR UPDATE NOWAIT",
     )
     .bind(shard)
     .fetch_optional(&mut *tx)
@@ -46,14 +46,22 @@ pub async fn claim(
         tx.rollback().await?;
         return Ok(None);
     }
-    let running: Vec<i32> = sqlx::query_scalar(
-        "SELECT COALESCE(array_agg(DISTINCT engine_version ORDER BY engine_version), '{}')
-         FROM flow.run WHERE shard = $1 AND status = 'running'",
+    let dedicated_version: Option<i32> = row.try_get("engine_version")?;
+    if dedicated_version.is_some_and(|version| !versions.contains(&version)) {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let unsupported: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM flow.run
+             WHERE shard = $1 AND status = 'running' AND NOT (engine_version = ANY($2))
+         )",
     )
     .bind(shard)
+    .bind(versions)
     .fetch_one(&mut *tx)
     .await?;
-    if running.iter().any(|version| !versions.contains(version)) {
+    if unsupported {
         tx.rollback().await?;
         return Ok(None);
     }
@@ -74,16 +82,20 @@ pub async fn claim(
     .bind(versions)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(Some(ShardLease {
+    let lease = ShardLease {
         shard,
         lease_no: next_no,
         owner: owner.to_owned(),
-    }))
+    };
+    if dedicated_version.is_some() {
+        while super::takeover::recover_in(&mut tx, &lease, 512).await? != 0 {}
+    }
+    tx.commit().await?;
+    Ok(Some(lease))
 }
 
 pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<bool, sqlx::Error> {
-    if !(0..64).contains(&lease.shard) || lease.owner.is_empty() || ttl_ms <= 0 {
+    if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 {
         return Ok(false);
     }
     let mut tx = pool.begin().await?;
@@ -121,6 +133,69 @@ pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<boo
     .await?;
     tx.commit().await?;
     Ok(result.rows_affected() == 1)
+}
+
+pub async fn provision(pool: &PgPool, version: i32) -> Result<Vec<i16>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let shards = provision_in(&mut tx, version).await?;
+    tx.commit().await?;
+    Ok(shards)
+}
+
+async fn provision_in(
+    tx: &mut Transaction<'_, Postgres>,
+    version: i32,
+) -> Result<Vec<i16>, sqlx::Error> {
+    if version <= 0 {
+        return Err(sqlx::Error::Protocol("invalid engine version".into()));
+    }
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett.flow.shard.provision', 0))")
+        .execute(&mut **tx)
+        .await?;
+    let shards: Vec<i16> = sqlx::query_scalar(
+        "SELECT shard FROM flow.shard WHERE engine_version = $1 ORDER BY slot",
+    )
+    .bind(version)
+    .fetch_all(&mut **tx)
+    .await?;
+    match shards.len() {
+        64 => return Ok(shards),
+        0 => {}
+        _ => return Err(sqlx::Error::Protocol("incomplete shard provisioning".into())),
+    }
+    let last: i16 = sqlx::query_scalar("SELECT greatest(max(shard), 63::smallint) FROM flow.shard")
+        .fetch_one(&mut **tx)
+        .await?;
+    let end = last
+        .checked_add(64)
+        .ok_or_else(|| sqlx::Error::Protocol("shard ID space exhausted".into()))?;
+    sqlx::query(
+        "INSERT INTO flow.shard (shard, slot, engine_version)
+         SELECT $1::smallint + n, n - 1, $2 FROM generate_series(1, 64) AS slots(n)",
+    )
+    .bind(last)
+    .bind(version)
+    .execute(&mut **tx)
+    .await?;
+    Ok((last + 1..=end).collect())
+}
+
+pub(super) async fn for_version(
+    tx: &mut Transaction<'_, Postgres>,
+    slot: i16,
+    version: i32,
+) -> Result<i16, sqlx::Error> {
+    let shard = sqlx::query_scalar(
+        "SELECT shard FROM flow.shard WHERE slot = $1 AND engine_version = $2",
+    )
+    .bind(slot)
+    .bind(version)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match shard {
+        Some(id) => Ok(id),
+        None => Ok(provision_in(tx, version).await?[slot as usize]),
+    }
 }
 
 pub async fn fence(
