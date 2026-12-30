@@ -10,11 +10,11 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
     let mut upstream = Node::new("upstream");
     upstream.groups = vec![Group::first(vec![EdgeId::new(1)])];
     let mut source = Node::new("source");
+    source.condition = Some("input.prior == null && token.prior == null".to_owned());
     source.groups = vec![Group::first(vec![EdgeId::new(2)])];
     let mut mapped = Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(3));
     mapped.map = Some(
-        "${{ {original: input.original, alias: output.original, inputs: inputs[0].original} }}"
-            .to_owned(),
+        "${{ {original: input.original, alias: output.original, inputs: inputs[0].original, prior: input.prior, reply: token.reply, indexed: input['prior']} }}".to_owned(),
     );
     let checked = check(Graph {
         nodes: vec![entry, upstream, source, Node::new("next")],
@@ -31,7 +31,7 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
     let (state, _) = apply(
         start(checked),
         Event::Started {
-            context: Rc::new(json!(null)),
+            context: Rc::new(json!({"input": {"prior": "older value"}})),
             entry: None,
             execution: 1,
             max_executions: 1,
@@ -139,7 +139,7 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
         Event::Finished {
             firing: FiringId::new(3),
             attempt: 1,
-            outcome: Outcome::new(Status::Success, json!({"original":"other"})),
+            outcome: Outcome::new(Status::Success, json!({"original":"other", "reply":true})),
         },
     );
     let (_, out) = apply(
@@ -156,7 +156,13 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
             }],
         },
     );
-    assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { token, .. } if *token.payload == json!({"original":"distinctive", "alias":"other", "inputs":"distinctive"}))));
+    let expected = json!({
+        "original":"distinctive", "alias":"other", "inputs":"distinctive",
+        "prior":null, "reply":null, "indexed":null
+    });
+    assert!(out.records.iter().any(|record| {
+        matches!(record, Record::Emitted { token, .. } if *token.payload == expected)
+    }));
     Ok(())
 }
 

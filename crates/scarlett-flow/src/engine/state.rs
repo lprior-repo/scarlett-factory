@@ -181,6 +181,7 @@ pub struct State {
     pub(super) log_count: usize,
     pub(super) log_bytes: usize,
     pub(super) input_scratch: Vec<super::protocol::Token>,
+    pub(super) empty_config: Rc<Value>,
     pub(super) scope_marks: Vec<bool>,
 }
 
@@ -226,6 +227,8 @@ pub(super) struct StoredState {
     log_bytes: usize,
     #[serde(skip)]
     input_scratch: Vec<super::protocol::Token>,
+    #[serde(skip)]
+    empty_config: Rc<Value>,
     #[serde(skip)]
     scope_marks: Vec<bool>,
 }
@@ -287,6 +290,7 @@ pub fn start(graph: CheckedGraph) -> State {
         log_count: 0,
         log_bytes: 0,
         input_scratch: Vec::with_capacity(1),
+        empty_config: Rc::new(Value::Null),
         scope_marks: vec![false; scope_count],
     }
 }
@@ -617,51 +621,40 @@ mod tests {
 }
 
 pub(super) fn close(state: &mut State, id: FiringId) {
-    let Some(stage) = state.firing(id).map(|firing| firing.stage) else {
+    let empty_config = Rc::clone(&state.empty_config);
+    let Some(firing) = state.firing_mut(id) else {
         return;
     };
-    match stage {
-        Stage::Done => return,
-        Stage::Running => state.running = state.running.saturating_sub(1),
-        Stage::Routing => state.pending_routes = state.pending_routes.saturating_sub(1),
-        Stage::Admitting | Stage::Waiting => {}
+    let stage = std::mem::replace(&mut firing.stage, Stage::Done);
+    if stage == Stage::Done {
+        return;
     }
-    state.issued_groups.remove(&id);
-    let node = state.firing(id).map(|firing| firing.node);
-    let inputs = state.firing_mut(id).map(|firing| {
-        firing.stage = Stage::Done;
-        firing.groups = Vec::new();
-        firing.config = Rc::new(Value::Null);
-        std::mem::take(&mut firing.inputs)
-    });
-    if let Some(mut inputs) = inputs {
-        inputs.clear();
-        let graph = state.live.graph();
-        let bound = graph
-            .edges
-            .len()
-            .saturating_add(graph.entries.len())
-            .min(MAX_GRAPH_EDGES)
-            .max(4);
-        if inputs.capacity() <= bound && inputs.capacity() > state.input_scratch.capacity() {
-            state.input_scratch = inputs;
-        }
+    let node = firing.node.as_usize();
+    firing.groups = Vec::new();
+    firing.config = empty_config;
+    let mut inputs = std::mem::take(&mut firing.inputs);
+    if stage == Stage::Running {
+        state.running = state.running.saturating_sub(1);
+    } else if stage == Stage::Routing {
+        state.pending_routes = state.pending_routes.saturating_sub(1);
+        state.issued_groups.remove(&id);
+    }
+    inputs.clear();
+    let graph = state.live.graph();
+    let bound = graph
+        .edges
+        .len()
+        .saturating_add(graph.entries.len())
+        .clamp(4, MAX_GRAPH_EDGES);
+    if inputs.capacity() <= bound && inputs.capacity() > state.input_scratch.capacity() {
+        state.input_scratch = inputs;
     }
     state.open = state.open.saturating_sub(1);
-    if let Some(node) = node {
-        if let Some(slot) = state.slots.get_mut(node.as_usize()) {
-            slot.open = slot.open.saturating_sub(1);
-        }
+    if let Some(slot) = state.slots.get_mut(node) {
+        slot.open = slot.open.saturating_sub(1);
     }
-    if let Some(scope) = node.and_then(|node| {
-        state
-            .live
-            .graph()
-            .nodes
-            .get(node.as_usize())
-            .map(|node| node.scope)
-    }) {
-        if let Some(demand) = state.scope_demand.get_mut(scope.as_usize()) {
+    if let Some(definition) = graph.nodes.get(node) {
+        if let Some(demand) = state.scope_demand.get_mut(definition.scope.as_usize()) {
             *demand = demand.saturating_sub(1);
         }
     }

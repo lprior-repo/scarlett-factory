@@ -16,28 +16,30 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn input(&self) -> Option<&Value> {
+        self.tokens
+            .first()
+            .map(|token| token.payload.as_ref())
+            .filter(|payload| !payload.is_null())
+            .or_else(|| self.state.context.get("input"))
+            .or_else(|| self.outcome.map(|outcome| outcome.output.as_ref()))
+    }
+
     fn resolve(&self, name: &str) -> Value {
         match name {
-            "run" | "context" => serde_json::json!(self.state.context),
+            "run" | "context" => self.state.context.as_ref().to_owned(),
             "kv" => serde_json::json!(self.state.kv),
-            "params" | "env" => self.state.context.get(name).map_or(Value::Null, |value| serde_json::json!(value)),
-            "input" | "token" => self
-                .tokens
-                .first()
-                .map(|token| serde_json::json!(token.payload))
-                .filter(|payload| !payload.is_null())
-                .or_else(|| self.state.context.get("input").map(|value| serde_json::json!(value)))
-                .or_else(|| self.outcome.map(|outcome| serde_json::json!(outcome.output)))
-                .unwrap_or(Value::Null),
+            "params" | "env" => self.state.context.get(name).cloned().unwrap_or(Value::Null),
+            "input" | "token" => self.input().cloned().unwrap_or(Value::Null),
             "inputs" => Value::Array(
                 self.tokens
                     .iter()
-                    .map(|token| serde_json::json!(token.payload))
+                    .map(|token| token.payload.as_ref().to_owned())
                     .collect(),
             ),
             "output" => self
                 .outcome
-                .map_or(Value::Null, |outcome| serde_json::json!(outcome.output)),
+                .map_or(Value::Null, |outcome| outcome.output.as_ref().to_owned()),
             "outcome" => self.outcome.map_or(Value::Null, outcome_value),
             "generation" => Value::from(self.generation),
             "attempt" => Value::from(self.attempt),
@@ -60,7 +62,7 @@ impl Context<'_> {
                         .and_then(|band| self.state.bands.get(band))
                         .and_then(|band| band.items.get(slot.copy))
                 })
-                .map_or(Value::Null, |value| serde_json::json!(value)),
+                .map_or(Value::Null, |value| value.as_ref().to_owned()),
             "index" => self
                 .state
                 .slots
@@ -82,21 +84,10 @@ impl Context<'_> {
                 .get(base)
                 .and_then(|value| value.get(field)),
             "output" => self.outcome.and_then(|outcome| outcome.output.get(field)),
-            "input" | "token" => self
-                .tokens
-                .first()
-                .filter(|token| !token.payload.is_null())
-                .and_then(|token| token.payload.get(field))
-                .or_else(|| {
-                    self.state
-                        .context
-                        .get("input")
-                        .and_then(|value| value.get(field))
-                })
-                .or_else(|| self.outcome.and_then(|outcome| outcome.output.get(field))),
+            "input" | "token" => self.input().and_then(|value| value.get(field)),
             _ => return None,
         };
-        Some(value.map_or(Value::Null, |value| serde_json::json!(value)))
+        Some(value.cloned().unwrap_or(Value::Null))
     }
 }
 

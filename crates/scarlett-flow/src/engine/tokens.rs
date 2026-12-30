@@ -64,7 +64,7 @@ fn complete_without_work(
         generation,
         attempt: 1,
         inputs,
-        config: Rc::new(Value::Null),
+        config: Rc::clone(&s.empty_config),
         stage: Stage::Admitting,
         cancelled,
         killed: false,

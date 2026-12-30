@@ -33,24 +33,28 @@ use crate::CheckedGraph;
 use serde_json::Value;
 use std::rc::Rc;
 use state::{Band, Firing, Phase, Stage};
+
+#[inline]
 pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
+    advance(&mut state, event, &mut out);
+    (state, out)
+}
+
+fn advance(state: &mut State, event: Event, out: &mut Out) {
     state.replay_pending.clear();
     out.records.clear();
     out.commands.clear();
     if matches!(&event, Event::RejectedPayload) {
-        reject_payload(&mut state, &mut out);
-        return (state, out);
+        return reject_payload(state, out);
     }
-    let allowed = quota::admit(&state, &event);
+    let allowed = quota::admit(state, &event);
     if allowed.is_none() {
         quota::discard(event);
-        reject_payload(&mut state, &mut out);
-        return (state, out);
+        return reject_payload(state, out);
     }
-    if consume_late_timer(&mut state, &event) {
+    if consume_late_timer(state, &event) {
         out.records.push(Record::Host(event));
-        quota::account(&mut state, &mut out, allowed);
-        return (state, out);
+        return quota::account(state, out, allowed);
     }
     if state.finished() {
         let kind = match &event {
@@ -69,17 +73,16 @@ pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
             _ => ErrorKind::AfterFinish,
         };
         out.records.push(Record::Host(event));
-        state.error(kind, &mut out);
-        quota::account(&mut state, &mut out, allowed);
-        return (state, out);
+        state.error(kind, out);
+        return quota::account(state, out, allowed);
     }
-    dispatch_event(&mut state, &event, &mut out);
+    dispatch_event(state, &event, out);
     out.records.insert(0, Record::Host(event));
-    drain(&mut state, &mut out);
-    settle::finish(&mut state, &mut out);
-    quota::account(&mut state, &mut out, allowed);
-    (state, out)
+    drain(state, out);
+    settle::finish(state, out);
+    quota::account(state, out, allowed);
 }
+
 fn reject_payload(state: &mut State, out: &mut Out) {
     out.records.push(Record::Host(Event::RejectedPayload));
     state.error(ErrorKind::Limit, out);
