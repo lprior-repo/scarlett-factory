@@ -83,7 +83,8 @@ pub fn repeat(kind: &str) -> Result<Repeat, sqlx::Error> {
 #[must_use]
 pub fn queue(kind: &str) -> &'static str {
     match kind {
-        "process" | "judge" => "sandbox",
+        "process" => "sandbox",
+        "judge" => "judge",
         "model" => "model",
         "publish" => "publish",
         "noop" => "local_lease",

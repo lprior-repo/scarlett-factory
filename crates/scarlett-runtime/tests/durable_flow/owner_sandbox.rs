@@ -1,7 +1,10 @@
 use scarlett_flow::{Event, engine::Target};
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
-    steps::{Worker, workspace::Workspaces},
+    steps::{
+        Worker,
+        workspace::{Capabilities, Workspaces},
+    },
     store::{projects, steps},
 };
 use serde_json::json;
@@ -115,6 +118,76 @@ async fn pinned_process_cancels_without_running_and_releases_only_its_workspace(
             .fetch_all(pool)
             .await?;
     assert_eq!(rows, [("dropped".to_owned(), 0)]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn judge_work_requires_a_capable_machine_and_a_capable_worker() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = "nodes: {review: {step: judge, config: {commit: '0123456789abcdef0123456789abcdef01234567'}}}";
+    let id = owner::start_yaml(pool, PROJECT, "review", source, json!({})).await?;
+    let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "scheduler".into(),
+        "boss".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    driver.tick().await?;
+    let root = tempfile::tempdir()?;
+    let spaces = Workspaces::new(
+        pool.to_owned(),
+        MACHINE.into(),
+        "spaces".into(),
+        root.path().to_owned(),
+        None,
+    )
+    .await?;
+    assert!(!spaces.tick().await?);
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: false,
+        judge: true,
+    });
+    assert!(spaces.tick().await?);
+    driver.tick().await?;
+    let worker = Worker {
+        pool: pool.to_owned(),
+        machine: MACHINE.into(),
+        owner: "plain".into(),
+        model: None,
+        judge: None,
+        publish: None,
+    };
+    assert!(!worker.tick("sandbox").await?);
+    assert!(!worker.tick("judge").await?);
+    let row: (String, String, i64) =
+        sqlx::query_as("SELECT queue,state,claim_no FROM flow.step WHERE run_id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(row, ("judge".into(), "queued".into(), 0));
+    assert!(
+        steps::claim(pool, "judge", "elsewhere", "other", 30000)
+            .await?
+            .is_none()
+    );
+    assert!(owner::control(pool, PROJECT, id, "stop", &Event::Kill(Target::Root)).await?);
+    for _ in 0..3 {
+        driver.tick().await?;
+    }
+    let spaces = spaces.with_capabilities(Capabilities::default());
+    assert!(spaces.tick().await?);
+    assert_eq!(
+        projects::status(pool, PROJECT, id).await?.as_deref(),
+        Some("cancelled")
+    );
     Ok(())
 }
 

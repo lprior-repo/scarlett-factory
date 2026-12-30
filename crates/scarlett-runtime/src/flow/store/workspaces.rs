@@ -82,18 +82,23 @@ pub async fn claim(
     owner: &str,
     ttl_ms: i64,
 ) -> Result<Option<ScopeClaim>, sqlx::Error> {
-    claim_for(pool, queue, machine, owner, ttl_ms, None).await
+    claim_for(pool, &[queue], machine, owner, ttl_ms, None).await
 }
 
 pub(crate) async fn claim_for(
     pool: &PgPool,
-    queue: &str,
+    queues: &[&str],
     machine: &str,
     owner: &str,
     ttl_ms: i64,
     version: Option<i32>,
 ) -> Result<Option<ScopeClaim>, sqlx::Error> {
-    if queue.is_empty() || machine.is_empty() || owner.is_empty() || ttl_ms <= 0 {
+    if queues.is_empty()
+        || queues.contains(&"")
+        || machine.is_empty()
+        || owner.is_empty()
+        || ttl_ms <= 0
+    {
         return Err(protocol("invalid scope claim parameters"));
     }
     let mut tx = pool.begin().await?;
@@ -105,7 +110,10 @@ pub(crate) async fn claim_for(
         "SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.state,
                 s.sandbox_ref, s.claim_no, s.acquire_attempts
          FROM flow.scope s
-         WHERE s.queue = $1 AND s.state IN ('acquiring', 'releasing')
+         WHERE (s.queue = ANY($1::text[]) OR
+                ($3::integer IS NOT NULL AND s.state='releasing'
+                 AND s.queue IN ('sandbox:model','sandbox:judge','sandbox:model:judge')))
+           AND s.state IN ('acquiring', 'releasing')
            AND ($3::integer IS NULL OR EXISTS (
                SELECT 1 FROM flow.run v WHERE v.run_id = s.run_id AND v.shard = s.shard
                  AND v.shard >= 64 AND v.engine_version = $3
@@ -119,7 +127,7 @@ pub(crate) async fn claim_for(
          ORDER BY s.run_id, s.execution, s.scope, s.instance
          LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED",
     )
-    .bind(queue)
+    .bind(queues)
     .bind(machine)
     .bind(version)
     .fetch_optional(&mut *tx)

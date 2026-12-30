@@ -2,7 +2,7 @@
 
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
-    steps::workspace::Workspaces,
+    steps::workspace::{Capabilities, Workspaces},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -70,6 +70,11 @@ async fn recheck_waits_for_shared_workspace_before_charging_the_project() -> Tes
     )
     .await?;
     spaces.heartbeat().await?;
+    assert!(!spaces.tick().await?);
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: true,
+        judge: false,
+    });
     assert!(spaces.tick().await?);
     second.tick().await?;
     let result: (String,i64) = sqlx::query_as("SELECT s.machine,b.reserved FROM flow.step s JOIN flow.run r USING(run_id) JOIN flow.budget b USING(project_id) WHERE s.run_id=$1 AND s.queue='model'")
@@ -97,6 +102,11 @@ nodes:
     parallel: [process, model]
   process:
     run: 'exit 0'
+    scope: shared
+    next: review
+  review:
+    step: judge
+    config: {commit: '0123456789abcdef0123456789abcdef01234567'}
     scope: shared
   model:
     step: model
@@ -130,6 +140,20 @@ nodes:
     .await?;
     spaces.heartbeat().await?;
     replacement.tick().await?;
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: true,
+        judge: false,
+    });
+    assert!(!spaces.tick().await?);
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: false,
+        judge: true,
+    });
+    assert!(!spaces.tick().await?);
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: true,
+        judge: true,
+    });
     assert!(spaces.tick().await?);
     replacement.tick().await?;
 

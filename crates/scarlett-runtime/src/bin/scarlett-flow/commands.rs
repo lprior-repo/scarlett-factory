@@ -5,7 +5,12 @@ use clap::{Args, Subcommand};
 use scarlett_flow::{Event, Record, engine::Target, limits};
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
-    steps::{Worker, model::Model, sandbox::Judge, workspace::Workspaces},
+    steps::{
+        Worker,
+        model::Model,
+        sandbox::Judge,
+        workspace::{Capabilities, Workspaces},
+    },
     store::types::StepKey,
 };
 use serde_json::{Value, json};
@@ -77,6 +82,8 @@ pub(crate) enum Command {
         source: Option<PathBuf>,
         #[arg(long)]
         model: bool,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=16), help = "Maximum concurrent steps on this worker")]
+        jobs: u8,
     },
 }
 
@@ -216,6 +223,7 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             judge,
             source,
             model,
+            jobs,
         } => {
             let pool = connect().await?;
             let model = if model {
@@ -227,6 +235,18 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             } else {
                 None
             };
+            if let Some(path) = judge.as_ref() {
+                use std::os::unix::fs::PermissionsExt;
+                let metadata = tokio::fs::metadata(path)
+                    .await
+                    .map_err(|_| "judge binary unavailable")?;
+                if !path.is_absolute()
+                    || !metadata.is_file()
+                    || metadata.permissions().mode() & 0o111 == 0
+                {
+                    return Err("judge requires an absolute executable path");
+                }
+            }
             let spaces = Workspaces::new(
                 pool.clone(),
                 identity.machine.clone(),
@@ -235,7 +255,11 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 source,
             )
             .await
-            .map_err(failed)?;
+            .map_err(failed)?
+            .with_capabilities(Capabilities {
+                model: model.is_some(),
+                judge: judge.is_some(),
+            });
             let worker = Worker {
                 pool,
                 machine: identity.machine,
@@ -244,7 +268,7 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 judge: judge.map(|binary| Judge { binary }),
                 publish: None,
             };
-            run_worker(worker, spaces).await
+            run_worker(worker, spaces, jobs).await
         }
     }
 }
@@ -261,29 +285,20 @@ async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn run_worker(worker: Worker, spaces: Workspaces) -> Result<Value> {
-    let stop = shutdown();
-    tokio::pin!(stop);
-    let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
-    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let work = poll(&worker, &spaces);
-    tokio::pin!(work);
-    loop {
-        tokio::select! {
-            _ = &mut stop => return Ok(json!({"stopped": true})),
-            _ = heartbeat.tick() => spaces.heartbeat().await.map_err(failed)?,
-            result = &mut work => return result.map_err(failed),
-        }
+async fn run_worker(worker: Worker, spaces: Workspaces, jobs: u8) -> Result<Value> {
+    spaces.heartbeat().await.map_err(failed)?;
+    let jobs = std::num::NonZeroU8::new(jobs).ok_or("jobs must be positive")?;
+    tokio::select! {
+        _ = shutdown() => (),
+        result = poll_spaces(&spaces) => result.map_err(failed)?,
+        result = worker.run(jobs) => result.map_err(failed)?,
     }
+    Ok(json!({"stopped": true}))
 }
 
-async fn poll(worker: &Worker, spaces: &Workspaces) -> Result<Value, sqlx::Error> {
+async fn poll_spaces(spaces: &Workspaces) -> Result<(), sqlx::Error> {
     loop {
-        let mut busy = spaces.tick().await?;
-        for queue in ["local_lease", "sandbox", "model"] {
-            busy |= worker.tick(queue).await?;
-        }
-        if !busy {
+        if !spaces.tick().await? {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }

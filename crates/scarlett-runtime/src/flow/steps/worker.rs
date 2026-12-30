@@ -1,4 +1,7 @@
+use std::num::NonZeroU8;
 use std::time::Duration;
+
+use futures::{TryStreamExt, stream};
 
 use scarlett_flow::engine::Outcome;
 use sqlx::PgPool;
@@ -24,14 +27,43 @@ pub struct Worker {
 }
 
 impl Worker {
+    pub async fn run(&self, jobs: NonZeroU8) -> Result<(), sqlx::Error> {
+        let queues = ["local_lease", "sandbox", "judge", "model"];
+        let claims = stream::try_unfold(0, |mut next| async move {
+            loop {
+                for _ in queues {
+                    let queue = queues[next];
+                    next = (next + 1) % queues.len();
+                    if let Some(claim) = self.claim(queue).await? {
+                        return Ok(Some(((queue, claim), next)));
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        });
+        claims
+            .try_for_each_concurrent(usize::from(jobs.get()), |(queue, claim)| async move {
+                self.process(claim, queue).await.map(|_| ())
+            })
+            .await
+    }
+
     pub async fn tick(&self, requested_queue: &str) -> Result<bool, sqlx::Error> {
+        let Some(claim) = self.claim(requested_queue).await? else {
+            return Ok(false);
+        };
+        self.process(claim, requested_queue).await
+    }
+
+    async fn claim(&self, requested_queue: &str) -> Result<Option<StepClaim>, sqlx::Error> {
         match requested_queue {
             "model" if self.model.is_some() => {}
+            "judge" if self.judge.is_some() => {}
             "publish" if self.publish.is_some() => {}
             "sandbox" | "local_lease" => {}
-            _ => return Ok(false),
+            _ => return Ok(None),
         }
-        let Some(claim) = steps::claim_for(
+        steps::claim_for(
             &self.pool,
             requested_queue,
             &self.machine,
@@ -39,10 +71,10 @@ impl Worker {
             CLAIM_MS,
             Some(ENGINE_VERSION),
         )
-        .await?
-        else {
-            return Ok(false);
-        };
+        .await
+    }
+
+    async fn process(&self, claim: StepClaim, requested_queue: &str) -> Result<bool, sqlx::Error> {
         let signals = Signals::default();
         let work = self.execute(&claim, requested_queue, signals.clone());
         tokio::pin!(work);

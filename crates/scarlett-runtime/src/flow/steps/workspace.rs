@@ -18,12 +18,39 @@ use crate::flow::store::{
 const TTL_MS: i64 = 30_000;
 const MARKER: &str = "scarlett-workspace";
 
+#[derive(Clone, Copy, Default)]
+pub struct Capabilities {
+    pub model: bool,
+    pub judge: bool,
+}
+
+impl Capabilities {
+    fn queues(self) -> &'static [&'static str] {
+        match (self.model, self.judge) {
+            (false, false) => &["sandbox"],
+            (true, false) => &["sandbox:model", "sandbox"],
+            (false, true) => &["sandbox:judge", "sandbox"],
+            (true, true) => &[
+                "sandbox:model:judge",
+                "sandbox:model",
+                "sandbox:judge",
+                "sandbox",
+            ],
+        }
+    }
+
+    pub(crate) fn required_queue(self) -> &'static str {
+        self.queues()[0]
+    }
+}
+
 pub struct Workspaces {
     pool: PgPool,
     machine: String,
     owner: String,
     root: PathBuf,
     source: Option<PathBuf>,
+    capabilities: Capabilities,
 }
 
 impl Workspaces {
@@ -91,7 +118,14 @@ impl Workspaces {
             owner,
             root,
             source,
+            capabilities: Capabilities::default(),
         })
+    }
+
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+        self.capabilities = capabilities;
+        self
     }
 
     pub async fn heartbeat(&self) -> Result<(), Error> {
@@ -111,7 +145,7 @@ impl Workspaces {
         self.collect_orphans().await?;
         let Some(claim) = workspaces::claim_for(
             &self.pool,
-            "sandbox",
+            self.capabilities.queues(),
             &self.machine,
             &self.owner,
             TTL_MS,
