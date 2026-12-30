@@ -112,10 +112,86 @@ fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
     argv
 }
 
+pub(crate) struct JudgeTools {
+    mounts: Vec<(PathBuf, PathBuf)>,
+}
+
+impl JudgeTools {
+    pub(crate) fn load(binary: &Path, assets: &Path) -> Result<Self, &'static str> {
+        use std::os::unix::fs::PermissionsExt;
+        if !binary.is_absolute() || !assets.is_absolute() {
+            return Err("judge executable and assets must be absolute paths");
+        }
+        let binary = binary
+            .canonicalize()
+            .map_err(|_| "judge binary unavailable")?;
+        let metadata = binary.metadata().map_err(|_| "judge binary unavailable")?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+            return Err("judge requires an executable file");
+        }
+        let plugin = assets
+            .join("libtitania_dylint.so")
+            .canonicalize()
+            .map_err(|_| "judge plugin unavailable")?;
+        if !plugin.is_file() {
+            return Err("judge plugin must be a file");
+        }
+        let mut mounts = vec![
+            (binary, PathBuf::from("/titania-check")),
+            (plugin, PathBuf::from("/libtitania_dylint.so")),
+        ];
+        for (name, target) in [
+            ("bin", "/judge-bin"),
+            ("drivers", "/tmp/.dylint_drivers"),
+            ("toolchains", "/tmp/.rustup/toolchains"),
+            ("registry", "/tmp/.cargo/registry"),
+        ] {
+            let source = assets
+                .join(name)
+                .canonicalize()
+                .map_err(|_| "judge asset unavailable")?;
+            if !source.is_dir() {
+                return Err("invalid judge asset");
+            }
+            mounts.push((source, PathBuf::from(target)));
+        }
+        let databases = assets
+            .join("advisory-dbs")
+            .read_dir()
+            .map_err(|_| "judge advisories unavailable")?;
+        let mut found = false;
+        for entry in databases {
+            let entry = entry.map_err(|_| "judge advisories unavailable")?;
+            let name = entry.file_name();
+            if !name.as_encoded_bytes().starts_with(b"advisory-db-") {
+                continue;
+            }
+            let path = entry
+                .path()
+                .canonicalize()
+                .map_err(|_| "judge advisories unavailable")?;
+            if path.is_dir() {
+                mounts.push((path, Path::new("/tmp/.cargo/advisory-dbs").join(name)));
+                found = true;
+            }
+        }
+        if !found {
+            return Err("judge needs an offline advisory database");
+        }
+        Ok(Self { mounts })
+    }
+
+    pub(crate) fn overlaps(&self, workspace: &Path) -> bool {
+        self.mounts
+            .iter()
+            .any(|(path, _)| path.starts_with(workspace) || workspace.starts_with(path))
+    }
+}
+
 pub(crate) fn flow_command(
     workspace: fs::File,
     cwd: &Path,
-    judge: Option<&Path>,
+    judge: Option<&JudgeTools>,
 ) -> Result<tokio::process::Command, SandboxError> {
     ensure_isolated_root()?;
     let limits = ResourceLimits::from_environment()?;
@@ -128,18 +204,21 @@ pub(crate) fn flow_command(
         .stdin(std::process::Stdio::from(workspace))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .args(isolation_ops(&limits))
-        .args(["--bind-fd", "0", "/workspace"]);
-    if let Some(binary) = judge {
-        command
-            .args(["--ro-bind"])
-            .arg(binary)
-            .arg("/titania-check");
-    }
+        .args(isolation_ops(&limits));
+    let path = if let Some(tools) = judge {
+        command.args(["--ro-bind-fd", "0", "/workspace"]);
+        for (source, target) in &tools.mounts {
+            command.arg("--ro-bind").arg(source).arg(target);
+        }
+        "/judge-bin:/usr/bin"
+    } else {
+        command.args(["--bind-fd", "0", "/workspace"]);
+        "/usr/bin"
+    };
     command
         .args(["--remount-ro", "/", "--chdir"])
         .arg(cwd)
-        .args(["--setenv", "PATH", "/usr/bin"])
+        .args(["--setenv", "PATH", path])
         .args(["--setenv", "HOME", "/tmp"])
         .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
         .arg("--")

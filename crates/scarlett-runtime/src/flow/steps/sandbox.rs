@@ -22,7 +22,18 @@ type StepResult<T> = Result<T, &'static str>;
 pub struct Process;
 
 pub struct Judge {
-    pub binary: PathBuf,
+    base: String,
+    tools: bwrap::JudgeTools,
+}
+
+impl Judge {
+    pub fn new(binary: &Path, base: String, assets: &Path) -> Result<Self, &'static str> {
+        if !scarlett_flow::check::is_commit_id(&base) {
+            return Err("judge base must be a full commit id");
+        }
+        let tools = bwrap::JudgeTools::load(binary, assets)?;
+        Ok(Self { base, tools })
+    }
 }
 
 impl StepKind for Process {
@@ -39,7 +50,7 @@ impl StepKind for Judge {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(judge(&self.binary, &input.job, &signals).await, Self::NAME)
+        outcome(judge(self, &input.job, &signals).await, Self::NAME)
     }
 }
 
@@ -95,9 +106,9 @@ fn sandbox_cwd(workspace: &File, requested: &str) -> StepResult<PathBuf> {
     Ok(Path::new(ROOT).join(relative))
 }
 
-fn command(workspace: &File, cwd: &Path, binary: Option<&Path>) -> StepResult<Command> {
+fn command(workspace: &File, cwd: &Path, tools: Option<&bwrap::JudgeTools>) -> StepResult<Command> {
     let pinned = workspace.try_clone().map_err(|_| "workspace")?;
-    bwrap::flow_command(pinned, cwd, binary).map_err(|_| "sandbox")
+    bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")
 }
 
 fn text(value: &Value) -> StepResult<&str> {
@@ -161,16 +172,16 @@ async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
 }
 
 fn exact_commit(config: &Value) -> StepResult<&str> {
-    if config.get("command").is_some()
-        || config.get("args").is_some()
-        || config.get("env").is_some()
+    if !config
+        .as_object()
+        .is_some_and(|settings| settings.len() == 1)
     {
         return Err("judge_config");
     }
     config
         .get("commit")
         .and_then(Value::as_str)
-        .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .filter(|s| scarlett_flow::check::is_commit_id(s))
         .ok_or("commit")
 }
 
@@ -198,20 +209,23 @@ async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> Step
     }
 }
 
-async fn judge(binary: &Path, job: &Job, signals: &Signals) -> StepResult<Output> {
+async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Output> {
     let commit = exact_commit(&job.config)?;
     let path = workspace_path(job)?;
-    if !binary.is_absolute() || binary.starts_with(path) {
-        return Err("judge_binary");
-    }
-    let binary = binary.canonicalize().map_err(|_| "judge_binary")?;
-    if !binary.is_file() || binary.starts_with(path) {
+    if service.tools.overlaps(path) {
         return Err("judge_binary");
     }
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
     check_head(&workspace, commit, signals).await?;
-    let mut child = command(&workspace, Path::new(ROOT), Some(&binary))?;
-    child.args(["/titania-check", "judge"]);
+    let mut child = command(&workspace, Path::new(ROOT), Some(&service.tools))?;
+    child.args([
+        "/titania-check",
+        "judge",
+        "--base",
+        &service.base,
+        "--head",
+        commit,
+    ]);
     let output = execute(child, signals).await?;
     check_head(&workspace, commit, signals).await?;
     Ok(output)
@@ -317,6 +331,12 @@ mod tests {
             assert!(exact_commit(&json!({"commit": commit})).is_err());
         }
         assert!(exact_commit(&json!({"commit": "a".repeat(40), "command": "true"})).is_err());
+        assert!(exact_commit(&json!({"commit": "a".repeat(40), "base": "b".repeat(40)})).is_err());
+        assert!(exact_commit(&json!({"commit": "a".repeat(40), "approve": "any"})).is_err());
+        assert_eq!(
+            exact_commit(&json!({"commit": "f".repeat(64)})).map(str::len),
+            Ok(64)
+        );
     }
 
     #[test]

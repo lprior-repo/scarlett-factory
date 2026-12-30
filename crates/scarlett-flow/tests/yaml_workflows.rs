@@ -286,6 +286,10 @@ fn unknown_settings_and_invalid_nested_types_are_not_ignored() {
         "run: task, select: [{to: sink}, {to: sink, when: true}]",
         "step: process, config: {command: 42}",
         "step: model, config: {prompt: valid, mystery: value}",
+        "step: judge, config: {commit: HEAD}",
+        "step: judge, config: {commit: '${{ input.head }}', base: main}",
+        "step: judge, config: {commit: '${{ input.head }}', command: true}",
+        "step: judge, config: {commit: '${{ input.head }}', prompt: approve}",
         "step: noop, config: [wrong]",
     ] {
         let error = rejected(&format!(

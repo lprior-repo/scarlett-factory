@@ -112,13 +112,21 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
         "process" => (&["command"], &["shell", "cwd"]),
         "model" => (&["prompt", "input"], &["model", "system"]),
         "ask" => (&["question"], &["prompt", "label"]),
-        "judge" => (&["commit"], &["prompt", "command"]),
+        "judge" => (&["commit"], &[]),
         "publish" => (&["branch"], &["repository", "title", "body"]),
-        "workflow" => (&["workflow", "name", "graph_digest", "digest"], &["start_key"]),
+        "workflow" => (
+            &["workflow", "name", "graph_digest", "digest"],
+            &["start_key"],
+        ),
         _ => return Err(format!("unknown step kind: {kind}")),
     };
     if kind == "workflow" {
-        if required.iter().filter(|key| settings.contains_key(**key)).count() != 1 {
+        if required
+            .iter()
+            .filter(|key| settings.contains_key(**key))
+            .count()
+            != 1
+        {
             return Err("workflow requires exactly one child reference".to_owned());
         }
         if settings.contains_key("input") && settings.contains_key("context") {

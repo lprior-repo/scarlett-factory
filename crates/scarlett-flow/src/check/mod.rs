@@ -15,6 +15,11 @@ use crate::graph::Graph;
 use crate::ids::NodeId;
 use crate::program::Program;
 
+#[must_use]
+pub fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
     pub code: &'static str,

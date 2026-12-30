@@ -63,7 +63,12 @@ fn valid_settings(node: &Node) -> bool {
         "process" => valid_optional_string(settings, &["command", "cmd", "shell", "cwd"]),
         "model" => valid_optional_string(settings, &["model", "prompt", "system", "input"]),
         "ask" => valid_optional_string(settings, &["question", "prompt", "label"]),
-        "judge" => valid_optional_string(settings, &["commit", "prompt", "command"]),
+        "judge" => {
+            settings.len() == 1
+                && settings.get("commit").is_some_and(|value| {
+                    value.as_str().is_some_and(super::is_commit_id) || is_expression(value)
+                })
+        }
         "workflow" => valid_optional_string(settings, &["workflow", "name", "start_key"]),
         "publish" => {
             valid_optional_string(settings, &["branch", "repository", "repo", "title", "body"])

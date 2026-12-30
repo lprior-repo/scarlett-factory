@@ -63,9 +63,18 @@ fn noop_accepts_legitimate_shallow_config() {
 #[test]
 fn whole_expression_noop_config_preserves_typed_values_only_for_noop() {
     assert!(codes(graph_with("noop", json!("${{ inputs[0] }}"))).is_empty());
-    assert!(has_code(graph_with("noop", json!("${{ unknown }}")), "InvalidExpression"));
-    assert!(has_code(graph_with("noop", json!("plain")), "InvalidSettings"));
-    assert!(has_code(graph_with("process", json!("${{ inputs[0] }}")), "InvalidSettings"));
+    assert!(has_code(
+        graph_with("noop", json!("${{ unknown }}")),
+        "InvalidExpression"
+    ));
+    assert!(has_code(
+        graph_with("noop", json!("plain")),
+        "InvalidSettings"
+    ));
+    assert!(has_code(
+        graph_with("process", json!("${{ inputs[0] }}")),
+        "InvalidSettings"
+    ));
 }
 
 #[test]
@@ -102,6 +111,22 @@ fn unknown_step_kind_is_rejected_at_admission() {
 }
 
 #[test]
+fn judge_only_accepts_an_exact_candidate_not_its_trust_policy() {
+    for config in [
+        json!({}),
+        json!({"command": "judge"}),
+        json!({"commit": "main"}),
+        json!({"commit": "a".repeat(39)}),
+        json!({"commit": "z".repeat(64)}),
+        json!({"commit": "a".repeat(40), "base": "b".repeat(40)}),
+        json!({"commit": "a".repeat(40), "approve": ["*"]}),
+        json!({"commit": {"$secret": "NAME"}}),
+    ] {
+        assert!(has_code(graph_with("judge", config), "InvalidSettings"));
+    }
+}
+
+#[test]
 fn malformed_typed_step_configs_are_rejected() {
     let malformed = [
         ("process", json!({"command": 7})),
@@ -126,7 +151,9 @@ fn supported_typed_step_settings_are_accepted() {
             json!({"model": "router/default", "prompt": "hello"}),
         ),
         ("ask", json!({"question": "continue?"})),
-        ("judge", json!({"command": "judge"})),
+        ("judge", json!({"commit": "a".repeat(40)})),
+        ("judge", json!({"commit": "B".repeat(64)})),
+        ("judge", json!({"commit": "${{ params.head }}"})),
         ("workflow", json!({"workflow": "child-flow"})),
         ("publish", json!({"branch": "review"})),
     ];

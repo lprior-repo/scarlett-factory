@@ -131,8 +131,16 @@ pub(crate) enum Command {
         identity: Identity,
         #[arg(long)]
         root: PathBuf,
-        #[arg(long)]
+        #[arg(long, requires_all = ["judge_base", "judge_tools"], help = "Absolute path to the trusted titania-check executable")]
         judge: Option<PathBuf>,
+        #[arg(long, requires = "judge", value_parser = judge_base_id, help = "Full trusted ancestor commit, not a ref or workflow setting")]
+        judge_base: Option<String>,
+        #[arg(
+            long,
+            requires = "judge",
+            help = "Offline judge directory containing bin, toolchains, drivers, registry, advisory-dbs and libtitania_dylint.so"
+        )]
+        judge_tools: Option<PathBuf>,
         #[arg(long)]
         source: Option<PathBuf>,
         #[arg(long)]
@@ -140,6 +148,13 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=16), help = "Maximum concurrent steps on this worker")]
         jobs: u8,
     },
+}
+
+fn judge_base_id(text: &str) -> Result<String> {
+    if !scarlett_flow::check::is_commit_id(text) {
+        return Err("judge base must be a full commit id");
+    }
+    Ok(text.to_ascii_lowercase())
 }
 
 #[derive(Args)]
@@ -376,10 +391,17 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             identity,
             root,
             judge,
+            judge_base,
+            judge_tools,
             source,
             model,
             jobs,
         } => {
+            let judge = match (judge, judge_base, judge_tools) {
+                (Some(binary), Some(base), Some(tools)) => Some(Judge::new(&binary, base, &tools)?),
+                (None, None, None) => None,
+                _ => return Err("judge requires --judge, --judge-base and --judge-tools"),
+            };
             let pool = connect().await?;
             let model = if model {
                 let base =
@@ -390,18 +412,6 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             } else {
                 None
             };
-            if let Some(path) = judge.as_ref() {
-                use std::os::unix::fs::PermissionsExt;
-                let metadata = tokio::fs::metadata(path)
-                    .await
-                    .map_err(|_| "judge binary unavailable")?;
-                if !path.is_absolute()
-                    || !metadata.is_file()
-                    || metadata.permissions().mode() & 0o111 == 0
-                {
-                    return Err("judge requires an absolute executable path");
-                }
-            }
             let spaces = Workspaces::new(
                 pool.clone(),
                 identity.machine.clone(),
@@ -420,7 +430,7 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 machine: identity.machine,
                 owner: identity.owner,
                 model,
-                judge: judge.map(|binary| Judge { binary }),
+                judge,
                 publish: None,
             };
             run_worker(worker, spaces, jobs).await
