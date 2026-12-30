@@ -9,11 +9,12 @@ fn invalid(message: impl Into<String>) -> sqlx::Error {
     sqlx::Error::Protocol(message.into())
 }
 
-fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
+fn validate_save(save: &Save, versioned: bool) -> Result<(), sqlx::Error> {
     if save.reserve < 0 {
         return Err(invalid("negative budget reserve"));
     }
-    if save.applied.len() > 100 || save.records.len() > 100_000 {
+    let max_inbox = if versioned { 100_000 } else { 100 };
+    if save.applied.len() > max_inbox || save.records.len() > 100_000 {
         return Err(invalid("turn bounds exceeded"));
     }
     if save.records.is_empty() {
@@ -100,7 +101,7 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         if !runs.insert(lease.run_id) {
             return Err(invalid("duplicate run in batch"));
         }
-        validate_save(save)?;
+        validate_save(save, lease.shard >= 64)?;
         pinned.extend(
             save.steps
                 .iter()

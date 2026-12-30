@@ -104,6 +104,10 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Node {
+    pub(crate) fn literal_setting(&self, name: &str) -> bool {
+        self.kind == "workflow" && name == "workflow"
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),

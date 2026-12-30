@@ -1,0 +1,424 @@
+use std::rc::Rc;
+
+use scarlett_flow::engine::{Outcome, Status, Target};
+use scarlett_flow::limits::{MAX_NESTED_RUN_DEPTH, MAX_PAYLOAD_BYTES, MAX_WORKFLOW_BYTES};
+use scarlett_flow::{Event, graph::Graph};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use super::ENGINE_VERSION;
+use crate::flow::steps::{Job, failure, results};
+use crate::flow::store::types::{ShardLease, StepKey};
+use crate::flow::store::{codec, shard, waits};
+
+const PAGE: usize = 64;
+
+fn invalid() -> sqlx::Error {
+    sqlx::Error::Protocol("invalid nested workflow".into())
+}
+
+fn job(body: &[u8]) -> Result<Job, sqlx::Error> {
+    serde_json::from_str(&codec::unpack(body)?).map_err(|_| invalid())
+}
+
+struct Start {
+    parent_digest: Vec<u8>,
+    source: String,
+    graph: Vec<u8>,
+    digest: [u8; 32],
+    body: Vec<u8>,
+}
+
+fn reference(config: &Value) -> Option<&str> {
+    let mut fields = ["workflow", "name", "graph_digest", "digest"]
+        .into_iter()
+        .filter_map(|name| config.get(name));
+    let value = fields.next()?.as_str()?;
+    (fields.next().is_none() && !value.is_empty()).then_some(value)
+}
+
+fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Option<Start> {
+    if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') || !results::safe(&context) {
+        return None;
+    }
+    let checked = scarlett_flow::yaml::load(&source).ok()?;
+    if !checked
+        .graph()
+        .nodes
+        .iter()
+        .all(|node| results::safe(&node.config))
+    {
+        return None;
+    }
+    let graph = serde_json::to_vec(checked.graph()).ok()?;
+    if graph.len() > MAX_WORKFLOW_BYTES {
+        return None;
+    }
+    let event = Event::Started {
+        context: Rc::new(context),
+        entry: None,
+        execution: 0,
+        max_executions: scarlett_flow::limits::MAX_EXECUTIONS as u32,
+    };
+    let body = serde_json::to_string(&event).ok()?;
+    if body.len() > MAX_PAYLOAD_BYTES {
+        return None;
+    }
+    Some(Start {
+        parent_digest,
+        source,
+        digest: Sha256::digest(&graph).into(),
+        graph,
+        body: codec::pack(&body).ok()?,
+    })
+}
+
+async fn prepare(
+    pool: &PgPool,
+    project: &str,
+    key: StepKey,
+    mut job: Job,
+) -> Result<Option<Start>, sqlx::Error> {
+    let Some(request) = reference(&job.config) else {
+        return Ok(None);
+    };
+    let parent = sqlx::query(
+        "WITH RECURSIVE lineage AS (
+             SELECT parent_run, 0 AS depth FROM flow.run WHERE run_id=$1 AND project_id=$2
+             UNION ALL
+             SELECT p.parent_run, l.depth+1 FROM lineage l
+             JOIN flow.run p ON p.run_id=l.parent_run AND p.project_id=$2
+             WHERE l.depth+1 < $3
+         )
+         SELECT g.digest, g.body FROM flow.run p JOIN flow.graph g ON g.digest=p.graph_digest
+         WHERE p.run_id=$1 AND p.project_id=$2 AND p.engine_version=$4 AND sha256(g.body)=g.digest
+           AND EXISTS (SELECT 1 FROM lineage WHERE parent_run IS NULL)",
+    )
+    .bind(key.run_id)
+    .bind(project)
+    .bind(MAX_NESTED_RUN_DEPTH as i32)
+    .bind(ENGINE_VERSION)
+    .fetch_optional(pool)
+    .await?;
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let digest: Vec<u8> = parent.try_get("digest")?;
+    let graph: Graph = serde_json::from_slice(parent.try_get("body")?).map_err(|_| invalid())?;
+    let approved = graph.nodes.iter().any(|node| {
+        node.kind == "workflow" && node.name == job.node && reference(&node.config) == Some(request)
+    });
+    if !approved {
+        return Ok(None);
+    }
+    let hash = match request.strip_prefix("sha256:") {
+        Some(hash) => hash,
+        None => request,
+    };
+    let named = job.config.get("name").is_some();
+    let is_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let (source, pinned) = if named || is_hash {
+        let query = if named {
+            "SELECT g.source, g.body, g.digest FROM flow.run r JOIN flow.graph g ON g.digest=r.graph_digest
+             WHERE r.start_key=$1 AND r.project_id=$2 AND r.engine_version=$3 AND r.parent_run IS NULL"
+        } else {
+            "SELECT g.source, g.body, g.digest FROM flow.graph g WHERE g.digest=decode($1, 'hex')
+               AND EXISTS (SELECT 1 FROM flow.run r WHERE r.project_id=$2
+                           AND r.engine_version=$3 AND r.graph_digest=g.digest)"
+        };
+        let pin = sqlx::query_as::<_, (String, Vec<u8>, Vec<u8>)>(query)
+            .bind(if named { request } else { hash })
+            .bind(project)
+            .bind(ENGINE_VERSION)
+            .fetch_optional(pool)
+            .await?;
+        let Some((source, bytes, hash)) = pin else {
+            return Ok(None);
+        };
+        (source, Some((bytes, hash)))
+    } else {
+        let Some(Value::String(source)) = job.config.get_mut("workflow").map(Value::take) else {
+            return Ok(None);
+        };
+        (source, None)
+    };
+    let context = if let Some(context) = job.config.get_mut("context") {
+        context.take()
+    } else {
+        let input = if let Some(input) = job.config.get_mut("input") {
+            input.take()
+        } else if job.inputs.len() == 1 {
+            job.inputs.pop().ok_or_else(invalid)?
+        } else {
+            Value::Array(job.inputs)
+        };
+        Value::Object(serde_json::Map::from_iter([("input".into(), input)]))
+    };
+    let Some(start) = compile(source, context, digest) else {
+        return Ok(None);
+    };
+    if let Some((bytes, hash)) = pinned
+        && (bytes != start.graph || hash.as_slice() != start.digest.as_slice())
+    {
+        return Ok(None);
+    }
+    Ok(Some(start))
+}
+
+async fn launch(
+    pool: &PgPool,
+    lease: &ShardLease,
+    project: &str,
+    key: StepKey,
+    start: Start,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if !shard::fence(&mut tx, lease).await? {
+        return Ok(false);
+    }
+    let pending = sqlx::query(
+        "SELECT 1 FROM flow.run p JOIN flow.step s ON s.run_id=p.run_id AND s.execution=p.execution
+         WHERE p.run_id=$1 AND p.execution=$2 AND s.firing=$3 AND s.attempt=$4
+           AND p.project_id=$5 AND p.shard=$6 AND p.engine_version=$7 AND p.graph_digest=$8
+           AND p.status='running' AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
+           AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
+           AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution
+                           AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace')
+                           AND t.due_at<=clock_timestamp())
+           AND NOT EXISTS (SELECT 1 FROM flow.inbox i WHERE i.run_id=p.run_id AND i.applied_at IS NULL
+                           AND i.dedupe_key LIKE 'external:control:%')
+         FOR SHARE OF p,s",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .bind(project)
+    .bind(lease.shard)
+    .bind(ENGINE_VERSION)
+    .bind(&start.parent_digest)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if pending.is_none() {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3)
+         ON CONFLICT (digest) DO NOTHING",
+    )
+    .bind(start.digest.as_slice())
+    .bind(start.source)
+    .bind(&start.graph)
+    .execute(&mut *tx)
+    .await?;
+    let child = Uuid::new_v4();
+    let inserted = sqlx::query(
+        "WITH pinned AS (
+             SELECT digest FROM flow.graph WHERE digest=$1 AND body=$2 FOR KEY SHARE
+         ), created AS (
+             INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run)
+             SELECT $3,$4,$5,$6,digest,$7,$8 FROM pinned
+             ON CONFLICT (project_id,start_key) DO NOTHING RETURNING shard,run_id
+         ), started AS (
+             INSERT INTO flow.inbox (shard,run_id,dedupe_key,body)
+             SELECT shard,run_id,'start',$9 FROM created RETURNING shard
+         ) SELECT pg_notify('scarlett_flow',shard::text) FROM started",
+    )
+    .bind(start.digest.as_slice())
+    .bind(&start.graph)
+    .bind(child)
+    .bind(lease.shard)
+    .bind(project)
+    .bind(format!("child:{}:{}:{}:{}", key.run_id, key.execution, key.firing, key.attempt))
+    .bind(ENGINE_VERSION)
+    .bind(key.run_id)
+    .bind(start.body)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if inserted.is_none() || !shard::fence(&mut tx, lease).await? {
+        return Ok(false);
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+fn completed(child: Uuid, status: &str, result: Option<&[u8]>) -> Outcome {
+    let mut outcome = match status {
+        "success" => Outcome::new(Status::Success, Value::Null),
+        "failed" => failure("child_failed"),
+        "cancelled" => failure("child_cancelled"),
+        "halted" => failure("child_halted"),
+        _ => return failure("child_conflict"),
+    };
+    let mut output = json!({"run_id": child, "status": status});
+    if let Some(bytes) = result {
+        let Some(value) = codec::unpack(bytes)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+        else {
+            return failure("invalid_child_result");
+        };
+        output["result"] = value;
+    }
+    outcome.output = Rc::new(output);
+    outcome
+}
+
+async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
+    let mut count = 0;
+    let mut cursor = None;
+    loop {
+        let rows = sqlx::query(
+            "SELECT c.run_id, c.execution, p.run_id AS parent, s.body, s.signal
+         FROM flow.run c JOIN flow.run p ON p.run_id=c.parent_run AND p.project_id=c.project_id
+         JOIN flow.shard h ON h.shard=p.shard AND h.engine_version=p.engine_version
+         JOIN flow.step s ON s.run_id=p.run_id AND s.queue='wait'
+           AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
+         WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
+           AND h.engine_version=$4 AND h.engine_version=ANY(h.versions)
+           AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status='running'
+           AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
+           AND ($5::uuid IS NULL OR c.run_id>$5)
+           AND NOT EXISTS (
+               SELECT 1 FROM flow.inbox i WHERE i.run_id=c.run_id
+                 AND i.dedupe_key=concat('external:control:',c.execution,':parent-',p.run_id,'-',coalesce(s.signal,'kill'))
+           )
+           AND NOT (s.signal IS NULL AND EXISTS (
+               SELECT 1 FROM flow.inbox i WHERE i.run_id=c.run_id
+                 AND i.dedupe_key=concat('external:control:',c.execution,':parent-',p.run_id,'-cancel')
+           ))
+         ORDER BY c.run_id LIMIT $6",
+        )
+        .bind(lease.shard)
+        .bind(lease.lease_no)
+        .bind(&lease.owner)
+        .bind(ENGINE_VERSION)
+        .bind(cursor)
+        .bind(PAGE as i64)
+        .fetch_all(pool)
+        .await?;
+        let more = rows.len() == PAGE;
+        for row in rows {
+            let child: Uuid = row.try_get("run_id")?;
+            cursor = Some(child);
+            if job(row.try_get("body")?)?.kind != "workflow" {
+                continue;
+            }
+            let parent: Uuid = row.try_get("parent")?;
+            let execution: i32 = row.try_get("execution")?;
+            let (signal, event) = match row.try_get::<Option<&str>, _>("signal")? {
+                Some("cancel") => ("cancel", Event::Cancel(Target::Root)),
+                _ => ("kill", Event::Kill(Target::Root)),
+            };
+            let body = codec::pack(&serde_json::to_string(&event).map_err(|_| invalid())?)?;
+            let mut tx = pool.begin().await?;
+            if !shard::fence(&mut tx, lease).await? {
+                return Ok(count);
+            }
+            let sent = sqlx::query(
+                "WITH target AS (
+                 SELECT c.shard,c.run_id FROM flow.run c
+                 JOIN flow.run p ON p.run_id=c.parent_run AND p.project_id=c.project_id
+                 JOIN flow.step s ON s.run_id=p.run_id AND s.queue='wait'
+                   AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
+                 WHERE c.run_id=$1 AND c.execution=$2 AND p.run_id=$3 AND p.shard=$4 AND c.shard=p.shard
+                   AND c.engine_version=$5 AND p.engine_version=$5 AND c.status='running'
+                   AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
+                   AND coalesce(s.signal,'kill')=$6 FOR SHARE OF p,c,s
+             ), sent AS (
+                 INSERT INTO flow.inbox (shard,run_id,dedupe_key,body)
+                 SELECT shard,run_id,$7,$8 FROM target ON CONFLICT (run_id,dedupe_key) DO NOTHING
+                 RETURNING shard
+             ) SELECT pg_notify('scarlett_flow',shard::text) FROM sent",
+            )
+            .bind(child)
+            .bind(execution)
+            .bind(parent)
+            .bind(lease.shard)
+            .bind(ENGINE_VERSION)
+            .bind(signal)
+            .bind(format!("external:control:{execution}:parent-{parent}-{signal}"))
+            .bind(body)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if !shard::fence(&mut tx, lease).await? {
+                return Ok(count);
+            }
+            tx.commit().await?;
+            count += usize::from(sent.is_some());
+        }
+        if !more {
+            return Ok(count);
+        }
+    }
+}
+
+pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
+    let mut count = 0;
+    let mut after = StepKey {
+        run_id: Uuid::nil(),
+        execution: -1,
+        firing: -1,
+        attempt: -1,
+    };
+    loop {
+        let rows = sqlx::query(
+            "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,p.project_id,c.run_id AS child,
+                    CASE WHEN c.parent_run=p.run_id AND c.shard=p.shard AND c.engine_version=p.engine_version
+                         THEN c.status ELSE 'conflict' END AS status, c.result
+             FROM flow.step s JOIN flow.run p ON p.run_id=s.run_id AND p.execution=s.execution
+             JOIN flow.shard h ON h.shard=p.shard AND h.engine_version=p.engine_version
+             LEFT JOIN flow.run c ON c.project_id=p.project_id
+               AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
+             WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
+               AND h.engine_version=$4 AND h.engine_version=ANY(h.versions) AND p.status='running'
+               AND s.state='queued' AND s.queue='wait' AND s.signal IS NULL
+               AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
+               AND (c.status IS DISTINCT FROM 'running' OR c.parent_run IS DISTINCT FROM p.run_id
+                    OR c.shard<>p.shard OR c.engine_version<>p.engine_version)
+               AND (s.run_id,s.execution,s.firing,s.attempt)>($5,$6,$7,$8)
+             ORDER BY s.run_id,s.execution,s.firing,s.attempt LIMIT $9",
+        )
+        .bind(lease.shard)
+        .bind(lease.lease_no)
+        .bind(&lease.owner)
+        .bind(ENGINE_VERSION)
+        .bind(after.run_id)
+        .bind(after.execution)
+        .bind(after.firing)
+        .bind(after.attempt)
+        .bind(PAGE as i64)
+        .fetch_all(pool)
+        .await?;
+        let more = rows.len() == PAGE;
+        for row in rows {
+            after = StepKey {
+                run_id: row.try_get("run_id")?,
+                execution: row.try_get("execution")?,
+                firing: row.try_get("firing")?,
+                attempt: row.try_get("attempt")?,
+            };
+            let job = job(row.try_get("body")?)?;
+            if job.kind != "workflow" {
+                continue;
+            }
+            let project: &str = row.try_get("project_id")?;
+            let outcome = if let Some(child) = row.try_get::<Option<Uuid>, _>("child")? {
+                completed(child, row.try_get("status")?, row.try_get("result")?)
+            } else if let Some(start) = prepare(pool, project, after, job).await? {
+                count += usize::from(launch(pool, lease, project, after, start).await?);
+                continue;
+            } else {
+                failure("invalid_workflow")
+            };
+            let body = results::finish(after, outcome)?;
+            count += usize::from(waits::child(pool, project, after, &body, lease).await?);
+        }
+        if !more {
+            break;
+        }
+    }
+    Ok(count + cascade(pool, lease).await?)
+}

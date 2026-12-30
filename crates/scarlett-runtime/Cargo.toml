@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+flow-engine = ["dep:scarlett-flow", "tokio-util/rt"]
 require-pg-tests = []
 
 [dependencies]
@@ -42,6 +43,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
 ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-flow = { path = "../scarlett-flow", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"

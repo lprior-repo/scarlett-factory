@@ -45,6 +45,33 @@ impl Counters {
     }
 }
 
+pub async fn unsupported(
+    pool: &PgPool,
+    supported: &[i32],
+) -> Result<Vec<(i32, i64)>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT r.engine_version, count(*)::bigint AS runs
+         FROM flow.run r
+         JOIN flow.shard s ON s.shard = r.shard
+         WHERE r.status = 'running'
+           AND NOT (r.engine_version = ANY($1::integer[]))
+           AND s.engine_version = r.engine_version
+           AND NOT (
+               s.lease_owner IS NOT NULL
+               AND s.lease_until > clock_timestamp()
+               AND r.engine_version = ANY(s.versions)
+           )
+         GROUP BY r.engine_version
+         ORDER BY r.engine_version ASC",
+    )
+    .bind(supported)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("engine_version")?, row.try_get("runs")?)))
+        .collect()
+}
+
 pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
     let waiting_rows = sqlx::query(
         "SELECT s.shard, count(i.inbox_id)::bigint AS waiting \

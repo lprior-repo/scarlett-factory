@@ -144,7 +144,12 @@ pub(super) fn prepare(
     let Some(definition) = state.live.graph().nodes.get(node.as_usize()) else {
         return Err(ErrorKind::Evaluation);
     };
-    let literal = !contains_expression(&definition.config);
+    let literal = match definition.config.as_ref() {
+        Value::Object(settings) => settings.iter().all(|(key, value)| {
+            definition.literal_setting(key) || !contains_expression(value)
+        }),
+        value => !contains_expression(value),
+    };
     if definition.condition.is_none() && literal {
         return Ok(Some(Rc::clone(&definition.config)));
     }
@@ -157,7 +162,7 @@ pub(super) fn prepare(
     if literal {
         return Ok(Some(Rc::clone(&definition.config)));
     }
-    super::template::render(state, &definition.config, &context).map(|value| Some(Rc::new(value)))
+    super::template::render(state, definition, &context).map(|value| Some(Rc::new(value)))
 }
 
 pub(super) fn inputs<'a>(

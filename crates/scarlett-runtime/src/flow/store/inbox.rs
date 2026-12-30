@@ -224,6 +224,35 @@ async fn gather_with<T>(
         .collect()
 }
 
+#[cfg(feature = "flow-engine")]
+pub(crate) async fn full_page(pool: &PgPool, lease: &Lease) -> Result<Vec<(String, Message)>, sqlx::Error> {
+    use scarlett_flow::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS};
+
+    let rows = sqlx::query(
+        "SELECT inbox_id, dedupe_key,
+                CASE WHEN sum(octet_length(body)) OVER (ORDER BY inbox_id) <= $3 THEN body END AS body
+         FROM flow.inbox WHERE run_id = $1 AND shard = $2 AND applied_at IS NULL
+           AND ((dedupe_key NOT LIKE 'step:%' AND dedupe_key NOT LIKE 'scope:%')
+                OR split_part(dedupe_key, ':', 2) = $5)
+         ORDER BY inbox_id LIMIT $4",
+    )
+    .bind(lease.run_id)
+    .bind(lease.shard)
+    .bind(MAX_LOG_BYTES as i64)
+    .bind(MAX_LOG_RECORDS as i64 + 1)
+    .bind(lease.execution.to_string())
+    .fetch_all(pool)
+    .await?;
+    if rows.len() > MAX_LOG_RECORDS {
+        return Err(sqlx::Error::Protocol("inbox exceeds execution limit".into()));
+    }
+    rows.into_iter().map(|row| {
+        let bytes = row.try_get::<Option<&[u8]>, _>("body")?
+            .ok_or_else(|| sqlx::Error::Protocol("inbox exceeds execution byte limit".into()))?;
+        Ok((row.try_get("dedupe_key")?, Message { id: row.try_get("inbox_id")?, body: unpack(bytes)? }))
+    }).collect()
+}
+
 pub async fn listen(pool: &PgPool) -> Result<sqlx::postgres::PgListener, sqlx::Error> {
     let mut l = sqlx::postgres::PgListener::connect_with(pool).await?;
     l.listen("scarlett_flow").await?;

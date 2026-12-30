@@ -1,0 +1,451 @@
+use super::{Repeat, Signals, StepInput, StepKind, failure, results};
+use crate::flow::store::types::StepKey;
+use reqwest::{Client, Response, header, redirect, retry};
+use scarlett_flow::engine::{Outcome, Status};
+use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Error, PgPool};
+use std::time::Duration;
+use url::{Host, Url};
+
+const UNCERTAIN: &str = "uncertain";
+
+pub async fn install(pool: &PgPool) -> Result<(), Error> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS flow.model_receipt (
+            run_id uuid NOT NULL,
+            execution integer NOT NULL,
+            firing bigint NOT NULL,
+            attempt integer NOT NULL,
+            request_id text CHECK (request_id ~ '^[a-zA-Z0-9_-]{1,128}$'),
+            outcome bytea CHECK (octet_length(outcome) <= 262144),
+            PRIMARY KEY (run_id,execution,firing,attempt),
+            FOREIGN KEY (run_id,execution,firing,attempt)
+                REFERENCES flow.step (run_id,execution,firing,attempt) ON DELETE CASCADE
+        )",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub struct Model {
+    base: String,
+    bearer: String,
+    client: Client,
+    pool: PgPool,
+}
+
+fn endpoint(base_url: &str) -> Result<String, Error> {
+    let invalid = || Error::Protocol("invalid embedded model endpoint".into());
+    let mut url = Url::parse(base_url).map_err(|_| invalid())?;
+    let loopback = match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    if !loopback
+        || url.scheme() != "http"
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "/" | "/v1" | "/v1/")
+    {
+        return Err(invalid());
+    }
+    url.set_path("/v1");
+    Ok(url.into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config<'a> {
+    model: Option<&'a str>,
+    system: Option<&'a str>,
+    prompt: Option<&'a str>,
+    input: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Message<'a> {
+    role: &'static str,
+    content: &'a str,
+}
+
+#[derive(Serialize)]
+struct Chat<'a> {
+    model: &'a str,
+    messages: Vec<Message<'a>>,
+    stream: bool,
+}
+
+fn request(config: &Value) -> Result<Vec<u8>, &'static str> {
+    let config = Config::deserialize(config).map_err(|_| "model_config")?;
+    let model = config.model.unwrap_or("auto");
+    if model.trim().is_empty() || (config.prompt.is_none() && config.input.is_none()) {
+        return Err("model_config");
+    }
+    let mut messages = Vec::with_capacity(3);
+    if let Some(content) = config.system {
+        messages.push(Message {
+            role: "system",
+            content,
+        });
+    }
+    for content in [config.prompt, config.input].into_iter().flatten() {
+        if content.trim().is_empty() {
+            return Err("model_config");
+        }
+        messages.push(Message {
+            role: "user",
+            content,
+        });
+    }
+    serde_json::to_vec(&Chat {
+        model,
+        messages,
+        stream: false,
+    })
+    .map_err(|_| "model_config")
+}
+
+#[derive(sqlx::FromRow)]
+struct Receipt {
+    request_id: Option<String>,
+    outcome: Option<Vec<u8>>,
+}
+
+enum Recovery {
+    Saved(Vec<u8>),
+    Lookup(String),
+}
+
+impl Receipt {
+    fn recover(self) -> Result<Recovery, &'static str> {
+        if let Some(bytes) = self.outcome {
+            return Ok(Recovery::Saved(bytes));
+        }
+        self.request_id.map(Recovery::Lookup).ok_or(UNCERTAIN)
+    }
+}
+
+async fn read_body(mut response: Response) -> Result<Value, &'static str> {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_PAYLOAD_BYTES as u64)
+    {
+        return Err("output_limit");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UNCERTAIN)? {
+        if chunk.len() > MAX_PAYLOAD_BYTES - body.len() {
+            return Err("output_limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| "model_response")
+}
+
+fn completion(mut body: Value, request_id: Option<&str>) -> Result<String, &'static str> {
+    let mut response = &mut body;
+    if let Some(id) = request_id {
+        if body.get("request_id").and_then(Value::as_str) != Some(id) {
+            return Err(UNCERTAIN);
+        }
+        response = if body.get("response").is_some() {
+            &mut body["response"]
+        } else if body.get("result").is_some() {
+            &mut body["result"]
+        } else {
+            &mut body
+        };
+    }
+    let invalid = if request_id.is_some() {
+        UNCERTAIN
+    } else {
+        "model_response"
+    };
+    if response.get("error").is_some_and(|e| !e.is_null()) {
+        return Err(invalid);
+    }
+    match response
+        .pointer_mut("/choices/0/message/content")
+        .map(Value::take)
+    {
+        Some(Value::String(text)) => Ok(text),
+        _ => Err(invalid),
+    }
+}
+
+fn encode(result: Result<String, &'static str>, bearer: &str) -> Result<Vec<u8>, &'static str> {
+    let outcome = match result {
+        Ok(text) if text.contains(bearer) => failure("secret_result"),
+        Ok(text) => Outcome::new(Status::Success, Value::String(text)),
+        Err(UNCERTAIN) => return Err(UNCERTAIN),
+        Err(class) => failure(class),
+    };
+    serde_json::to_vec(&results::accept(outcome)).map_err(|_| UNCERTAIN)
+}
+
+impl Model {
+    pub fn new(base_url: &str, bearer: String, pool: PgPool) -> Result<Self, Error> {
+        let base = endpoint(base_url)?;
+        if bearer.is_empty() || !bearer.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Error::Protocol("invalid model credentials".into()));
+        }
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(redirect::Policy::none())
+            .retry(retry::never())
+            .timeout(Duration::from_secs(300))
+            .build()
+            .map_err(|_| Error::Protocol("cannot initialize model client".into()))?;
+        Ok(Self {
+            base,
+            bearer,
+            client,
+            pool,
+        })
+    }
+
+    fn valid_id(&self, id: &str) -> bool {
+        (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            && !id.contains(&self.bearer)
+            && results::safe(&Value::String(id.to_owned()))
+    }
+
+    async fn receipt(&self, key: StepKey) -> Result<Option<Receipt>, &'static str> {
+        sqlx::query_as(
+            "SELECT request_id,outcome FROM flow.model_receipt
+             WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4",
+        )
+        .bind(key.run_id)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| UNCERTAIN)
+    }
+
+    async fn update(
+        &self,
+        input: &StepInput,
+        id: Option<&str>,
+        bytes: Option<&[u8]>,
+    ) -> Result<bool, &'static str> {
+        let key = input.key;
+        let result = sqlx::query(
+            "WITH claimed AS MATERIALIZED (
+                 SELECT run_id,execution,firing,attempt,claim_until FROM flow.step
+                 WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND claim_no=$5
+                   AND queue='model' AND repeat='check_first' AND state='running' AND signal IS NULL
+                 FOR UPDATE
+             )
+             INSERT INTO flow.model_receipt AS r (run_id,execution,firing,attempt,request_id,outcome)
+             SELECT run_id,execution,firing,attempt,$6::text,$7::bytea FROM claimed
+             WHERE claim_until > clock_timestamp()
+             ON CONFLICT (run_id,execution,firing,attempt) DO UPDATE
+               SET request_id=coalesce(r.request_id,excluded.request_id), outcome=excluded.outcome
+             WHERE r.outcome IS NULL AND (excluded.outcome IS NOT NULL OR
+                 (r.request_id IS NULL AND excluded.request_id IS NOT NULL))
+               AND (SELECT claim_until FROM claimed) > clock_timestamp()",
+        )
+        .bind(key.run_id)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .bind(input.claim_no)
+        .bind(id)
+        .bind(bytes)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| UNCERTAIN)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn save(&self, input: &StepInput, bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+        if self.update(input, None, Some(&bytes)).await? {
+            return Ok(bytes);
+        }
+        Err(UNCERTAIN)
+    }
+
+    async fn lookup(&self, id: &str) -> Result<String, &'static str> {
+        if !self.valid_id(id) {
+            return Err(UNCERTAIN);
+        }
+        let response = self
+            .client
+            .get(format!("{}/requests/{id}", self.base))
+            .bearer_auth(&self.bearer)
+            .send()
+            .await
+            .map_err(|_| UNCERTAIN)?;
+        if !response.status().is_success() {
+            return Err(UNCERTAIN);
+        }
+        completion(read_body(response).await.map_err(|_| UNCERTAIN)?, Some(id))
+    }
+
+    async fn recover(&self, input: &StepInput, receipt: Receipt) -> Result<Vec<u8>, &'static str> {
+        match receipt.recover()? {
+            Recovery::Saved(bytes) => Ok(bytes),
+            Recovery::Lookup(id) => {
+                let text = self.lookup(&id).await?;
+                self.save(input, encode(Ok(text), &self.bearer)?).await
+            }
+        }
+    }
+
+    async fn dispatch(&self, input: &StepInput, body: Vec<u8>) -> Result<String, &'static str> {
+        let response = self
+            .client
+            .post(format!("{}/chat/completions", self.base))
+            .bearer_auth(&self.bearer)
+            .header("Idempotency-Key", input.effect_key())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| UNCERTAIN)?;
+        if let Some(header) = response.headers().get("x-request-id") {
+            let id = header.to_str().map_err(|_| UNCERTAIN)?;
+            if !self.valid_id(id) || !self.update(input, Some(id), None).await? {
+                return Err(UNCERTAIN);
+            }
+        }
+        if !response.status().is_success() {
+            return Err("model_failed");
+        }
+        completion(read_body(response).await?, None)
+    }
+
+    async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
+        let key = input.key;
+        if input.claim_no > 1
+            && let Some(receipt) = self.receipt(key).await?
+        {
+            return self.recover(&input, receipt).await;
+        }
+        if !results::safe(&input.job.config) {
+            return Err("model_config");
+        }
+        let body = request(&input.job.config)?;
+        if !self.update(&input, None, None).await? {
+            let receipt = self.receipt(key).await?.ok_or(UNCERTAIN)?;
+            return self.recover(&input, receipt).await;
+        }
+        let result = self.dispatch(&input, body).await;
+        self.save(&input, encode(result, &self.bearer)?).await
+    }
+}
+
+impl StepKind for Model {
+    const NAME: &'static str = "model";
+    const REPEAT: Repeat = Repeat::CheckFirst;
+
+    async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
+        let result = tokio::select! {
+            biased;
+            () = signals.kill.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),
+            () = signals.cancel.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),
+            result = self.execute(input) => result,
+        };
+        match result {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(outcome) => results::accept(outcome),
+                Err(_) => failure(UNCERTAIN),
+            },
+            Err(class) => failure(class),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_embedded_router_bases_are_allowed() -> Result<(), Error> {
+        for url in [
+            "http://example.org/v1",
+            "http://127.0.0.1.example.org/v1",
+            "http://127.0.0.1@192.0.2.1/v1",
+            "http://user:password@127.0.0.1/v1",
+            "http://[::]/v1",
+            "http://127.0.0.1:0/v1",
+            "file:///v1",
+            "http://127.0.0.1/v1?next=other",
+            "http://127.0.0.1/v1#other",
+            "http://127.0.0.1/other",
+        ] {
+            assert!(endpoint(url).is_err());
+        }
+        assert_eq!(
+            endpoint("http://127.0.0.1:8888")?,
+            "http://127.0.0.1:8888/v1"
+        );
+        assert_eq!(endpoint("http://[::1]/v1/")?, "http://[::1]/v1");
+        Ok(())
+    }
+
+    #[test]
+    fn pending_receipts_never_authorize_a_second_completion() -> Result<(), &'static str> {
+        let pending = Receipt {
+            request_id: None,
+            outcome: None,
+        };
+        assert!(matches!(pending.recover(), Err(UNCERTAIN)));
+        let known = Receipt {
+            request_id: Some("req-1".into()),
+            outcome: None,
+        };
+        assert!(matches!(known.recover(), Ok(Recovery::Lookup(id)) if id == "req-1"));
+        let saved = Receipt {
+            request_id: Some("req-1".into()),
+            outcome: Some(encode(Ok("answer".into()), "synthetic-key")?),
+        };
+        let Recovery::Saved(bytes) = saved.recover()? else {
+            return Err("expected saved result");
+        };
+        let outcome: Outcome = serde_json::from_slice(&bytes).map_err(|_| "invalid outcome")?;
+        assert_eq!(outcome.status, Status::Success);
+        assert_eq!(*outcome.output, "answer");
+        Ok(())
+    }
+
+    #[test]
+    fn only_matching_completion_content_recovers_a_result() {
+        let detail = |id: &str| {
+            json!({
+                "request_id": id,
+                "response": {"choices": [{"message": {"content": "answer"}}]}
+            })
+        };
+        assert_eq!(
+            completion(detail("req-1"), Some("req-1")).as_deref(),
+            Ok("answer")
+        );
+        assert_eq!(completion(detail("req-2"), Some("req-1")), Err(UNCERTAIN));
+        let settled =
+            json!({"request_id":"req-1","settlement_group":"settled","buyer_cost_micro":7});
+        assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
+    }
+
+    #[test]
+    fn echoed_bearer_is_not_saved() -> Result<(), &'static str> {
+        let bytes = encode(Ok("echo synthetic-key".into()), "synthetic-key")?;
+        let outcome: Outcome = serde_json::from_slice(&bytes).map_err(|_| "invalid outcome")?;
+        assert_eq!(outcome.class.as_deref(), Some("secret_result"));
+        assert!(outcome.output.is_null());
+        Ok(())
+    }
+}

@@ -23,7 +23,15 @@ pub(super) fn inspect(
         if let Some(condition) = &node.condition {
             compile(condition, node_id, errors, programs, &mut source_bytes);
         }
-        scan_value(&node.config, node_id, errors, programs, &mut source_bytes);
+        if let Value::Object(settings) = node.config.as_ref() {
+            for (name, value) in settings {
+                if !node.literal_setting(name) {
+                    scan_value(value, node_id, errors, programs, &mut source_bytes);
+                }
+            }
+        } else {
+            scan_value(&node.config, node_id, errors, programs, &mut source_bytes);
+        }
         if let Some(fanout) = &node.fanout {
             compile(&fanout.items, node_id, errors, programs, &mut source_bytes);
             if let Some(until) = fanout.until {

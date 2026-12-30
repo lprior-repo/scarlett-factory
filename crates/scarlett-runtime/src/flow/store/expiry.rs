@@ -7,6 +7,15 @@ pub(super) async fn resolve(
     takeover: Option<&ShardLease>,
     limit: i64,
 ) -> Result<(u64, bool), sqlx::Error> {
+    resolve_inner(tx, takeover, limit, None).await
+}
+
+async fn resolve_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    takeover: Option<&ShardLease>,
+    limit: i64,
+    version: Option<i32>,
+) -> Result<(u64, bool), sqlx::Error> {
     let rows = sqlx::query(
         "WITH predecessors AS (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
@@ -29,6 +38,7 @@ pub(super) async fn resolve(
              WHERE $1 IS NULL AND s.local_lease IS NULL
                AND s.state = 'running' AND r.status = 'running'
                AND s.claim_until <= statement_timestamp()
+               AND ($4::integer IS NULL OR (r.shard = h.shard AND h.shard >= 64 AND r.engine_version = $4 AND h.engine_version = $4))
                AND NOT EXISTS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
@@ -78,6 +88,7 @@ pub(super) async fn resolve(
     .bind(takeover.map(|lease| lease.shard))
     .bind(takeover.map(|lease| lease.lease_no))
     .bind(limit)
+    .bind(version)
     .fetch_all(&mut **tx)
     .await?;
 
@@ -108,11 +119,28 @@ pub(super) async fn resolve(
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
+    sweep_inner(pool, limit, None).await
+}
+
+#[cfg(feature = "flow-engine")]
+pub(crate) async fn sweep_version(
+    pool: &PgPool,
+    limit: i64,
+    version: i32,
+) -> Result<usize, sqlx::Error> {
+    sweep_inner(pool, limit, Some(version)).await
+}
+
+async fn sweep_inner(
+    pool: &PgPool,
+    limit: i64,
+    version: Option<i32>,
+) -> Result<usize, sqlx::Error> {
     if limit <= 0 {
         return Ok(0);
     }
     let mut tx = pool.begin().await?;
-    let (handled, _) = resolve(&mut tx, None, limit).await?;
+    let (handled, _) = resolve_inner(&mut tx, None, limit, version).await?;
     tx.commit().await?;
     Ok(handled as usize)
 }

@@ -114,14 +114,22 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
         "ask" => (&["question"], &["prompt", "label"]),
         "judge" => (&["commit"], &["prompt", "command"]),
         "publish" => (&["branch"], &["repository", "title", "body"]),
-        "workflow" => (&["workflow", "name"], &["start_key"]),
+        "workflow" => (&["workflow", "name", "graph_digest", "digest"], &["start_key"]),
         _ => return Err(format!("unknown step kind: {kind}")),
     };
-    if kind == "workflow" && settings.contains_key("workflow") && settings.contains_key("name") {
-        return Err("workflow config cannot contain both workflow and name".to_owned());
+    if kind == "workflow" {
+        if required.iter().filter(|key| settings.contains_key(**key)).count() != 1 {
+            return Err("workflow requires exactly one child reference".to_owned());
+        }
+        if settings.contains_key("input") && settings.contains_key("context") {
+            return Err("workflow accepts input or context, not both".to_owned());
+        }
     }
     let mut found = false;
     for (key, value) in settings {
+        if kind == "workflow" && matches!(key.as_str(), "context" | "input") {
+            continue;
+        }
         if kind == "process" && key == "args" {
             if !value
                 .as_array()

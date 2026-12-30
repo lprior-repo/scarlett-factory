@@ -18,23 +18,42 @@ pub async fn heartbeat(pool: &PgPool, machine: &str) -> Result<bool, sqlx::Error
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
+    sweep_inner(pool, limit, None).await
+}
+
+#[cfg(feature = "flow-engine")]
+pub(crate) async fn sweep_version(pool: &PgPool, limit: i64, version: i32) -> Result<u64, sqlx::Error> {
+    sweep_inner(pool, limit, Some(version)).await
+}
+
+async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<u64, sqlx::Error> {
     if limit <= 0 {
         return Ok(0);
     }
     let mut tx = pool.begin().await?;
     let rows = sqlx::query(
         "WITH stale AS (
-             SELECT machine FROM flow.machine
-             WHERE machine <> '' AND lost_at IS NULL
+             SELECT machine FROM flow.machine m
+             WHERE machine <> '' AND (lost_at IS NULL OR $2::integer IS NOT NULL)
                AND seen_at <= statement_timestamp() - interval '10 minutes'
+               AND ($2::integer IS NULL OR EXISTS (
+                   SELECT 1 FROM flow.shard h WHERE h.shard >= 64 AND h.engine_version=$2 AND (
+                       EXISTS (SELECT 1 FROM flow.step s WHERE s.shard=h.shard AND s.machine=m.machine
+                               AND s.state IN ('queued','running') AND s.queue <> 'wait')
+                       OR EXISTS (SELECT 1 FROM flow.scope c WHERE c.shard=h.shard AND c.machine=m.machine
+                                  AND c.state IN ('acquiring','held','releasing'))
+                   )
+               ))
              ORDER BY seen_at, machine
              LIMIT $1 FOR UPDATE SKIP LOCKED
          )
-         UPDATE flow.machine m SET lost_at = clock_timestamp()
-         FROM stale WHERE m.machine = stale.machine
+         UPDATE flow.machine m SET lost_at = coalesce(m.lost_at, clock_timestamp())
+         FROM stale WHERE m.machine = stale.machine AND (m.lost_at IS NULL OR $2::integer IS NOT NULL)
+           AND m.seen_at <= clock_timestamp() - interval '10 minutes'
          RETURNING m.machine",
     )
     .bind(limit)
+    .bind(version)
     .fetch_all(&mut *tx)
     .await?;
     if !rows.is_empty() {
@@ -42,7 +61,7 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
             .iter()
             .map(|row| row.try_get::<&str, _>("machine"))
             .collect::<Result<Vec<_>, _>>()?;
-        recover(&mut tx, &machines, None).await?;
+        recover(&mut tx, &machines, None, version).await?;
     }
     tx.commit().await?;
     Ok(rows.len() as u64)
@@ -62,7 +81,7 @@ pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sql
     let settled = if active == Some(true) {
         0
     } else {
-        recover(&mut tx, &[machine], Some(limit)).await?
+        recover(&mut tx, &[machine], Some(limit), None).await?
     };
     tx.commit().await?;
     Ok(settled)
@@ -72,6 +91,7 @@ async fn recover(
     tx: &mut Transaction<'_, Postgres>,
     machines: &[&str],
     limit: Option<i64>,
+    version: Option<i32>,
 ) -> Result<usize, sqlx::Error> {
     let shards: Vec<i16> = sqlx::query_scalar(
         "SELECT shard FROM flow.shard
@@ -82,9 +102,11 @@ async fn recover(
              SELECT shard FROM flow.scope
              WHERE machine = ANY($1) AND state IN ('acquiring', 'held', 'releasing')
          )
+         AND ($2::integer IS NULL OR (shard >= 64 AND engine_version = $2))
          ORDER BY shard FOR NO KEY UPDATE",
     )
     .bind(machines)
+    .bind(version)
     .fetch_all(&mut **tx)
     .await?;
     if shards.is_empty() {

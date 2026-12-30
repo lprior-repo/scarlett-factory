@@ -7,15 +7,16 @@ const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
 pub(super) fn render(
     state: &State,
-    value: &Value,
+    node: &crate::graph::Node,
     context: &env::Context<'_>,
 ) -> Result<Value, ErrorKind> {
     let mut budget = Budget::default();
-    render_at(state, value, context, 0, &mut budget)
+    render_at(state, node, &node.config, context, 0, &mut budget)
 }
 
 fn render_at(
     state: &State,
+    node: &crate::graph::Node,
     value: &Value,
     context: &env::Context<'_>,
     depth: usize,
@@ -34,7 +35,7 @@ fn render_at(
                 if !rendered.is_empty() {
                     budget.add(1)?;
                 }
-                rendered.push(render_at(state, item, context, child_depth, budget)?);
+                rendered.push(render_at(state, node, item, context, child_depth, budget)?);
             }
             budget.add(1)?;
             Ok(Value::Array(rendered))
@@ -60,10 +61,13 @@ fn render_at(
                 }
                 add_json_string(budget, key)?;
                 budget.add(1)?;
-                rendered.insert(
-                    key.to_owned(),
-                    render_at(state, item, context, child_depth, budget)?,
-                );
+                let value = if depth == 0 && node.literal_setting(key) {
+                    add_serialized(budget, item)?;
+                    item.to_owned()
+                } else {
+                    render_at(state, node, item, context, child_depth, budget)?
+                };
+                rendered.insert(key.to_owned(), value);
             }
             budget.add(1)?;
             Ok(Value::Object(rendered))
@@ -388,8 +392,10 @@ mod tests {
         };
         let source = Value::String("${{ input }}".to_owned());
         let mut budget = Budget::default();
+        let node = &state.live().graph().nodes[0];
         let result = match render_at(
             state,
+            node,
             &source,
             &context,
             MAX_TEMPLATE_DEPTH - 7,
@@ -406,6 +412,7 @@ mod tests {
         assert_eq!(
             render_at(
                 state,
+                node,
                 &source,
                 &context,
                 MAX_TEMPLATE_DEPTH - 6,
@@ -416,6 +423,7 @@ mod tests {
         assert_eq!(
             render_at(
                 state,
+                node,
                 &json!({"$secret": "**redacted**"}),
                 &context,
                 MAX_TEMPLATE_DEPTH - 1,
@@ -426,6 +434,7 @@ mod tests {
         assert_eq!(
             render_at(
                 state,
+                node,
                 &json!({"$secret": "**redacted**"}),
                 &context,
                 MAX_TEMPLATE_DEPTH,

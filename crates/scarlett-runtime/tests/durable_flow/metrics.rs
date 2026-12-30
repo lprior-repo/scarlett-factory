@@ -1,6 +1,69 @@
 use scarlett_runtime::flow::store::{observability, runs, shard};
 use uuid::Uuid;
 
+#[tokio::test]
+#[ignore]
+async fn unsupported_reports_fresh_unknown_running_versions() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    shard::provision(pool, 7).await?;
+    runs::start_versioned(
+        pool,
+        "metrics-unsupported-fresh",
+        "run",
+        "{}",
+        b"{}",
+        7,
+        "{}",
+        None,
+    )
+    .await?;
+
+    assert_eq!(observability::unsupported(pool, &[1]).await?, vec![(7, 1)]);
+    assert!(observability::unsupported(pool, &[7]).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn unsupported_races_expiring_owner_lease_without_stale_alerts() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    shard::provision(pool, 8).await?;
+    let run = runs::start_versioned(
+        pool,
+        "metrics-unsupported-race",
+        "run",
+        "{}",
+        b"{}",
+        8,
+        "{}",
+        None,
+    )
+    .await?;
+    let run_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let owner = shard::claim(pool, run_shard, "metrics-owner", &[8], 5_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("metrics shard claim failed".into()))?;
+
+    assert!(observability::unsupported(pool, &[1]).await?.is_empty());
+    sqlx::query(
+        "UPDATE flow.shard
+         SET lease_until = clock_timestamp() - interval '1 second'
+         WHERE shard = $1 AND lease_no = $2 AND lease_owner = $3",
+    )
+    .bind(owner.shard)
+    .bind(owner.lease_no)
+    .bind(&owner.owner)
+    .execute(pool)
+    .await?;
+    assert_eq!(observability::unsupported(pool, &[1]).await?, vec![(8, 1)]);
+    Ok(())
+}
+
 async fn start(pool: &sqlx::PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
     runs::start(pool, project, key, "{\"nodes\":[]}", 1, "{}", None).await
 }

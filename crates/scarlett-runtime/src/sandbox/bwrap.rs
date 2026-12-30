@@ -67,7 +67,7 @@ impl BwrapPlan {
         argv.push(OsString::from(BWRAP));
         argv.extend(policy_ops(scope, &cwd, binding, &spec.resources));
         argv.push(OsString::from("--"));
-        argv.extend(limit_ops(&spec.resources));
+        argv.extend(limit_ops(&spec.resources, &[]));
         argv.extend(request_ops(&spec.request, scope)?);
         Ok(Self { argv, cwd })
     }
@@ -81,13 +81,7 @@ impl BwrapPlan {
     }
 }
 
-fn policy_ops(
-    scope: &Scope,
-    cwd: &Path,
-    toolchain: ToolchainBinding<'_>,
-    limits: &ResourceLimits,
-) -> Vec<OsString> {
-    let temp = scope.temp();
+fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
     let mut argv: Vec<OsString> = Vec::with_capacity(ARGV_CAPACITY);
     argv.extend(
         [
@@ -115,6 +109,50 @@ fn policy_ops(
             .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
     );
     argv.extend(alternatives_ops(Path::new(ALTERNATIVES)));
+    argv
+}
+
+#[cfg(feature = "flow-engine")]
+pub(crate) fn flow_command(
+    workspace: fs::File,
+    cwd: &Path,
+    judge: Option<&Path>,
+) -> Result<tokio::process::Command, SandboxError> {
+    ensure_isolated_root()?;
+    let limits = ResourceLimits::from_environment()?;
+    let mut command = tokio::process::Command::new(BWRAP);
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(std::process::Stdio::from(workspace))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(isolation_ops(&limits))
+        .args(["--bind-fd", "0", "/workspace"]);
+    if let Some(binary) = judge {
+        command.args(["--ro-bind"]).arg(binary).arg("/titania-check");
+    }
+    command
+        .args(["--remount-ro", "/", "--chdir"])
+        .arg(cwd)
+        .args(["--setenv", "PATH", "/usr/bin"])
+        .args(["--setenv", "HOME", "/tmp"])
+        .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
+        .arg("--")
+        .args(limit_ops(&limits, &["--nofile=1024", "--cpu=600", "--fsize=2147483648"]));
+    Ok(command)
+}
+
+fn policy_ops(
+    scope: &Scope,
+    cwd: &Path,
+    toolchain: ToolchainBinding<'_>,
+    limits: &ResourceLimits,
+) -> Vec<OsString> {
+    let temp = scope.temp();
+    let mut argv = isolation_ops(limits);
     argv.extend(bind_ops(
         "--ro-bind",
         scope.worktree(),
@@ -192,17 +230,17 @@ fn tmpfs_ops(limits: &ResourceLimits, path: &Path) -> Vec<OsString> {
 ///
 /// The job shares the service's cgroup, so it also volunteers as the first
 /// victim of an out-of-memory kill. Raising the score needs no privilege.
-fn limit_ops(limits: &ResourceLimits) -> Vec<OsString> {
-    vec![
+fn limit_ops(limits: &ResourceLimits, extra: &[&str]) -> Vec<OsString> {
+    let mut argv = Vec::with_capacity(8 + extra.len());
+    argv.extend([
         OsString::from(PRLIMIT),
         OsString::from(format!("--as={}", limits.memory_bytes())),
         OsString::from(format!("--nproc={}", limits.tasks())),
         OsString::from("--core=0"),
-        OsString::from("--"),
-        OsString::from(CHOOM),
-        OsString::from("--adjust=1000"),
-        OsString::from("--"),
-    ]
+    ]);
+    argv.extend(extra.iter().copied().map(OsString::from));
+    argv.extend(["--", CHOOM, "--adjust=1000", "--"].map(OsString::from));
+    argv
 }
 
 fn absolute_target(target: PathBuf) -> OsString {

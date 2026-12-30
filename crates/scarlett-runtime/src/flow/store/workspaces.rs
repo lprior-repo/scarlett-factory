@@ -68,6 +68,17 @@ pub async fn claim(
     owner: &str,
     ttl_ms: i64,
 ) -> Result<Option<ScopeClaim>, sqlx::Error> {
+    claim_for(pool, queue, machine, owner, ttl_ms, None).await
+}
+
+pub(crate) async fn claim_for(
+    pool: &PgPool,
+    queue: &str,
+    machine: &str,
+    owner: &str,
+    ttl_ms: i64,
+    version: Option<i32>,
+) -> Result<Option<ScopeClaim>, sqlx::Error> {
     if queue.is_empty() || machine.is_empty() || owner.is_empty() || ttl_ms <= 0 {
         return Err(protocol("invalid scope claim parameters"));
     }
@@ -81,6 +92,10 @@ pub async fn claim(
                 s.sandbox_ref, s.claim_no, s.acquire_attempts
          FROM flow.scope s
          WHERE s.queue = $1 AND s.state IN ('acquiring', 'releasing')
+           AND ($3::integer IS NULL OR EXISTS (
+               SELECT 1 FROM flow.run v WHERE v.run_id = s.run_id AND v.shard = s.shard
+                 AND v.shard >= 64 AND v.engine_version = $3
+           ))
            AND (s.claim_until IS NULL OR s.claim_until <= statement_timestamp())
            AND ((s.state = 'releasing' AND s.machine = $2) OR
                 (s.state = 'acquiring' AND EXISTS (
@@ -92,6 +107,7 @@ pub async fn claim(
     )
     .bind(queue)
     .bind(machine)
+    .bind(version)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
