@@ -77,6 +77,7 @@ pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> 
 pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
     match op {
         "!" => Ok(Value::Bool(!super::functions::truthy(value))),
+        "not" => Ok(Value::Bool(!super::functions::truthy(value))),
         "-" => number_neg(value),
         "+" => number_value(value).map(|number| owned_number(number)),
         _ => Err(format!("unknown unary operator {op}")),

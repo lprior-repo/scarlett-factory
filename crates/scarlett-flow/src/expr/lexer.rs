@@ -96,7 +96,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, String> {
                     "null" => Token::Value(serde_json::Value::Null),
                     "and" => Token::Op("and".into()),
                     "or" => Token::Op("or".into()),
-                    "not" => Token::Name("not".into()),
+                    "not" => Token::Op("not".into()),
+                    "in" => Token::Op("in".into()),
                     _ => Token::Name(name),
                 }
             }

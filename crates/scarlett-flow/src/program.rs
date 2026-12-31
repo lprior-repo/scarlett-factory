@@ -426,7 +426,29 @@ fn binary(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
         "+" => eval::add(a, b),
         "-" | "*" | "/" | "%" => eval::arithmetic(op, a, b),
         "<" | "<=" | ">" | ">=" => eval::compare(op, a, b),
+        "in" => contains(a, b),
         _ => Err(format!("unknown binary operator {op}")),
+    }
+}
+
+fn contains(needle: &Value, haystack: &Value) -> Result<Value, String> {
+    match haystack {
+        Value::Array(items) => Ok(Value::Bool(
+            items.iter().any(|item| eval::exact_equal(needle, item)),
+        )),
+        Value::String(text) => {
+            let needle = needle
+                .as_str()
+                .ok_or_else(|| "`in` on a string requires a string needle".to_string())?;
+            Ok(Value::Bool(text.contains(needle)))
+        }
+        Value::Object(map) => {
+            let needle = needle
+                .as_str()
+                .ok_or_else(|| "`in` on an object requires a string needle".to_string())?;
+            Ok(Value::Bool(map.contains_key(needle)))
+        }
+        _ => Err(format!("`in` is not defined for {haystack:?}")),
     }
 }
 
@@ -481,7 +503,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             Ok(())
         }
         Expr::Unary(o, v) => {
-            if o != "!" && o != "+" && o != "-" {
+            if o != "!" && o != "+" && o != "-" && o != "not" {
                 return Err(format!("unknown unary operator {o}"));
             }
             lower(v, ops, depth + 1)?;
@@ -512,7 +534,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
         Expr::Binary(o, l, r) => {
             if !matches!(
                 o.as_str(),
-                "==" | "!=" | "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">="
+                "==" | "!=" | "in" | "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">="
             ) {
                 return Err(format!("unknown binary operator {o}"));
             }
