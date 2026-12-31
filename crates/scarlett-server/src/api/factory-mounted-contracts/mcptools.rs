@@ -89,6 +89,7 @@ async fn mcp_tool_and_resource_routes_return_typed_missing_server_errors() -> Te
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/resources/read")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(axum::body::Body::empty())?;
     let response = tower::ServiceExt::oneshot(router, request).await?;

@@ -1,6 +1,27 @@
 services:
   db:
     image: pgvector/pgvector:pg18
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - commit_delay=0
+      - -c
+      - wal_buffers=16MB
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - wal_compression=lz4
+      - -c
+      - effective_io_concurrency=128
+      # io_uring requires a Docker seccomp profile that allows it; worker is safe by default.
+      - -c
+      - io_method=worker
+      - -c
+      - io_workers=4
     ports:
       - '127.0.0.1:54330:5432'
     environment:

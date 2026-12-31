@@ -150,6 +150,7 @@ async fn mounted_named_project_skill_rejects_unsupported_methods_without_deletin
     let request = Request::builder()
         .method(Method::GET)
         .uri(named_path.as_str())
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::ACCEPT, "application/json")
         .body(Body::empty())?;

@@ -81,7 +81,13 @@ async fn child() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let client = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+    let client = rig_reqwest::reqwest::Client::builder()
+        .default_headers(axum::http::HeaderMap::from_iter([(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
+        )]))
+        .no_proxy()
+        .build()?;
     let url = format!("http://{addr}/api/agents/workflow-builder/stream");
 
     // An opaque supplied runId survives byte-for-byte through every relayed SSE

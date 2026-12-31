@@ -367,6 +367,89 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn import_rejects_engine_pinned_native_runs_and_legacy_markers() -> Result<(), Box<dyn Error>>
+{
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+        insert_older(
+            &pool,
+            "pinned-native",
+            "run",
+            json!({"status":"suspended","context":{"legacy":{"ok":true}}}),
+            "2024-01-02 00:00:00",
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_runs \
+             (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
+              \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+              \"runToken\", \"createdAt\", \"updatedAt\") \
+             VALUES ('pinned-native', 'run', 'running', \
+                     '{\"status\":\"running\",\"scarlettEngine\":\"scarlett-v1\",\"scarlettDigest\":\"native-digest\"}', \
+                     1, 0, false, 0, 0, 0, 'native-token', '2024-01-01', '2024-01-01')",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_engine_events \
+             (workflow_name, run_id, seq, digest, record, total_bytes) \
+             VALUES ('pinned-native', 'run', 1, 'native-digest', '{\"kind\":\"native\"}', 22)",
+        )
+        .execute(&pool)
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "pinned-native", "run").await,
+            Err(WorkflowHistoryImportError::EnginePinned { .. })
+        ));
+        let native: (Value, String) = sqlx::query_as(
+            "SELECT header, \"runToken\" FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'pinned-native' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(native.0["scarlettDigest"], "native-digest");
+        assert_eq!(native.1, "native-token");
+        let event_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_engine_events \
+             WHERE workflow_name = 'pinned-native' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(event_count, 1);
+        let source_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM legacy.scarlett_workflow_snapshot \
+             WHERE workflow_name = 'pinned-native' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(source_count, 1);
+
+        insert_older(
+            &pool,
+            "forged-legacy",
+            "run",
+            json!({"status":"suspended","scarlettEngine":"scarlett-v1","scarlettDigest":"forged"}),
+            "2024-01-01 00:00:00",
+        )
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "forged-legacy", "run").await,
+            Err(WorkflowHistoryImportError::EnginePinned { .. })
+        ));
+        let forged_native_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'forged-legacy' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(forged_native_count, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {

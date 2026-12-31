@@ -1677,7 +1677,14 @@ mod tests {
         assert!(first.join("bin/rustc").is_file());
         let driver = source.path().join("lib/librustc_driver-test.so");
         let initial_length = fs::metadata(&driver)?.len();
+        // Filesystem timestamps are coarse enough for a same-size rewrite to keep
+        // the old stamp, which would pass for an unchanged toolchain.
+        let modified = fs::metadata(&driver)?.modified()?;
         fs::write(&driver, b"change")?;
+        fs::File::options()
+            .write(true)
+            .open(&driver)?
+            .set_modified(modified + std::time::Duration::from_secs(1))?;
         assert_eq!(fs::metadata(&driver)?.len(), initial_length);
         fs::set_permissions(&first.join("bin/rustc"), fs::Permissions::from_mode(0o755))?;
         let (_, second_key) = store.prepare_toolchain(&toolchain, |destination| {

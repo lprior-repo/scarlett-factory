@@ -177,6 +177,7 @@ async fn mcp_event_and_message_payloads_validate_before_server_lookup() -> TestR
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/messages")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(axum::body::Body::from("not json"))?;
@@ -190,6 +191,7 @@ async fn mcp_event_and_message_payloads_validate_before_server_lookup() -> TestR
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/messages")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(axum::body::Body::from("null"))?;

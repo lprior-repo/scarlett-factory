@@ -903,6 +903,7 @@ mod tests {
         let request = axum::http::Request::builder()
             .method(Method::GET)
             .uri(format!("{route}?{encoded}"))
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .body(Body::empty())?;
         let response = router.clone().oneshot(request).await?;

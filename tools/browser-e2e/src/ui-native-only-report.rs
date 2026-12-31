@@ -14,8 +14,9 @@ struct Request {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let input = &args[1];
-    let output = &args[2];
+    let [_, input, output] = args.as_slice() else {
+        return Err("usage: ui-native-only-report INPUT OUTPUT".into());
+    };
 
     let file = File::open(input)?;
     let reader = BufReader::new(file);
@@ -30,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page: row["page"].as_str().unwrap_or("unknown").to_string(),
             method: row["method"].as_str().unwrap_or("GET").to_string(),
             url: row["url"].as_str().unwrap_or("").to_string(),
-            status: row["status"].as_u64().map(|s| s as u16),
+            status: row["status"].as_u64().map(u16::try_from).transpose()?,
             failed: row["failed"].as_bool().unwrap_or(false),
         };
         requests.push(req);

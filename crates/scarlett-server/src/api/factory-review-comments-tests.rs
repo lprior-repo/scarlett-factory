@@ -23,6 +23,7 @@ const SECOND: &str = "2026-01-02T00:00:00.000Z";
 struct Forge {
     requests: HashMap<u64, (&'static str, &'static str)>,
     notes: Vec<(u64, String)>,
+    push_on_listing: bool,
 }
 type Shared = Arc<Mutex<Forge>>;
 
@@ -54,7 +55,10 @@ async fn request(
 }
 
 async fn notes(State(forge): State<Shared>, Path((_, iid)): Path<(String, u64)>) -> Json<Value> {
-    let forge = forge.lock().unwrap();
+    let mut forge = forge.lock().unwrap();
+    if forge.push_on_listing {
+        forge.requests.insert(iid, ("opened", OTHER));
+    }
     let notes: Vec<Value> = forge
         .notes
         .iter()
@@ -205,14 +209,14 @@ async fn review_comment_waits_for_the_live_head_and_failures_do_not_block_others
     let merged = lab.card(3, "approve", "fine").await?;
     let open = lab.card(4, "approve", "fine").await?;
 
-    assert_eq!(lab.pass().await, 2);
+    assert_eq!(lab.pass().await, 1);
     assert_eq!(
         lab.notes().iter().map(|(iid, _)| *iid).collect::<Vec<_>>(),
         [4]
     );
     assert_eq!(lab.posted(&moved).await?, None);
     assert_eq!(lab.posted(&unreachable).await?, None);
-    assert_eq!(lab.posted(&merged).await?.as_deref(), Some(FIRST));
+    assert_eq!(lab.posted(&merged).await?, None);
     assert_eq!(lab.posted(&open).await?.as_deref(), Some(FIRST));
     Ok(())
 }
@@ -284,4 +288,23 @@ fn review_comment_target_reads_github_links_only_from_github() {
     assert_eq!(target.unwrap().repository(), "github:o/r");
     assert_eq!(Target::of(&card("https://evil.example/o/r/pull/7")), None);
     assert_eq!(Target::of(&card("https://github.com/o/r/issues/7")), None);
+}
+
+#[tokio::test]
+async fn review_comment_rechecks_after_note_lookup_and_retries_after_reopen() -> TestResult {
+    let lab = lab().await?;
+    let card = lab.card(1, "approve", "verified").await?;
+    lab.request(1, "closed", HEAD);
+    assert_eq!(lab.pass().await, 0);
+    lab.request(1, "opened", HEAD);
+    lab.forge.lock().unwrap().push_on_listing = true;
+    assert_eq!(lab.pass().await, 0);
+    assert!(lab.notes().is_empty());
+    assert_eq!(lab.posted(&card).await?, None);
+    lab.forge.lock().unwrap().push_on_listing = false;
+    lab.request(1, "opened", HEAD);
+    assert_eq!(lab.pass().await, 1);
+    assert_eq!(lab.notes().len(), 1);
+    assert_eq!(lab.posted(&card).await?.as_deref(), Some(FIRST));
+    Ok(())
 }

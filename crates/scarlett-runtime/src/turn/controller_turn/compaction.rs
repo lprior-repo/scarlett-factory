@@ -205,12 +205,15 @@ impl AsyncTurn<'_, '_, '_> {
                     .map_err(ControllerRoundError::Direct)?;
                 continue;
             }
-            match parse_chunk(&chunk) {
-                Ok(delta) => summary.push_str(delta.text.as_deref().unwrap_or_default()),
+            let delta = match parse_chunk(&chunk) {
+                Ok(delta) => delta,
                 Err(error) => return Ok(summary_broke(&error)),
-            }
-            if summary.len() > SUMMARY_BYTES_LIMIT {
-                return Ok(None);
+            };
+            if let Some(text) = delta.text {
+                if summary.len().saturating_add(text.len()) > SUMMARY_BYTES_LIMIT {
+                    return Ok(None);
+                }
+                summary.push_str(&text);
             }
         }
         Ok((!summary.trim().is_empty()).then_some(summary))
@@ -230,8 +233,8 @@ fn wire_tokens(message: &Value) -> u64 {
         .flatten()
         .filter_map(|call| call["function"]["arguments"].as_str())
         .map(str::len)
-        .sum();
-    (content + arguments) as u64 / 4
+        .fold(0, usize::saturating_add);
+    content.saturating_add(arguments) as u64 / 4
 }
 
 /// Where the newest `keep` tokens start in `chat`, whose first message is the system prompt.

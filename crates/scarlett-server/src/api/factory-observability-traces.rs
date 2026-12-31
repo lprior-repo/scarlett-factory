@@ -196,11 +196,9 @@ async fn get_branch(
             .iter()
             .filter_map(|s| {
                 let p = s["parentSpanId"].as_str()?;
-                (frontier.iter().any(|f| f == p)
-                    && s["spanId"]
-                        .as_str()
-                        .is_some_and(|id| visited.insert(id.to_owned())))
-                .then(|| s["spanId"].as_str().unwrap().to_owned())
+                let id = s["spanId"].as_str()?;
+                (frontier.iter().any(|f| f == p) && visited.insert(id.to_owned()))
+                    .then(|| id.to_owned())
             })
             .collect();
         if next.is_empty() {

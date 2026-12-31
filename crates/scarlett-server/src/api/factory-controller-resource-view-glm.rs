@@ -212,6 +212,7 @@ mod tests {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost");
         let body = match body {
             Some(value) => {

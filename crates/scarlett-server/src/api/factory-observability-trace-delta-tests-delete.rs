@@ -23,11 +23,9 @@ async fn delete_with_type(
         .uri(DELETE_TRACES)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, content_type);
-    let request = match origin {
-        Some(origin) => request.header(header::ORIGIN, origin),
-        None => request,
-    }
-    .body(Body::from(body))?;
+    let request = request
+        .header(header::ORIGIN, origin.unwrap_or("http://localhost"))
+        .body(Body::from(body))?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
 }
 

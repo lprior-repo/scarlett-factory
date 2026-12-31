@@ -53,34 +53,54 @@ impl Pattern {
     }
 }
 
-fn matches_segments(pattern: &[String], path: &[&str]) -> bool {
-    let Some((first, rest)) = pattern.split_first() else {
-        return path.is_empty();
-    };
-    if first == "**" {
-        return (0..=path.len()).any(|skipped| {
-            path.get(skipped..)
-                .is_some_and(|path| matches_segments(rest, path))
-        });
+// Each row records which input prefixes match the pattern so far.
+// A wildcard consumes nothing (previous row) or one more item (current row).
+fn wildcard_match<P, T>(
+    pattern: &[P],
+    input: &[T],
+    star: impl Fn(&P) -> bool,
+    matches: impl Fn(&P, &T) -> bool,
+) -> bool {
+    let mut row = vec![false; input.len() + 1];
+    row[0] = true;
+    for token in pattern {
+        let wildcard = star(token);
+        let mut previous = row[0];
+        row[0] &= wildcard;
+        let mut left = row[0];
+        for (cell, item) in row.iter_mut().skip(1).zip(input) {
+            let next = if wildcard {
+                *cell || left
+            } else {
+                previous && matches(token, item)
+            };
+            previous = *cell;
+            *cell = next;
+            left = next;
+        }
     }
-    path.split_first()
-        .is_some_and(|(name, path)| matches_name(first, name) && matches_segments(rest, path))
+    row.last() == Some(&true)
+}
+
+fn matches_segments(pattern: &[String], path: &[&str]) -> bool {
+    wildcard_match(
+        pattern,
+        path,
+        |p| p == "**",
+        |p, name| matches_name(p, name),
+    )
 }
 
 fn matches_name(pattern: &str, name: &str) -> bool {
-    let Some((prefix, rest)) = pattern.split_once('*') else {
+    if !pattern.contains('*') {
         return pattern == name;
-    };
-    let Some(name) = name.strip_prefix(prefix) else {
-        return false;
-    };
-    name.char_indices()
-        .map(|(index, _)| index)
-        .chain([name.len()])
-        .any(|index| {
-            name.get(index..)
-                .is_some_and(|name| matches_name(rest, name))
-        })
+    }
+    wildcard_match(
+        pattern.as_bytes(),
+        name.as_bytes(),
+        |b| *b == b'*',
+        |a, b| a == b,
+    )
 }
 
 /// Checks an operator's list when the policy is loaded.
@@ -731,6 +751,18 @@ mod tests {
             "app/src/nested/Cargo.toml",
         ]);
         TrustedBuild::parse(checkout, FixedPaths::read(checkout, &tracked)?, &metadata)
+    }
+
+    #[test]
+    fn repeated_wildcards_do_not_backtrack() {
+        let glob = format!("{}z", "*a".repeat(80));
+        assert!(!matches_name(&glob, &"a".repeat(160)));
+        assert!(matches_name("*é*雪", "aé雪"));
+        let segments = vec!["**".to_owned(); 80];
+        assert!(matches_segments(&segments, &["a"; 160]));
+        let mut missing = segments;
+        missing.push("z".to_owned());
+        assert!(!matches_segments(&missing, &["a"; 160]));
     }
 
     #[test]

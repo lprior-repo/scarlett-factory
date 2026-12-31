@@ -20,14 +20,12 @@ async fn send(
     body: &str,
     origin: Option<&str>,
 ) -> TestResult<(StatusCode, Value)> {
-    let mut request = axum::http::Request::builder()
+    let request = axum::http::Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost")
         .header("content-type", "application/json");
-    if let Some(origin) = origin {
-        request = request.header("origin", origin);
-    }
+    let request = request.header("origin", origin.unwrap_or("http://localhost"));
     let response = router
         .clone()
         .oneshot(request.body(Body::from(body.to_owned()))?)

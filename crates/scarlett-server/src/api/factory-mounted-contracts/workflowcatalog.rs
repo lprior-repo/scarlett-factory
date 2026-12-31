@@ -10,12 +10,11 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
         "inputSchema": {"type": "object", "properties": {"prompt": {"type": "string"}}},
         "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
         "graph": [{
-            "type": "tool",
-            "id": "pause",
-            "toolId": "list-available-agents",
-            "description": "Wait",
-            "inputSchema": {"type": "object"},
-            "outputSchema": {"type": "object"}
+            "type": "mapping",
+            "id": "format",
+            "mapConfig": json!({"text":{"value":"formatted"}}).to_string(),
+            "description": "Format",
+            "metadata": {"style":"compact"}
         }]
     });
 
@@ -36,15 +35,15 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
     assert_eq!(workflow["description"], "First saved description");
     assert_eq!(workflow["origin"], "dynamic");
     assert_eq!(workflow["stepGraph"], definition["graph"]);
-    assert_eq!(workflow["steps"]["pause"]["id"], "pause");
-    assert_eq!(workflow["steps"]["pause"]["description"], "Wait");
+    assert_eq!(workflow["steps"]["format"]["id"], "format");
+    assert_eq!(workflow["steps"]["format"]["description"], "Format");
     assert_eq!(
-        workflow["steps"]["pause"]["inputSchema"],
-        json!({"type": "object"}).to_string()
+        workflow["steps"]["format"]["metadata"],
+        json!({"style":"compact"})
     );
-    assert_eq!(workflow["steps"]["pause"]["isWorkflow"], Value::Null);
-    assert_eq!(workflow["allSteps"]["pause"]["isWorkflow"], false);
-    assert_eq!(workflow["allSteps"]["pause"]["id"], "pause");
+    assert_eq!(workflow["steps"]["format"]["isWorkflow"], Value::Null);
+    assert_eq!(workflow["allSteps"]["format"]["isWorkflow"], false);
+    assert_eq!(workflow["allSteps"]["format"]["id"], "format");
     assert_eq!(
         workflow["inputSchema"],
         definition["inputSchema"].to_string()
@@ -90,12 +89,10 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
         "inputSchema": definition["inputSchema"],
         "outputSchema": definition["outputSchema"],
         "graph": [{
-            "type": "tool",
-            "id": "pause",
-            "toolId": "list-available-agents",
-            "description": "Wait longer",
-            "inputSchema": {"type": "object"},
-            "outputSchema": {"type": "object"}
+            "type": "mapping",
+            "id": "format",
+            "mapConfig": json!({"text":{"value":"updated"}}).to_string(),
+            "description": "Reformat"
         }]
     });
     let (status, response) = send(
@@ -116,9 +113,9 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["description"], "Updated saved description");
     assert_eq!(detail["stepGraph"], updated["graph"]);
-    assert_eq!(detail["steps"]["pause"]["description"], "Wait longer");
-    assert_eq!(detail["steps"]["pause"]["isWorkflow"], Value::Null);
-    assert_eq!(detail["allSteps"]["pause"]["isWorkflow"], false);
+    assert_eq!(detail["steps"]["format"]["description"], "Reformat");
+    assert_eq!(detail["steps"]["format"]["isWorkflow"], Value::Null);
+    assert_eq!(detail["allSteps"]["format"]["isWorkflow"], false);
     sqlx::query("UPDATE scarlett_workflow_definitions SET status='archived' WHERE id=$1")
         .bind("mounted-live-catalog-workflow")
         .execute(&fx.pool)

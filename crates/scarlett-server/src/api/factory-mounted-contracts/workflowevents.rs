@@ -96,6 +96,16 @@ async fn push_workflow_start_executes_and_persists_registered_processor() -> Tes
         new_last_seq, last_seq,
         "redelivery does not repeat checkpoint writes"
     );
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header=header || '{\"scarlettEngine\":\"future\"}'::jsonb WHERE run_id='mounted-push-workflow-start'")
+        .execute(&fx.pool).await?;
+    let (status, reply) = send(
+        &router,
+        Method::POST,
+        "/api/workflows/events",
+        Some(json!({"event":event})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     Ok(())
 }
 

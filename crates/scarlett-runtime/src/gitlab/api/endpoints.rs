@@ -171,10 +171,9 @@ impl GitLabApiClient<'_> {
                         "Cannot read properties of null (reading 'iid')".to_owned(),
                     ));
                 }
-                Value::Object(fields) => fields
-                    .get("iid")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|iid| iid == issue_iid as f64),
+                Value::Object(fields) => {
+                    fields.get("iid").and_then(Value::as_i64) == Some(issue_iid)
+                }
                 _ => false,
             };
             if matched {

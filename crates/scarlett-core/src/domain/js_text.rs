@@ -277,33 +277,61 @@ pub fn json_string_literal(units: &[u16]) -> String {
 }
 
 fn write_js_json(value: &JsValue, out: &mut String) {
-    match value {
-        JsValue::Null => out.push_str("null"),
-        JsValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        JsValue::Number(number) if number.is_finite() => out.push_str(&js_number_string(*number)),
-        JsValue::Number(_) => out.push_str("null"),
-        JsValue::String(units) => write_js_string(units, out),
-        JsValue::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_js_json(item, out);
-            }
-            out.push(']');
-        }
-        JsValue::Object(fields) => {
-            out.push('{');
-            for (index, (key, field)) in ordered_fields(fields).enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
+    // Visit each item once. Closing delimiters and keys live on the heap.
+    enum Task<'a> {
+        Visit(&'a JsValue),
+        Key(&'a [u16]),
+        Token(char),
+    }
+    let mut stack = vec![Task::Visit(value)];
+    while let Some(task) = stack.pop() {
+        let value = match task {
+            Task::Visit(value) => value,
+            Task::Key(key) => {
                 write_js_string(key, out);
                 out.push(':');
-                write_js_json(field, out);
+                continue;
             }
-            out.push('}');
+            Task::Token(c) => {
+                out.push(c);
+                continue;
+            }
+        };
+        match value {
+            JsValue::Null => out.push_str("null"),
+            JsValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+            JsValue::Number(number) if number.is_finite() => {
+                out.push_str(&js_number_string(*number))
+            }
+            JsValue::Number(_) => out.push_str("null"),
+            JsValue::String(units) => write_js_string(units, out),
+
+            JsValue::Array(items) => {
+                out.push('[');
+                stack.push(Task::Token(']'));
+                for (index, item) in items.iter().enumerate().rev() {
+                    stack.push(Task::Visit(item));
+                    if index > 0 {
+                        stack.push(Task::Token(','));
+                    }
+                }
+            }
+            JsValue::Object(fields) => {
+                out.push('{');
+                stack.push(Task::Token('}'));
+                for (index, (key, item)) in ordered_fields(fields)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .enumerate()
+                    .rev()
+                {
+                    stack.push(Task::Visit(item));
+                    stack.push(Task::Key(key));
+                    if index > 0 {
+                        stack.push(Task::Token(','));
+                    }
+                }
+            }
         }
     }
 }

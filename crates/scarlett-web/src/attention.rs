@@ -263,8 +263,9 @@ async fn perform(project: &str, item: &AttentionItem, action: Action) -> Result<
 
 async fn read_all(project: &str) -> Result<(), String> {
     let base = format!("{PROJECTS}/{}/attention/read-all", encode(project));
+    const MAX_READ_ALL_PAGES: usize = 200;
     let mut before: Option<String> = None;
-    loop {
+    for _ in 0..MAX_READ_ALL_PAGES {
         let url = match &before {
             Some(cursor) => format!("{base}?before={}", encode(cursor)),
             None => base.clone(),
@@ -274,10 +275,11 @@ async fn read_all(project: &str) -> Result<(), String> {
             return Ok(());
         };
         if before.as_deref() == Some(next.as_str()) {
-            return Ok(());
+            return Err("Read-all cursor did not advance.".into());
         }
         before = Some(next);
     }
+    Err("Read-all page limit reached. Try again to continue.".into())
 }
 
 #[component]

@@ -20,6 +20,7 @@ async fn mounted_delete(
     let request = Request::builder()
         .method(Method::DELETE)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;

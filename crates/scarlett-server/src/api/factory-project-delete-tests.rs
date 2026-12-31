@@ -20,6 +20,7 @@ async fn delete_project(
     let request = Request::builder()
         .method(Method::DELETE)
         .uri(format!("/web/factory/projects/{project}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;

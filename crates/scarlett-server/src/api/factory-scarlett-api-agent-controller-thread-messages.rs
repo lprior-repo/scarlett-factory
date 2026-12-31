@@ -487,7 +487,10 @@ async fn list(
     let offset = message_offset(query);
     let (rows, total) = read_page(pool, thread_id, resource, query, offset).await?;
     let has_more = match (query.pagination.per_page, offset) {
-        (PerPage::Count(count), Some(offset)) => offset as u64 + count < total,
+        (PerPage::Count(count), Some(offset)) => u64::try_from(offset)
+            .ok()
+            .and_then(|n| n.checked_add(count))
+            .is_some_and(|end| end < total),
         _ => false,
     };
     let mut messages: Vec<Value> = rows.iter().map(|row| {

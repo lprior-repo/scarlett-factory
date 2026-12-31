@@ -227,6 +227,7 @@ mod tests {
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:4127")
+            .header("origin", "http://127.0.0.1:4127")
             .body(axum::body::Body::empty())
             .expect("request builds")
     }

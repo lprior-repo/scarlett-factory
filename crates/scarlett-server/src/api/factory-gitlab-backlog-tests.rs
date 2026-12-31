@@ -106,6 +106,32 @@ fn note_routes(notes: &Arc<Mutex<Vec<String>>>) -> axum::Router<Listings> {
         )
 }
 
+async fn create_project(storage: &ProjectReads, name: &str) -> TestResult<String> {
+    let (_shutdown, shutdown) = tokio::sync::watch::channel(false);
+    let app = crate::units::router(
+        storage.clone(),
+        Arc::default(),
+        Arc::default(),
+        crate::units::Original::Disabled,
+        crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown),
+    );
+    let created = app
+        .oneshot(
+            axum::http::Request::post("/web/factory/projects")
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(json!({"name":name}).to_string()))?,
+        )
+        .await?;
+    let created: Value = serde_json::from_slice(&to_bytes(created.into_body(), 65_536).await?)?;
+    let project = created["project"]["id"]
+        .as_str()
+        .ok_or("project id missing")?
+        .to_owned();
+    Ok(project)
+}
+
 async fn lab() -> TestResult<Lab> {
     let listings: Listings = Arc::default();
     let notes = Arc::default();
@@ -134,27 +160,7 @@ async fn lab() -> TestResult<Lab> {
     )?));
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (_shutdown, shutdown) = tokio::sync::watch::channel(false);
-    let app = crate::units::router(
-        storage.clone(),
-        Arc::default(),
-        Arc::default(),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool.clone(), shutdown),
-    );
-    let created = app
-        .oneshot(
-            axum::http::Request::post("/web/factory/projects")
-                .header("host", "localhost")
-                .header("content-type", "application/json")
-                .body(axum::body::Body::from(r#"{"name":"GitLab polling"}"#))?,
-        )
-        .await?;
-    let created: Value = serde_json::from_slice(&to_bytes(created.into_body(), 65_536).await?)?;
-    let project = created["project"]["id"]
-        .as_str()
-        .ok_or("project id missing")?
-        .to_owned();
+    let project = create_project(&storage, "GitLab polling").await?;
     crate::units::factory_intake_init::ensure_schema(&pool)
         .await
         .map_err(|error| -> Box<dyn std::error::Error> { error })?;
@@ -205,7 +211,10 @@ impl Lab {
         let mut cursor = at_working_repository();
         Ok(page(&self.storage, &mut cursor)
             .await
-            .map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|delivery| delivery.event)
+            .collect())
     }
 
     async fn card(&self, iid: u64, metadata: Value) -> TestResult {
@@ -434,5 +443,77 @@ async fn gitlab_backlog_card_is_reviewed_and_commented_through_a_second_push() -
             notes[0]
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_repairs_missing_and_failed_reviews_once_per_head() -> TestResult {
+    let lab = lab().await?;
+    let pool = &lab.storage.pool;
+    let feed: Arc<Feed> = Arc::default();
+    lab.serve(vec![merge_request(7, NEW)]);
+    lab.card(7, json!({"pullRequestHeadSha": NEW, "authorTrusted":true}))
+        .await?;
+    sqlx::query("UPDATE factory_board_phases SET auto_start=true WHERE phase_key='pr-review'")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"pr-review\"]'")
+        .execute(pool)
+        .await?;
+    let round = async || poll(&lab.storage, &feed, &mut at_working_repository()).await;
+    assert_eq!(round().await, 1, "missing start");
+    assert_eq!(round().await, 0, "already pending");
+    let mut push = merge_request(7, OLD);
+    push["updated_at"] = json!("2026-01-03T00:00:00Z");
+    lab.serve(vec![push.clone()]);
+    assert_eq!(round().await, 1, "record a push while pending");
+    for status in ["proposed", "dismissed", "succeeded", "failed"] {
+        sqlx::query(
+            "UPDATE factory_deferred_decisions SET status=$1 WHERE decision->>'role'='review'",
+        )
+        .bind(status)
+        .execute(pool)
+        .await?;
+        assert_eq!(round().await, u64::from(status == "failed"), "{status}");
+    }
+    let statuses: Vec<String> = sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE decision->>'role'='review' ORDER BY status")
+        .fetch_all(pool).await?;
+    assert_eq!(statuses, ["failed", "pending"]);
+    sqlx::query("UPDATE factory_deferred_decisions SET status='failed'")
+        .execute(pool)
+        .await?;
+    push["updated_at"] = json!("2026-01-04T00:00:00Z");
+    lab.serve(vec![push]);
+    assert_eq!(round().await, 0, "edits and restarts must not loop");
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_backlog_a_current_card_does_not_hide_a_missing_project() -> TestResult {
+    let lab = lab().await?;
+    let pool = &lab.storage.pool;
+    let feed: Arc<Feed> = Arc::default();
+    lab.serve(vec![merge_request(7, NEW)]);
+    let mut cursor = at_working_repository();
+    assert_eq!(poll(&lab.storage, &feed, &mut cursor).await, 1);
+    let second = create_project(&lab.storage, "Another subscriber").await?;
+    let repo = at_working_repository().repository;
+    sqlx::query("WITH linked AS (
+         INSERT INTO factory_project_source_control_connections (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at)
+         SELECT gen_random_uuid(),$1,'gitlab',installation_id,'local',now() FROM source_control_repositories WHERE id::text=$2 RETURNING id)
+         INSERT INTO factory_project_repositories (id,connection_id,repository_id,created_at,updated_at)
+         SELECT gen_random_uuid(),id::text,$2,now(),now() FROM linked")
+        .bind(&second).bind(&repo).execute(pool).await?;
+    sqlx::query("INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at) VALUES (gen_random_uuid(),'local','gitlab',$1,$2,now(),now())")
+        .bind(encode_canonical_source_id(&lab.host, WORKING)).bind(&second).execute(pool).await?;
+    cursor.repository = repo;
+    assert_eq!(poll(&lab.storage, &feed, &mut cursor).await, 1);
+    let projects: Vec<String> = sqlx::query_scalar("SELECT factory_project_id FROM factory_board_items WHERE metadata->>'pullRequestHeadSha'=$1").bind(NEW).fetch_all(pool).await?;
+    assert_eq!(projects.len(), 2);
+    assert!(projects.contains(&lab.project) && projects.contains(&second));
+    assert_eq!(
+        poll(&lab.storage, &feed, &mut at_working_repository()).await,
+        0
+    );
     Ok(())
 }

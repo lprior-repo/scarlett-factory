@@ -275,20 +275,20 @@ static BULK_RESTART_SWEEPS: LazyLock<BulkRestartSweeps> = LazyLock::new(|| BulkR
 });
 
 async fn bulk_restart(
-    pool: &PgPool,
+    storage: &ProjectReads,
     workflow_id: &str,
     workflow: &Value,
     background: bool,
     headers: &HeaderMap,
 ) -> Response {
-    if background && spawn_bulk_restart_sweep(pool, workflow_id, workflow).await {
+    if background && spawn_bulk_restart_sweep(storage, workflow_id, workflow).await {
         return native_json(
             StatusCode::OK,
             json!({"message": BULK_RESTART_MESSAGE}),
             headers,
         );
     }
-    if let Err(cause) = execution::bulk_restart_sweep(pool, workflow_id, workflow).await {
+    if let Err(cause) = bulk_restart_sweep(storage, workflow_id, workflow).await {
         tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -303,7 +303,79 @@ async fn bulk_restart(
     )
 }
 
-async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &Value) -> bool {
+async fn bulk_restart_sweep(
+    storage: &ProjectReads,
+    workflow_id: &str,
+    workflow: &Value,
+) -> Result<(), String> {
+    if is_processor_workflow(workflow_id) {
+        return execution::bulk_restart_sweep(&storage.pool, workflow_id, workflow)
+            .await
+            .map_err(|cause| cause.to_string());
+    }
+    let last = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT max(run_id) FROM public.scarlett_workflow_runs
+         WHERE workflow_name = $1 AND status IN ('running','waiting')
+           AND header ->> 'scarlettEngine' = 'scarlett-v1'",
+    )
+    .bind(workflow_id)
+    .fetch_one(&storage.pool)
+    .await
+    .map_err(|cause| cause.to_string())?;
+    let Some(last) = last else {
+        return Ok(());
+    };
+    let mut after: Option<String> = None;
+    loop {
+        let run_ids = sqlx::query_scalar::<_, String>(
+            "SELECT run_id FROM public.scarlett_workflow_runs
+             WHERE workflow_name = $1 AND status IN ('running','waiting')
+               AND header ->> 'scarlettEngine' = 'scarlett-v1'
+               AND ($2::text IS NULL OR run_id > $2) AND run_id <= $3
+             ORDER BY run_id LIMIT 256",
+        )
+        .bind(workflow_id)
+        .bind(after.as_deref())
+        .bind(&last)
+        .fetch_all(&storage.pool)
+        .await
+        .map_err(|cause| cause.to_string())?;
+        if run_ids.is_empty() {
+            break;
+        }
+        let page_end = run_ids.last().cloned();
+        let mut tasks = tokio::task::JoinSet::new();
+        for run_id in run_ids {
+            let storage = storage.clone();
+            let workflow_key = workflow_id.to_owned();
+            tasks.spawn(async move {
+                let result = dynamic::recovery::recover_one(&storage, &workflow_key, &run_id).await;
+                (run_id, result)
+            });
+            if tasks.len() >= BULK_RESTART_SWEEP_SLOTS {
+                if let Some(Ok((run_id, Err(cause)))) = tasks.join_next().await {
+                    tracing::warn!(%cause, workflow_id, %run_id, "Skipped native workflow run during bulk restart");
+                }
+            }
+        }
+        while let Some(result) = tasks.join_next().await {
+            if let Ok((run_id, Err(cause))) = result {
+                tracing::warn!(%cause, workflow_id, %run_id, "Skipped native workflow run during bulk restart");
+            }
+        }
+        after = page_end;
+        if after.as_deref() == Some(last.as_str()) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn spawn_bulk_restart_sweep(
+    storage: &ProjectReads,
+    workflow_id: &str,
+    workflow: &Value,
+) -> bool {
     let Ok(permit) = BULK_RESTART_SWEEPS.permits.clone().try_acquire_owned() else {
         return false;
     };
@@ -312,12 +384,12 @@ async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &V
     if tasks.len() >= BULK_RESTART_SWEEP_QUEUE_CAP {
         return false;
     }
-    let pool = pool.clone();
+    let storage = storage.clone();
     let workflow_id = workflow_id.to_owned();
     let workflow = workflow.clone();
     tasks.spawn(async move {
         let _permit = permit;
-        if let Err(cause) = execution::bulk_restart_sweep(&pool, &workflow_id, &workflow).await {
+        if let Err(cause) = bulk_restart_sweep(&storage, &workflow_id, &workflow).await {
             tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
         }
     });
@@ -347,6 +419,12 @@ async fn create_run(
     };
     match persist_prepared_run(run, resource_id).await {
         Ok(()) => native_json(StatusCode::OK, json!({"runId":run_id}), headers),
+        Err(execution::StartError::StartState(message)) => {
+            error(StatusCode::BAD_REQUEST, &message, headers)
+        }
+        Err(cause @ execution::StartError::EnginePinnedReplay) => {
+            error(StatusCode::CONFLICT, &cause.to_string(), headers)
+        }
         Err(cause) => {
             tracing::warn!(%cause, "Could not create workflow run");
             error(
@@ -399,6 +477,10 @@ pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
 
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
+}
+
+pub(super) fn reserved_workflow_id(id: &str) -> bool {
+    is_processor_workflow(id) || super::factory_scarlett_api_builder::reserved_workflow_id(id)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {
@@ -752,7 +834,7 @@ pub(super) async fn handle(
                 )
             {
                 return bulk_restart(
-                    &storage.pool,
+                    &storage,
                     workflow_id,
                     workflow,
                     segments.get(1) == Some(&"restart-all-active-workflow-runs"),

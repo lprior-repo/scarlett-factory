@@ -62,6 +62,7 @@ impl Fixture {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost");
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));
@@ -351,15 +352,6 @@ async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) 
             &fixture.pool,
             &[anchor_id],
             None
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        scarlett_runtime::pg::thread_transfer::update_thread_resource_id(
-            &fixture.pool,
-            thread,
-            "other-owner"
         )
         .await
         .is_err()

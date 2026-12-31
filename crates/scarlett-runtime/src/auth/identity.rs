@@ -30,7 +30,11 @@ pub fn get_bearer_token(authorization: Option<&str>) -> String {
     let Some(value) = authorization else {
         return String::new();
     };
-    if value.len() < 6 || !value[..6].eq_ignore_ascii_case("Bearer") {
+    if !value
+        .as_bytes()
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"Bearer"))
+    {
         return String::new();
     }
     let characters: Vec<char> = value.chars().collect();
@@ -402,4 +406,10 @@ pub fn read_return_to_cookie(cookie_header: Option<&str>) -> Option<String> {
         }
     }
     None
+}
+
+#[test]
+fn bearer_prefix_cannot_split_a_utf8_character() {
+    assert_eq!(get_bearer_token(Some("Beareé token")), "");
+    assert_eq!(get_bearer_token(Some("bEaReR token")), "token");
 }

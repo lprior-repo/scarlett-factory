@@ -11,6 +11,7 @@ async fn path_request(
     let request = axum::http::Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))?;
@@ -28,6 +29,7 @@ async fn empty_body_request(
     let request = axum::http::Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(Body::empty())?;

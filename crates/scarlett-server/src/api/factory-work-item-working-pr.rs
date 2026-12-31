@@ -527,6 +527,7 @@ mod working_pr_pg_regression {
         let request = HttpRequest::builder()
             .method(method)
             .uri(uri)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))?;

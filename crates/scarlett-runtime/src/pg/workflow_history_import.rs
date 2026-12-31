@@ -84,6 +84,11 @@ pub enum WorkflowHistoryImportError {
         workflow_name: String,
         run_id: String,
     },
+    #[error("workflow history cutover is blocked by engine-pinned run {workflow_name}/{run_id}")]
+    EnginePinned {
+        workflow_name: String,
+        run_id: String,
+    },
     #[error(
         "workflow history cutover source row changed while being retired for {workflow_name}/{run_id}"
     )]
@@ -122,6 +127,7 @@ struct NativeRun {
     status: String,
     state_shared: bool,
     older_wins: bool,
+    engine_pinned: bool,
 }
 
 pub async fn import_workflow_history_v1(
@@ -455,6 +461,12 @@ async fn import_one_in_transaction(
     else {
         return Ok(WorkflowHistoryImportOutcome::NoOlderSnapshot);
     };
+    if legacy_is_engine_pinned(&older_data.snapshot) {
+        return Err(WorkflowHistoryImportError::EnginePinned {
+            workflow_name: workflow_name.to_owned(),
+            run_id: run_id.to_owned(),
+        });
+    }
     if retire_source && !is_restorable_status(older_status(&older_data.snapshot)?) {
         return Err(WorkflowHistoryImportError::NonTerminalStatus {
             workflow_name: workflow_name.to_owned(),
@@ -470,6 +482,15 @@ async fn import_one_in_transaction(
         older_data.created_at_zoned,
     )
     .await?;
+    if native
+        .as_ref()
+        .is_some_and(|native_run| native_run.engine_pinned)
+    {
+        return Err(WorkflowHistoryImportError::EnginePinned {
+            workflow_name: workflow_name.to_owned(),
+            run_id: run_id.to_owned(),
+        });
+    }
     if retire_source
         && let Some(native_run) = &native
         && native_run.older_wins
@@ -714,6 +735,7 @@ async fn read_native_run(
     };
     let sql = format!(
         r#"SELECT r.header, r.status, r."stateShared" AS state_shared,
+         r.header ? 'scarlettEngine' AS engine_pinned,
          COALESCE((SELECT {legacy_created_at} >= r."createdAt"
                    FROM {older_table} v1 WHERE v1.workflow_name = $1 AND v1.run_id = $2
                    ORDER BY v1."createdAt" DESC LIMIT 1), false) AS legacy_wins
@@ -729,6 +751,7 @@ async fn read_native_run(
             status: row.try_get("status")?,
             state_shared: row.try_get("state_shared")?,
             older_wins: row.try_get("legacy_wins")?,
+            engine_pinned: row.try_get("engine_pinned")?,
         })
     })
     .transpose()
@@ -1067,6 +1090,10 @@ async fn persist_import(
         return Err(WorkflowHistoryImportError::ReadBudget);
     }
     Ok(())
+}
+
+fn legacy_is_engine_pinned(snapshot: &Value) -> bool {
+    snapshot.get("scarlettEngine").is_some()
 }
 
 fn older_status(snapshot: &Value) -> Result<&str, WorkflowHistoryImportError> {

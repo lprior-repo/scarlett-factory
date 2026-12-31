@@ -63,6 +63,7 @@ async fn edit(
     let request = Request::builder()
         .method(Method::PATCH)
         .uri(format!("/web/factory/work-items/{card}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .header("x-factory-revision", revision)

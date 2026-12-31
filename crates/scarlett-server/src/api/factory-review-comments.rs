@@ -23,6 +23,7 @@ const UNPOSTED: &str = "SELECT s.id::text AS source, b.id::text AS id, b.factory
  JOIN factory_work_item_sources s ON s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id
    AND s.work_item_id=b.work_item_id AND s.source_type='pull-request'
    AND s.integration_id IN ('github','gitlab')
+   AND (s.integration_id <> 'gitlab' OR COALESCE(s.state,'open') = 'open')
  WHERE b.org_id='local' AND b.metadata->>'reviewVerdict' IS NOT NULL
    AND b.metadata->>'reviewedAt' IS NOT NULL AND b.metadata->>'reviewedHeadSha' IS NOT NULL
    AND lower(b.metadata->>'reviewedHeadSha')
@@ -35,7 +36,9 @@ const MARK_POSTED: &str = "UPDATE factory_board_items
  SET metadata=metadata || jsonb_build_object('reviewCommentPosted', $3::text),
    changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),
      date_trunc('milliseconds',changed_at) + interval '1 millisecond')
- WHERE org_id='local' AND factory_project_id=$1 AND id::text=$2 AND metadata->>'reviewedAt'=$3";
+ WHERE org_id='local' AND factory_project_id=$1 AND id::text=$2 AND metadata->>'reviewedAt'=$3
+   AND metadata->>'reviewedHeadSha'=$4
+   AND lower(COALESCE(metadata->>'pullRequestHeadSha',$4))=lower($4)";
 
 #[derive(sqlx::FromRow)]
 struct Unposted {
@@ -148,15 +151,17 @@ async fn post(storage: &ProjectReads, card: &Unposted, target: &Target) -> Resul
                 .as_ref()
                 .filter(|client| client.serves(host))
                 .ok_or_else(|| format!("no GitLab connection for {host}"))?;
-            match client.merge_request_head(project, *iid).await? {
-                Some(live) if current(&live) => {
-                    client
-                        .upsert_note(project, *iid, MARKER, &comment(card))
-                        .await?;
-                }
-                Some(_) => return Ok(false),
-                None => {}
+            if !client
+                .native_review_head(project, *iid, storage.review_group.as_deref())
+                .await?
+                .as_deref()
+                .is_some_and(current)
+            {
+                return Ok(false);
             }
+            return client
+                .upsert_note(project, *iid, MARKER, &comment(card), &card.head)
+                .await;
         }
         Target::GitHub { slug, number } => {
             let mapped;
@@ -182,7 +187,7 @@ async fn post(storage: &ProjectReads, card: &Unposted, target: &Target) -> Resul
             }
         }
     }
-    // A closed pull request needs no comment, so it counts as settled too.
+    // A closed GitHub pull request needs no comment, so it counts as settled too.
     Ok(true)
 }
 
@@ -193,6 +198,7 @@ async fn mark(pool: &PgPool, card: &Unposted) -> Result<bool, sqlx::Error> {
         .bind(&card.project)
         .bind(&card.id)
         .bind(&card.reviewed_at)
+        .bind(&card.head)
         .execute(&mut *transaction)
         .await?
         .rows_affected()

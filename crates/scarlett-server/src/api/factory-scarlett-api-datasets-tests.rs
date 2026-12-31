@@ -18,6 +18,7 @@ async fn request(
     let request = axum::http::Request::builder()
         .method(method)
         .uri(format!("/api/datasets/ds/items{suffix}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))?;
@@ -36,6 +37,7 @@ async fn request_dataset(
     let request = axum::http::Request::builder()
         .method(method)
         .uri(uri)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))?;
@@ -212,6 +214,7 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
 
     let list_request = axum::http::Request::builder()
         .uri("/api/datasets")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let list_response = router.clone().oneshot(list_request).await?;
@@ -494,6 +497,7 @@ async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
         async move {
             let request = axum::http::Request::builder()
                 .uri(format!("/api/datasets?{query}"))
+                .header("origin", "http://localhost")
                 .header("host", "localhost")
                 .body(Body::empty())?;
             let response = router.oneshot(request).await?;
@@ -551,6 +555,7 @@ async fn versioned_item_listing_filters_snapshot_before_search_and_pagination()
         async move {
             let request = axum::http::Request::builder()
                 .uri(format!("/api/datasets/ds/items?{query}"))
+                .header("origin", "http://localhost")
                 .header("host", "localhost")
                 .body(Body::empty())?;
             let response = router.oneshot(request).await?;
@@ -777,6 +782,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
     assert_eq!(history["history"][1]["validTo"], 2);
     let versions_request = axum::http::Request::builder()
         .uri("/api/datasets/ds/versions?perPage=10")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let versions_response = router.clone().oneshot(versions_request).await?;
@@ -790,6 +796,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
     assert_eq!(counts(&pool).await?, (4, 4, 4));
     let zero_page_request = axum::http::Request::builder()
         .uri("/api/datasets/ds/versions?perPage=0")
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let zero_page_response = router.clone().oneshot(zero_page_request).await?;

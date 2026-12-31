@@ -102,7 +102,10 @@ pub fn parse(
         ));
     }
 
-    let Ok(body_text) = std::str::from_utf8(raw_body) else {
+    let json_body = raw_body
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(raw_body);
+    let Ok(body_text) = std::str::from_utf8(json_body) else {
         return Err(rejection(400, "bad_request", "Malformed JSON payload"));
     };
 

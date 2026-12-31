@@ -10,6 +10,7 @@ async fn patch_feedback(
         .method(Method::PATCH)
         .uri(format!("/api/observability/feedback/{id}/review-status"))
         .header(header::HOST, host)
+        .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)

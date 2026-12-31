@@ -155,7 +155,7 @@ fn tools(config: &Value) -> Map<String, Value> {
                     "outputSchema",
                     "requestContextSchema",
                 ],
-                Value::is_string,
+                |value| value.is_string() || value.is_object() || value.is_array(),
             );
             if native.is_none() {
                 details.insert("id".into(), json!(id));

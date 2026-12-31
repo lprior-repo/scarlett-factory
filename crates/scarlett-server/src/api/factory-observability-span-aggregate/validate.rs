@@ -165,7 +165,7 @@ fn issue_from_predicate(issue: PredicateIssue) -> Value {
     json!({"code":issue.code,"path":issue.path,"message":issue.message})
 }
 
-fn check_complexity(tree: &Value, root: &str) -> Option<Vec<Value>> {
+pub(super) fn check_complexity(tree: &Value, root: &str) -> Option<Vec<Value>> {
     let mut stack = vec![(tree, vec![Value::String(root.to_owned())], 1usize)];
     let mut nodes = 0usize;
     while let Some((node, path, depth)) = stack.pop() {
@@ -179,6 +179,9 @@ fn check_complexity(tree: &Value, root: &str) -> Option<Vec<Value>> {
         match object.get("op").and_then(Value::as_str) {
             Some("and" | "or") => {
                 if let Some(args) = object.get("args").and_then(Value::as_array) {
+                    if args.len() > 100usize.saturating_sub(nodes + stack.len()) {
+                        return Some(path);
+                    }
                     for (index, child) in args.iter().enumerate().rev() {
                         let mut child_path = path.clone();
                         child_path.extend([Value::String("args".into()), json!(index)]);
@@ -423,12 +426,21 @@ fn having_issues(node: &Value, measures: &[String], path: &[Value], issues: &mut
 }
 
 pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value>)> {
-    let Some(root) = parsed.and_then(|value| value.as_object().cloned()) else {
+    let Some(Value::Object(root)) = parsed else {
         return Err((
             "The span aggregate query is invalid".into(),
             vec![generic(Vec::new())],
         ));
     };
+    if root
+        .values()
+        .any(|value| !scarlett_core::contracts::js_json::within_json_limits(value, 64, 100_000))
+    {
+        return Err((
+            "The span aggregate query is invalid".into(),
+            vec![issue("predicate_too_complex", Vec::new(), COMPLEXITY)],
+        ));
+    }
     let allowed = [
         "timeRange",
         "where",
@@ -472,6 +484,7 @@ pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value
             && let Some(path) = check_complexity(tree, field)
         {
             schema.push(issue("predicate_too_complex", path, COMPLEXITY));
+            return Err(("The span aggregate query is invalid".into(), schema));
         }
     }
     let where_tree = match root.get("where") {

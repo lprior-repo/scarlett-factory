@@ -109,7 +109,13 @@ async fn child() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let client = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+    let client = rig_reqwest::reqwest::Client::builder()
+        .default_headers(axum::http::HeaderMap::from_iter([(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
+        )]))
+        .no_proxy()
+        .build()?;
     let url = format!("http://{addr}/api/agents/workflow-builder/stream");
     let body = json!({"messages":[{"role":"user","content":"List available agents."}],"model":"anthropic/claude-sonnet-4-5","activeTools":["list-available-agents"]});
     let denied = client
@@ -293,7 +299,13 @@ async fn openai_child() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let client = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+    let client = rig_reqwest::reqwest::Client::builder()
+        .default_headers(axum::http::HeaderMap::from_iter([(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
+        )]))
+        .no_proxy()
+        .build()?;
     let response = timeout(WAIT, client.post(format!("http://{addr}/api/agents/workflow-builder/generate"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(json!({"messages":[{"role":"user","content":"List available agents and tools."}],"model":"openai/gpt-4o-mini","activeTools":["list-available-agents","list-available-tools"]}).to_string()).send()).await??;

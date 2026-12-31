@@ -298,6 +298,7 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
                 .method(Method::PATCH)
                 .uri(base)
                 .header("host", "localhost")
+                .header("origin", "http://localhost")
                 .header("content-type", "application/json")
                 .body(Body::from(json!({"name": "Patched name"}).to_string()))
                 .map_err(|error| error.to_string())?;

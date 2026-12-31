@@ -588,7 +588,10 @@ impl Cursor {
                 for event in events {
                     encode(&mut output, event);
                 }
-                self.offset += events.len() as i32;
+                self.offset = i32::try_from(events.len())
+                    .ok()
+                    .and_then(|n| self.offset.checked_add(n))
+                    .ok_or_else(|| sqlx::Error::Protocol("event offset overflow".into()))?;
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));
             }

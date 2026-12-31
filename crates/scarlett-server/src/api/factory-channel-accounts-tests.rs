@@ -140,6 +140,8 @@ async fn send(app: &Router, method: Method, path: &str, with_origin: bool) -> Te
         request = request
             .header(header::ORIGIN, "https://example.test")
             .header(header::ACCEPT, "text/html");
+    } else {
+        request = request.header(header::ORIGIN, "http://localhost");
     }
     Ok(app.clone().oneshot(request.body(Body::empty())?).await?)
 }
@@ -148,6 +150,7 @@ async fn send_json(app: &Router, path: &str, body: serde_json::Value) -> TestRes
     let request = Request::builder()
         .method(Method::POST)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;

@@ -55,6 +55,23 @@ async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result
     .fetch_one(&pool)
     .await?;
     assert_eq!(fresh_snapshot_type, "jsonb");
+    let events_columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'scarlett_workflow_engine_events' ORDER BY ordinal_position",
+    )
+    .bind(&fresh)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        events_columns,
+        vec![
+            "workflow_name",
+            "run_id",
+            "seq",
+            "digest",
+            "record",
+            "total_bytes"
+        ]
+    );
     let fresh_indexes: Vec<String> = sqlx::query_scalar(
         "SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = 'scarlett_workflow_snapshot'",
     )

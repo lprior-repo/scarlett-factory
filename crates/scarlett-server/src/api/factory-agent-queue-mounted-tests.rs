@@ -74,6 +74,7 @@ async fn send(router: &Router, path: &str, body: Value) -> TestResult<(StatusCod
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

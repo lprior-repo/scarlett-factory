@@ -11,7 +11,7 @@ tasks:
   kani:
     command: 'systemd-run --user --scope --collect -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 cargo kani --manifest-path Cargo.toml -j 1'
     inputs:
-      - '../../../src/flow_count.rs'
+      - '/crates/scarlett-web/src/flow_count.rs'
       - '/verification/kani/Cargo.toml'
       - '/verification/kani/Cargo.lock'
       - '/verification/kani/src/**/*'

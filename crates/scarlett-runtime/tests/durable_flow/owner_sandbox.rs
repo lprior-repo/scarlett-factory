@@ -1,0 +1,243 @@
+use scarlett_flow::{Event, engine::Target};
+use scarlett_runtime::flow::{
+    owner::{self, Owner, StandardPolicy},
+    steps::{
+        Worker,
+        workspace::{Capabilities, Workspaces},
+    },
+    store::{projects, steps},
+};
+use serde_json::json;
+use sqlx::PgPool;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+const PROJECT: &str = "isolated-build";
+const MACHINE: &str = "build-a";
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+async fn setup(
+    pool: &PgPool,
+    root: PathBuf,
+    source: &str,
+) -> Result<(Owner<StandardPolicy>, Workspaces, Uuid), sqlx::Error> {
+    owner::install(pool).await?;
+    let id = owner::start_yaml(pool, PROJECT, "build", source, json!({})).await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "build-owner".into(),
+        "scheduler".into(),
+        StandardPolicy::default(),
+    );
+    let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    assert!(driver.claim(shard).await?);
+    let workspaces =
+        Workspaces::new(pool.to_owned(), MACHINE.into(), "spaces".into(), root, None).await?;
+    workspaces.heartbeat().await?;
+    driver.tick().await?;
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE run_id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(queued, 0);
+    assert!(workspaces.tick().await?);
+    driver.tick().await?;
+    let job: (String, String, String) =
+        sqlx::query_as("SELECT machine,queue,state FROM flow.step WHERE run_id=$1 AND firing=1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(
+        job,
+        (
+            MACHINE.to_owned(),
+            "sandbox".to_owned(),
+            "queued".to_owned()
+        )
+    );
+    Ok((driver, workspaces, id))
+}
+
+async fn location(pool: &PgPool, run: Uuid) -> Result<PathBuf, sqlx::Error> {
+    let path: String =
+        sqlx::query_scalar("SELECT sandbox_ref FROM flow.scope WHERE run_id=$1 AND state='held'")
+            .bind(run)
+            .fetch_one(pool)
+            .await?;
+    Ok(PathBuf::from(path))
+}
+
+#[tokio::test]
+#[ignore]
+async fn pinned_process_cancels_without_running_and_releases_only_its_workspace() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let tmp = tempfile::tempdir()?;
+    let sibling = tmp.path().join("not-a-workspace");
+    std::fs::write(&sibling, "keep")?;
+    let (mut driver, spaces, id) = setup(
+        pool,
+        tmp.path().join("workspaces"),
+        "nodes: {build: {run: 'exit 42'}}",
+    )
+    .await?;
+    let workspace = location(pool, id).await?;
+    assert!(workspace.is_dir() && workspace.starts_with(tmp.path()));
+    assert!(
+        steps::claim(pool, "sandbox", "build-b", "other", 30_000)
+            .await?
+            .is_none()
+    );
+    assert!(
+        owner::control(
+            pool,
+            PROJECT,
+            id,
+            "cancel-before-claim",
+            &Event::Cancel(Target::Root)
+        )
+        .await?
+    );
+    for _ in 0..4 {
+        driver.tick().await?;
+    }
+    assert_eq!(
+        projects::status(pool, PROJECT, id).await?.as_deref(),
+        Some("cancelled")
+    );
+    assert!(spaces.tick().await?);
+    assert!(!spaces.tick().await?);
+    assert!(!workspace.exists());
+    assert_eq!(std::fs::read_to_string(sibling)?, "keep");
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT state,claim_no FROM flow.step WHERE run_id=$1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    assert_eq!(rows, [("dropped".to_owned(), 0)]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn judge_work_requires_a_capable_machine_and_a_capable_worker() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = "nodes: {review: {step: judge, config: {commit: '0123456789abcdef0123456789abcdef01234567'}}}";
+    let id = owner::start_yaml(pool, PROJECT, "review", source, json!({})).await?;
+    let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "scheduler".into(),
+        "boss".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    driver.tick().await?;
+    let root = tempfile::tempdir()?;
+    let spaces = Workspaces::new(
+        pool.to_owned(),
+        MACHINE.into(),
+        "spaces".into(),
+        root.path().to_owned(),
+        None,
+    )
+    .await?;
+    assert!(!spaces.tick().await?);
+    let spaces = spaces.with_capabilities(Capabilities {
+        model: false,
+        judge: true,
+    });
+    assert!(spaces.tick().await?);
+    driver.tick().await?;
+    let worker = Worker {
+        pool: pool.to_owned(),
+        machine: MACHINE.into(),
+        owner: "plain".into(),
+        model: None,
+        judge: None,
+        publish: None,
+    };
+    assert!(!worker.tick("sandbox").await?);
+    assert!(!worker.tick("judge").await?);
+    let row: (String, String, i64) =
+        sqlx::query_as("SELECT queue,state,claim_no FROM flow.step WHERE run_id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(row, ("judge".into(), "queued".into(), 0));
+    assert!(
+        steps::claim(pool, "judge", "elsewhere", "other", 30000)
+            .await?
+            .is_none()
+    );
+    assert!(owner::control(pool, PROJECT, id, "stop", &Event::Kill(Target::Root)).await?);
+    for _ in 0..3 {
+        driver.tick().await?;
+    }
+    let spaces = spaces.with_capabilities(Capabilities::default());
+    assert!(spaces.tick().await?);
+    assert_eq!(
+        projects::status(pool, PROJECT, id).await?.as_deref(),
+        Some("cancelled")
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore]
+async fn isolated_process_writes_only_inside_its_shared_workspace() -> Test {
+    if std::env::var("SCARLETT_FLOW_SANDBOX_TEST").as_deref() != Ok("yes") {
+        return Ok(());
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let tmp = tempfile::tempdir()?;
+    let source = r#"finish: verify
+nodes:
+  build:
+    run: |
+      test -z "$DATABASE_URL$SCARLETT_PG_TEST_URL$SCARLETT_PG_WORKFLOW_TEST_URL" || exit 17
+      test ! -e /work/Cargo.toml || exit 18
+      printf '%s\n' 'verified content' > artifact
+    next: verify
+  verify:
+    run: |
+      test "$(cat artifact)" = 'verified content' && printf '%s' 'ok'
+"#;
+    let (mut driver, spaces, id) = setup(pool, tmp.path().to_owned(), source).await?;
+    let worker = Worker {
+        pool: pool.to_owned(),
+        machine: MACHINE.into(),
+        owner: "worker-a".into(),
+        model: None,
+        judge: None,
+        publish: None,
+    };
+    let workspace = location(pool, id).await?;
+    assert!(worker.tick("sandbox").await?);
+    driver.tick().await?;
+    let report = owner::inspect(pool, PROJECT, id).await?;
+    assert_eq!(report["outcomes"][0]["status"], "success", "{report}");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("artifact"))?,
+        "verified content\n"
+    );
+    assert!(worker.tick("sandbox").await?);
+    driver.tick().await?;
+    assert_eq!(
+        projects::status(pool, PROJECT, id).await?.as_deref(),
+        Some("success")
+    );
+    assert!(spaces.tick().await?);
+    assert!(!workspace.exists());
+    Ok(())
+}

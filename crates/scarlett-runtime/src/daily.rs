@@ -5,7 +5,7 @@ use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use scarlett_core::daily::{
     DailyBoard, DailyGoal, DailyReport, Failure, Measure, Station, before, due, latest,
 };
-use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind, Window, compute_flow};
+use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind, PreparedFlow, Window};
 use sqlx::PgPool;
 
 use crate::flow::store::{StoreError, load};
@@ -146,15 +146,15 @@ pub async fn report<Z: TimeZone>(
     }
 
     let loaded = load(pool, org_id, project_id).await?;
+    let prepared = PreparedFlow::new(&loaded.boards, &loaded.cards, &loaded.runs);
     let flows: Vec<FlowReport> = windows
         .iter()
         .map(|(start, end)| {
             let window = Window {
                 since_ms: start.timestamp_millis(),
-                // Flow windows include both ends; a day ends just before the next.
                 until_ms: end.timestamp_millis() - 1,
             };
-            compute_flow(&loaded.boards, &loaded.cards, &loaded.runs, window)
+            prepared.compute(window)
         })
         .collect();
 
@@ -349,7 +349,7 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
 #[cfg(test)]
 mod daily_board_cutoff_tests {
     use super::*;
-    use scarlett_core::flow::{Board, Card, Phase, Stay};
+    use scarlett_core::flow::{Board, Card, Phase, Stay, compute_flow};
 
     const CUTOFF: i64 = 100_000;
 

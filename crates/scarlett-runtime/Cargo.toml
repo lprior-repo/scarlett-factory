@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+require-pg-tests = []
+
 [dependencies]
 axum = { version = "0.8", default-features = false }
 base64 = "0.22"
@@ -39,18 +42,19 @@ rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
 ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-flow = { path = "../scarlett-flow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
 sha2 = "=0.10.9"
 sha2-modern = { version = "0.11", package = "sha2" }
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls"] }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls", "uuid"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
@@ -59,6 +63,7 @@ xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 [dev-dependencies]
 assert_cmd = "2"
 bytes = "1"
+dagrs = { version = "=0.9.0", default-features = false }
 futures-executor = "0.3"
 proptest = "1"
 scarlett-types = { path = "../scarlett-types" }

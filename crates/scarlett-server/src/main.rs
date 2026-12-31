@@ -1,5 +1,6 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod gitlab_group_review;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
@@ -509,6 +510,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         _ => {}
     }
     launch_environment::load(PathBuf::from("."))?;
+    let offline = matches!(
+        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+        Some("1" | "true")
+    );
+    let group_review = gitlab_group_review::Worker::load(offline)?;
     let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
         launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
     )?;
@@ -827,6 +833,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         bm25_search: std::env::var("SCARLETT_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
         gitlab,
+        review_group: group_review.as_ref().map(|worker| worker.group.clone()),
         github_webhook_secret: match &source_control_config.github {
             Some(environment::GithubAuth::App { webhook_secret, .. }) => {
                 webhook_secret.clone().unwrap_or_default()
@@ -872,10 +879,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         vector_store,
         split_window,
     };
-    let offline = matches!(
-        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
-        Some("1" | "true")
-    );
+    let group_review = group_review
+        .map(|worker| tokio::spawn(worker.run(projects.dispatch_pause.clone(), stop.subscribe())));
     let gitlab_backlog = (projects.gitlab.is_some()
         && projects.integrations.contains(&"gitlab")
         && !offline)
@@ -920,6 +925,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         projects.clone(),
         stop.subscribe(),
         schedule_wake.clone(),
+    ));
+    let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
+        projects.clone(),
+        stop.subscribe(),
     ));
     let dispatcher = tokio::spawn(runtime.clone().run(
         projects.clone(),
@@ -973,8 +982,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         notification_result,
         backlog_result,
         gitlab_backlog_result,
+        group_review_result,
         review_comments_result,
         schedule_result,
+        workflow_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
@@ -983,8 +994,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
         drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
+        drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
+        drain_dispatch_worker(
+            "workflow recovery",
+            Some(workflow_recovery),
+            Duration::from_secs(5)
+        ),
         drain_dispatch_worker(
             "experiment-scoring",
             Some(experiment_scorers),
@@ -1007,8 +1024,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     notification_result?;
     backlog_result?;
     gitlab_backlog_result?;
+    group_review_result?;
     review_comments_result?;
     schedule_result?;
+    workflow_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;
@@ -1106,9 +1125,25 @@ async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dy
     Ok(())
 }
 
-async fn drain_dispatch_worker(
+trait DrainReport {
+    fn settled_message(self) -> String;
+}
+
+impl DrainReport for u64 {
+    fn settled_message(self) -> String {
+        format!("; {self} decisions settled")
+    }
+}
+
+impl DrainReport for () {
+    fn settled_message(self) -> String {
+        String::new()
+    }
+}
+
+async fn drain_dispatch_worker<T: DrainReport + Send + 'static>(
     lane: &str,
-    worker: Option<tokio::task::JoinHandle<u64>>,
+    worker: Option<tokio::task::JoinHandle<T>>,
     budget: Duration,
 ) -> std::io::Result<()> {
     let Some(mut worker) = worker else {
@@ -1116,7 +1151,7 @@ async fn drain_dispatch_worker(
     };
     match tokio::time::timeout(budget, &mut worker).await {
         Ok(Ok(settled)) => {
-            eprintln!("Native {lane} worker drained; {settled} decisions settled");
+            eprintln!("Native {lane} worker drained{}", settled.settled_message());
             Ok(())
         }
         Ok(Err(error)) => Err(std::io::Error::other(error)),

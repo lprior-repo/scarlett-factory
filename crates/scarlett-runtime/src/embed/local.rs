@@ -177,9 +177,11 @@ fn read_artifact(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
         return Err(size_error());
     }
     let mut bytes = Vec::with_capacity(size);
-    file.take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io_error)?;
+    let cap = u64::try_from(limit)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(size_error)?;
+    file.take(cap).read_to_end(&mut bytes).map_err(io_error)?;
     if bytes.len() > limit {
         return Err(size_error());
     }
@@ -412,9 +414,13 @@ impl LocalBge {
     fn embed_batch<S: AsRef<str>>(&self, batch: &[S]) -> Result<Vec<Vec<f64>>, Error> {
         let batch_size = batch.len();
         let seq = self.max_length;
-        let mut ids = Vec::with_capacity(batch_size * seq);
-        let mut mask = Vec::with_capacity(batch_size * seq);
-        let mut type_ids = Vec::with_capacity(batch_size * seq);
+        let cells = batch_size
+            .checked_mul(seq)
+            .filter(|n| *n <= isize::MAX as usize / size_of::<i64>())
+            .ok_or_else(|| Error::Config("embedding batch too large".to_owned()))?;
+        let mut ids = Vec::with_capacity(cells);
+        let mut mask = Vec::with_capacity(cells);
+        let mut type_ids = Vec::with_capacity(cells);
         for text in batch {
             let encoding = self
                 .tokenizer

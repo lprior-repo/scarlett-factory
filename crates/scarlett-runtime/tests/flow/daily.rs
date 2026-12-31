@@ -29,7 +29,7 @@ async fn schema(pool: &PgPool) {
     for sql in [
         include_str!("fixtures/schema.sql"),
         include_str!("../../src/events/schema.sql"),
-        "CREATE TABLE audit_events (org_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
+        "CREATE TABLE audit_events (org_id text, factory_project_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
     ] {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
     }
@@ -284,6 +284,21 @@ async fn only_the_first_completed_review_after_publish_counts(pool: PgPool) {
     assert_eq!((replay.cards, replay.priced, replay.returned), (5, 4, 1));
     assert_eq!(replay.cost_usd, Some(1.0));
     assert!(replay.keep_review());
+    sqlx::raw_sql(
+        "INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role)
+         VALUES ('takeover','run_start','2026-12-22T16:00Z','org','p1','a','takeover','review');
+         INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id)
+         VALUES ('same-publish-first','publish','2026-12-22T18:00Z','org','p1','f','same-publish-first');
+         INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role,outcome,cost_usd)
+         VALUES ('same-review-after','run_end','2026-12-22T18:00Z','org','p1','f','same-review-after','review','complete',0.5),
+                ('same-review-before','run_end','2026-12-22T19:00Z','org','p1','g','same-review-before','review','complete',9);
+         INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id)
+         VALUES ('same-publish-after','publish','2026-12-22T19:00Z','org','p1','g','same-publish-after');"
+    ).execute(&pool).await.unwrap();
+    let replay = read(&pool, None, None).await.unwrap().review_replay;
+    assert_eq!((replay.cards, replay.priced, replay.returned), (6, 5, 0));
+    assert_eq!(replay.cost_usd, Some(1.5));
+    assert!(!replay.keep_review());
     assert!(
         !read(&pool, None, Some("2026-12-22"))
             .await

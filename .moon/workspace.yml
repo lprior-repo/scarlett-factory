@@ -24,7 +24,7 @@ experiments:
 cache:
   unstable_sharedWorktreeCache: true
   cas:
-    maxSize: '1gib'
+    maxSize: '16gib'
     verifyIntegrity: true
 remote:
   host: 'grpc://127.0.0.1:9092'

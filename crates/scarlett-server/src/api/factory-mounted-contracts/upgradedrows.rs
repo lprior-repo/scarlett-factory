@@ -158,7 +158,8 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
 }
 
 #[tokio::test]
-async fn stored_workflows_and_schedules_still_run() -> TestResult {
+async fn imported_workflows_remain_readable_without_remote_dispatch_and_schedules_still_run()
+-> TestResult {
     let old = upgraded().await?;
     let (status, step) = send(
         &old.router,
@@ -170,8 +171,7 @@ async fn stored_workflows_and_schedules_still_run() -> TestResult {
         ),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{step}");
-    assert_eq!(step["output"], json!({"owner":"local"}), "{step}");
+    assert_eq!(status, StatusCode::CONFLICT, "{step}");
     let graph: String = sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
         .fetch_one(&old.pool)
         .await?;

@@ -1,6 +1,50 @@
 use std::borrow::Cow;
+use std::fmt;
+use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimerConversionError {
+    InvalidMilliseconds,
+    InvalidDate,
+    UnrepresentableWait,
+}
+
+impl fmt::Display for TimerConversionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidMilliseconds => "wait must be a finite non-negative number",
+            Self::InvalidDate => "date must be a valid RFC3339 timestamp",
+            Self::UnrepresentableWait => "wait is outside the supported range",
+        };
+        formatter.write_str(message)
+    }
+}
+
+pub fn timer_duration_from_ms(milliseconds: f64) -> Result<Duration, TimerConversionError> {
+    if !milliseconds.is_finite() || milliseconds < 0.0 {
+        return Err(TimerConversionError::InvalidMilliseconds);
+    }
+    Duration::try_from_secs_f64(milliseconds / 1_000.0)
+        .map_err(|_| TimerConversionError::UnrepresentableWait)
+}
+
+pub fn timer_duration_until(
+    date: &str,
+    now: DateTime<Utc>,
+) -> Result<Duration, TimerConversionError> {
+    let at = DateTime::parse_from_rfc3339(date)
+        .map_err(|_| TimerConversionError::InvalidDate)?
+        .with_timezone(&Utc);
+    if at <= now {
+        return Ok(Duration::ZERO);
+    }
+    at.signed_duration_since(now)
+        .to_std()
+        .map_err(|_| TimerConversionError::UnrepresentableWait)
+}
 
 pub const DEFAULT_LEASE_TTL_MS: i64 = 15_000;
 pub const DEFAULT_LEASE_RENEW_INTERVAL_MS: i64 = 5_000;

@@ -22,8 +22,12 @@ const NEXT: &str = r#"SELECT r.id::text, i.provider_metadata->>'host', r.externa
 const SUBSCRIBED: &str = "SELECT factory_project_id FROM intake_source_subscriptions
  WHERE org_id='local' AND integration_id='gitlab' AND source_id=$1 AND factory_project_id=ANY($2)";
 
-const STORED_HEADS: &str = "SELECT s.external_id, b.metadata->>'pullRequestHeadSha',
-    COALESCE(s.metadata->>'draft', b.metadata->>'draft')
+const STORED_HEADS: &str = "SELECT s.factory_project_id AS project, s.external_id, b.metadata->>'pullRequestHeadSha' AS head,
+    COALESCE(s.metadata->>'draft', b.metadata->>'draft') AS draft,
+    COALESCE(s.role='origin' AND b.board='work' AND b.stages='[\"pr-review\"]'::jsonb
+      AND b.metadata->>'authorTrusted'='true'
+      AND (lower(b.metadata->>'reviewedHeadSha') IS DISTINCT FROM lower(b.metadata->>'pullRequestHeadSha')
+           OR b.metadata->>'reviewVerdict' IS NULL), false) AS uncovered
  FROM factory_work_item_sources s
  JOIN factory_board_items b ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id
    AND b.work_item_id=s.work_item_id
@@ -94,38 +98,56 @@ fn opened(mr: &Value, host: &str, project: u64, slug: &str) -> Option<ParsedGitL
     })
 }
 
-/// Turns an opened event into what the stored cards still need: `None` when
-/// every card already has this head and readiness, an update otherwise.
-fn against_cards(
-    mut event: ParsedGitLabWebhook,
-    stored: &[Option<(String, bool)>],
-) -> Option<ParsedGitLabWebhook> {
-    if stored.is_empty() {
-        return Some(event);
+#[derive(sqlx::FromRow)]
+struct Stored {
+    project: String,
+    external_id: String,
+    head: Option<String>,
+    draft: Option<String>,
+    uncovered: bool,
+}
+
+struct Delivery {
+    project: String,
+    event: ParsedGitLabWebhook,
+    repair: bool,
+}
+
+/// A shared repository can need an opening in one project, a push in another,
+/// and no delivery at all in a third.
+fn against_card(
+    event: &ParsedGitLabWebhook,
+    project: &str,
+    card: Option<&Stored>,
+) -> Option<Delivery> {
+    let attributes = &event.payload["object_attributes"];
+    let draft = attributes["draft"] == true;
+    let mut delivery = Delivery {
+        project: project.to_owned(),
+        event: event.clone(),
+        repair: false,
+    };
+    let Some(card) = card else {
+        return (!draft).then_some(delivery);
+    };
+    let head = attributes["last_commit"]["id"].as_str()?;
+    let update = &mut delivery.event.payload["object_attributes"];
+    if let Some(old) = &card.head {
+        if !old.eq_ignore_ascii_case(head) {
+            update["oldrev"] = json!(old);
+        } else if draft || card.draft.as_deref() != Some("true") {
+            if draft || !card.uncovered {
+                return None;
+            }
+            delivery.repair = true;
+        }
     }
-    let attributes = &mut event.payload["object_attributes"];
-    let head = attributes["last_commit"]["id"].as_str().unwrap_or_default();
-    let draft = attributes["draft"].as_bool().unwrap_or_default();
-    let missing = stored.iter().any(|card| match card {
-        None => true,
-        Some((old, was_draft)) => !old.eq_ignore_ascii_case(head) || (*was_draft && !draft),
-    });
-    if !missing {
-        return None;
-    }
-    if let Some(old) = stored
-        .iter()
-        .filter_map(|card| card.as_ref().map(|(sha, _)| sha))
-        .find(|old| !old.eq_ignore_ascii_case(head))
-    {
-        attributes["oldrev"] = json!(old);
-    }
-    attributes["action"] = json!("update");
-    Some(event)
+    update["action"] = json!("update");
+    Some(delivery)
 }
 
 /// Lists one page of the next repository and returns the events to deliver.
-async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<ParsedGitLabWebhook>> {
+async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Delivery>> {
     let pool = &storage.pool;
     let Some(client) = storage.gitlab.as_ref() else {
         return Ok(Vec::new());
@@ -195,42 +217,26 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Par
             continue;
         };
         let source = format!("pull-request:{key}");
-        if event.payload["object_attributes"]["draft"] == true {
-            let stored_card: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources
-                 WHERE org_id='local' AND factory_project_id=ANY($1) AND integration_id='gitlab'
-                   AND source_type='pull-request' AND external_id=$2)",
-            )
-            .bind(&projects)
-            .bind(&source)
-            .fetch_one(pool)
-            .await?;
-            if !stored_card {
-                continue;
-            }
-        }
         events.push((source, event));
     }
     let keys: Vec<&str> = events.iter().map(|(key, _)| key.as_str()).collect();
-    let stored: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(STORED_HEADS)
+    let stored: Vec<Stored> = sqlx::query_as(STORED_HEADS)
         .bind(&projects)
         .bind(&keys)
         .fetch_all(pool)
         .await?;
-    Ok(events
-        .into_iter()
-        .filter_map(|(key, event)| {
-            let cards: Vec<Option<(String, bool)>> = stored
+    let mut deliveries = Vec::new();
+    for (key, event) in events {
+        for project in &projects {
+            let card = stored
                 .iter()
-                .filter(|(card, _, _)| *card == key)
-                .map(|(_, head, draft)| {
-                    head.clone()
-                        .map(|head| (head, draft.as_deref() == Some("true")))
-                })
-                .collect();
-            against_cards(event, &cards)
-        })
-        .collect())
+                .find(|row| row.project == *project && row.external_id == key);
+            if let Some(delivery) = against_card(&event, project, card) {
+                deliveries.push(delivery);
+            }
+        }
+    }
+    Ok(deliveries)
 }
 
 async fn poll(storage: &ProjectReads, feed: &Feed, cursor: &mut Cursor) -> u64 {
@@ -243,20 +249,31 @@ async fn poll(storage: &ProjectReads, feed: &Feed, cursor: &mut Cursor) -> u64 {
     };
     cursor.handled.retain(|_, at| at.elapsed() < REPEAT);
     let mut accepted = 0;
-    for event in events {
-        if cursor.handled.contains_key(&event.delivery_id) {
+    for Delivery {
+        project,
+        event,
+        repair,
+    } in events
+    {
+        if repair {
+            match origin::recover(storage, feed, &project, &event).await {
+                Ok(queued) => accepted += u64::from(queued),
+                Err(error) => tracing::warn!(%error, %project, "GitLab review recovery failed"),
+            }
             continue;
         }
-        match gitlab_ignored(storage, feed, &event).await {
+        let key = format!("{project}:{}", event.delivery_id);
+        if cursor.handled.contains_key(&key) {
+            continue;
+        }
+        match gitlab_ignored(storage, feed, &event, Some(&project)).await {
             Ok(ignored) => accepted += u64::from(!ignored),
             Err(error) => {
                 tracing::warn!(%error, delivery = %event.delivery_id, "GitLab merge request intake failed");
                 continue;
             }
         }
-        cursor
-            .handled
-            .insert(event.delivery_id, tokio::time::Instant::now());
+        cursor.handled.insert(key, tokio::time::Instant::now());
     }
     accepted
 }

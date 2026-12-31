@@ -51,6 +51,7 @@ async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
         .method(Method::POST)
         .uri(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(raw)?;

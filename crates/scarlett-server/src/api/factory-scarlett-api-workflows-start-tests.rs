@@ -5,7 +5,6 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
-    workflow_append::{AppendHeader, WorkflowAppendRequest, append_workflow_run_entries},
     workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
     workflow_snapshot_compat::{MAX_WORKFLOW_RUN_DETAIL_BYTES, read_v2_workflow_run_detail},
 };
@@ -919,7 +918,7 @@ async fn start_accepts_snapshot_at_detail_byte_limit_with_existing_resource_id()
 async fn start_refuses_to_shadow_a_foreign_v2_run() -> TestResult {
     let (_db, pool, mounted) = mounted().await?;
     let id = "journal-backed-output";
-    JournalWrite::Checkpoint.execute(&pool, id).await?;
+    write_journal_run(&pool, id).await?;
     let detail = format!("{OUTPUT}/runs/{id}");
     assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
 
@@ -949,64 +948,27 @@ async fn start_refuses_to_shadow_a_foreign_v2_run() -> TestResult {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum JournalWrite {
-    Append,
-    Checkpoint,
-}
-
-impl JournalWrite {
-    async fn execute(self, pool: &PgPool, id: &str) -> TestResult {
-        let header = json!({"runId":id, "status":"success", "result":{"journal":true}});
-        let steps = Map::new();
-        match self {
-            Self::Append => {
-                append_workflow_run_entries(
-                    pool,
-                    WorkflowAppendRequest {
-                        workflow_name: OUTPUT_WORKFLOW,
-                        run_id: id,
-                        header: Some(AppendHeader {
-                            header: header.as_object().ok_or("missing journal header object")?,
-                            resource_id: None,
-                            thread_id: None,
-                        }),
-                        steps: &steps,
-                        step_patches: &Map::new(),
-                        state: None,
-                        state_patch: None,
-                        request_context: None,
-                        start_state_seq: None,
-                        expected_status: None,
-                        fence: None,
-                    },
-                )
-                .await?
-                .ok_or("journal append was not written")?;
-            }
-            Self::Checkpoint => {
-                write_workflow_run_checkpoint(
-                    pool,
-                    WorkflowRunCheckpointRequest {
-                        workflow_name: OUTPUT_WORKFLOW,
-                        run_id: id,
-                        resource_id: None,
-                        thread_id: None,
-                        header: &header,
-                        steps: &steps,
-                        state: None,
-                        state_base: None,
-                        state_patch: None,
-                        expected_status: None,
-                        fence: None,
-                    },
-                )
-                .await?
-                .ok_or("journal checkpoint was not written")?;
-            }
-        }
-        Ok(())
-    }
+async fn write_journal_run(pool: &PgPool, id: &str) -> TestResult {
+    let header = json!({"runId":id, "status":"success", "result":{"journal":true}});
+    write_workflow_run_checkpoint(
+        pool,
+        WorkflowRunCheckpointRequest {
+            workflow_name: OUTPUT_WORKFLOW,
+            run_id: id,
+            resource_id: None,
+            thread_id: None,
+            header: &header,
+            steps: &Map::new(),
+            state: None,
+            state_base: None,
+            state_patch: None,
+            expected_status: None,
+            fence: None,
+        },
+    )
+    .await?
+    .ok_or("journal checkpoint was not written")?;
+    Ok(())
 }
 
 async fn pause_after_insert(pool: &PgPool, table: &str) -> TestResult {
@@ -1075,76 +1037,27 @@ async fn ordered_writes<A, B>(
 async fn journal_insert_in_flight_wins_over_native_start() -> TestResult {
     let (_db, pool, mounted) = mounted().await?;
     pause_after_insert(&pool, "public.scarlett_workflow_runs").await?;
-    for (writer, id) in [
-        (JournalWrite::Append, "append-first"),
-        (JournalWrite::Checkpoint, "checkpoint-first"),
-    ] {
-        let start = format!("{OUTPUT}/start?runId={id}");
-        let (_, _) = ordered_writes(&pool, writer.execute(&pool, id), async {
-            request_bytes(
-                &mounted,
-                Method::POST,
-                &start,
-                Body::from(r#"{"inputData":{}}"#),
-                StatusCode::CONFLICT,
-            )
-            .await?;
-            Ok(())
-        })
-        .await?;
-        let detail = get(&mounted, &format!("{OUTPUT}/runs/{id}")).await?;
-        assert_eq!(detail["result"], json!({"journal":true}));
-        assert_v2_row_count(&pool, OUTPUT_WORKFLOW, id, 1).await?;
-        assert_eq!(
-            v2_storage(&pool, OUTPUT_WORKFLOW, id).await?["run"]["header"]["result"],
-            json!({"journal":true})
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn native_start_in_flight_preserves_native_run_during_journal_append() -> TestResult {
-    let (_db, pool, mounted) = mounted().await?;
-    pause_after_insert(&pool, "public.scarlett_workflow_runs").await?;
-    let id = "start-first";
+    let id = "checkpoint-first";
     let start = format!("{OUTPUT}/start?runId={id}");
-    let (started, loser) = ordered_writes(
-        &pool,
-        create_and_start(&mounted, &start, json!({"inputData":{}})),
-        async { Ok(JournalWrite::Append.execute(&pool, id).await) },
-    )
+    let (_, _) = ordered_writes(&pool, write_journal_run(&pool, id), async {
+        request_bytes(
+            &mounted,
+            Method::POST,
+            &start,
+            Body::from(r#"{"inputData":{}}"#),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        Ok(())
+    })
     .await?;
-    assert_eq!(
-        loser
-            .expect_err("foreign append must not modify a native processor")
-            .to_string(),
-        "journal append was not written"
-    );
-    assert_eq!(started["result"], json!({}));
-    let run_path = format!("{OUTPUT}/runs/{id}");
-    let before = get(&mounted, &run_path).await?;
-    assert_eq!(before["status"], "success");
-    assert_eq!(before["payload"], json!({}));
-    assert_eq!(before["result"], started["result"]);
-    let after = get(&mounted, &run_path).await?;
+    let detail = get(&mounted, &format!("{OUTPUT}/runs/{id}")).await?;
+    assert_eq!(detail["result"], json!({"journal":true}));
     assert_v2_row_count(&pool, OUTPUT_WORKFLOW, id, 1).await?;
     assert_eq!(
-        after["result"], started["result"],
-        "foreign journal append must not replace the native result"
+        v2_storage(&pool, OUTPUT_WORKFLOW, id).await?["run"]["header"]["result"],
+        json!({"journal":true})
     );
-    assert_eq!(after["status"], "success");
-    assert_eq!(after["payload"], json!({}));
-    assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
-    let native_storage = v2_storage(&pool, OUTPUT_WORKFLOW, id).await?;
-    assert_eq!(native_storage["run"]["header"]["result"], started["result"]);
-    let list = get(&mounted, &format!("{OUTPUT}/runs")).await?;
-    assert_eq!(list["total"], 1, "both writers share one V2 run identity");
-    let runs = list["runs"].as_array().ok_or("missing runs")?;
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["runId"], id);
-    assert_eq!(runs[0]["storageVersion"], 2);
-    assert_eq!(runs[0]["snapshot"]["result"], started["result"]);
     Ok(())
 }
 

@@ -228,6 +228,7 @@ async fn request(
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json");
     for (name, value) in headers {

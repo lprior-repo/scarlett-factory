@@ -545,7 +545,7 @@ async fn targeted_scoring_survives_disconnect_and_reclaims_after_worker_death() 
     let mut socket = tokio::net::TcpStream::connect(address).await?;
     let body = r#"{"attempt":4}"#;
     let wire = format!(
-        "POST {} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         item_run(&item),
         body.len()
     );

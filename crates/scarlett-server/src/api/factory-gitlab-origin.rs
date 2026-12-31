@@ -6,7 +6,7 @@ const REVIEW_PHASE: &str = "pr-review";
 
 /// The work card a merge request was filed as, locked for the update.
 const CARD: &str =
-    "SELECT b.id::text, b.stages,
+    "SELECT b.id::text, b.revision, b.stages,
    COALESCE(b.metadata::jsonb,'{}'::jsonb) ||
      CASE WHEN s.metadata ? 'draft' THEN jsonb_build_object('draft', s.metadata->'draft') ELSE '{}'::jsonb END AS metadata,
    s.id::text AS source_id, s.url, w.title
@@ -34,6 +34,7 @@ const REVIEW_WAITING: &str = "SELECT EXISTS (SELECT 1 FROM factory_deferred_deci
 #[derive(sqlx::FromRow)]
 struct Card {
     id: String,
+    revision: i32,
     stages: Value,
     metadata: Value,
     source_id: String,
@@ -70,7 +71,8 @@ pub(super) async fn updated(
             continue;
         };
         found = true;
-        if record_push(&mut tx, org, project, identity, card, event).await? {
+        let managed = group_review(storage, org, host, event);
+        if record_push(&mut tx, org, project, identity, card, event, managed).await? {
             tx.commit().await?;
             feed.touch(project);
         }
@@ -85,6 +87,7 @@ async fn record_push(
     identity: &str,
     card: &mut Card,
     event: &ParsedGitLabWebhook,
+    managed: bool,
 ) -> Result<bool, OrderError> {
     let mr = &event.payload["object_attributes"];
     let Some((sha, Some(at))) = merge_request_head(mr) else {
@@ -95,13 +98,13 @@ async fn record_push(
         .as_bool()
         .or_else(|| mr["work_in_progress"].as_bool());
     let ready = incoming_draft == Some(false) && recorded["draft"] == true;
-    if (recorded["pullRequestHeadSha"]
+    let same = recorded["pullRequestHeadSha"]
         .as_str()
-        .is_some_and(|old| old.eq_ignore_ascii_case(&sha))
+        .is_some_and(|old| old.eq_ignore_ascii_case(&sha));
+    if (same && !ready)
         || recorded["pullRequestHeadAt"]
             .as_i64()
-            .is_some_and(|recorded| recorded >= at))
-        && !ready
+            .is_some_and(|recorded| recorded > at || (recorded == at && !same))
     {
         return Ok(false);
     }
@@ -109,7 +112,7 @@ async fn record_push(
         card.metadata["draft"] = json!(draft);
     }
     let now = Utc::now().trunc_subsecs(3);
-    let revision: i32 = sqlx::query_scalar(
+    card.revision = sqlx::query_scalar(
         "UPDATE factory_board_items SET metadata=COALESCE(metadata,'{}'::jsonb) || $2,
            revision=revision+1, updated_at=$3,
            changed_at=GREATEST($3,changed_at + interval '1 millisecond')
@@ -142,17 +145,17 @@ async fn record_push(
     .await?;
     bump_board_version(&mut *tx, org, project).await?;
 
-    if card.stages == json!([REVIEW_PHASE]) {
+    if !managed && card.stages == json!([REVIEW_PHASE]) {
         let promoted = ready && promote_review(tx, org, project, card, now).await?;
-        if !promoted {
+        if !promoted && let Some(start) = review_start(tx, org, project).await? {
             request_review(
                 tx,
                 org,
                 project,
                 &format!("{identity}:head:{at}"),
                 card,
-                revision,
                 now,
+                &start,
             )
             .await?;
         }
@@ -200,18 +203,103 @@ async fn promote_review(
     Ok(changed > 0)
 }
 
+/// A matching head only proves intake ran. Reconcile missing/failed starts under
+/// the same source lock as a push, without replaying webhook notifications.
+/// The ingress key is independent of edits, poll cursors and process restarts.
+pub(super) async fn recover(
+    storage: &ProjectReads,
+    feed: &Feed,
+    project: &str,
+    event: &ParsedGitLabWebhook,
+) -> Result<bool, OrderError> {
+    let Some((host, _, _)) = gitlab_repository(event) else {
+        return Ok(false);
+    };
+    if group_review(storage, "local", &host, event) {
+        return Ok(false);
+    }
+    let Some((key, _)) = gitlab_mr_target(event, &host) else {
+        return Ok(false);
+    };
+    let Some((sha, _)) = merge_request_head(&event.payload["object_attributes"]) else {
+        return Ok(false);
+    };
+    let mut tx = storage.pool.begin().await?;
+    Source::new("gitlab-pr", &key)
+        .lock(&mut tx, "local", project)
+        .await?;
+    let cards: Vec<Card> = sqlx::query_as(CARD)
+        .bind("local")
+        .bind(project)
+        .bind(&key)
+        .fetch_all(&mut *tx)
+        .await?;
+    let [card] = cards.as_slice() else {
+        return Ok(false);
+    };
+    let metadata = &card.metadata;
+    if card.stages != json!([REVIEW_PHASE])
+        || !metadata["pullRequestHeadSha"]
+            .as_str()
+            .is_some_and(|old| old.eq_ignore_ascii_case(&sha))
+        || (!metadata["reviewVerdict"].is_null()
+            && metadata["reviewedHeadSha"]
+                .as_str()
+                .is_some_and(|old| old.eq_ignore_ascii_case(&sha)))
+    {
+        return Ok(false);
+    }
+    let Some(start) = review_start(&mut tx, "local", project).await? else {
+        return Ok(false);
+    };
+    if start.status(metadata) != "pending" || !recoverable(&mut tx, project, card, &start).await? {
+        return Ok(false);
+    }
+    let identity = format!("gitlab:repair:{}:{sha}", card.id);
+    let queued = request_review(
+        &mut tx,
+        "local",
+        project,
+        &identity,
+        card,
+        Utc::now().trunc_subsecs(3),
+        &start,
+    )
+    .await?;
+    if queued {
+        tx.commit().await?;
+        feed.touch(project);
+    }
+    Ok(queued)
+}
+
+async fn recoverable(
+    tx: &mut PgConnection,
+    project: &str,
+    card: &Card,
+    start: &ReviewStart,
+) -> sqlx::Result<bool> {
+    // A dismissal, stop, or successful handoff is not a failed dispatch.
+    sqlx::query_scalar("SELECT COALESCE((SELECT d.status='failed' FROM factory_deferred_decisions d
+       WHERE d.org_id='local' AND d.factory_project_id=$1 AND d.work_item_id=$2
+         AND d.decision->>'type'='invokeSkill' AND d.decision->>'role'=$3 AND d.decision->>'skillName'=$4
+       ORDER BY d.created_at DESC, d.id DESC LIMIT 1), true)
+       AND NOT EXISTS (SELECT FROM factory_run_bindings r WHERE r.org_id='local'
+         AND r.factory_project_id=$1 AND r.work_item_id=$2 AND r.role=$3
+         AND (r.status='active' OR r.stop_requested_at IS NOT NULL))")
+        .bind(project).bind(&card.id).bind(start.runner["context"].as_str()).bind(start.runner["skill"].as_str())
+        .fetch_one(tx).await
+}
+
 async fn request_review(
     tx: &mut PgConnection,
     org: &str,
     project: &str,
     identity: &str,
     card: &Card,
-    revision: i32,
     now: chrono::DateTime<Utc>,
-) -> Result<(), OrderError> {
-    let Some(start) = review_start(&mut *tx, org, project).await? else {
-        return Ok(());
-    };
+    start: &ReviewStart,
+) -> Result<bool, OrderError> {
     let role = start.runner["context"].as_str().unwrap_or_default();
     let skill = start.runner["skill"].as_str().unwrap_or_default();
     let waiting: bool = sqlx::query_scalar(REVIEW_WAITING)
@@ -223,7 +311,7 @@ async fn request_review(
         .fetch_one(&mut *tx)
         .await?;
     if waiting {
-        return Ok(());
+        return Ok(false);
     }
     let decisions = super::super::factory_work_item_transition_store::phase_decisions(
         &start.runner,
@@ -238,13 +326,13 @@ async fn request_review(
             metadata: Some(card.metadata.clone()),
         },
     );
-    let result = json!({"status":"accepted","itemId":card.id,"revision":revision,
+    let result = json!({"status":"accepted","itemId":card.id,"revision":card.revision,
         "stage":REVIEW_PHASE,"decisions":decisions});
     let (Some(evaluation), Some(decision)) = (
         record_result(&mut *tx, org, project, identity, &result, now).await?,
         decisions.get(0),
     ) else {
-        return Ok(());
+        return Ok(false);
     };
     super::super::factory_intake_route_again_file::queue_run(
         &mut *tx,
@@ -258,5 +346,5 @@ async fn request_review(
         now,
     )
     .await?;
-    Ok(())
+    Ok(true)
 }

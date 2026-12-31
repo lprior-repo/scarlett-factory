@@ -142,6 +142,7 @@ impl Exchange {
     pub fn unsettled(&self) -> Option<Usage> {
         match &self.state {
             State::Scan(pre) => scanned_usage(pre.bytes()),
+            State::Error { body, .. } | State::Whole(body) => wire::usage(body),
             _ => None,
         }
     }
@@ -190,29 +191,59 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             fail(cause, matches!(cause, Cause::Timeout | Cause::Stream)),
         ),
         (Head, event) => (Done, fail(cut_off(event), true)),
-        (Error { status, mut body }, Event::Chunk(chunk))
-            if body.len() + chunk.len() <= ERROR_BODY =>
-        {
+        (Error { status, body }, event) => advance_error(status, body, event),
+        (Scan(pre), event) => advance_scan(tail, pre, event),
+        (Whole(body), event) => advance_whole(body, event),
+        (Relay, Event::Chunk(chunk)) => {
+            tail.push(chunk);
+            (Relay, Step::Relay)
+        }
+        (Relay, _) => (Done, Step::Finish(tail.usage())),
+    }
+}
+
+fn advance_error(status: u16, mut body: Vec<u8>, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Error};
+    match event {
+        Event::Chunk(chunk) if body.len().saturating_add(chunk.len()) <= ERROR_BODY => {
             body.extend_from_slice(chunk);
             (Error { status, body }, Step::Wait)
         }
-        (Error { status, body }, event) => {
-            // Oversized, cut off or slow: fail on the status alone.
-            let body = if event == Event::End {
+        Event::Chunk(_) => (
+            Done,
+            Step::Fail(Failure {
+                cause: Cause::Status(status),
+                detail: Some((status, Vec::new())),
+                bill: None,
+                unknown: false,
+            }),
+        ),
+        event => {
+            let bill = wire::usage(&body);
+            let detail = if event == Event::End {
                 body
             } else {
                 Vec::new()
             };
-            let bill = wire::usage(&body);
             let failure = Failure {
-                cause: Cause::Status(status),
-                detail: Some((status, body)),
+                cause: if event == Event::End {
+                    Cause::Status(status)
+                } else {
+                    cut_off(event)
+                },
+                detail: Some((status, detail)),
                 bill,
                 unknown: false,
             };
             (Done, Step::Fail(failure))
         }
-        (Scan(mut pre), Event::Chunk(chunk)) => {
+    }
+}
+
+fn advance_scan(tail: &mut Tail, mut pre: Precommit, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Relay, Scan};
+    match event {
+        Event::Chunk(chunk) => {
             let fits = chunk.len().min(pre.remaining());
             match pre.push(chunk) {
                 Verdict::Pending => (Scan(pre), Step::Wait),
@@ -237,7 +268,7 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 }
             }
         }
-        (Scan(pre), event) => {
+        event => {
             let failure = Failure {
                 cause: cut_off(event),
                 detail: None,
@@ -246,14 +277,20 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             };
             (Done, Step::Fail(failure))
         }
-        (Whole(mut body), Event::Chunk(chunk)) => {
-            if body.len() + chunk.len() > FULL_BODY {
+    }
+}
+
+fn advance_whole(mut body: Vec<u8>, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Settled, Whole};
+    match event {
+        Event::Chunk(chunk) => {
+            if body.len().saturating_add(chunk.len()) > FULL_BODY {
                 return (Done, fail(Cause::Stream, true));
             }
             body.extend_from_slice(chunk);
             (Whole(body), Step::Wait)
         }
-        (Whole(body), Event::End) => {
+        Event::End => {
             let usage = wire::usage(&body);
             let seen = wire::classify(&body);
             if seen == wire::Event::Visible {
@@ -274,12 +311,18 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 (Done, Step::Fail(failure))
             }
         }
-        (Whole(_), event) => (Done, fail(cut_off(event), true)),
-        (Relay, Event::Chunk(chunk)) => {
-            tail.push(chunk);
-            (Relay, Step::Relay)
+        event => {
+            let bill = wire::usage(&body);
+            (
+                Done,
+                Step::Fail(Failure {
+                    cause: cut_off(event),
+                    detail: None,
+                    bill,
+                    unknown: true,
+                }),
+            )
         }
-        (Relay, _) => (Done, Step::Finish(tail.usage())),
     }
 }
 
@@ -330,6 +373,22 @@ mod tests {
             })],
             "an oversized error body fails at once, without the body"
         );
+        let error = br#"{"error":{"message":"boom"},"usage":{"prompt_tokens":1,"completion_tokens":2,"buyer_cost_micro":3}}"#;
+        for event in [Event::Broken, Event::Expired] {
+            let mut ex = Exchange::new(false);
+            ex.feed(Event::Head { status: 429 });
+            ex.feed(Event::Chunk(error));
+            assert_eq!(ex.unsettled(), bill());
+            assert_eq!(
+                ex.feed(event),
+                Step::Fail(Failure {
+                    cause: cut_off(event),
+                    detail: Some((429, Vec::new())),
+                    bill: bill(),
+                    unknown: false,
+                })
+            );
+        }
     }
 
     #[test]
@@ -365,8 +424,42 @@ mod tests {
         assert_eq!(
             run(false, 200, &[&visible[..7]], Event::Broken),
             [fail(Cause::Stream, true)],
-            "a whole reply cut off may have run"
+            "an incomplete whole reply cannot settle a bill"
         );
+        for event in [Event::Broken, Event::Expired] {
+            let mut ex = Exchange::new(false);
+            ex.feed(Event::Head { status: 200 });
+            ex.feed(Event::Chunk(visible));
+            assert_eq!(ex.unsettled(), bill());
+            let expected = if event == Event::Expired {
+                Cause::Timeout
+            } else {
+                Cause::Stream
+            };
+            assert_eq!(
+                ex.feed(event),
+                Step::Fail(Failure {
+                    cause: expected,
+                    detail: None,
+                    bill: bill(),
+                    unknown: true,
+                })
+            );
+            assert_eq!(ex.unsettled(), None);
+        }
+        let error = br#"{"error":{"message":"boom"},"usage":{"prompt_tokens":1,"completion_tokens":2,"buyer_cost_micro":3}}"#;
+        let mut ex = Exchange::new(false);
+        ex.feed(Event::Head { status: 200 });
+        ex.feed(Event::Chunk(error));
+        assert_eq!(ex.unsettled(), bill());
+        assert!(matches!(
+            ex.feed(Event::Broken),
+            Step::Fail(Failure {
+                bill: Some(_),
+                unknown: true,
+                ..
+            })
+        ));
     }
 
     #[test]

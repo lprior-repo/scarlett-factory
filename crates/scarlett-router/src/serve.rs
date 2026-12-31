@@ -1149,11 +1149,6 @@ fn build_app<U: Upstream>(
             );
         }
     };
-    let shell = Shell {
-        uploads: ingress::uploads_with(&hub.limits),
-        hub,
-        tuning,
-    };
     let router = Router::new()
         .route("/v1/chat/completions", post(telemetry::chat::<U>))
         .route(
@@ -1164,16 +1159,95 @@ fn build_app<U: Upstream>(
             "/gpu/3090/v1/chat/completions",
             post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx3090)),
         )
-        .route("/v1/session", delete(end_session::<U>))
         .route("/v1/requests/{id}", get(requests::detail::<U>))
         .route("/v1/models", get(models::<U>))
         .route("/status", get(cloud::status::<U>))
-        .route("/status.json", get(cloud::status_json::<U>))
+        .route("/status.json", get(cloud::status_json::<U>));
+    Ok((finish_app(router, hub, tuning), background, drain))
+}
+
+pub fn single_local_app<U: Upstream>(
+    http: reqwest::Client,
+    upstream: U,
+    model: Arc<str>,
+) -> anyhow::Result<(Router, impl Future<Output = ()>, Drain)> {
+    let hub = new_hub_limited(http, upstream, false, Limits::default())?;
+    let drain = hub.drain.clone();
+    let tuning = Arc::new(Tuning {
+        surplus: String::new(),
+        ..Tuning::default()
+    });
+    let background = {
+        let hub = Arc::clone(&hub);
+        let tuning = Arc::clone(&tuning);
+        let rearm = hub.with(|l| Arc::clone(&l.rearm));
+        async move { tick(&hub, &tuning, &rearm).await }
+    };
+    let router = Router::new()
+        .route("/v1/models", get(local_models))
+        .route("/status", get(local_status::<U>))
+        .route("/status.json", get(local_status_json::<U>))
+        .layer(Extension(model))
+        .route(
+            "/v1/chat/completions",
+            post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx5090)),
+        );
+    Ok((finish_app(router, hub, tuning), background, drain))
+}
+
+async fn local_models(Extension(model): Extension<Arc<str>>) -> Response {
+    axum::Json(serde_json::json!({
+        "object": "list",
+        "data": [{"id": model.as_ref(), "object": "model", "owned_by": "local"}]
+    }))
+    .into_response()
+}
+
+async fn local_status<U: Upstream>(
+    State(shell): State<Shell<U>>,
+    Extension(model): Extension<Arc<str>>,
+) -> String {
+    let status = shell.hub.snapshot(shell.hub.at()).router;
+    format!(
+        "Local model: {model}\nQueue {} · in flight {} · local attempts {}\n",
+        status.waiting, status.inflight, status.ledger.local
+    )
+}
+
+async fn local_status_json<U: Upstream>(
+    State(shell): State<Shell<U>>,
+    Extension(model): Extension<Arc<str>>,
+) -> Response {
+    #[derive(serde::Serialize)]
+    struct LocalStatus<'a> {
+        local_model: &'a str,
+        #[serde(flatten)]
+        snapshot: cloud::Snapshot,
+    }
+
+    axum::Json(LocalStatus {
+        local_model: &model,
+        snapshot: shell.hub.snapshot(shell.hub.at()),
+    })
+    .into_response()
+}
+
+fn finish_app<U: Upstream>(
+    router: Router<Shell<U>>,
+    hub: Arc<Hub<U>>,
+    tuning: Arc<Tuning>,
+) -> Router {
+    let shell = Shell {
+        uploads: ingress::uploads_with(&hub.limits),
+        hub,
+        tuning,
+    };
+    router
+        .route("/v1/session", delete(end_session::<U>))
         .route("/metrics", get(telemetry::metrics::<U>))
         .route("/logs", get(telemetry::logs::<U>))
         .layer(DefaultBodyLimit::max(ai_deals_core::wire::MAX_BODY))
-        .with_state(shell);
-    Ok((router, background, drain))
+        .with_state(shell)
 }
 
 #[cfg(test)]

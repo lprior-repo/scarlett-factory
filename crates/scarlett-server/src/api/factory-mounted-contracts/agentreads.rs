@@ -89,8 +89,12 @@ impl Http {
     async fn new(router: Router, port: u16) -> TestResult<Self> {
         let (url, server) = serve(router, port).await?;
         Ok(Self {
-            url,
+            url: url.clone(),
             client: Client::builder()
+                .default_headers(axum::http::HeaderMap::from_iter([(
+                    axum::http::header::ORIGIN,
+                    axum::http::HeaderValue::from_str(&url)?,
+                )]))
                 .no_proxy()
                 .timeout(Duration::from_secs(7))
                 .build()?,
@@ -633,6 +637,7 @@ async fn disconnected_delete_finalizes_the_committed_thread() -> TestResult {
     let request = axum::http::Request::builder()
         .method(Method::DELETE)
         .uri(format!("{path}/threads/{session}"))
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header("x-scarlett-thread", session)
         .body(axum::body::Body::empty())?;
@@ -1131,6 +1136,7 @@ async fn dropping_signal_request_during_commit_does_not_drop_turn() -> TestResul
     let request = Request::post(format!(
         "/api/agent-controller/code/sessions/{session}/steer"
     ))
+    .header("origin", "http://localhost")
     .header(header::HOST, "localhost")
     .header(header::CONTENT_TYPE, "application/json")
     .body(Body::from(r#"{"message":"commit first 122201"}"#))?;

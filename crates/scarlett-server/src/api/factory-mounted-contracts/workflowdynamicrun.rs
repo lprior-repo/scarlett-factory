@@ -1,9 +1,15 @@
 use super::*;
 
+async fn workflow_fixture() -> TestResult<Fixture> {
+    let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
+    Ok(fx)
+}
+
 #[tokio::test]
 async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_result() -> TestResult
 {
-    let fx = fixture().await?;
+    let fx = workflow_fixture().await?;
     let router = router_for(&fx).await?;
     let definition = json!({
         "id": "mounted-dynamic-run-workflow",
@@ -54,6 +60,18 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
         detail["steps"]["format-greeting"]["output"],
         json!({"greeting":"Hello, Ada!"})
     );
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT e.record FROM public.scarlett_workflow_engine_events e
+         JOIN public.scarlett_workflow_runs r USING (workflow_name, run_id)
+         WHERE r.workflow_name = 'mounted-dynamic-run-workflow'
+           AND r.run_id = 'mounted-dynamic-run-1'
+           AND e.digest = r.header->>'scarlettDigest' ORDER BY e.seq",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    let replayed = scarlett_runtime::workflow::replay::inspect(&events)?;
+    assert_eq!(replayed["status"], "success");
+    assert_eq!(replayed["result"], detail["result"]);
     for (run_id, body) in [
         ("invalid-resource-type", json!({"resourceId":17})),
         ("invalid-extra-field", json!({"unexpected":true})),
@@ -97,7 +115,7 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
 
 #[tokio::test]
 async fn prepared_workflow_reads_array_paths_context_and_real_failure_steps() -> TestResult {
-    let fx = fixture().await?;
+    let fx = workflow_fixture().await?;
     let router = router_for(&fx).await?;
     let map_config = json!({
         "message":{"template":"Hello, ${initData.name}!"},
@@ -160,94 +178,37 @@ async fn prepared_workflow_reads_array_paths_context_and_real_failure_steps() ->
 }
 
 #[tokio::test]
-async fn repeated_agent_steps_of_one_workflow_run_each_reach_the_model() -> TestResult {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    let fx = fixture().await?;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&calls);
-    let provider = Router::new().route(
-        "/v1/responses",
-        axum::routing::post(move || {
-            let counted = Arc::clone(&counted);
-            async move {
-                counted.fetch_add(1, Ordering::SeqCst);
-                axum::Json(json!({
-                    "id":"response-1","status":"completed",
-                    "output":[{"id":"message-1","type":"message","role":"assistant",
-                        "content":[{"type":"output_text","text":"answer"}]}],
-                    "usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}
-                }))
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}/v1", listener.local_addr()?);
-    let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, provider).await;
-    });
-    let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
-            base,
-            key: "workflow-loop-test".to_owned(),
-        },
-    ));
-    let (status, agent) = send(
-        &router,
-        Method::POST,
-        "/api/stored/agents",
-        Some(
-            json!({"id":"loop-agent","name":"Loop agent","instructions":"Answer.",
-            "model":{"provider":"openai","name":"gpt-4o-mini"}}),
-        ),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{agent}");
-    let (status, saved) = send(
-        &router,
-        Method::POST,
-        "/api/stored/workflows",
-        Some(json!({
-            "id":"agent-foreach",
-            "inputSchema":{"type":"array"},
-            "outputSchema":{"type":"array"},
-            "graph":[{"type":"foreach","id":"each","opts":{"concurrency":1},
-                "step":{"type":"agent","id":"ask","agentId":"loop-agent"}}]
-        })),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{saved}");
-    for action in ["create-run", "start"] {
-        let body = if action == "start" {
-            json!({"inputData":[{"prompt":"one"},{"prompt":"two"},{"prompt":"three"}]})
-        } else {
-            json!({})
-        };
+async fn unsupported_agent_loops_never_register_or_prepare_a_run() -> TestResult {
+    let fx = workflow_fixture().await?;
+    let router = router_for(&fx).await?;
+    for metadata in [json!({}), json!({"scarlettEngine":"scarlett-v1"})] {
         let (status, reply) = send(
             &router,
             Method::POST,
-            &format!("/api/workflows/agent-foreach/{action}?runId=loop-run"),
-            Some(body),
+            "/api/stored/workflows",
+            Some(json!({
+                "id":"agent-foreach", "metadata":metadata,
+                "inputSchema":{"type":"array"}, "outputSchema":{"type":"array"},
+                "graph":[{"type":"foreach","id":"each","opts":{"concurrency":1},
+                    "step":{"type":"agent","id":"ask","agentId":"code-agent"}}]
+            })),
         )
         .await?;
-        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
     }
-    server.abort();
-    let (status, detail) = send(
+    let (status, reply) = send(
         &router,
-        Method::GET,
-        "/api/workflows/agent-foreach/runs/loop-run",
-        None,
+        Method::POST,
+        "/api/workflows/agent-foreach/create-run?runId=loop-run",
+        Some(json!({})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["status"], "success", "{detail}");
-    assert_eq!(
-        detail["result"],
-        json!([{"text":"answer"},{"text":"answer"},{"text":"answer"}])
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{reply}");
+    let any: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM public.scarlett_workflow_runs WHERE run_id='loop-run')",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(!any);
     Ok(())
 }

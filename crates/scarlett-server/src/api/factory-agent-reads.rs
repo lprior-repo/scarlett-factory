@@ -585,6 +585,7 @@ mod tests {
         let request = HttpRequest::builder()
             .method(Method::GET)
             .uri(uri)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .body(Body::empty())?;
         let response = router.clone().oneshot(request).await?;
