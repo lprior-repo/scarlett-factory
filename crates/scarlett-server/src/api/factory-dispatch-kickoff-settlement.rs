@@ -440,6 +440,11 @@ impl Attempt<'_> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
         if native {
+            // An accepted phase move revokes its binding. A retry after that
+            // commit may acknowledge the exact closed run, never run it again.
+            if run.closed_at.is_some() && phase_move_committed(tx, &run.run).await? {
+                return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
+            }
             lock_settling_binding(tx, run).await?;
         }
         let outcome = if native && interrupted && is_open(run) {
@@ -494,6 +499,18 @@ impl Attempt<'_> {
             }
         }
     }
+}
+
+async fn phase_move_committed(tx: &mut Tx<'_>, run: &FactoryOpenRun) -> Result<bool, sqlx::Error> {
+    let ingress = format!("phase-outcome:{}:{}", run.binding_id, run.kickoff_id);
+    let receipt = super::super::factory_work_item_transition_store::replay(
+        tx,
+        &run.org_id,
+        &run.factory_project_id,
+        &ingress,
+    )
+    .await?;
+    Ok(receipt.is_some_and(|r| r["status"] == "accepted" && r["itemId"] == run.work_item_id))
 }
 
 async fn published(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
@@ -624,8 +641,8 @@ pub(super) fn event_run(run: &FactoryOpenRun, attempt: i64) -> Run<'_> {
     }
 }
 
-async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), Error> {
+    let result = sqlx::query(
         "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
            AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
     )
@@ -634,7 +651,11 @@ async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), 
     .bind(&run.run.factory_project_id)
     .bind(&run.run.work_item_id)
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map_err(Error::Database)?;
+    if result.rows_affected() == 0 {
+        return Err(Error::OwnershipLost);
+    }
     Ok(())
 }
 

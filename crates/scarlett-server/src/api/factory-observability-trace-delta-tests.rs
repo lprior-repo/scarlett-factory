@@ -44,6 +44,7 @@ async fn request(router: &Router, method: Method, path: &str) -> Result<Response
     let request = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .body(Body::empty())?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)

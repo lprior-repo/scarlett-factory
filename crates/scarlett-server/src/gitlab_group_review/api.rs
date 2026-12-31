@@ -10,8 +10,6 @@
 //! messages.
 
 use std::borrow::Cow;
-use std::error::Error as StdError;
-use std::fmt;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail, ensure};
@@ -24,7 +22,7 @@ use gitlab::api::users::CurrentUser;
 use gitlab::api::{Endpoint, QueryParams};
 use rig_reqwest::reqwest::{
     Method,
-    header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER},
+    header::{ACCEPT, CONTENT_TYPE, HeaderValue},
 };
 use serde_json::Value;
 use url::Url;
@@ -39,18 +37,6 @@ const RAW_DIFF_BYTES: usize = 12 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 const MAX_PAGES: usize = 100;
 const BASE: &str = "https://gitlab.com/api/v4/";
-
-/// Returned for an HTTP 429 or while the local per-host cooldown is active.
-#[derive(Debug)]
-pub(super) struct Throttled;
-
-impl fmt::Display for Throttled {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("GitLab rate limit exceeded")
-    }
-}
-
-impl StdError for Throttled {}
 
 pub(super) struct Client {
     http: rig_reqwest::reqwest::Client,
@@ -332,9 +318,6 @@ impl Client {
             url.scheme() == "https" && url.host_str() == Some("gitlab.com"),
             "GitLab endpoint is not gitlab.com HTTPS"
         );
-        let mut permit = crate::gitlab_pacing::acquire("gitlab.com")
-            .await
-            .map_err(|_| anyhow::Error::new(Throttled))?;
         let mut request = self
             .http
             .request(method, url)
@@ -345,16 +328,6 @@ impl Client {
         }
         let mut response = request.send().await.context("GitLab request failed")?;
         let status = response.status();
-        permit.observe(
-            status.as_u16(),
-            response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok()),
-        );
-        if status == 429 {
-            return Err(anyhow::Error::new(Throttled));
-        }
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
@@ -440,7 +413,7 @@ mod tests {
     use gitlab::api::Endpoint as _;
     use rig_reqwest::reqwest::Method;
 
-    use super::{BASE, GroupMergeRequests, RawDiffs, Throttled, is_sha};
+    use super::{BASE, GroupMergeRequests, RawDiffs, is_sha};
     use gitlab::api::projects::merge_requests::notes::EditMergeRequestNote;
     use url::Url;
 
@@ -461,13 +434,6 @@ mod tests {
         assert!(query.contains("scope=all"), "{query}");
         assert!(query.contains("state=opened"), "{query}");
         assert!(query.contains("per_page=100"), "{query}");
-    }
-
-    #[test]
-    fn throttled_is_typed_rather_than_textual() {
-        assert!(anyhow::Error::new(Throttled).is::<Throttled>());
-        let unrelated = anyhow::anyhow!("GitLab request returned HTTP 429");
-        assert!(!unrelated.is::<Throttled>());
     }
 
     #[test]

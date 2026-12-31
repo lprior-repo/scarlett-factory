@@ -239,6 +239,7 @@ async fn github_oauth_connect_and_callback_are_local_redirects_without_credentia
     let request = axum::http::Request::builder()
         .method(Method::GET)
         .uri("/auth/github/connect")
+        .header("origin", "http://localhost")
         .header(axum::http::header::HOST, "localhost")
         .header("sec-fetch-site", "cross-site")
         .body(axum::body::Body::empty())?;

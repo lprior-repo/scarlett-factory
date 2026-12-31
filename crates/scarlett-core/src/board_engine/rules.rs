@@ -157,11 +157,42 @@ pub struct Explanation {
     pub failed: Vec<Value>,
 }
 
+const MAX_RULE_GROUP_DEPTH: usize = 32;
+
+// Reject the whole group before evaluation, including an oversized branch of an OR.
+fn group_depth_ok(group: &Value, remaining: usize) -> bool {
+    let Some(next) = remaining.checked_sub(1) else {
+        return false;
+    };
+    group
+        .get("conditions")
+        .and_then(Value::as_array)
+        .is_none_or(|items| {
+            items
+                .iter()
+                .all(|child| child.get("conditions").is_none() || group_depth_ok(child, next))
+        })
+}
+
 pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> Explanation {
     explain_rule_group_with_absent_conditions(group, facts, false)
 }
 
 pub(crate) fn explain_rule_group_with_absent_conditions(
+    group: Option<&Value>,
+    facts: &Map<String, Value>,
+    absent_conditions_are_empty: bool,
+) -> Explanation {
+    if group.is_some_and(|group| !group_depth_ok(group, MAX_RULE_GROUP_DEPTH)) {
+        return Explanation {
+            matched: false,
+            failed: Vec::new(),
+        };
+    }
+    explain_checked(group, facts, absent_conditions_are_empty)
+}
+
+fn explain_checked(
     group: Option<&Value>,
     facts: &Map<String, Value>,
     absent_conditions_are_empty: bool,
@@ -183,11 +214,7 @@ pub(crate) fn explain_rule_group_with_absent_conditions(
     let mut results = Vec::with_capacity(members.len());
     for member in members {
         results.push(if member.get("conditions").is_some() {
-            explain_rule_group_with_absent_conditions(
-                Some(member),
-                facts,
-                absent_conditions_are_empty,
-            )
+            explain_checked(Some(member), facts, absent_conditions_are_empty)
         } else if evaluate_condition(member, facts) {
             Explanation {
                 matched: true,
@@ -224,6 +251,17 @@ pub(crate) fn evaluate_rule_group_with_absent_conditions(
     facts: &Map<String, Value>,
     absent_conditions_are_empty: bool,
 ) -> bool {
+    if group.is_some_and(|group| !group_depth_ok(group, MAX_RULE_GROUP_DEPTH)) {
+        return false;
+    }
+    evaluate_checked(group, facts, absent_conditions_are_empty)
+}
+
+fn evaluate_checked(
+    group: Option<&Value>,
+    facts: &Map<String, Value>,
+    absent_conditions_are_empty: bool,
+) -> bool {
     let Some(group) = group.filter(|group| !group.is_null()) else {
         return true;
     };
@@ -236,11 +274,7 @@ pub(crate) fn evaluate_rule_group_with_absent_conditions(
         operator_is_and,
         members.iter().map(|member| {
             if member.get("conditions").is_some() {
-                evaluate_rule_group_with_absent_conditions(
-                    Some(member),
-                    facts,
-                    absent_conditions_are_empty,
-                )
+                evaluate_checked(Some(member), facts, absent_conditions_are_empty)
             } else {
                 evaluate_condition(member, facts)
             }
@@ -249,6 +283,13 @@ pub(crate) fn evaluate_rule_group_with_absent_conditions(
 }
 
 pub fn tests_field(group: Option<&Value>, field: &str) -> bool {
+    if group.is_some_and(|group| !group_depth_ok(group, MAX_RULE_GROUP_DEPTH)) {
+        return false;
+    }
+    tests_checked(group, field)
+}
+
+fn tests_checked(group: Option<&Value>, field: &str) -> bool {
     group.is_some_and(|group| {
         group
             .get("conditions")
@@ -256,7 +297,7 @@ pub fn tests_field(group: Option<&Value>, field: &str) -> bool {
             .is_some_and(|members| {
                 members.iter().any(|member| {
                     if member.get("conditions").is_some() {
-                        tests_field(Some(member), field)
+                        tests_checked(Some(member), field)
                     } else {
                         member.get("field").and_then(Value::as_str) == Some(field)
                     }
@@ -294,6 +335,20 @@ mod tests {
 
     fn check(condition: Value, card: &Value) -> bool {
         evaluate_condition(&condition, &facts(card.clone()))
+    }
+
+    #[test]
+    fn oversized_groups_fail_closed_even_under_or() {
+        let facts = Map::new();
+        let mut group = json!({"operator":"AND","conditions":[]});
+        for _ in 1..MAX_RULE_GROUP_DEPTH {
+            group = json!({"operator":"AND","conditions":[group]});
+        }
+        assert!(evaluate_rule_group(Some(&group), &facts));
+        let over = json!({"operator":"OR","conditions":[{"operator":"AND","conditions":[]},group,{"field":"foo"}]});
+        assert!(!evaluate_rule_group(Some(&over), &facts));
+        assert!(!explain_rule_group(Some(&over), &facts).matched);
+        assert!(!tests_field(Some(&over), "foo"));
     }
 
     #[test]

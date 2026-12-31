@@ -25,29 +25,22 @@ pub fn validate_workflow_structure(workflow_id: &str, graph: &[Value]) -> Vec<Va
         );
     });
 
-    for entry in graph {
-        if matches!(entry["type"].as_str(), Some("sleep" | "sleepUntil"))
-            && let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty())
-        {
-            seen_ids.insert(id);
-        }
-    }
-
     for (index, entry) in graph.iter().enumerate() {
         let is_parallel = entry["type"] == "parallel";
         let is_conditional = entry["type"] == "conditional";
         let is_loop = entry["type"] == "loop";
         let is_foreach = entry["type"] == "foreach";
-        if (is_parallel || is_conditional || is_loop || is_foreach)
-            && let Some(id) = entry["id"].as_str()
-        {
-            if id.is_empty() {
+        if is_parallel || is_conditional || is_loop || is_foreach {
+            let id = entry["id"].as_str();
+            if id.is_some_and(str::is_empty) {
                 issues.push(issue(
                     "missing-step-id",
                     &format!("graph.{index}.id"),
                     "Entry id must not be empty when supplied.",
                 ));
-            } else if !seen_ids.insert(id) {
+            } else if let Some(id) = id
+                && !seen_ids.insert(id)
+            {
                 issues.push(issue(
                     "duplicate-step-id",
                     &format!("graph.{index}.id"),
@@ -57,7 +50,7 @@ pub fn validate_workflow_structure(workflow_id: &str, graph: &[Value]) -> Vec<Va
         }
         if is_parallel || is_conditional {
             let steps = entry["steps"].as_array();
-            if steps.is_some_and(|steps| steps.is_empty()) {
+            if !matches!(entry.get("steps"), Some(Value::Array(steps)) if !steps.is_empty()) {
                 let (code, message) = if is_parallel {
                     ("invalid-parallel", "parallel steps cannot be empty.")
                 } else {
@@ -125,19 +118,33 @@ fn visit_leaf<'a>(
     issues: &mut Vec<Value>,
 ) {
     let is_step = entry["type"] == "step";
+    let is_timer = matches!(entry["type"].as_str(), Some("sleep" | "sleepUntil"));
     let id = if is_step {
         entry["step"]["id"].as_str()
     } else {
         entry["id"].as_str()
     };
     match id {
-        None | Some("") => {
+        None if !is_timer => {
             let id_path = if is_step {
                 format!("{path}.step.id")
             } else {
                 format!("{path}.id")
             };
             issues.push(issue("missing-step-id", &id_path, "Step id is required."));
+        }
+        Some("") => {
+            let id_path = if is_step {
+                format!("{path}.step.id")
+            } else {
+                format!("{path}.id")
+            };
+            let message = if is_step {
+                "Step id is required."
+            } else {
+                "Entry id must not be empty when supplied."
+            };
+            issues.push(issue("missing-step-id", &id_path, message));
         }
         Some(id) if !seen.insert(id) => {
             let id_path = if is_step {
@@ -151,7 +158,7 @@ fn visit_leaf<'a>(
                 &format!("Step id \"{id}\" is duplicated."),
             ));
         }
-        Some(_) => {}
+        _ => {}
     }
     if entry["type"] == "mapping" && !is_top_level {
         issues.push(issue(

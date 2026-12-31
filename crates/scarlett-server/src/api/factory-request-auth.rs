@@ -47,7 +47,11 @@ mod tests {
 
     #[test]
     fn loopback_request_resolves_to_local_user_and_org() {
-        let auth = resolve_request_auth(&request("/web/auth/current-user", "localhost:4111", None));
+        let auth = resolve_request_auth(&request(
+            "/web/auth/current-user",
+            "localhost:4111",
+            Some("http://localhost:4111"),
+        ));
         assert_eq!(
             auth,
             Ok(RequestAuth {
@@ -57,6 +61,13 @@ mod tests {
         );
     }
 
+    #[test]
+    fn missing_origin_is_auth_required() {
+        assert_eq!(
+            resolve_request_auth(&request("/web/auth/current-user", "localhost:4111", None)),
+            Err(RequestAuthError::AuthRequired)
+        );
+    }
     #[test]
     fn non_loopback_host_is_auth_required() {
         let auth = resolve_request_auth(&request("/web/auth/current-user", "example.com", None));

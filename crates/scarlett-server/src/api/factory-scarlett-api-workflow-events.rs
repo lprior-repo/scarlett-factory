@@ -119,6 +119,7 @@ async fn process(
     if !native {
         return Err(StartError::ForeignRun.into());
     }
+    super::check_engine_pin(&mut tx, run, None).await?;
     if !matches!(
         kind,
         "workflow.start"

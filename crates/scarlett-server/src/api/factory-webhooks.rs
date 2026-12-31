@@ -128,7 +128,6 @@ pub(super) async fn github(
         }
     };
     let raw: &[u8] = &body;
-    let raw = raw.strip_prefix(UTF8_BOM).unwrap_or(raw);
     let headers = DeliveryHeaders {
         event: header_text(&parts.headers, "x-github-event"),
         delivery_id: header_text(&parts.headers, "x-github-delivery"),

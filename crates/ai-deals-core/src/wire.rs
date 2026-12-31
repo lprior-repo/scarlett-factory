@@ -625,50 +625,77 @@ fn is_done(line: &[u8]) -> bool {
 
 #[derive(Debug, Default, Clone)]
 pub struct Tail {
-    buf: Vec<u8>,
+    line: Vec<u8>,
+    discarding: bool,
     done: bool,
     pending_done: bool,
+    failed: bool,
+    completed: bool,
+    last_usage: Option<Usage>,
 }
 
 impl Tail {
     pub fn reset(&mut self) {
-        self.buf.clear();
+        self.line.clear();
+        self.discarding = false;
         self.pending_done = false;
         self.done = false;
+        self.failed = false;
+        self.completed = false;
+        self.last_usage = None;
     }
 
     pub fn push(&mut self, chunk: &[u8]) {
-        const KEEP: usize = TAIL + 1;
-        let chunk = if chunk.len() >= KEEP {
-            self.buf.clear();
-            self.pending_done = false;
-            &chunk[chunk.len() - KEEP..]
-        } else {
-            if self.buf.len() + chunk.len() > 2 * TAIL {
-                let cut = self.buf.len() - (KEEP - chunk.len());
-                self.buf.drain(..cut);
-            }
-            chunk
-        };
-        let old = self.buf.len();
-        // Geometric Vec growth can otherwise retain almost twice the window budget.
-        if old + chunk.len() > self.buf.capacity() && self.buf.capacity() > TAIL {
-            self.buf.reserve_exact(2 * TAIL - old);
+        let mut start = 0;
+        for offset in memchr::memchr_iter(b'\n', chunk) {
+            self.push_piece(&chunk[start..offset], true);
+            start = offset + 1;
         }
-        self.buf.extend_from_slice(chunk);
-        let mut start = None;
-        for end in memchr::memchr_iter(b'\n', chunk).map(|i| old + i) {
-            let begin = match start {
-                Some(i) => i,
-                None => memchr::memrchr(b'\n', &self.buf[..old]).map_or(0, |i| i + 1),
-            };
-            let line = &self.buf[begin..end];
-            if self.pending_done && line.trim_ascii().is_empty() {
-                self.done = true;
-                break;
+        self.push_piece(&chunk[start..], false);
+    }
+
+    fn push_piece(&mut self, piece: &[u8], complete: bool) {
+        if self.discarding {
+            if complete {
+                self.discarding = false;
+                self.pending_done = false;
+                self.line.clear();
             }
-            self.pending_done = is_done(line);
-            start = Some(end + 1);
+            return;
+        }
+        if self.line.is_empty() && complete && piece.len() <= TAIL {
+            self.inspect_line(piece);
+            return;
+        }
+        if self.line.len().saturating_add(piece.len()) > TAIL {
+            self.line.clear();
+            self.discarding = !complete;
+            self.pending_done = false;
+            return;
+        }
+        self.line.extend_from_slice(piece);
+        if complete {
+            let mut line = std::mem::take(&mut self.line);
+            self.inspect_line(&line);
+            line.clear();
+            self.line = line;
+        }
+    }
+
+    fn inspect_line(&mut self, line: &[u8]) {
+        if self.pending_done && line.trim_ascii().is_empty() {
+            self.done = true;
+        }
+        self.pending_done = is_done(line);
+        let Some(data) = line.strip_prefix(b"data:") else {
+            return;
+        };
+        let data = data.trim_ascii();
+        let (failed, completed) = Self::classify_status(data);
+        self.completed |= completed;
+        self.failed |= failed;
+        if let Some(value) = usage(data) {
+            self.last_usage = Some(value);
         }
     }
 
@@ -677,34 +704,34 @@ impl Tail {
     }
 
     pub fn failed(&self) -> bool {
-        self.lines().any(|data| {
-            memchr::memmem::find(data, b"\"error\"").is_some() && classify(data) == Event::Failed
-        })
+        self.failed || self.pending_status().0
     }
 
     pub fn completed(&self) -> bool {
-        self.lines().any(|data| {
-            let data = data.trim_ascii();
-            data == b"[DONE]"
-                || (memchr::memmem::find(data, b"\"finish_reason\"").is_some()
-                    && serde_json::from_slice::<Chunk>(data)
-                        .is_ok_and(|chunk| chunk.choices.finished))
-        })
+        self.completed || self.pending_status().1
     }
 
     pub fn usage(&self) -> Option<Usage> {
-        self.lines().find_map(usage)
+        self.pending_usage().or(self.last_usage)
     }
 
-    fn lines(&self) -> impl Iterator<Item = &[u8]> {
-        let start = self.buf.len().saturating_sub(TAIL);
-        let window = &self.buf[start..];
-        let whole = start == 0 || self.buf[start - 1] == b'\n';
-        let mut lines = window.split(|&b| b == b'\n');
-        if !whole {
-            lines.next();
-        }
-        lines.rev().filter_map(|line| line.strip_prefix(b"data:"))
+    fn pending_status(&self) -> (bool, bool) {
+        let Some(data) = self.line.strip_prefix(b"data:").map(<[u8]>::trim_ascii) else {
+            return (false, false);
+        };
+        Self::classify_status(data)
+    }
+
+    fn classify_status(data: &[u8]) -> (bool, bool) {
+        let failed = classify(data) == Event::Failed;
+        let completed = data == b"[DONE]"
+            || (memchr::memmem::find(data, b"\"finish_reason\"").is_some()
+                && serde_json::from_slice::<Chunk>(data).is_ok_and(|chunk| chunk.choices.finished));
+        (failed, completed)
+    }
+
+    fn pending_usage(&self) -> Option<Usage> {
+        self.line.strip_prefix(b"data:").and_then(usage)
     }
 }
 
@@ -910,7 +937,7 @@ mod tests {
                 for size in [stream.len(), 7, 1_000, TAIL] {
                     let mut tail = Tail::default();
                     stream.chunks(size).for_each(|c| tail.push(c));
-                    assert!(tail.buf.len() <= 2 * TAIL);
+                    assert!(tail.line.len() <= TAIL);
                     assert_eq!(
                         tail.usage().map(|u| u.prompt.get()),
                         expect,
@@ -1077,7 +1104,7 @@ mod tests {
             (u.prompt.get(), u.completion.get(), u.charged),
             (7, 3, Some(Spend::new(12)))
         );
-        assert!(tail.buf.len() <= 2 * TAIL);
+        assert!(tail.line.len() <= TAIL);
         let pad = "p".repeat(3_000);
         let mut wide = Tail::default();
         wide.push(format!("data: {{\"usage\":{{\"prompt_tokens\":5,\"details\":\"{pad}\"}}}}\n\ndata: [DONE]\n").as_bytes());
@@ -1087,6 +1114,26 @@ mod tests {
             usage(br#"{"usage":{"prompt_tokens":1}}"#).unwrap().charged,
             None
         );
+    }
+
+    #[test]
+    fn tail_fragmented_oversized_and_reset() {
+        let mut tail = Tail::default();
+        for byte in br#"data: {"choices":[],"usage":{"prompt_tokens":4}}
+"# {
+            tail.push(&[*byte]);
+        }
+        assert_eq!(tail.usage().map(|u| u.prompt.get()), Some(4));
+        tail.push(b"data: {\"error\":{\"code\":\"no\"}}\n");
+        assert!(tail.failed());
+        tail.reset();
+        assert!(!tail.failed());
+        let oversized = format!("data: {}\n", "x".repeat(TAIL));
+        tail.push(oversized.as_bytes());
+        tail.push(b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8}}\n");
+        tail.push(b"data: [DONE]\n\n");
+        assert_eq!(tail.usage().map(|u| u.prompt.get()), Some(8));
+        assert!(tail.completed() && tail.terminated());
     }
 
     #[test]

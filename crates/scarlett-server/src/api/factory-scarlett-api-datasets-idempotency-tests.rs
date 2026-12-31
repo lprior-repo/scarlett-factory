@@ -54,6 +54,7 @@ async fn send_request(
     let request = axum::http::Request::builder()
         .method(method)
         .uri(uri)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(Body::from(raw.to_owned()))?;

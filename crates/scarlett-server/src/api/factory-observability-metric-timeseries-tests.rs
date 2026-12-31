@@ -97,11 +97,9 @@ async fn send_request(
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, content_type);
-    let request = match origin {
-        Some(origin) => request.header(header::ORIGIN, origin),
-        None => request,
-    }
-    .body(raw)?;
+    let request = request
+        .header(header::ORIGIN, origin.unwrap_or("http://localhost"))
+        .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
     let status = response.status();
     let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;

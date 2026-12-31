@@ -2,7 +2,18 @@ use serde_json::Value;
 
 pub fn workflow_leaf_paths(graph: &[Value]) -> Vec<String> {
     let mut paths = Vec::new();
-    visit_workflow_leaves(graph, |_, path, _| paths.push(path));
+    // The recorded path list skips top-level timers. Structural validation
+    // still needs their IDs, and a timer in a container occupies a child slot.
+    visit_workflow_leaves(graph, |entry, path, top_level| {
+        if !top_level
+            || !matches!(
+                entry.get("type").and_then(Value::as_str),
+                Some("sleep" | "sleepUntil")
+            )
+        {
+            paths.push(path);
+        }
+    });
     paths
 }
 
@@ -12,7 +23,10 @@ pub(crate) fn visit_workflow_leaves<'a>(
 ) {
     for (index, entry) in graph.iter().enumerate() {
         match entry.get("type").and_then(Value::as_str) {
-            Some("step" | "agent" | "tool" | "classifier" | "mapping" | "workflow") => {
+            Some(
+                "step" | "agent" | "tool" | "classifier" | "mapping" | "workflow" | "sleep"
+                | "sleepUntil",
+            ) => {
                 visit(entry, format!("graph.{index}"), true);
             }
             Some("parallel" | "conditional") => {
@@ -20,6 +34,8 @@ pub(crate) fn visit_workflow_leaves<'a>(
                     for (child_index, child) in steps.iter().enumerate() {
                         visit(child, format!("graph.{index}.steps.{child_index}"), false);
                     }
+                } else {
+                    visit(entry, format!("graph.{index}"), true);
                 }
             }
             Some("loop" | "foreach") => {

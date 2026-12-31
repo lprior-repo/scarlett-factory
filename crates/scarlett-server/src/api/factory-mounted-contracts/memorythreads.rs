@@ -274,6 +274,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
                     "/api/memory/threads/{id}?agentId=code-agent&resourceId=local"
                 ))
                 .header("host", "localhost")
+                .header("origin", "http://localhost")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({"title":"Race patch","resourceId":"local"}).to_string(),

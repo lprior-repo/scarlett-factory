@@ -106,7 +106,7 @@ async fn send(
 #[tokio::test]
 async fn mounted_fleet_status_reports_unconfigured_without_querying_fleet_tables() -> TestResult {
     let (app, db, _config_root) = mounted(false, false).await?;
-    let (status, body) = send(&app, "localhost:4111", None).await?;
+    let (status, body) = send(&app, "localhost:4111", Some("http://localhost:4111")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, serde_json::json!({"configured": false}));
     db.stop().await?;
@@ -116,7 +116,7 @@ async fn mounted_fleet_status_reports_unconfigured_without_querying_fleet_tables
 #[tokio::test]
 async fn mounted_fleet_status_keeps_configured_query_failures_as_server_errors() -> TestResult {
     let (app, db, _config_root) = mounted(true, false).await?;
-    let (status, body) = send(&app, "localhost:4111", None).await?;
+    let (status, body) = send(&app, "localhost:4111", Some("http://localhost:4111")).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_eq!(body["error"], "fleet_status_unavailable");
     db.stop().await?;
@@ -127,7 +127,7 @@ async fn mounted_fleet_status_keeps_configured_query_failures_as_server_errors()
 async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated_host() -> TestResult
 {
     let (app, db, _config_root) = mounted(true, true).await?;
-    let (status, body) = send(&app, "localhost:4111", None).await?;
+    let (status, body) = send(&app, "localhost:4111", Some("http://localhost:4111")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["configured"], true);
     for field in [

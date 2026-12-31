@@ -1236,13 +1236,11 @@ mod configured_registry_tests {
     }
 
     async fn get(router: axum::Router, path: &str, origin: Option<&str>) -> (StatusCode, Value) {
-        let mut builder = Request::builder()
+        let builder = Request::builder()
             .method(Method::GET)
             .uri(path)
-            .header("host", "localhost");
-        if let Some(origin) = origin {
-            builder = builder.header("origin", origin);
-        }
+            .header("host", "localhost")
+            .header("origin", origin.unwrap_or("http://localhost"));
         let response = router
             .oneshot(builder.body(Body::empty()).unwrap())
             .await

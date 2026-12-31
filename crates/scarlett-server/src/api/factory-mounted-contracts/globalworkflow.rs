@@ -57,12 +57,9 @@ async fn workflow_run_counts_include_active_stored_workflows_and_omit_archived_o
             "inputSchema": {"type":"object", "properties":{"prompt":{"type":"string"}}},
             "outputSchema": {"type":"object", "properties":{"text":{"type":"string"}}},
             "graph": [{
-                "type":"tool",
-                "id":"list-agents",
-                "toolId":"list-available-agents",
-                "description":"List available agents",
-                "inputSchema":{"type":"object"},
-                "outputSchema":{"type":"object"}
+                "type":"mapping",
+                "id":"summarize",
+                "mapConfig":json!({"text":{"value":"counted"}}).to_string()
             }]
         })),
     )

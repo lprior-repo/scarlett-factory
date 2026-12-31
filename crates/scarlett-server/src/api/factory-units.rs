@@ -365,6 +365,13 @@ mod observability_traces;
 pub(crate) use factory_scarlett_api_schedules::{
     SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
 };
+
+pub(crate) async fn run_workflow_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
+}
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
 
@@ -387,6 +394,8 @@ mod factory_scarlett_api_workflow_resume;
 mod factory_scarlett_api_workflow_stream;
 #[path = "factory-scarlett-api-workflows.rs"]
 mod factory_scarlett_api_workflows;
+pub(crate) const WORKFLOW_PROCESSORS: [(&str, &[&str]); 2] =
+    factory_scarlett_api_workflows::PROCESSORS;
 #[path = "factory-scarlett-api-workspaces.rs"]
 mod factory_scarlett_api_workspaces;
 #[path = "factory-scarlett-model-dispatch.rs"]
@@ -407,8 +416,6 @@ mod factory_scarlett_tool_input;
 mod factory_workflow_dynamic_invoke;
 #[path = "factory-workflow-live-catalog.rs"]
 mod factory_workflow_live_catalog;
-#[path = "factory-workflow-preflight.rs"]
-mod factory_workflow_preflight;
 
 #[path = "factory-goals-route.rs"]
 mod factory_goals_route;

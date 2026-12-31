@@ -16,6 +16,7 @@ type TestResult<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 async fn submit(app: &axum::Router, body: Value, expected: StatusCode) -> TestResult<Value> {
     let request = Request::post(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

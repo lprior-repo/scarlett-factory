@@ -79,6 +79,7 @@ async fn send_with_retry_after(
     let request = Request::builder()
         .method(Method::POST)
         .uri(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(raw)?;
@@ -111,11 +112,9 @@ async fn send_request(
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, content_type);
-    let request = match origin {
-        Some(origin) => request.header(header::ORIGIN, origin),
-        None => request,
-    }
-    .body(raw)?;
+    let request = request
+        .header(header::ORIGIN, origin.unwrap_or("http://localhost"))
+        .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
     let status = response.status();
     let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
@@ -679,6 +678,7 @@ async fn percentile_count_cap_is_a_resource_failure_after_valid_schema() -> Test
     let request = Request::builder()
         .method(Method::POST)
         .uri(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

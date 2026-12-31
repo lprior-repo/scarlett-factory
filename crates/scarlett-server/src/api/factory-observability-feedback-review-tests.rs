@@ -43,6 +43,7 @@ async fn mounted_request(
     let request = Request::builder()
         .method(method)
         .uri(uri)
+        .header("origin", "http://localhost:4111")
         .header("host", "localhost:4111")
         .header("content-type", "application/json")
         .body(Body::from(body.to_vec()))?;

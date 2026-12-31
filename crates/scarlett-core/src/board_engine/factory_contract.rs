@@ -80,13 +80,15 @@ pub fn item_suffix(id: &str) -> String {
     }
 }
 
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
 fn branch_number(metadata: Option<&Map<String, Value>>, key: &str) -> Option<i64> {
     let value = metadata
         .and_then(|m| m.get(key))
         .or_else(|| metadata.and_then(|m| m.get("number")));
     value
         .and_then(Value::as_f64)
-        .filter(|n| n.fract() == 0.0 && *n > 0.0)
+        .filter(|n| n.fract() == 0.0 && *n > 0.0 && *n <= MAX_SAFE_INTEGER)
         .map(|n| n as i64)
 }
 

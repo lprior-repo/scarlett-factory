@@ -554,6 +554,7 @@ async fn execute(
     let prompt = checked_prompt(target.get("prompt"))?;
     let request = Request::post(format!("/api/agents/{agent}/generate"))
         .header(header::HOST, "localhost")
+        .header("origin", "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({"messages":prompt,"runId":claim.id}).to_string(),

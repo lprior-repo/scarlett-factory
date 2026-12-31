@@ -45,6 +45,8 @@ pub enum WorkflowRunCheckpointError {
     Fence(#[from] WorkflowWriteFenceError),
     #[error("workflow checkpoint base version is malformed")]
     InvalidBase,
+    #[error("engine-pinned workflow runs require a valid fence and cannot be canceled")]
+    PinnedRunRequiresFence,
     #[error("workflow checkpoint base version {seq} is not stored in {workflow_name}/{run_id}")]
     MissingBase {
         workflow_name: String,
@@ -80,21 +82,30 @@ fn base_ref<'a>(
     let workflow_name = base
         .get("workflowName")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
         .ok_or(WorkflowRunCheckpointError::InvalidBase)?;
     let run_id = base
         .get("runId")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
         .ok_or(WorkflowRunCheckpointError::InvalidBase)?;
     let seq = base
         .get("seq")
         .and_then(Value::as_i64)
+        .filter(|value| *value >= 0)
         .and_then(|value| i32::try_from(value).ok())
         .ok_or(WorkflowRunCheckpointError::InvalidBase)?;
+    let draft = match base.get("draft") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or(WorkflowRunCheckpointError::InvalidBase)?,
+    };
     Ok(Some(BaseRef {
         workflow_name,
         run_id,
         seq,
-        draft: base.get("draft").and_then(Value::as_bool) == Some(true),
+        draft,
     }))
 }
 
@@ -178,8 +189,8 @@ async fn upsert_run(
           \"stateBytes\" = CASE WHEN $8::boolean THEN $9 ELSE r.\"stateBytes\" END, \
           \"updatedAt\" = EXCLUDED.\"updatedAt\", \"updatedAtZ\" = EXCLUDED.\"updatedAtZ\" \
          WHERE ($12::text[] IS NULL OR r.status = ANY($12)) \
-           AND (r.header -> '__scarlettNativeProcessor' IS DISTINCT FROM 'true'::jsonb \
-                OR ($13::boolean AND EXCLUDED.header -> '__scarlettNativeProcessor' = 'true'::jsonb)) \
+           AND (r.header ->> 'scarlettEngine' IS DISTINCT FROM 'scarlett-v1' \
+                OR ($13::boolean AND r.status <> 'canceled')) \
          RETURNING \"lastSeq\", \"stateShared\", \"runToken\"",
     )
     .bind(request.workflow_name)
@@ -342,16 +353,32 @@ async fn write_checkpoint(
     };
     let row = upsert_run(tx, request, entry_count, state_write).await?;
     let Some(row) = row else {
+        let pinned = sqlx::query_scalar::<_, bool>(
+            "SELECT COALESCE((header ->> 'scarlettEngine') = 'scarlett-v1', false) \
+             FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(request.workflow_name)
+        .bind(request.run_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .unwrap_or(false);
+        if pinned {
+            return Err(WorkflowRunCheckpointError::PinnedRunRequiresFence);
+        }
         return Ok(None);
     };
     let last_seq = row.try_get::<i32, _>("lastSeq")?;
     let state_shared = row.try_get::<bool, _>("stateShared")?;
     let run_token = row.try_get::<String, _>("runToken")?;
     if let Some(base) = base {
-        mark_base_shared(tx, base).await?;
         validate_base(tx, base, base_last_seq).await?;
+        mark_base_shared(tx, base).await?;
     }
-    clear_previous_entries(tx, request, state_shared).await?;
+    let preserve_state_history = state_shared
+        || base.is_some_and(|base| {
+            base.workflow_name == request.workflow_name && base.run_id == request.run_id
+        });
+    clear_previous_entries(tx, request, preserve_state_history).await?;
     insert_entries(tx, request, &entries, last_seq, entry_count).await?;
     Ok(Some(WorkflowRunCheckpointResult {
         last_seq,

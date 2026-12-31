@@ -1161,6 +1161,7 @@ async fn request(
     let req = Request::builder()
         .method(&method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;

@@ -857,6 +857,7 @@ mod tests {
     ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
         let request = Request::builder()
             .uri(format!("/web/factory/projects/{project}/run-queue"))
+            .header("origin", "http://localhost")
             .header("host", "localhost")
             .body(Body::empty())?;
         let response = router.oneshot(request).await?;

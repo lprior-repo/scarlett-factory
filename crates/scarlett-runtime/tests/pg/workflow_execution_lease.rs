@@ -1,7 +1,17 @@
-use std::{error::Error, time::Duration};
+use std::{
+    error::Error,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use scarlett_runtime::pg::{
-    workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
+    workflow_execution_lease::{
+        LeasedWorkflowRun, WorkflowLeaseRequest, with_cancelable_workflow_run_lease,
+        with_workflow_run_lease,
+    },
     workflow_owner_leases::{claim_run_ownership, get_run_ownership},
     workflow_run_checkpoints::{
         WorkflowRunCheckpointError, WorkflowRunCheckpointRequest, write_workflow_run_checkpoint,
@@ -10,12 +20,74 @@ use scarlett_runtime::pg::{
     workflow_write_fence::WorkflowWriteFenceError,
 };
 use serde_json::{Map, json};
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
 
 #[path = "support/mod.rs"]
 mod support;
 
 const WORKFLOW: &str = "execution-lease-test";
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn cancelable_lease_drops_pending_callback_after_takeover() -> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    let id = format!("execution-lease-cancel-{}", std::process::id());
+    let started = Arc::new(Notify::new());
+    let dropped = Arc::new(AtomicBool::new(false));
+    let worker_started = started.clone();
+    let worker_dropped = dropped.clone();
+    let worker_pool = pool.clone();
+    let worker_id = id.clone();
+    let worker = tokio::spawn(async move {
+        with_cancelable_workflow_run_lease(
+            &worker_pool,
+            WorkflowLeaseRequest {
+                run_id: &worker_id,
+                owner_id: "old",
+                lease_ttl_ms: Some(1000.0),
+                force: false,
+                back_off: false,
+            },
+            async move |_| {
+                struct DropFlag(Arc<AtomicBool>);
+                impl Drop for DropFlag {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _flag = DropFlag(worker_dropped);
+                worker_started.notify_one();
+                std::future::pending::<()>().await;
+            },
+        )
+        .await
+    });
+    timeout(Duration::from_secs(5), started.notified())
+        .await
+        .map_err(|_| "callback did not start before takeover timeout")?;
+    let old = get_run_ownership(&pool, &id)
+        .await?
+        .ok_or("old claim missing")?;
+    let takeover =
+        claim_run_ownership(&pool, &id, "new", 60_000, true, Some(old.generation)).await?;
+    assert!(takeover.acquired);
+    let winner = takeover.record.ok_or("takeover missing record")?;
+    let outcome = timeout(Duration::from_secs(5), worker)
+        .await
+        .map_err(|_| "cancelable lease worker did not stop after takeover")???;
+    assert!(matches!(outcome, LeasedWorkflowRun::LostOwnership(None)));
+    assert!(dropped.load(Ordering::SeqCst));
+    let current = get_run_ownership(&pool, &id)
+        .await?
+        .ok_or("winner missing")?;
+    assert_eq!(current.generation, winner.generation);
+    assert_eq!(current.owner_id, "new");
+    assert!(current.live);
+    Ok(())
+}
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]

@@ -171,6 +171,7 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     let start = axum::http::Request::builder()
         .method(Method::POST)
         .uri("/api/agent-controller/code/sessions")
+        .header("origin", "http://localhost")
         .header(axum::http::header::HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(format!(
@@ -195,6 +196,7 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
         .uri(format!(
             "/api/agent-controller/code/sessions/{session_id}/threads"
         ))
+        .header("origin", "http://localhost")
         .header(axum::http::header::HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(vec![b' '; 4_718_593]))

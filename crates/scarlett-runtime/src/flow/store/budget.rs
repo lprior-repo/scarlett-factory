@@ -1,0 +1,70 @@
+use sqlx::{PgPool, Postgres, Row, Transaction};
+
+use uuid::Uuid;
+
+pub(super) async fn reserve_batch(
+    tx: &mut Transaction<'_, Postgres>,
+    run_ids: &[Uuid],
+    costs: &[i64],
+    terminal: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    if terminal.is_empty() && !costs.iter().any(|cost| *cost > 0) {
+        return Ok(true);
+    }
+
+    let granted: bool = sqlx::query_scalar(
+        "WITH input(run_id, cost) AS (
+             SELECT * FROM unnest($1::uuid[], $2::bigint[])
+         ), deltas AS (
+             SELECT r.project_id, i.cost, 0::bigint AS settle
+             FROM input i JOIN flow.run r USING (run_id)
+             WHERE i.cost > 0
+             UNION ALL
+             SELECT r.project_id, 0::bigint, t.reserved_microusd
+             FROM flow.record t JOIN flow.run r USING (run_id)
+             WHERE t.run_id = ANY($3::uuid[])
+               AND r.status IN ('success','cancelled','failed') AND t.reserved_microusd > 0
+         ), projects AS (
+             SELECT project_id, sum(cost) AS cost, sum(settle) AS settle
+             FROM deltas GROUP BY project_id
+         ), locked AS MATERIALIZED (
+             SELECT b.project_id, b.ceiling, b.reserved, b.spent, p.cost, p.settle
+             FROM projects p
+             JOIN flow.budget b ON b.project_id = p.project_id
+             ORDER BY b.project_id
+             FOR UPDATE
+         ), eligible AS (
+             SELECT count(*) AS count
+             FROM locked
+             WHERE cost <= (ceiling - reserved - spent)::numeric
+               AND settle <= reserved::numeric + cost
+         ), updated AS (
+             UPDATE flow.budget b
+             SET reserved = b.reserved + l.cost::bigint - l.settle::bigint,
+                 spent = b.spent + l.settle::bigint
+             FROM locked l, eligible e
+             WHERE b.project_id = l.project_id
+               AND e.count = (SELECT count(*) FROM projects)
+             RETURNING 1
+         )
+         SELECT (SELECT count(*) FROM updated) = (SELECT count(*) FROM projects)",
+    )
+    .bind(run_ids)
+    .bind(costs)
+    .bind(terminal)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(granted)
+}
+
+pub async fn remaining(pool: &PgPool, project: &str) -> Result<Option<i64>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT ceiling - reserved - spent AS remaining
+         FROM flow.budget
+         WHERE project_id = $1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| row.try_get("remaining")).transpose()
+}

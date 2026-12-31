@@ -2,6 +2,8 @@ use saphyr::{Scalar, Yaml, YamlLoader};
 use saphyr_parser::{Event, Parser, Span, SpannedEventReceiver};
 use serde_json::{Map, Number, Value};
 
+const MAX_YAML_DEPTH: usize = 32;
+
 #[derive(Default)]
 struct Document<'a> {
     loader: YamlLoader<'a, Yaml<'a>>,
@@ -31,7 +33,7 @@ impl<'a> SpannedEventReceiver<'a> for Document<'a> {
             Event::Scalar(..) => self.child(true),
             Event::MappingStart(..) | Event::SequenceStart(..) => {
                 self.child(false);
-                self.unsupported |= self.collections.len() == 128;
+                self.unsupported |= self.collections.len() >= MAX_YAML_DEPTH;
                 self.collections.push(match event {
                     Event::MappingStart(..) => Some(true),
                     _ => None,
@@ -57,13 +59,13 @@ pub(super) fn decode(yaml: &str) -> Option<Value> {
     let mut keys = doc.keys;
     let value = match doc.loader.into_documents().as_slice() {
         [] => Value::Null,
-        [value] => convert(value, &mut keys)?,
+        [value] => convert(value, &mut keys, MAX_YAML_DEPTH)?,
         _ => return None,
     };
     (keys == 0).then_some(value)
 }
 
-fn convert(node: &Yaml<'_>, keys: &mut usize) -> Option<Value> {
+fn convert(node: &Yaml<'_>, keys: &mut usize, remaining: usize) -> Option<Value> {
     Some(match node {
         Yaml::Value(Scalar::Null) => Value::Null,
         Yaml::Value(Scalar::Boolean(value)) => Value::Bool(*value),
@@ -78,18 +80,21 @@ fn convert(node: &Yaml<'_>, keys: &mut usize) -> Option<Value> {
         Yaml::Sequence(items) => Value::Array(
             items
                 .iter()
-                .map(|item| convert(item, keys))
+                .map(|item| convert(item, keys, remaining.checked_sub(1)?))
                 .collect::<Option<_>>()?,
         ),
         Yaml::Mapping(entries) => {
-            *keys -= entries.len();
+            *keys = keys.checked_sub(entries.len())?;
             let mut map = Map::with_capacity(entries.len());
             for (key, value) in entries {
-                map.insert(key_string(key)?, convert(value, keys)?);
+                map.insert(
+                    key_string(key)?,
+                    convert(value, keys, remaining.checked_sub(1)?)?,
+                );
             }
             Value::Object(map)
         }
-        Yaml::Tagged(_, node) => return convert(node, keys),
+        Yaml::Tagged(_, node) => return convert(node, keys, remaining.checked_sub(1)?),
         _ => return None,
     })
 }
@@ -128,6 +133,13 @@ fn key_string(node: &Yaml<'_>) -> Option<String> {
 mod tests {
     use super::decode;
     use serde_json::json;
+
+    #[test]
+    fn bounds_nested_collections() {
+        let nested = |n| format!("{}0{}", "[".repeat(n), "]".repeat(n));
+        assert!(super::decode(&nested(32)).is_some());
+        assert!(super::decode(&nested(33)).is_none());
+    }
 
     #[test]
     fn parses_nested_frontmatter_with_quoted_and_block_scalars() {

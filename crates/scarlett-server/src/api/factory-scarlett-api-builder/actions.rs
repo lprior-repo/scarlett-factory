@@ -4,7 +4,8 @@ use super::super::{
     factory_scarlett_api_workflows::dynamic::Services, native_json,
 };
 use super::{
-    builder_graph, duplicate_run_id_issue, invalid_query,
+    Failure, MARKER, MISSING, STORE_ERROR, builder_graph, duplicate_run_id_issue, invalid_query,
+    locked_checkpoint,
     planning::{self, Checkpoint, Engine, Project, Transition},
 };
 use axum::{
@@ -16,40 +17,28 @@ use axum::{
 use scarlett_runtime::pg::{
     workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
     workflow_run_checkpoints::{
-        RunWriteFence, WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
-        write_workflow_run_checkpoint, write_workflow_run_checkpoint_in_tx,
+        RunWriteFence, WorkflowRunCheckpointRequest, WorkflowRunCheckpointResult,
+        write_workflow_run_checkpoint_in_tx,
     },
     workflow_snapshot_compat::{
-        read_v2_workflow_run_detail, read_v2_workflow_run_detail_with_header_owner,
+        read_v2_workflow_run_detail, read_v2_workflow_run_detail_in_tx,
+        read_v2_workflow_run_detail_with_header_owner,
     },
 };
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::oneshot;
 const WORKFLOW: &str = "workflow-builder";
 const PLANNING: &str = "planning-and-approval";
 const EXECUTE: &str = "task-execution";
-const MARKER: &str = "__scarlettNativeWorkflowBuilder";
 pub(super) use super::TEMPLATE_OWNER;
-const MISSING: Failure = Failure(StatusCode::NOT_FOUND, "Workflow run not found");
 const CONFLICT: Failure = Failure(
     StatusCode::CONFLICT,
     "Workflow run is already running or no longer in the requested state",
 );
-const STORE_ERROR: Failure = Failure(
-    StatusCode::INTERNAL_SERVER_ERROR,
-    "Error persisting workflow run",
-);
 const TEMPLATE_UNAVAILABLE: Failure =
     Failure(StatusCode::CONFLICT, "template import is not available");
-#[derive(Debug, Clone, Copy)]
-struct Failure(StatusCode, &'static str);
-impl Failure {
-    fn response(self, headers: &HeaderMap) -> Response {
-        native_json(self.0, json!({"error":self.1}), headers)
-    }
-}
 
 pub(super) fn info(action: &str) -> Option<Value> {
     let name = super::action_workflow(action);
@@ -72,7 +61,7 @@ pub(super) fn info(action: &str) -> Option<Value> {
             collect(children, steps);
         }
     }
-    collect(&graph, &mut steps);
+    collect(graph, &mut steps);
     Some(
         json!({"name":name,"origin":"code","stepGraph":graph,"steps":steps,"allSteps":steps,"isProcessorWorkflow":false,"options":{"validateInputs":true,"emitStepEvents":true}}),
     )
@@ -98,6 +87,11 @@ impl OwnedWriteFence {
             owner_id: &self.owner_id,
         }
     }
+}
+struct Prepared {
+    run: Value,
+    checkpoint: Option<Checkpoint>,
+    version: Option<WorkflowRunCheckpointResult>,
 }
 struct Job {
     storage: ProjectReads,
@@ -139,16 +133,53 @@ impl Job {
             Sha256::digest(self.root.as_os_str().as_encoded_bytes())
         )
     }
-    async fn prepare(&self) -> Result<(Value, Option<Checkpoint>), Failure> {
-        let previous = read(&self.storage.pool, &self.id, &self.owner).await?;
+    fn owns(&self, row: &super::BuilderCheckpoint) -> bool {
+        match row.resource_id.as_deref() {
+            Some(owner) => owner == self.owner,
+            None => row.header["status"] == "pending",
+        }
+    }
+    async fn prepare(&self) -> Result<Prepared, Failure> {
+        let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
+        let previous = locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, None).await?;
+        let Some(previous) = previous else {
+            if self.operation != Operation::Create {
+                return Err(MISSING);
+            }
+            tx.commit().await.map_err(|_| STORE_ERROR)?;
+            let graph = builder_graph(WORKFLOW).ok_or(STORE_ERROR)?;
+            return Ok(Prepared {
+                run: json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph,"stepExecutionPath":[],"steps":{}}),
+                checkpoint: None,
+                version: None,
+            });
+        };
+        if !self.owns(&previous) {
+            return Err(MISSING);
+        }
+        let mut run = previous.header;
+        let version = Some(previous.version);
         if self.operation == Operation::Resume {
-            let mut run = previous.ok_or(MISSING)?;
             if run["status"] != "suspended" || run[MARKER] != self.project_key() {
                 return Err(CONFLICT);
             }
-            let state: Checkpoint =
-                serde_json::from_value(run["value"]["workflowBuilderState"].take())
-                    .map_err(|_| CONFLICT)?;
+            let mut snapshot = read_v2_workflow_run_detail_in_tx(&mut tx, WORKFLOW, &self.id)
+                .await
+                .map_err(|_| STORE_ERROR)?
+                .ok_or(MISSING)?
+                .snapshot;
+            tx.commit().await.map_err(|_| STORE_ERROR)?;
+            if snapshot["context"][PLANNING]["status"] != "suspended" {
+                return Err(CONFLICT);
+            }
+            run["steps"] = snapshot["context"].take();
+            let state: Checkpoint = serde_json::from_value(
+                snapshot["value"]
+                    .get_mut("workflowBuilderState")
+                    .ok_or(CONFLICT)?
+                    .take(),
+            )
+            .map_err(|_| CONFLICT)?;
             if let Some(step) = &self.resume_step {
                 let leaf = if state.label() == "task-approval" {
                     "task-approval"
@@ -172,36 +203,50 @@ impl Job {
                     "Invalid resumeData for the suspended step",
                 ));
             }
-            return Ok((run, Some(state)));
+            return Ok(Prepared {
+                run,
+                checkpoint: Some(state),
+                version,
+            });
         }
-        match previous {
-            Some(run) if run["status"] == "pending" => Ok((run, None)),
-            Some(_) => Err(CONFLICT),
-            None if self.operation == Operation::Start => Err(MISSING),
-            None => {
-                let graph = builder_graph(WORKFLOW).ok_or(STORE_ERROR)?;
-                Ok((
-                    json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph,"stepExecutionPath":[],"steps":{}}),
-                    None,
-                ))
-            }
+        tx.commit().await.map_err(|_| STORE_ERROR)?;
+        if run["status"] != "pending" {
+            return Err(CONFLICT);
         }
+        run["steps"] = json!({});
+        Ok(Prepared {
+            run,
+            checkpoint: None,
+            version,
+        })
     }
     async fn write(
         &self,
         run: &mut Value,
         state: Option<&Value>,
         expected: &str,
+        version: Option<&WorkflowRunCheckpointResult>,
         fence: &OwnedWriteFence,
-    ) -> Result<(), Failure> {
+    ) -> Result<WorkflowRunCheckpointResult, Failure> {
+        let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
+        let current =
+            locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, Some(fence.borrowed())).await?;
+        if current.as_ref().map(|row| &row.version) != version {
+            return Err(CONFLICT);
+        }
+        if let Some(row) = current
+            && (!self.owns(&row) || (expected != "pending" && row.header[MARKER] != run[MARKER]))
+        {
+            return Err(MISSING);
+        }
         run["timestamp"] = json!(chrono::Utc::now().timestamp_millis());
         let header = run.as_object_mut().ok_or(STORE_ERROR)?;
         let steps = header.remove("steps").ok_or(STORE_ERROR)?;
         header.remove("value");
         header.remove("context");
         let allowed = [expected.to_owned()];
-        let result = write_workflow_run_checkpoint(
-            &self.storage.pool,
+        let result = write_workflow_run_checkpoint_in_tx(
+            &mut tx,
             WorkflowRunCheckpointRequest {
                 workflow_name: WORKFLOW,
                 run_id: &self.id,
@@ -221,16 +266,22 @@ impl Job {
             tracing::warn!(%cause,"Builder checkpoint rejected");
             STORE_ERROR
         })?;
+        let version = result.ok_or(CONFLICT)?;
+        tx.commit().await.map_err(|_| STORE_ERROR)?;
         run["steps"] = steps;
-        result.ok_or(CONFLICT)?;
-        Ok(())
+        Ok(version)
     }
     async fn execute(
         &self,
+        prepared: Prepared,
         fence: OwnedWriteFence,
         admitted: oneshot::Sender<()>,
     ) -> Result<Value, Failure> {
-        let (mut run, checkpoint) = self.prepare().await?;
+        let Prepared {
+            mut run,
+            checkpoint,
+            version,
+        } = prepared;
         let expected = if checkpoint.is_some() {
             "suspended"
         } else {
@@ -273,7 +324,9 @@ impl Job {
         };
         run["steps"][step] =
             json!({"status":"running","startedAt":chrono::Utc::now().timestamp_millis()});
-        self.write(&mut run, None, expected, &fence).await?;
+        let version = self
+            .write(&mut run, None, expected, version.as_ref(), &fence)
+            .await?;
         let _ = admitted.send(());
         let engine = Engine {
             services: Services {
@@ -323,11 +376,12 @@ impl Job {
         }
         run["steps"][step]["status"] = run["status"].clone();
         run["steps"][step]["endedAt"] = json!(now);
-        self.write(&mut run, Some(&state), "running", &fence)
+        self.write(&mut run, Some(&state), "running", Some(&version), &fence)
             .await?;
         Ok(run)
     }
     async fn run(self, admitted: oneshot::Sender<()>) -> Result<Value, Failure> {
+        let prepared = self.prepare().await?;
         let owner_id = uuid::Uuid::new_v4().to_string();
         let lease = WorkflowLeaseRequest {
             run_id: &self.id,
@@ -338,7 +392,8 @@ impl Job {
         };
         let job = &self;
         match with_workflow_run_lease(&self.storage.pool, lease, async move |fence| {
-            job.execute(OwnedWriteFence::new(fence), admitted).await
+            job.execute(prepared, OwnedWriteFence::new(fence), admitted)
+                .await
         })
         .await
         {
@@ -415,50 +470,30 @@ async fn fail_template_import(
     id: &str,
     owner: &str,
     resource_id: Option<&str>,
-    create_if_missing: bool,
+    route: &str,
 ) -> Result<Value, Failure> {
-    let graph = super::builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
+    let graph = builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
     let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-    lock_workflow_run_checkpoint(&mut tx, "agent-builder-template", id, None)
-        .await
-        .map_err(|_| STORE_ERROR)?;
-    let existing = sqlx::query(
-        "SELECT header, status, \"resourceId\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE",
-    )
-    .bind("agent-builder-template")
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| STORE_ERROR)?;
+    let existing =
+        locked_checkpoint(&mut tx, "agent-builder-template", id, Some(owner), None).await?;
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
-            let header = row
-                .try_get::<sqlx::types::Json<Value>, _>("header")
-                .map_err(|_| STORE_ERROR)?
-                .0;
-            let owned = match header.get(TEMPLATE_OWNER) {
-                None | Some(Value::Null) => owner == "local",
-                Some(value) => value.as_str() == Some(owner),
-            };
-            if !owned {
-                tx.commit().await.map_err(|_| STORE_ERROR)?;
-                return Err(MISSING);
-            }
-            let status: String = row.try_get("status").map_err(|_| STORE_ERROR)?;
-            if status != "pending" {
-                tx.commit().await.map_err(|_| STORE_ERROR)?;
+            let header = row.header;
+            if route == "resume" || header["status"] != "pending" {
                 return Err(
-                    if status == "failed" && header["error"] == TEMPLATE_UNAVAILABLE.1 {
+                    if (route == "resume" && header["status"] == "suspended")
+                        || (header["status"] == "failed"
+                            && header["error"] == TEMPLATE_UNAVAILABLE.1)
+                    {
                         TEMPLATE_UNAVAILABLE
                     } else {
                         CONFLICT
                     },
                 );
             }
-            let resource: Option<String> = row.try_get("resourceId").map_err(|_| STORE_ERROR)?;
-            (header, resource, Some(vec!["pending".to_owned()]))
+            (header, row.resource_id, Some(vec!["pending".to_owned()]))
         }
-        None if create_if_missing => (
+        None if route == "stream" => (
             json!({
                 "runId": id,
                 "activePaths": [],
@@ -505,60 +540,6 @@ async fn fail_template_import(
     }
     tx.commit().await.map_err(|_| STORE_ERROR)?;
     template_run(pool, id, owner).await?.ok_or(MISSING)
-}
-
-pub(super) async fn cancel_template_run(
-    pool: &PgPool,
-    id: &str,
-    owner: &str,
-    headers: &HeaderMap,
-) -> Response {
-    let outcome = async {
-        let mut tx = pool.begin().await.map_err(|_| ())?;
-        lock_workflow_run_checkpoint(&mut tx, "agent-builder-template", id, None)
-            .await
-            .map_err(|_| ())?;
-        let owned = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
-        )
-        .bind("agent-builder-template")
-        .bind(id)
-        .bind(TEMPLATE_OWNER)
-        .bind(owner)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| ())?;
-        if !owned {
-            tx.commit().await.map_err(|_| ())?;
-            return Ok(None);
-        }
-        let result = scarlett_runtime::pg::workflow_lifecycle::cancel_v2_workflow_run_in_tx(
-            &mut tx,
-            "agent-builder-template",
-            id,
-            scarlett_runtime::pg::workflow_lifecycle::WorkflowRunResourceScope::Unscoped,
-        )
-        .await
-        .map_err(|_| ())?;
-        tx.commit().await.map_err(|_| ())?;
-        Ok::<_, ()>(Some(result))
-    }
-    .await;
-    match outcome {
-        Ok(None)
-        | Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Missing)) => {
-            MISSING.response(headers)
-        }
-        Ok(Some(
-            scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Canceled
-            | scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Preserved,
-        )) => native_json(
-            StatusCode::OK,
-            json!({"message":"Workflow run cancelled"}),
-            headers,
-        ),
-        Err(()) => STORE_ERROR.response(headers),
-    }
 }
 
 async fn handle_template(
@@ -629,26 +610,12 @@ async fn handle_template(
             headers,
         );
     };
-    if route == "resume" {
-        return match template_run(&storage.pool, id, owner).await {
-            Ok(Some(run))
-                if run["status"] == "suspended"
-                    || (run["status"] == "failed" && run["error"] == TEMPLATE_UNAVAILABLE.1) =>
-            {
-                TEMPLATE_UNAVAILABLE.response(headers)
-            }
-            Ok(Some(_)) => CONFLICT.response(headers),
-            Ok(None) => MISSING.response(headers),
-            Err(error) => error.response(headers),
-        };
-    }
-    let create_if_missing = route == "stream";
     match fail_template_import(
         &storage.pool,
         id,
         owner,
         body.get("resourceId").and_then(Value::as_str),
-        create_if_missing,
+        route,
     )
     .await
     {

@@ -41,28 +41,16 @@ async fn prepared(router: &Router) -> TestResult<Value> {
 }
 
 #[tokio::test]
-async fn remote_step_executes_only_selected_mapping_under_server_identity() -> TestResult {
+async fn a_remote_caller_cannot_execute_stored_mappings_or_bypass_the_journal() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let mut body = prepared(&router).await?;
-    let (status, result) = send(&router, Method::POST, STEP, Some(body.clone())).await?;
-    assert_eq!(status, StatusCode::OK, "{result}");
-    assert_eq!(result["status"], "success", "{result}");
-    assert_eq!(
-        result["output"],
-        json!({"answer":42,"owner":"local","name":"Ada"})
-    );
-    assert_eq!(result["input"], body["input"]);
-    body["stepResults"].as_object_mut().unwrap().remove("first");
-    let (status, failure) = send(&router, Method::POST, STEP, Some(body)).await?;
-    assert_eq!(status, StatusCode::OK, "{failure}");
-    assert_eq!(failure["status"], "failed");
-    assert!(
-        failure["error"]["message"]
-            .as_str()
-            .is_some_and(|s| s.contains("No referenced step")),
-        "{failure}"
-    );
+    let body = prepared(&router).await?;
+    let (status, reply) = send(&router, Method::POST, STEP, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header=header-'scarlettEngine'-'scarlettDigest' WHERE run_id='worker-run'")
+        .execute(&fx.pool).await?;
+    let (status, reply) = send(&router, Method::POST, STEP, Some(body)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     let pending: String = sqlx::query_scalar(
         "SELECT status FROM public.scarlett_workflow_runs WHERE run_id = 'worker-run'",
     )
@@ -78,9 +66,10 @@ async fn remote_step_rejects_mismatched_paths_missing_runs_and_forged_ownership(
     let router = router_for(&fx).await?;
     let body = prepared(&router).await?;
     for (field, value) in [
-        ("stepId", json!("first")),
+        ("format", json!("legacy")),
         ("executionPath", json!([-1])),
-        ("executionPath", json!([2])),
+        ("executionPath", json!([1, 2])),
+        ("storageVersion", json!(1)),
         ("storageVersion", json!(3)),
         (
             "parentWorkflow",
@@ -134,5 +123,14 @@ async fn remote_step_runs_the_registered_processor_from_its_checkpoint() -> Test
     assert_eq!(result["status"], "success", "{result}");
     assert_eq!(result["output"]["stepNumber"], 17);
     assert_eq!(result["output"]["messageList"]["messages"], json!([]));
+    let path = format!("{root}/runs/remote-processor/steps/execute");
+    let mut request = json!({"stepId":"processor:factory-reply-credential","executionPath":[0],"input":{"phase":"outputStep","messages":[]}});
+    let (status, reply) = send(&router, Method::POST, &path, Some(request.clone())).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    request["executionPath"] = json!([1]);
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header=header || '{\"scarlettEngine\":\"future\"}'::jsonb WHERE run_id='remote-processor'")
+        .execute(&fx.pool).await?;
+    let (status, reply) = send(&router, Method::POST, &path, Some(request)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     Ok(())
 }

@@ -381,6 +381,13 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
         write!(order_sql, ",{dimension} ASC NULLS LAST")
             .map_err(|error| Failure::Other(error.to_string()))?;
     }
+    if plan
+        .having
+        .as_ref()
+        .is_some_and(|tree| super::validate::check_complexity(tree, "having").is_some())
+    {
+        return Err(Failure::Resource);
+    }
     let having_sql = match &plan.having {
         Some(tree) => format!(
             " AND ({})",

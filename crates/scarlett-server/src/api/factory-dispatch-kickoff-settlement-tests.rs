@@ -755,6 +755,27 @@ async fn card_stage(pool: &PgPool) -> Result<Value, sqlx::Error> {
 }
 
 #[tokio::test]
+async fn closed_run_needs_a_committed_phase_move_to_replay_after_revocation() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    assert_eq!(
+        fixture.recover(OWNER).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    sqlx::query(
+        "UPDATE factory_run_bindings SET status='revoked', revoked_at=now() WHERE id=$1::uuid",
+    )
+    .bind(BINDING)
+    .execute(&fixture.pool)
+    .await?;
+    assert!(matches!(
+        fixture.recover(OWNER).await,
+        Err(Error::OwnershipLost)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> TestResult {
     use crate::units::factory_run_outcome::{self as outcome, Finished, OutcomeClaim};
 
@@ -1810,7 +1831,6 @@ async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_att
 /// its retry, and one decision for each of a finished and a missing run.
 #[tokio::test]
 async fn paused_dispatcher_settles_a_deferred_run_and_starts_nothing() -> TestResult {
-    const BINDING: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde70";
     const FRESH: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde71";
     const RETRY: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde72";
     const FINISHED: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde73";
@@ -1847,10 +1867,9 @@ async fn paused_dispatcher_settles_a_deferred_run_and_starts_nothing() -> TestRe
     for sql in [
         // What `settlement_failure` leaves behind: receipt stored, start deferred.
         format!(
-            "UPDATE factory_pending_starts SET binding_id='{BINDING}', status='pending', attempts=0,
+            "UPDATE factory_pending_starts SET status='pending', attempts=0,
                  kickoff_key='decision:{FINISHED}:0', lease_owner=NULL, lease_expires_at=NULL"
         ),
-        format!("UPDATE factory_open_runs SET binding_id='{BINDING}'"),
         format!(
             "INSERT INTO factory_pending_starts SELECT (jsonb_populate_record(s, jsonb_build_object(
                  'id', v.id, 'status', v.status, 'attempts', v.attempts, 'claim_generation', 0,

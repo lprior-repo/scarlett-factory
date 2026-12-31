@@ -42,6 +42,9 @@ fn working_memory_template(config: Option<&Value>) -> Result<Option<Value>, ()> 
             Value::String(raw) => Cow::Owned(serde_json::from_str(raw).map_err(|_| ())?),
             _ => return Err(()),
         };
+        if !scarlett_core::contracts::js_json::within_json_limits(&schema, 64, 100_000) {
+            return Err(());
+        }
         return Ok(Some(json!({
             "format":"json",
             "content":serde_json::to_string(&empty_working_memory_from_schema(&schema)).map_err(|_| ())?
@@ -286,6 +289,13 @@ pub(super) async fn update_working_memory(
                 headers,
             );
         };
+        if !scarlett_core::contracts::js_json::within_json_limits(&patch, 64, 100_000) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Working memory patch exceeds nesting or size limit"}),
+                headers,
+            );
+        }
         if !patch.is_object() {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -314,6 +324,9 @@ pub(super) async fn update_working_memory(
             let updated = if let Some(patch) = patch {
                 let existing = sqlx::query_scalar::<_,Option<String>>(r#"SELECT "workingMemory" FROM scarlett_resources WHERE id=$1 FOR UPDATE"#).bind(&resource_id).fetch_optional(&mut *transaction).await?.flatten();
                 let current = existing.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
+                if current.as_ref().is_some_and(|value| !scarlett_core::contracts::js_json::within_json_limits(value, 128, 100_000)) {
+                    return Err(sqlx::Error::Protocol("stored working memory exceeds nesting or size limit".into()));
+                }
                 Cow::Owned(merge_working_memory(current.as_ref(), &patch).to_string())
             } else {Cow::Borrowed(working_memory)};
             sqlx::query(

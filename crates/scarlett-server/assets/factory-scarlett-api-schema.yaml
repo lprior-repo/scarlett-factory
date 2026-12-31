@@ -12651,19 +12651,18 @@ routes:
     additionalProperties: false
   bodySchema:
     $schema: http://json-schema.org/draft-07/schema#
+    description: Executes a registered input or output processor for a code-defined agent. Returns 409 for an unregistered processor, an unpinned run, or a run belonging to a different engine.
     type: object
     properties:
       stepId:
         type: string
       executionPath:
         type: array
+        minItems: 1
+        maxItems: 1
         items:
           type: integer
           minimum: 0
-          maximum: 9007199254740991
-      parentWorkflow:
-        allOf:
-        - $ref: '#/definitions/__schema0'
       stepResults:
         type: object
         propertyNames:
@@ -12680,59 +12679,20 @@ routes:
           type: string
         additionalProperties: {}
       input: {}
-      resumeData: {}
-      retryCount:
-        type: integer
-        minimum: 0
-        maximum: 9007199254740991
-      foreachIdx:
-        type: integer
-        minimum: 0
-        maximum: 9007199254740991
       format:
         type: string
-        enum:
-        - legacy
-        - vnext
+        const: vnext
       perStep:
         type: boolean
       validateInputs:
         type: boolean
       storageVersion:
-        anyOf:
-        - type: number
-          const: 1
-        - type: number
-          const: 2
+        type: integer
+        const: 2
     required:
     - stepId
     - executionPath
-    - stepResults
-    - state
-    - requestContext
     additionalProperties: false
-    definitions:
-      __schema0:
-        type: object
-        properties:
-          workflowId:
-            type: string
-          runId:
-            type: string
-          executionPath:
-            type: array
-            items:
-              type: integer
-              minimum: 0
-              maximum: 9007199254740991
-          parentWorkflow:
-            allOf:
-            - $ref: '#/definitions/__schema0'
-        required:
-        - workflowId
-        - runId
-        - executionPath
-        additionalProperties: false
   responseSchema:
     $schema: http://json-schema.org/draft-07/schema#
   responseShape:
@@ -148966,10 +148926,7 @@ routes:
       description:
         type: string
       metadata:
-        type: object
-        propertyNames:
-          type: string
-        additionalProperties: {}
+        $ref: '#/definitions/StoredWorkflowMetadata'
       inputSchema:
         type: object
         propertyNames:
@@ -148993,641 +148950,9 @@ routes:
           type: string
         additionalProperties: {}
       graph:
-        type: array
-        items:
-          oneOf:
-          - type: object
-            properties:
-              type:
-                type: string
-                const: agent
-              id:
-                type: string
-              agentId:
-                type: string
-              description:
-                type: string
-              outputSchema:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              options:
-                type: object
-                properties:
-                  retries:
-                    type: integer
-                    minimum: 0
-                    maximum: 9007199254740991
-                  metadata:
-                    type: object
-                    propertyNames:
-                      type: string
-                    additionalProperties: {}
-                additionalProperties: false
-            required:
-            - type
-            - id
-            - agentId
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: tool
-              id:
-                type: string
-              toolId:
-                type: string
-              description:
-                type: string
-              options:
-                type: object
-                properties:
-                  retries:
-                    type: integer
-                    minimum: 0
-                    maximum: 9007199254740991
-                  metadata:
-                    type: object
-                    propertyNames:
-                      type: string
-                    additionalProperties: {}
-                additionalProperties: false
-            required:
-            - type
-            - id
-            - toolId
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: mapping
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              mapConfig:
-                type: string
-            required:
-            - type
-            - id
-            - mapConfig
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: workflow
-              id:
-                type: string
-              workflowId:
-                type: string
-              description:
-                type: string
-            required:
-            - type
-            - id
-            - workflowId
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: parallel
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              steps:
-                type: array
-                items:
-                  oneOf:
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: agent
-                      id:
-                        type: string
-                      agentId:
-                        type: string
-                      description:
-                        type: string
-                      outputSchema:
-                        type: object
-                        propertyNames:
-                          type: string
-                        additionalProperties: {}
-                      options:
-                        type: object
-                        properties:
-                          retries:
-                            type: integer
-                            minimum: 0
-                            maximum: 9007199254740991
-                          metadata:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                        additionalProperties: false
-                    required:
-                    - type
-                    - id
-                    - agentId
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: tool
-                      id:
-                        type: string
-                      toolId:
-                        type: string
-                      description:
-                        type: string
-                      options:
-                        type: object
-                        properties:
-                          retries:
-                            type: integer
-                            minimum: 0
-                            maximum: 9007199254740991
-                          metadata:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                        additionalProperties: false
-                    required:
-                    - type
-                    - id
-                    - toolId
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: mapping
-                      id:
-                        type: string
-                      description:
-                        type: string
-                      metadata:
-                        type: object
-                        propertyNames:
-                          type: string
-                        additionalProperties: {}
-                      mapConfig:
-                        type: string
-                    required:
-                    - type
-                    - id
-                    - mapConfig
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: workflow
-                      id:
-                        type: string
-                      workflowId:
-                        type: string
-                      description:
-                        type: string
-                    required:
-                    - type
-                    - id
-                    - workflowId
-                    additionalProperties: false
-            required:
-            - type
-            - steps
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: foreach
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              step:
-                oneOf:
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: agent
-                    id:
-                      type: string
-                    agentId:
-                      type: string
-                    description:
-                      type: string
-                    outputSchema:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - agentId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: tool
-                    id:
-                      type: string
-                    toolId:
-                      type: string
-                    description:
-                      type: string
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - toolId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: workflow
-                    id:
-                      type: string
-                    workflowId:
-                      type: string
-                    description:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - workflowId
-                  additionalProperties: false
-              opts:
-                type: object
-                properties:
-                  concurrency:
-                    type: integer
-                    exclusiveMinimum: 0
-                    maximum: 9007199254740991
-                required:
-                - concurrency
-                additionalProperties: false
-            required:
-            - type
-            - step
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: sleep
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              duration:
-                type: number
-            required:
-            - type
-            - id
-            - duration
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: sleepUntil
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              date:
-                type: string
-            required:
-            - type
-            - id
-            - date
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: conditional
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              steps:
-                type: array
-                items:
-                  oneOf:
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: agent
-                      id:
-                        type: string
-                      agentId:
-                        type: string
-                      description:
-                        type: string
-                      outputSchema:
-                        type: object
-                        propertyNames:
-                          type: string
-                        additionalProperties: {}
-                      options:
-                        type: object
-                        properties:
-                          retries:
-                            type: integer
-                            minimum: 0
-                            maximum: 9007199254740991
-                          metadata:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                        additionalProperties: false
-                    required:
-                    - type
-                    - id
-                    - agentId
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: tool
-                      id:
-                        type: string
-                      toolId:
-                        type: string
-                      description:
-                        type: string
-                      options:
-                        type: object
-                        properties:
-                          retries:
-                            type: integer
-                            minimum: 0
-                            maximum: 9007199254740991
-                          metadata:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                        additionalProperties: false
-                    required:
-                    - type
-                    - id
-                    - toolId
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: mapping
-                      id:
-                        type: string
-                      description:
-                        type: string
-                      metadata:
-                        type: object
-                        propertyNames:
-                          type: string
-                        additionalProperties: {}
-                      mapConfig:
-                        type: string
-                    required:
-                    - type
-                    - id
-                    - mapConfig
-                    additionalProperties: false
-                  - type: object
-                    properties:
-                      type:
-                        type: string
-                        const: workflow
-                      id:
-                        type: string
-                      workflowId:
-                        type: string
-                      description:
-                        type: string
-                    required:
-                    - type
-                    - id
-                    - workflowId
-                    additionalProperties: false
-              predicates:
-                type: array
-                items:
-                  $ref: '#/definitions/__schema0'
-            required:
-            - type
-            - steps
-            - predicates
-            additionalProperties: false
-          - type: object
-            properties:
-              type:
-                type: string
-                const: loop
-              id:
-                type: string
-              description:
-                type: string
-              metadata:
-                type: object
-                propertyNames:
-                  type: string
-                additionalProperties: {}
-              step:
-                oneOf:
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: agent
-                    id:
-                      type: string
-                    agentId:
-                      type: string
-                    description:
-                      type: string
-                    outputSchema:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - agentId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: tool
-                    id:
-                      type: string
-                    toolId:
-                      type: string
-                    description:
-                      type: string
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - toolId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: mapping
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    mapConfig:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - mapConfig
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: workflow
-                    id:
-                      type: string
-                    workflowId:
-                      type: string
-                    description:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - workflowId
-                  additionalProperties: false
-              loopType:
-                type: string
-                enum:
-                - dowhile
-                - dountil
-              predicate:
-                $ref: '#/definitions/__schema0'
-            required:
-            - type
-            - step
-            - loopType
-            - predicate
-            additionalProperties: false
-        description: Static workflow graph — ordered array of serialized step entries with all refs as ids.
+        $ref: '#/definitions/StoredWorkflowGraph'
       dependencies:
-        description: Helper workflow definitions this workflow nests. Saved with it as one unit — the whole set is validated together, hydrated in derived dependency order, and rejected together, so a failed save never leaves orphaned helpers behind. Each helper becomes an ordinary dynamic workflow in its own right.
+        description: Additional stored workflows saved atomically with this workflow. Workflow ids must be unique across the bundle.
         type: array
         items:
           type: object
@@ -149638,10 +148963,7 @@ routes:
             description:
               type: string
             metadata:
-              type: object
-              propertyNames:
-                type: string
-              additionalProperties: {}
+              $ref: '#/definitions/StoredWorkflowMetadata'
             inputSchema:
               type: object
               propertyNames:
@@ -149665,639 +148987,7 @@ routes:
                 type: string
               additionalProperties: {}
             graph:
-              type: array
-              items:
-                oneOf:
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: agent
-                    id:
-                      type: string
-                    agentId:
-                      type: string
-                    description:
-                      type: string
-                    outputSchema:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - agentId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: tool
-                    id:
-                      type: string
-                    toolId:
-                      type: string
-                    description:
-                      type: string
-                    options:
-                      type: object
-                      properties:
-                        retries:
-                          type: integer
-                          minimum: 0
-                          maximum: 9007199254740991
-                        metadata:
-                          type: object
-                          propertyNames:
-                            type: string
-                          additionalProperties: {}
-                      additionalProperties: false
-                  required:
-                  - type
-                  - id
-                  - toolId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: mapping
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    mapConfig:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - mapConfig
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: workflow
-                    id:
-                      type: string
-                    workflowId:
-                      type: string
-                    description:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - workflowId
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: parallel
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    steps:
-                      type: array
-                      items:
-                        oneOf:
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: agent
-                            id:
-                              type: string
-                            agentId:
-                              type: string
-                            description:
-                              type: string
-                            outputSchema:
-                              type: object
-                              propertyNames:
-                                type: string
-                              additionalProperties: {}
-                            options:
-                              type: object
-                              properties:
-                                retries:
-                                  type: integer
-                                  minimum: 0
-                                  maximum: 9007199254740991
-                                metadata:
-                                  type: object
-                                  propertyNames:
-                                    type: string
-                                  additionalProperties: {}
-                              additionalProperties: false
-                          required:
-                          - type
-                          - id
-                          - agentId
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: tool
-                            id:
-                              type: string
-                            toolId:
-                              type: string
-                            description:
-                              type: string
-                            options:
-                              type: object
-                              properties:
-                                retries:
-                                  type: integer
-                                  minimum: 0
-                                  maximum: 9007199254740991
-                                metadata:
-                                  type: object
-                                  propertyNames:
-                                    type: string
-                                  additionalProperties: {}
-                              additionalProperties: false
-                          required:
-                          - type
-                          - id
-                          - toolId
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: mapping
-                            id:
-                              type: string
-                            description:
-                              type: string
-                            metadata:
-                              type: object
-                              propertyNames:
-                                type: string
-                              additionalProperties: {}
-                            mapConfig:
-                              type: string
-                          required:
-                          - type
-                          - id
-                          - mapConfig
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: workflow
-                            id:
-                              type: string
-                            workflowId:
-                              type: string
-                            description:
-                              type: string
-                          required:
-                          - type
-                          - id
-                          - workflowId
-                          additionalProperties: false
-                  required:
-                  - type
-                  - steps
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: foreach
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    step:
-                      oneOf:
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: agent
-                          id:
-                            type: string
-                          agentId:
-                            type: string
-                          description:
-                            type: string
-                          outputSchema:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                          options:
-                            type: object
-                            properties:
-                              retries:
-                                type: integer
-                                minimum: 0
-                                maximum: 9007199254740991
-                              metadata:
-                                type: object
-                                propertyNames:
-                                  type: string
-                                additionalProperties: {}
-                            additionalProperties: false
-                        required:
-                        - type
-                        - id
-                        - agentId
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: tool
-                          id:
-                            type: string
-                          toolId:
-                            type: string
-                          description:
-                            type: string
-                          options:
-                            type: object
-                            properties:
-                              retries:
-                                type: integer
-                                minimum: 0
-                                maximum: 9007199254740991
-                              metadata:
-                                type: object
-                                propertyNames:
-                                  type: string
-                                additionalProperties: {}
-                            additionalProperties: false
-                        required:
-                        - type
-                        - id
-                        - toolId
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: workflow
-                          id:
-                            type: string
-                          workflowId:
-                            type: string
-                          description:
-                            type: string
-                        required:
-                        - type
-                        - id
-                        - workflowId
-                        additionalProperties: false
-                    opts:
-                      type: object
-                      properties:
-                        concurrency:
-                          type: integer
-                          exclusiveMinimum: 0
-                          maximum: 9007199254740991
-                      required:
-                      - concurrency
-                      additionalProperties: false
-                  required:
-                  - type
-                  - step
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: sleep
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    duration:
-                      type: number
-                  required:
-                  - type
-                  - id
-                  - duration
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: sleepUntil
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    date:
-                      type: string
-                  required:
-                  - type
-                  - id
-                  - date
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: conditional
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    steps:
-                      type: array
-                      items:
-                        oneOf:
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: agent
-                            id:
-                              type: string
-                            agentId:
-                              type: string
-                            description:
-                              type: string
-                            outputSchema:
-                              type: object
-                              propertyNames:
-                                type: string
-                              additionalProperties: {}
-                            options:
-                              type: object
-                              properties:
-                                retries:
-                                  type: integer
-                                  minimum: 0
-                                  maximum: 9007199254740991
-                                metadata:
-                                  type: object
-                                  propertyNames:
-                                    type: string
-                                  additionalProperties: {}
-                              additionalProperties: false
-                          required:
-                          - type
-                          - id
-                          - agentId
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: tool
-                            id:
-                              type: string
-                            toolId:
-                              type: string
-                            description:
-                              type: string
-                            options:
-                              type: object
-                              properties:
-                                retries:
-                                  type: integer
-                                  minimum: 0
-                                  maximum: 9007199254740991
-                                metadata:
-                                  type: object
-                                  propertyNames:
-                                    type: string
-                                  additionalProperties: {}
-                              additionalProperties: false
-                          required:
-                          - type
-                          - id
-                          - toolId
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: mapping
-                            id:
-                              type: string
-                            description:
-                              type: string
-                            metadata:
-                              type: object
-                              propertyNames:
-                                type: string
-                              additionalProperties: {}
-                            mapConfig:
-                              type: string
-                          required:
-                          - type
-                          - id
-                          - mapConfig
-                          additionalProperties: false
-                        - type: object
-                          properties:
-                            type:
-                              type: string
-                              const: workflow
-                            id:
-                              type: string
-                            workflowId:
-                              type: string
-                            description:
-                              type: string
-                          required:
-                          - type
-                          - id
-                          - workflowId
-                          additionalProperties: false
-                    predicates:
-                      type: array
-                      items:
-                        $ref: '#/definitions/__schema0'
-                  required:
-                  - type
-                  - steps
-                  - predicates
-                  additionalProperties: false
-                - type: object
-                  properties:
-                    type:
-                      type: string
-                      const: loop
-                    id:
-                      type: string
-                    description:
-                      type: string
-                    metadata:
-                      type: object
-                      propertyNames:
-                        type: string
-                      additionalProperties: {}
-                    step:
-                      oneOf:
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: agent
-                          id:
-                            type: string
-                          agentId:
-                            type: string
-                          description:
-                            type: string
-                          outputSchema:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                          options:
-                            type: object
-                            properties:
-                              retries:
-                                type: integer
-                                minimum: 0
-                                maximum: 9007199254740991
-                              metadata:
-                                type: object
-                                propertyNames:
-                                  type: string
-                                additionalProperties: {}
-                            additionalProperties: false
-                        required:
-                        - type
-                        - id
-                        - agentId
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: tool
-                          id:
-                            type: string
-                          toolId:
-                            type: string
-                          description:
-                            type: string
-                          options:
-                            type: object
-                            properties:
-                              retries:
-                                type: integer
-                                minimum: 0
-                                maximum: 9007199254740991
-                              metadata:
-                                type: object
-                                propertyNames:
-                                  type: string
-                                additionalProperties: {}
-                            additionalProperties: false
-                        required:
-                        - type
-                        - id
-                        - toolId
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: mapping
-                          id:
-                            type: string
-                          description:
-                            type: string
-                          metadata:
-                            type: object
-                            propertyNames:
-                              type: string
-                            additionalProperties: {}
-                          mapConfig:
-                            type: string
-                        required:
-                        - type
-                        - id
-                        - mapConfig
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          type:
-                            type: string
-                            const: workflow
-                          id:
-                            type: string
-                          workflowId:
-                            type: string
-                          description:
-                            type: string
-                        required:
-                        - type
-                        - id
-                        - workflowId
-                        additionalProperties: false
-                    loopType:
-                      type: string
-                      enum:
-                      - dowhile
-                      - dountil
-                    predicate:
-                      $ref: '#/definitions/__schema0'
-                  required:
-                  - type
-                  - step
-                  - loopType
-                  - predicate
-                  additionalProperties: false
-              description: Static workflow graph — ordered array of serialized step entries with all refs as ids.
+              $ref: '#/definitions/StoredWorkflowGraph'
           required:
           - id
           - inputSchema
@@ -150311,181 +149001,108 @@ routes:
     - graph
     additionalProperties: false
     definitions:
-      __schema0:
-        anyOf:
-        - type: object
-          properties:
-            op:
-              type: string
-              enum:
-              - eq
-              - ne
-              - lt
-              - lte
-              - gt
-              - gte
-            left:
-              anyOf:
-              - type: object
-                properties:
-                  path:
-                    type: string
-                    minLength: 1
-                required:
-                - path
-                additionalProperties: false
-              - type: object
-                properties:
-                  literal:
-                    type:
-                    - string
-                    - number
-                    - boolean
-                    - 'null'
-                required:
-                - literal
-                additionalProperties: false
-            right:
-              anyOf:
-              - type: object
-                properties:
-                  path:
-                    type: string
-                    minLength: 1
-                required:
-                - path
-                additionalProperties: false
-              - type: object
-                properties:
-                  literal:
-                    type:
-                    - string
-                    - number
-                    - boolean
-                    - 'null'
-                required:
-                - literal
-                additionalProperties: false
-          required:
-          - op
-          - left
-          - right
-          additionalProperties: false
-        - type: object
-          properties:
-            op:
-              type: string
-              enum:
-              - in
-              - notIn
-            value:
-              anyOf:
-              - type: object
-                properties:
-                  path:
-                    type: string
-                    minLength: 1
-                required:
-                - path
-                additionalProperties: false
-              - type: object
-                properties:
-                  literal:
-                    type:
-                    - string
-                    - number
-                    - boolean
-                    - 'null'
-                required:
-                - literal
-                additionalProperties: false
-            set:
-              minItems: 1
-              type: array
-              items:
-                type:
-                - string
-                - number
-                - boolean
-                - 'null'
-          required:
-          - op
-          - value
-          - set
-          additionalProperties: false
-        - type: object
-          properties:
-            op:
-              type: string
-              enum:
-              - exists
-              - notExists
-            path:
-              type: string
-              minLength: 1
-          required:
-          - op
-          - path
-          additionalProperties: false
-        - type: object
-          properties:
-            op:
-              type: string
-              enum:
-              - truthy
-              - falsy
-            value:
-              anyOf:
-              - type: object
-                properties:
-                  path:
-                    type: string
-                    minLength: 1
-                required:
-                - path
-                additionalProperties: false
-              - type: object
-                properties:
-                  literal:
-                    type:
-                    - string
-                    - number
-                    - boolean
-                    - 'null'
-                required:
-                - literal
-                additionalProperties: false
-          required:
-          - op
-          - value
-          additionalProperties: false
-        - type: object
-          properties:
-            op:
-              type: string
-              enum:
-              - and
-              - or
-            args:
-              minItems: 1
-              type: array
-              items:
-                $ref: '#/definitions/__schema0'
-          required:
-          - op
-          - args
-          additionalProperties: false
-        - type: object
-          properties:
-            op:
-              type: string
-              const: not
-            arg:
-              $ref: '#/definitions/__schema0'
-          required:
-          - op
-          - arg
-          additionalProperties: false
+      StoredWorkflowMetadata:
+        type: object
+        properties:
+          scarlettEngine:
+            type: string
+            const: scarlett-v1
+        additionalProperties: {}
+      StoredWorkflowStepId:
+        type: string
+        pattern: '\S'
+        not:
+          const: input
+      StoredWorkflowSleep:
+        type: object
+        properties:
+          type:
+            type: string
+            const: sleep
+          id:
+            $ref: '#/definitions/StoredWorkflowStepId'
+          duration:
+            description: Wait duration in milliseconds.
+            type: number
+            minimum: 0
+            exclusiveMaximum: 18446744073709551616000.0
+        required:
+        - type
+        - id
+        - duration
+        additionalProperties: false
+      StoredWorkflowSleepUntil:
+        type: object
+        properties:
+          type:
+            type: string
+            const: sleepUntil
+          id:
+            $ref: '#/definitions/StoredWorkflowStepId'
+          date:
+            type: string
+            format: date-time
+            description: RFC 3339 timestamp.
+        required:
+        - type
+        - id
+        - date
+        additionalProperties: false
+      StoredWorkflowGraph:
+        description: Ordered steps with unique ids across the graph and at most 1024 leaves, counting each mapping and timer.
+        type: array
+        minItems: 1
+        maxItems: 512
+        items:
+          oneOf:
+          - type: object
+            properties:
+              type:
+                type: string
+                const: mapping
+              id:
+                $ref: '#/definitions/StoredWorkflowStepId'
+              description:
+                type: string
+              metadata:
+                type: object
+                additionalProperties: {}
+              mapConfig:
+                type: string
+                description: A JSON object encoded as a string.
+                contentMediaType: application/json
+                pattern: '^[\t\n\r ]*\{[\s\S]*\}[\t\n\r ]*$'
+            required:
+            - type
+            - id
+            - mapConfig
+            additionalProperties: false
+          - $ref: '#/definitions/StoredWorkflowSleep'
+          - $ref: '#/definitions/StoredWorkflowSleepUntil'
+          - type: object
+            properties:
+              type:
+                type: string
+                const: parallel
+              id:
+                $ref: '#/definitions/StoredWorkflowStepId'
+              description:
+                type: string
+              metadata:
+                type: object
+                additionalProperties: {}
+              steps:
+                type: array
+                minItems: 1
+                maxItems: 1024
+                items:
+                  oneOf:
+                  - $ref: '#/definitions/StoredWorkflowSleep'
+                  - $ref: '#/definitions/StoredWorkflowSleepUntil'
+            required:
+            - type
+            - steps
+            additionalProperties: false
   responseSchema:
     $schema: http://json-schema.org/draft-07/schema#
     type: object

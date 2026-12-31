@@ -93,7 +93,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
-use reqwest::header::{ACCEPT, HeaderValue, RETRY_AFTER};
+use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -387,7 +387,6 @@ impl DirectGitLab {
     }
 
     async fn request(&self, url: Url) -> Result<(StatusCode, Vec<u8>), &'static str> {
-        let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
         let mut response = self
             .client
             .get(url)
@@ -397,13 +396,6 @@ impl DirectGitLab {
             .await
             .map_err(|error| fetch_message(&error, "fetch failed"))?;
         let status = response.status();
-        permit.observe(
-            status.as_u16(),
-            response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok()),
-        );
         if status == StatusCode::NO_CONTENT {
             return Ok((status, Vec::new()));
         }
@@ -711,16 +703,10 @@ pub(super) async fn handle(
 #[cfg(test)]
 mod tests {
     use super::{
-        DirectGitLab, ERROR_BYTES, RESPONSE_BYTES, bounded_body, matching_member_access,
-        path_segment, reqwest, usernames_match,
+        ERROR_BYTES, RESPONSE_BYTES, bounded_body, matching_member_access, path_segment, reqwest,
+        usernames_match,
     };
     use serde_json::json;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
 
     #[test]
     fn member_access_matches_exact_unblocked_usernames() {
@@ -739,44 +725,6 @@ mod tests {
     fn current_user_match_trims_and_ignores_case() {
         assert!(usernames_match(" Alice ", "alice"));
         assert!(!usernames_match("alice", "alice-smith"));
-    }
-
-    #[tokio::test]
-    async fn retry_after_429_prevents_a_second_request() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let server_hits = Arc::clone(&hits);
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            server_hits.fetch_add(1, Ordering::SeqCst);
-            let mut headers = Vec::new();
-            let mut chunk = [0u8; 1024];
-            while !headers.windows(4).any(|window| window == b"\r\n\r\n") {
-                let read = stream.read(&mut chunk).await.unwrap();
-                assert!(read > 0);
-                headers.extend_from_slice(&chunk[..read]);
-            }
-            stream
-                .write_all(
-                    b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 300\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .await
-                .unwrap();
-        });
-
-        let base_url = format!("http://{address}");
-        let gitlab = DirectGitLab::new(&base_url, "test-token").unwrap();
-        let url = reqwest::Url::parse(&format!("{base_url}/api/v4/user")).unwrap();
-
-        let first = gitlab.request(url.clone()).await.unwrap();
-        assert_eq!(first.0, reqwest::StatusCode::TOO_MANY_REQUESTS);
-        assert!(first.1.is_empty());
-
-        let second = gitlab.request(url).await;
-        assert_eq!(second, Err("GitLab host is cooling down"));
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        server.await.unwrap();
     }
 
     #[tokio::test]

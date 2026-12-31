@@ -287,7 +287,7 @@ pub(crate) async fn run(
 ) -> u64 {
     let mut cursor = Cursor::default();
     let mut count = 0u64;
-    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    let mut interval = tokio::time::interval(Duration::from_secs(30));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {

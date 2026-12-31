@@ -332,50 +332,58 @@ pub fn stringify_tool_result(value: &Value) -> String {
 }
 
 fn write_json(value: &Value, indent: Option<usize>, redact: bool, depth: usize, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => write_js_number(number, out),
-        Value::String(text) => write_js_string(text, out),
-        Value::Array(items) => {
-            if items.is_empty() {
-                out.push_str("[]");
-                return;
+    enum Task<'a> {
+        Visit(&'a Value, usize),
+        Member(usize, usize, Option<&'a str>, &'a Value),
+        Close(usize, char),
+    }
+    let mut stack = vec![Task::Visit(value, depth)];
+    while let Some(task) = stack.pop() {
+        match task {
+            Task::Close(level, c) => {
+                write_newline(indent, level, out);
+                out.push(c);
             }
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
+            Task::Member(index, level, key, item) => {
                 if index > 0 {
                     out.push(',');
                 }
-                write_newline(indent, depth + 1, out);
-                write_json(item, indent, redact, depth + 1, out);
-            }
-            write_newline(indent, depth, out);
-            out.push(']');
-        }
-        Value::Object(fields) => {
-            if fields.is_empty() {
-                out.push_str("{}");
-                return;
-            }
-            out.push('{');
-            for (index, (key, item)) in fields.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
+                write_newline(indent, level, out);
+                if let Some(key) = key {
+                    write_js_string(key, out);
+                    out.push(':');
+                    if indent.is_some() {
+                        out.push(' ');
+                    }
+                    if let Some(marker) = redacted_encrypted_content(redact, key, item) {
+                        write_js_string(&marker, out);
+                        continue;
+                    }
                 }
-                write_newline(indent, depth + 1, out);
-                write_js_string(key, out);
-                out.push(':');
-                if indent.is_some() {
-                    out.push(' ');
-                }
-                match redacted_encrypted_content(redact, key, item) {
-                    Some(marker) => write_js_string(&marker, out),
-                    None => write_json(item, indent, redact, depth + 1, out),
-                }
+                stack.push(Task::Visit(item, level));
             }
-            write_newline(indent, depth, out);
-            out.push('}');
+            Task::Visit(value, level) => match value {
+                Value::Null => out.push_str("null"),
+                Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+                Value::Number(number) => write_js_number(number, out),
+                Value::String(text) => write_js_string(text, out),
+                Value::Array(items) if items.is_empty() => out.push_str("[]"),
+                Value::Object(fields) if fields.is_empty() => out.push_str("{}"),
+                Value::Array(items) => {
+                    out.push('[');
+                    stack.push(Task::Close(level, ']'));
+                    for (index, item) in items.iter().enumerate().rev() {
+                        stack.push(Task::Member(index, level + 1, None, item));
+                    }
+                }
+                Value::Object(fields) => {
+                    out.push('{');
+                    stack.push(Task::Close(level, '}'));
+                    for (index, (key, item)) in fields.iter().enumerate().rev() {
+                        stack.push(Task::Member(index, level + 1, Some(key), item));
+                    }
+                }
+            },
         }
     }
 }
@@ -395,7 +403,7 @@ fn redacted_encrypted_content(redact: bool, key: &str, value: &Value) -> Option<
 fn write_newline(indent: Option<usize>, depth: usize, out: &mut String) {
     if let Some(width) = indent {
         out.push('\n');
-        for _ in 0..depth * width {
+        for _ in 0..depth.saturating_mul(width) {
             out.push(' ');
         }
     }

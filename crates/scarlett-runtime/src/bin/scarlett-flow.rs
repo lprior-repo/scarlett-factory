@@ -1,5 +1,7 @@
 use clap::{Parser, Subcommand};
 use scarlett_core::flow::{Window, compute_flow};
+#[path = "scarlett-flow/commands.rs"]
+mod commands;
 use scarlett_runtime::flow::{StoreError, connect, load, render};
 use std::io::Write;
 use std::process::ExitCode;
@@ -7,7 +9,7 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(
     name = "scarlett-flow",
-    about = "Flow metrics for a Factory project, read from stored stage history and run events"
+    about = "Run, inspect and control Scarlett workflows and report Factory project metrics"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -36,6 +38,8 @@ enum Cmd {
         )]
         database_url: String,
     },
+    #[command(flatten)]
+    Engine(commands::Command),
 }
 
 async fn run(
@@ -59,14 +63,32 @@ async fn run(
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let Cmd::Report {
-        org,
-        project,
-        hours,
-        json,
-        database_url,
-    } = cli.command;
+    let (org, project, hours, json, database_url) = match Cli::parse().command {
+        Cmd::Report {
+            org,
+            project,
+            hours,
+            json,
+            database_url,
+        } => (org, project, hours, json, database_url),
+        Cmd::Engine(command) => {
+            let compare = matches!(command, commands::Command::Compare { .. });
+            return match commands::execute(command).await {
+                Ok(value) => {
+                    let _ = writeln!(std::io::stdout().lock(), "{value}");
+                    if compare && value["matched"] != true {
+                        ExitCode::from(2)
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(error) => {
+                    let _ = writeln!(std::io::stderr().lock(), "{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    };
     match run(&org, &project, hours, json, &database_url).await {
         Ok(text) => {
             let mut out = std::io::stdout().lock();

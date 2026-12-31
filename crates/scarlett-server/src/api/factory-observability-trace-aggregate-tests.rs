@@ -20,6 +20,7 @@ mod usage;
 
 async fn submit(app: &axum::Router, body: Value, status: StatusCode) -> Result<Value> {
     let req = Request::post(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

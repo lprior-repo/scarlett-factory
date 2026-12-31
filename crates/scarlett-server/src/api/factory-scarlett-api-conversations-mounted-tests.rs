@@ -49,6 +49,7 @@ impl Fixture {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, HeaderValue::from_static("localhost"));
         if let Some(resource) = resource {
             builder = builder.extension(ConversationScope(resource.to_owned()));
@@ -511,6 +512,7 @@ async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/v1/conversations")
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header("x-resource-id", RESOURCE_B)
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=scoped")
@@ -525,6 +527,7 @@ async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
     let request = Request::builder()
         .method(Method::DELETE)
         .uri(format!("/api/v1/conversations/{id}"))
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=scoped")
         .body(Body::from("not a multipart body"))?;

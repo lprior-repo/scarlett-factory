@@ -45,6 +45,7 @@ async fn send(
     let request = Request::builder()
         .method(Method::POST)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from(body))?;

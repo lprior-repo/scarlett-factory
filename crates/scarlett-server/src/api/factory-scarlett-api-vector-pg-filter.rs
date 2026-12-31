@@ -929,6 +929,16 @@ fn handle_logical_operator(
     Ok(format!("({joined})"))
 }
 
+fn check_filter_limits(filter: &Value) -> Result<(), VectorPgError> {
+    if !scarlett_core::contracts::js_json::within_json_limits(filter, 32, 100_000) {
+        return Err(VectorPgError::new(
+            400,
+            "Filter exceeds nesting or node limit".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn build_filter_query(
     filter: &Value,
     min_score: f64,
@@ -938,6 +948,7 @@ pub(super) fn build_filter_query(
         FilterBind::Number(min_score),
         FilterBind::Number(top_k as f64),
     ];
+    check_filter_limits(filter)?;
     if filter.is_null() || is_empty_value(filter) {
         return Ok(FilterPlan {
             sql: String::new(),
@@ -966,6 +977,7 @@ pub(super) fn build_filter_query(
 }
 
 pub(super) fn translate_filter(filter: &Value) -> Result<Value, VectorPgError> {
+    check_filter_limits(filter)?;
     if filter.is_null() || is_empty_value(filter) {
         return Ok(filter.clone());
     }

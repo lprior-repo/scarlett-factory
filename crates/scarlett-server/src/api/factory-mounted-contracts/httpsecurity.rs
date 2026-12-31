@@ -56,6 +56,7 @@ async fn responses_carry_security_headers_and_docs_open_in_a_browser() -> TestRe
     for path in ["/ready", "/api", "/swagger-ui"] {
         let request = Request::builder()
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::ACCEPT, "text/html")
             .body(Body::empty())?;

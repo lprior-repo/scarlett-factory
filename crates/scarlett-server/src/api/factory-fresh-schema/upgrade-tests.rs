@@ -34,10 +34,11 @@ const NEW_ROWS: &str = "
     INSERT INTO scarlett_agent_model_selections (agent_id, version_id, model, model_list, updated_at)
         VALUES ('agent', 'v1', 'openai/gpt', '[\"openai/gpt\"]', now())";
 
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 4] = [
     "0001-baseline",
     "0002-rename-mastra-tables",
     "0003-rename-stored-values",
+    "0004-pin-native-workflows",
 ];
 
 /// Everything a dependent could notice about the public schema, one line per fact.
@@ -723,6 +724,216 @@ async fn an_up_to_date_database_adopts_the_ledger_without_other_changes() -> Tes
         ["column mastra_reports id text f ", "table mastra_reports"]
     );
     assert_eq!(ledger(&mut db).await?.len(), STEPS.len());
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+async fn assert_drain_required(db: &mut PgConnection, expected_status: &str) -> TestResult {
+    let error = ensure_public_schema(db)
+        .await
+        .err()
+        .ok_or("an incompatible live run must prevent startup")?;
+    assert!(
+        matches!(&error, StartupSchemaError::WorkflowDrainRequired { workflow, run, status }
+            if workflow == "dynamic" && run == "blocked" && status == expected_status),
+        "{error}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("Drain or cancel") && message.contains("stop all old writers"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_cutover_rolls_back_until_live_native_runs_are_drained() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("drain").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    run(
+        &mut db,
+        r#"INSERT INTO mastra_workflow_runs
+           (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+            "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           VALUES ('dynamic', 'blocked', 'running', '{"__scarlettNativeProcessor":true}',
+                   0, 0, false, 0, 0, 0, 'token', now(), now())"#,
+    )
+    .await?;
+    let before = catalog(&mut db).await?;
+    assert_drain_required(&mut db, "running").await?;
+    assert_eq!(catalog(&mut db).await?, before);
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM mastra_workflow_runs WHERE workflow_name = 'dynamic' AND run_id = 'blocked'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert_eq!(status, "running");
+    run(
+        &mut db,
+        r#"UPDATE mastra_workflow_runs SET status = 'canceled';
+           INSERT INTO mastra_workflow_runs
+           (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+            "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           SELECT name, id, status, header::jsonb, 0, 0, false, 0, 0, 0, 'token', now(), now()
+           FROM (VALUES
+             ('dynamic', 'imported', 'suspended', '{}'),
+             ('dynamic', 'foreign', 'running', '{"__scarlettNativeProcessor":false}'),
+             ('dynamic', 'text', 'waiting', '{"__scarlettNativeProcessor":"true"}'),
+             ('dynamic', 'finished', 'success', '{"__scarlettNativeProcessor":true,"scarlettEngine":"future"}'),
+             ('code-agent-input-processor', 'input', 'running', '{"__scarlettNativeProcessor":true}'),
+             ('code-agent-output-processor', 'output', 'pending', '{"__scarlettNativeProcessor":true}')
+           ) v(name, id, status, header)"#,
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(count, 7);
+    let mut other = server.connect("drain").await?;
+    run(
+        &mut other,
+        "BEGIN; LOCK TABLE public.scarlett_workflow_runs IN ROW EXCLUSIVE MODE",
+    )
+    .await?;
+    initialize(&mut db, "200ms").await?;
+    run(&mut other, "ROLLBACK").await?;
+    other.close().await?;
+    for status in ["pending", "running", "waiting", "suspended"] {
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_runs SET status = $1 WHERE run_id = 'blocked'",
+        )
+        .bind(status)
+        .execute(&mut db)
+        .await?;
+        assert_drain_required(&mut db, status).await?;
+    }
+    run(
+        &mut db,
+        r#"UPDATE public.scarlett_workflow_runs
+           SET header = header || '{"scarlettEngine":"scarlett-v2"}'::jsonb WHERE run_id = 'blocked'"#,
+    )
+    .await?;
+    let error = ensure_public_schema(&mut db)
+        .await
+        .err()
+        .ok_or("a newer engine must be refused")?;
+    assert!(
+        matches!(error, StartupSchemaError::UnsupportedWorkflowEngine { engine, .. }
+            if engine == "scarlett-v2")
+    );
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_cutover_checks_the_admitted_definition_after_start() -> TestResult {
+    use scarlett_core::workflows::engine;
+    use serde_json::json;
+
+    let mut server = Server::start().await?;
+    let mut db = server.database("pins").await?;
+    run(&mut db, RECENT_SCHEMA).await?;
+    let graph = json!([{"id":"delay","type":"sleep","duration":1}]);
+    let digest = engine::fingerprint(&json!({"id":"dynamic","graph":graph}))?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_workflow_runs
+           (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+            "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           VALUES ('dynamic', 'blocked', 'pending', $1, 0, 0, false, 0, 0, 0, 'token', now(), now())"#,
+    )
+    .bind(json!({
+        "__scarlettNativeProcessor":true,"scarlettEngine":"scarlett-v1","scarlettDigest":digest
+    }))
+    .execute(&mut db)
+    .await?;
+    let mut writer = server.connect("pins").await?;
+    run(
+        &mut writer,
+        "BEGIN; LOCK TABLE public.scarlett_workflow_runs IN ROW EXCLUSIVE MODE",
+    )
+    .await?;
+    let error = initialize(&mut db, "200ms")
+        .await
+        .err()
+        .ok_or("cutover must wait for in-flight writers")?;
+    assert!(matches!(
+        super::explain(error),
+        StartupSchemaError::LockTimeout
+    ));
+    run(&mut writer, "ROLLBACK").await?;
+    writer.close().await?;
+    ensure_public_schema(&mut db).await?;
+    for bad in [json!(null), json!(""), json!("z".repeat(64)), json!(42)] {
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{scarlettDigest}', $1)",
+        )
+        .bind(bad)
+        .execute(&mut db)
+        .await?;
+        assert_drain_required(&mut db, "pending").await?;
+    }
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{scarlettDigest}', $1)",
+    )
+    .bind(json!(digest))
+    .execute(&mut db)
+    .await?;
+    for status in ["waiting", "suspended", "running"] {
+        sqlx::query("UPDATE public.scarlett_workflow_runs SET status = $1")
+            .bind(status)
+            .execute(&mut db)
+            .await?;
+        assert_drain_required(&mut db, status).await?;
+    }
+    let pool = sqlx::PgPool::connect(&server.url("factory", "pins")).await?;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&pool),
+    )
+    .await
+    .map_err(|_| "refused startup retained a schema lock")??;
+    pool.close().await;
+    assert_drain_required(&mut db, "running").await?;
+    let admission = json!({
+        "type":"admitted","version":"scarlett-v1","graph":graph,
+        "pinnedDefinition":{"id":"dynamic"},"input":{},"initialState":null,
+        "requestContext":null,"resourceId":null
+    });
+    sqlx::query(
+        "INSERT INTO public.scarlett_workflow_engine_events
+         (workflow_name, run_id, seq, digest, record, total_bytes)
+         VALUES ('dynamic', 'blocked', 1, $1, $2, $3)",
+    )
+    .bind(&digest)
+    .bind(&admission)
+    .bind(i64::try_from(serde_json::to_vec(&admission)?.len())?)
+    .execute(&mut db)
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    for change in [
+        "seq = 2",
+        "digest = repeat('a', 64)",
+        "record = record - 'pinnedDefinition'",
+        "record = record || '{\"type\":\"started\"}'::jsonb",
+        "record = record || '{\"version\":\"scarlett-v2\"}'::jsonb",
+        "record = jsonb_set(record, '{graph,0,duration}', '2')",
+        "record = jsonb_set(record, '{pinnedDefinition,inputSchema}', '{}')",
+    ] {
+        run(
+            &mut db,
+            &format!("UPDATE public.scarlett_workflow_engine_events SET {change}"),
+        )
+        .await?;
+        assert_drain_required(&mut db, "running").await?;
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_engine_events SET seq = 1, digest = $1, record = $2",
+        )
+        .bind(&digest)
+        .bind(&admission)
+        .execute(&mut db)
+        .await?;
+    }
     db.close().await?;
     server.db.stop().await?;
     Ok(())

@@ -78,11 +78,9 @@ async fn send_request(
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, content_type);
-    let request = match origin {
-        Some(origin) => request.header(header::ORIGIN, origin),
-        None => request,
-    }
-    .body(raw)?;
+    let request = request
+        .header(header::ORIGIN, origin.unwrap_or("http://localhost"))
+        .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
     let status = response.status();
     let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
@@ -382,6 +380,7 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
     let request = Request::builder()
         .method(Method::POST)
         .uri(format!("{PATH}?scoreSource=prod"))
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
@@ -1054,6 +1053,7 @@ async fn serialized_response_accepts_exact_byte_cap_and_no_more() -> TestResult<
         let request = Request::builder()
             .method(Method::POST)
             .uri(PATH)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(

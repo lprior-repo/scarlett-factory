@@ -1,0 +1,327 @@
+use scarlett_runtime::flow::{
+    owner::{self, Owner, StandardPolicy},
+    store::{self, runs},
+};
+use serde_json::json;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+async fn owner_for(
+    pool: &PgPool,
+    run: Uuid,
+    name: &str,
+) -> Result<(Owner<StandardPolicy>, i16), sqlx::Error> {
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut owner = Owner::new(
+        pool.to_owned(),
+        name.to_owned(),
+        format!("{name}-machine"),
+        StandardPolicy::default(),
+    );
+    assert!(owner.claim(shard).await?);
+    Ok((owner, shard))
+}
+
+async fn status(pool: &PgPool, run: Uuid) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT status FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn starts_share_a_definition_without_sharing_context_or_accepting_a_broken_pin()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = "start-pins";
+    let source = "nodes: {echo: {step: noop, config: {v: '${{ params.name }}'}}}";
+    let mut inputs = Vec::new();
+    for key in ["first", "second", "third"] {
+        let run =
+            owner::start_yaml(pool, project, key, source, json!({"params":{"name":key}})).await?;
+        inputs.push((run, key));
+    }
+    let (mut driver, _) = owner_for(pool, inputs[0].0, "start-owner").await?;
+    let broken = owner::start_yaml(
+        pool,
+        project,
+        "bad",
+        "nodes: {bad: {step: noop}}",
+        json!({}),
+    )
+    .await?;
+    sqlx::query("UPDATE flow.graph SET body=convert_to('{}','UTF8') WHERE digest=(SELECT graph_digest FROM flow.run WHERE run_id=$1)")
+        .bind(broken).execute(pool).await?;
+    let after = owner::start_yaml(
+        pool,
+        project,
+        "fourth",
+        source,
+        json!({"params":{"name":"fourth"}}),
+    )
+    .await?;
+    inputs.push((after, "fourth"));
+    driver.tick().await?;
+    driver.tick().await?;
+    for (run, key) in inputs {
+        let report = owner::inspect(pool, project, run).await?;
+        assert_eq!(report["status"], "success", "{report}");
+        assert_eq!(report["result"], json!({"v":key}));
+    }
+    assert_eq!(status(pool, broken).await?, "halted");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn deleted_owed_step_halts_only_that_run_after_owner_takeover() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-recovery-{}", Uuid::new_v4());
+    let damaged = owner::start_yaml(
+        pool,
+        &project,
+        "damaged",
+        "nodes: {wait: {step: ask, config: {question: Ready}}}\n",
+        json!({}),
+    )
+    .await?;
+    let healthy = owner::start_yaml(
+        pool,
+        &project,
+        "healthy",
+        "nodes: {work: {step: noop}}\n",
+        json!({}),
+    )
+    .await?;
+    let (mut first, shard) = owner_for(pool, damaged, "recovery-a").await?;
+    first.tick().await?;
+    let owed = sqlx::query(
+        "SELECT execution, firing, attempt FROM flow.step
+         WHERE run_id = $1 AND state = 'queued' ORDER BY firing LIMIT 1",
+    )
+    .bind(damaged)
+    .fetch_one(pool)
+    .await?;
+    let execution: i32 = owed.try_get("execution")?;
+    let firing: i64 = owed.try_get("firing")?;
+    let attempt: i32 = owed.try_get("attempt")?;
+    let removed = sqlx::query(
+        "DELETE FROM flow.step
+         WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
+    )
+    .bind(damaged)
+    .bind(execution)
+    .bind(firing)
+    .bind(attempt)
+    .execute(pool)
+    .await?;
+    assert_eq!(removed.rows_affected(), 1);
+    super::expire(pool, shard).await?;
+    let (mut second, _) = owner_for(pool, damaged, "recovery-b").await?;
+    second.tick().await?;
+    assert_eq!(status(pool, damaged).await?, "halted");
+    assert_eq!(status(pool, healthy).await?, "running");
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.step
+         WHERE run_id = $1 AND state IN ('queued', 'running')",
+    )
+    .bind(damaged)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(active, 0);
+    let requeued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox
+         WHERE run_id = $1 AND applied_at IS NULL",
+    )
+    .bind(damaged)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(requeued, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn corrupt_history_is_rejected_then_restored_history_is_valid() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-history-{}", Uuid::new_v4());
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "history",
+        "nodes: {work: {step: ask, config: {question: Ready}}}\n",
+        json!({}),
+    )
+    .await?;
+    let (mut first, shard) = owner_for(pool, run, "history-a").await?;
+    first.tick().await?;
+    let valid = owner::inspect(pool, &project, run).await?;
+    assert!(valid.get("history_error").is_none());
+    let original: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.record WHERE run_id = $1 ORDER BY first_seq LIMIT 1",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE flow.record SET body = set_byte(body, 0, get_byte(body, 0) # 1)
+         WHERE run_id = $1 AND first_seq = 0",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    let invalid = owner::inspect(pool, &project, run).await?;
+    assert_eq!(invalid["history_error"], "invalid_history");
+    assert!(
+        owner::compare_run(pool, &project, run, None, "nodes: {work: {step: noop}}")
+            .await
+            .is_err()
+    );
+    sqlx::query(
+        "UPDATE flow.record SET body = $2
+         WHERE run_id = $1 AND first_seq = 0",
+    )
+    .bind(run)
+    .bind(original)
+    .execute(pool)
+    .await?;
+    let restored = owner::inspect(pool, &project, run).await?;
+    assert!(restored.get("history_error").is_none());
+    super::expire(pool, shard).await?;
+    let (mut second, _) = owner_for(pool, run, "history-b").await?;
+    assert_eq!(second.tick().await?, 0);
+    assert_eq!(status(pool, run).await?, "running");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn lease_theft_and_expiry_require_a_fresh_owner() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-lease-{}", Uuid::new_v4());
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "lease",
+        "nodes: {work: {step: noop}}\n",
+        json!({}),
+    )
+    .await?;
+    let (mut first, shard) = owner_for(pool, run, "lease-a").await?;
+    sqlx::query(
+        "UPDATE flow.shard SET lease_no = lease_no + 1, lease_owner = 'theft',
+         lease_until = clock_timestamp() + interval '1 minute' WHERE shard = $1",
+    )
+    .bind(shard)
+    .execute(pool)
+    .await?;
+    assert_eq!(first.tick().await?, 0);
+    assert_eq!(status(pool, run).await?, "running");
+    super::expire(pool, shard).await?;
+    let (mut second, _) = owner_for(pool, run, "lease-b").await?;
+    assert!(second.tick().await? > 0);
+    assert!(second.tick().await? > 0);
+    assert_eq!(status(pool, run).await?, "success");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn owner_finishes_its_version_and_leaves_the_other_untouched() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-version-{}", Uuid::new_v4());
+    let v1 = owner::start_yaml(
+        pool,
+        &project,
+        "v1",
+        "nodes: {work: {step: noop}}\n",
+        json!({}),
+    )
+    .await?;
+    store::shard::provision(pool, 2).await?;
+    let v2 = runs::start_compiled(
+        pool,
+        &project,
+        "v2",
+        "nodes: {work: {step: noop}}\n",
+        &super::pack("{}"),
+        2,
+        "{}",
+        None,
+    )
+    .await?;
+    let versions: Vec<i32> = sqlx::query_scalar(
+        "SELECT engine_version FROM flow.run WHERE run_id = ANY($1) ORDER BY engine_version",
+    )
+    .bind(&[v1, v2][..])
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(versions, [1, 2]);
+    let (mut driver, _) = owner_for(pool, v1, "owner-v1").await?;
+    let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(v2)
+        .fetch_one(pool)
+        .await?;
+    assert!(!driver.claim(shard).await?);
+    driver.tick().await?;
+    driver.tick().await?;
+    assert_eq!(status(pool, v1).await?, "success");
+    assert_eq!(status(pool, v2).await?, "running");
+    assert_eq!(
+        owner::inspect(pool, &project, v2).await?["history_error"],
+        "unsupported_version"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn prior_execution_is_project_scoped_and_replayed_separately() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = "nodes:\n  first: {step: noop, next: {to: second, restart: true}}\n  second: {step: noop}\n";
+    let run = owner::start_yaml(pool, "restart-history", "start", source, json!({})).await?;
+    let (mut driver, _) = owner_for(pool, run, "restart-owner").await?;
+    for _ in 0..6 {
+        driver.tick().await?;
+        if status(pool, run).await? == "success" {
+            break;
+        }
+    }
+    let current = owner::inspect(pool, "restart-history", run).await?;
+    assert_eq!(current["status"], "success", "{current}");
+    assert_eq!(current["execution"], 1);
+    assert_eq!(current["outcomes"][0]["node"], "second");
+    let prior = owner::inspect_execution(pool, "restart-history", run, Some(0)).await?;
+    assert_eq!(prior["current_execution"], 1);
+    assert_eq!(prior["execution"], 0);
+    assert_eq!(prior["outcomes"][0]["node"], "first");
+    assert_eq!(prior["executions"][0]["records"], prior["next_seq"]);
+    assert_eq!(prior["executions"][1]["records"], current["next_seq"]);
+    assert!(
+        owner::inspect_execution(pool, "other", run, Some(0))
+            .await
+            .is_err()
+    );
+    assert!(
+        owner::inspect_execution(pool, "restart-history", run, Some(2))
+            .await
+            .is_err()
+    );
+    Ok(())
+}

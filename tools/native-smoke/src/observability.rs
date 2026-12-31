@@ -523,15 +523,32 @@ fn quote_plus(text: &str) -> String {
         .collect()
 }
 
-fn contains(value: &Value, needle: &str) -> bool {
-    match value {
-        Value::String(text) => text.contains(needle),
-        Value::Array(items) => items.iter().any(|item| contains(item, needle)),
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, item)| key.contains(needle) || contains(item, needle)),
-        _ => false,
+fn contains(value: &Value, needle: &str) -> Result<bool, String> {
+    let mut pending = vec![(value, 0usize)];
+    let mut remaining = 99_999usize;
+    while let Some((node, depth)) = pending.pop() {
+        let count = match node {
+            Value::String(text) if text.contains(needle) => return Ok(true),
+            Value::Array(items) => items.len(),
+            Value::Object(map) => map.len(),
+            _ => continue,
+        };
+        if count > remaining || (depth >= 64 && count > 0) {
+            return Err("response exceeds traversal limits".into());
+        }
+        remaining -= count;
+        match node {
+            Value::Array(items) => pending.extend(items.iter().map(|v| (v, depth + 1))),
+            Value::Object(map) => {
+                if map.keys().any(|k| k.contains(needle)) {
+                    return Ok(true);
+                }
+                pending.extend(map.values().map(|v| (v, depth + 1)));
+            }
+            _ => {}
+        }
     }
+    Ok(false)
 }
 
 fn truthy(value: Option<&Value>) -> bool {
@@ -553,7 +570,7 @@ fn seed_and_verify(client: &Client, smoke: &SmokeRun) -> Result<(), String> {
     let reads = smoke.reads();
     reads.iter().try_for_each(|(path, marker)| {
         request(client, path).and_then(|value| {
-            if contains(&value, marker) {
+            if contains(&value, marker)? {
                 Ok(())
             } else {
                 Err(format!(
@@ -581,25 +598,53 @@ fn verify_trace_shapes(client: &Client, smoke: &SmokeRun) -> Result<(), String> 
         &format!("/api/observability/traces/{}/light", smoke.trace),
     )?;
     let light_fields = [
-        "traceId", "spanId", "name", "spanType", "isEvent", "startedAt",
-        "parentSpanId", "endedAt", "error", "status", "entityType", "entityId",
-        "entityName", "threadId", "resourceId", "inputPreview", "outputPreview",
-        "errorPreview", "createdAt", "updatedAt",
+        "traceId",
+        "spanId",
+        "name",
+        "spanType",
+        "isEvent",
+        "startedAt",
+        "parentSpanId",
+        "endedAt",
+        "error",
+        "status",
+        "entityType",
+        "entityId",
+        "entityName",
+        "threadId",
+        "resourceId",
+        "inputPreview",
+        "outputPreview",
+        "errorPreview",
+        "createdAt",
+        "updatedAt",
     ];
-    let spans = light.get("spans").and_then(Value::as_array)
+    let spans = light
+        .get("spans")
+        .and_then(Value::as_array)
         .ok_or("light trace response is missing spans")?;
-    if spans.iter().any(|span| span.as_object().is_none_or(|fields|
-        fields.keys().any(|key| !light_fields.contains(&key.as_str()))
-            || !fields.contains_key("status")
-            || fields.get("error") != Some(&Value::Null)
-    )) {
+    if spans.iter().any(|span| {
+        span.as_object().is_none_or(|fields| {
+            fields
+                .keys()
+                .any(|key| !light_fields.contains(&key.as_str()))
+                || !fields.contains_key("status")
+                || fields.get("error") != Some(&Value::Null)
+        })
+    }) {
         return Err("light trace does not match the declared span schema".to_owned());
     }
 
-    let branch = request(client, &format!(
-        "/api/observability/traces/{}/branches/{}", smoke.trace, smoke.span
-    ))?;
-    let branch_spans = branch.get("spans").and_then(Value::as_array)
+    let branch = request(
+        client,
+        &format!(
+            "/api/observability/traces/{}/branches/{}",
+            smoke.trace, smoke.span
+        ),
+    )?;
+    let branch_spans = branch
+        .get("spans")
+        .and_then(Value::as_array)
         .ok_or("branch response is missing spans")?;
     if branch_spans.iter().any(|span| span.get("status").is_some()) {
         return Err("branch spans contain undeclared status fields".to_owned());
@@ -608,9 +653,13 @@ fn verify_trace_shapes(client: &Client, smoke: &SmokeRun) -> Result<(), String> 
         return Err("branch response is missing the seeded span".to_owned());
     }
 
-    let span = request(client, &format!(
-        "/api/observability/traces/{}/spans/{}", smoke.trace, smoke.span
-    ))?;
+    let span = request(
+        client,
+        &format!(
+            "/api/observability/traces/{}/spans/{}",
+            smoke.trace, smoke.span
+        ),
+    )?;
     if span.get("span").and_then(Value::as_object).is_none()
         || span["span"].get("status").is_some()
         || span["span"]["input"]["input"] != smoke.prefix
@@ -729,7 +778,7 @@ fn verify_foreign_isolation(client: &Client, smoke: &SmokeRun) -> Result<(), Str
         client,
         &format!("/api/observability/metrics?name={}-foreign", smoke.prefix),
     )?;
-    if contains(&foreign, &smoke.foreign_id) {
+    if contains(&foreign, &smoke.foreign_id)? {
         return Err("non-local seeded metric leaked into local observability results".to_string());
     }
     Ok(())

@@ -24,6 +24,7 @@ async fn request(
     let builder = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost");
     let request = if let Some(value) = json_body {
         builder

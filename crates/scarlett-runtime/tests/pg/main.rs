@@ -10,6 +10,7 @@ mod factory_dispatch_loop;
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]
 mod factory_schema;
+mod formal_invariants;
 mod funded_controller_spend;
 mod memory_settings;
 mod notification_receipt;
@@ -29,6 +30,7 @@ mod work_item_attempt_archive;
 mod work_item_funding;
 mod work_item_lineage;
 mod workflow_delete;
+mod workflow_engine;
 mod workflow_execution_lease;
 mod workflow_full_run;
 mod workflow_history_import;

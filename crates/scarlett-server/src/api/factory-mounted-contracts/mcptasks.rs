@@ -207,6 +207,7 @@ async fn mounted_mcp_task_find_input_and_cancel_validate_before_missing_server_l
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri(cancel_path)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
         .body(axum::body::Body::from("not json"))?;

@@ -224,46 +224,39 @@ fn empty_schema() -> Value {
 }
 
 fn builder_tools() -> Vec<Value> {
-    let object = json!({"type":"object"});
     vec![
         tool(
             "list-available-agents",
-            "Returns the agents currently registered on the Scarlett instance. The agent ids returned here are the only valid values you can put in `{ type: \"agent\", agentId }` graph entries. `outputShape` describes the default text output; an entry-level `outputSchema` replaces that default with structured output.",
+            "List registered Scarlett agents and their default output shapes for discovery only. Stored workflows cannot invoke agents.",
             json!({}),
             &[],
             json!({"type":"object","properties":{"agents":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"outputShape":{"type":"string"}},"required":["id","outputShape"],"additionalProperties":false}}},"required":["agents"],"additionalProperties":false}),
         ),
         tool(
             "list-available-classifiers",
-            "Returns configured classifiers registered on the Scarlett instance. The ids returned here are the only valid values for `{ type: \"classifier\", classifierId }` entries. Each row includes question metadata and stable output paths for routing with conditional entries.",
+            "List configured Scarlett classifiers for discovery only. Stored workflows cannot invoke classifiers.",
             json!({}),
             &[],
             json!({"type":"object","properties":{"classifiers":{"type":"array","items":{"type":"object"}}},"required":["classifiers"]}),
         ),
         tool(
             "list-available-tools",
-            "Returns the tools currently registered on the Scarlett instance. The tool ids returned here are the only valid values you can put in `{ type: \"tool\", toolId }` graph entries. Each row includes `inputSchema` and `outputSchema` as JSON Schema — read them to know what fields the tool accepts and emits; never invent field names.",
+            "List registered Scarlett tools and their input and output schemas for discovery only. Stored workflows cannot invoke tools.",
             json!({}),
             &[],
             json!({"type":"object","properties":{"tools":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"inputSchema":{},"outputSchema":{}},"required":["id"],"additionalProperties":false}}},"required":["tools"],"additionalProperties":false}),
         ),
         tool(
             "list-available-workflows",
-            "Returns the workflows currently registered on the Scarlett instance (both code-defined and dynamic). The ids returned here are the only valid values you can put in `{ type: \"workflow\", workflowId }` graph entries. Each row includes `inputSchema` and `outputSchema` as JSON Schema — read them to know what shape the nested workflow expects and produces; never invent field names.",
+            "List registered Scarlett workflows and their input and output schemas for discovery only. Stored workflows cannot invoke other workflows.",
             json!({}),
             &[],
             json!({"type":"object","properties":{"workflows":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"inputSchema":{},"outputSchema":{}},"required":["id"],"additionalProperties":false}}},"required":["workflows"],"additionalProperties":false}),
         ),
         tool(
             "save-workflow",
-            "Persist a Dynamic Workflow definition and live-register it on the running Scarlett instance. Supports all ten persisted graph families: agent, tool, mapping, nested workflow, parallel, foreach, sleep, sleepUntil, conditional, and loop. Conditional and loop entries require declarative predicates; JS closures cannot round-trip through storage. After this returns, the workflow is immediately runnable. Call it exactly once with the complete definition; there is no incremental save API.",
-            json!({
-                "id":{"type":"string","minLength":1}, "description":{"type":"string"},
-                "metadata":object, "inputSchema":object, "outputSchema":object,
-                "requestContextSchema":object, "stateSchema":object,
-                "graph":{"type":"array","items":object},
-                "schedule":{"oneOf":[object,{"type":"array","items":object}]}
-            }),
+            "Save one complete Dynamic Workflow with top-level mapping, sleep, sleepUntil, or parallel entries. Parallel steps must be sleep or sleepUntil timers. Only a response with ok=true and the requested id confirms persistence.",
+            super::super::factory_scarlett_api_builder::planning::definition_properties(),
             &["id", "inputSchema", "outputSchema", "graph"],
             json!({"type":"object","properties":{"ok":{"type":"boolean"},"id":{"type":"string"}}}),
         ),
@@ -273,6 +266,10 @@ fn builder_tools() -> Vec<Value> {
 pub(super) fn registry() -> Value {
     let mut agents = Map::new();
     let mut tools = Map::new();
+    let builder_instructions = format!(
+        "# Persisted workflow authoring contract\n\n{}\n\nIf the request cannot be represented, explain why and ask for a supported revision without saving. Otherwise call save-workflow exactly once with the complete definition. Do not claim success unless the response confirms ok=true and the requested id.",
+        super::super::factory_scarlett_api_builder::planning::SCARLETT_WORKFLOW_CONTRACT
+    );
     for (id, name, description, instructions, skills_format, definitions) in [
         (
             "code-agent",
@@ -286,7 +283,7 @@ pub(super) fn registry() -> Value {
             "workflow-builder",
             "Workflow Builder",
             "Turns plain-language workflow descriptions into runnable, persisted workflow definitions.",
-            "# Persisted workflow authoring contract\n\nA persisted workflow is a JSON-safe static graph. The supported entry types are agent, tool, classifier, mapping, nested workflow, parallel, foreach, sleep, sleepUntil, declarative conditional, and declarative loop. Closure mappings, function predicates, callbacks, and arbitrary executable functions are unsupported.\n\nEvery adjacent step must compose exactly: the previous output shape must satisfy the next input schema. Agent inputs are always { prompt: string }. Insert a mapping step whenever shapes differ; never rely on implicit coercion. A mapping's output keys are the top-level keys of its JSON-encoded mapConfig. Persisted mappings only select, rename, template, or provide constant values.\n\nDiscover registered agents, classifiers, tools, and workflows before authoring. Read their schemas; do not invent IDs or fields. Validate the complete graph against every adjacent schema, then call save-workflow exactly once with the complete definition. Confirm persistence succeeded before claiming the workflow is runnable.",
+            builder_instructions.as_str(),
             "native-v2",
             builder_tools(),
         ),

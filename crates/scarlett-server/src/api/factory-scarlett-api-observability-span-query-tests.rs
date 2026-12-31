@@ -182,6 +182,7 @@ async fn post(
         .method("POST")
         .uri("/api/observability/spans/query")
         .header("host", host)
+        .header("origin", "http://localhost:4111")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let res = router.clone().oneshot(req).await?;
