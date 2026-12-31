@@ -28,7 +28,7 @@ pub struct Message {
     pub body: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub origin: String,
     pub body: String,
