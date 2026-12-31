@@ -17,6 +17,7 @@ async fn get(router: &Router, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
         .method(Method::GET)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .body(Body::empty())?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
@@ -26,6 +27,7 @@ async fn post(router: &Router, path: &str, body: Value) -> Result<Response, Box<
     let request = Request::builder()
         .method(Method::POST)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

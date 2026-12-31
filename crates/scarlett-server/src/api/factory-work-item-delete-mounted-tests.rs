@@ -69,6 +69,7 @@ async fn delete(router: &Router, card: &str) -> TestResult<(StatusCode, Value)> 
     let request = Request::builder()
         .method(Method::DELETE)
         .uri(format!("/web/factory/work-items/{card}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;

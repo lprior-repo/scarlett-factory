@@ -219,15 +219,22 @@ fn atomic_symlink(_target: &str, _tmp_link: &Path, _dst_link: &Path) -> io::Resu
 fn chmod_stage_tree(root: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        let meta = fs::symlink_metadata(root)?;
-        if meta.file_type().is_dir() {
-            fs::set_permissions(root, fs::Permissions::from_mode(0o755))?;
-            for entry in fs::read_dir(root)? {
-                let entry = entry?;
-                chmod_stage_tree(&entry.path())?;
+        let mut stack = vec![(root.to_owned(), 0usize)];
+        let mut entries = 0usize;
+        while let Some((path, depth)) = stack.pop() {
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+                for entry in fs::read_dir(path)? {
+                    if entries >= 100_000 || depth >= 64 {
+                        return Err(io::Error::other("stage tree exceeds traversal limits"));
+                    }
+                    entries += 1;
+                    stack.push((entry?.path(), depth + 1));
+                }
+            } else if meta.is_file() {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
             }
-        } else if meta.file_type().is_file() {
-            fs::set_permissions(root, fs::Permissions::from_mode(0o644))?;
         }
         Ok(())
     }

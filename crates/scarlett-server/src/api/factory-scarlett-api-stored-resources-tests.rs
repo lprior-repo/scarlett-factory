@@ -22,6 +22,7 @@ async fn send(
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost");
     let body = match body {
         Some(value) => {
@@ -677,6 +678,7 @@ async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestRe
         let request = Request::builder()
             .method(Method::PATCH)
             .uri(patch_path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"instructions":"after rollback"}"#));
@@ -717,6 +719,7 @@ async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestRe
         let request = Request::builder()
             .method(Method::PATCH)
             .uri(patch_path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"instructions":"after delete"}"#));

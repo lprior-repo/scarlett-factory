@@ -64,7 +64,7 @@ pub(super) fn lower(nodes: &mut Fields) -> Result<BTreeMap<String, String>, Stri
     for (name, node) in nodes.iter_mut() {
         for key in ["next", "select", "parallel", "tiers"] {
             if let Some(route) = node.get_mut(key) {
-                redirect(route, &mut plans, &private, true)
+                redirect(route, &mut plans, &private, true, MAX_ROUTE_DEPTH)
                     .map_err(|message| format!("{name}: {message}"))?;
             }
         }
@@ -72,7 +72,7 @@ pub(super) fn lower(nodes: &mut Fields) -> Result<BTreeMap<String, String>, Stri
             .get_mut("for_each")
             .and_then(|each| each.get_mut("until"))
         {
-            redirect(until, &mut plans, &private, false)
+            redirect(until, &mut plans, &private, false, MAX_ROUTE_DEPTH)
                 .map_err(|message| format!("{name}: {message}"))?;
         }
     }
@@ -93,12 +93,16 @@ pub(super) fn lower(nodes: &mut Fields) -> Result<BTreeMap<String, String>, Stri
         .collect())
 }
 
+const MAX_ROUTE_DEPTH: usize = 64;
+
 fn redirect(
     value: &mut Value,
     plans: &mut BTreeMap<String, Plan>,
     private: &BTreeSet<String>,
     ordinary: bool,
+    remaining: usize,
 ) -> Result<(), &'static str> {
+    let next = remaining.checked_sub(1).ok_or("route nesting too deep")?;
     match value {
         Value::String(target) => {
             if private.contains(target) {
@@ -111,7 +115,7 @@ fn redirect(
         }
         Value::Array(entries) => {
             for entry in entries {
-                redirect(entry, plans, private, ordinary)?;
+                redirect(entry, plans, private, ordinary, next)?;
             }
         }
         Value::Object(fields) => {
@@ -121,7 +125,7 @@ fn redirect(
                     .any(|key| fields.get(*key).and_then(Value::as_bool) == Some(true));
             for key in ["to", "select", "tiers", "arms", "next"] {
                 if let Some(route) = fields.get_mut(key) {
-                    redirect(route, plans, private, ordinary)?;
+                    redirect(route, plans, private, ordinary, next)?;
                 }
             }
         }
@@ -193,7 +197,7 @@ fn expand(
     let mut bindings = Bindings::default();
     for key in ["run", "step", "config"] {
         if let Some(value) = body.get_mut(key) {
-            bindings.render(value);
+            bindings.render(value, MAX_ROUTE_DEPTH)?;
         }
     }
     if let Some(Value::String(condition)) = body.get_mut("if") {
@@ -299,21 +303,23 @@ struct Bindings {
 }
 
 impl Bindings {
-    fn render(&mut self, value: &mut Value) {
+    fn render(&mut self, value: &mut Value, remaining: usize) -> Result<(), &'static str> {
+        let next = remaining.checked_sub(1).ok_or("binding nesting too deep")?;
         match value {
             Value::String(text) if text.contains("${{") => self.rewrite(text, false, false),
             Value::Array(items) => {
                 for item in items {
-                    self.render(item);
+                    self.render(item, next)?;
                 }
             }
             Value::Object(fields) if !(fields.len() == 1 && fields.contains_key("$secret")) => {
                 for item in fields.values_mut() {
-                    self.render(item);
+                    self.render(item, next)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn rewrite(&mut self, text: &mut String, raw: bool, seed: bool) {

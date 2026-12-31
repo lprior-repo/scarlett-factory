@@ -23,6 +23,7 @@ async fn send(app: &Router, method: Method, path: &str) -> Result<Response, Box<
     let request = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .body(Body::from("{}"))?;
     Ok(app.clone().oneshot(request).await?)

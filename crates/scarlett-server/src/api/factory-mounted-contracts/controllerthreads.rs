@@ -386,6 +386,7 @@ async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
         .uri(format!(
             "/api/agent-controller/code/sessions/{project}/stream"
         ))
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .body(Body::empty())?;
     let stream = timeout(Duration::from_secs(5), catalog_router(&fx).oneshot(request)).await??;

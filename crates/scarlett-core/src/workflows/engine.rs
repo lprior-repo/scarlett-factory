@@ -162,7 +162,7 @@ pub fn fingerprint(definition: &Value) -> Result<String, String> {
         "requestContextSchema",
     ] {
         if let Some(value) = definition.get(field) {
-            selected.insert(field, canonical(value));
+            selected.insert(field, canonical(value, MAX_CANONICAL_DEPTH)?);
         }
     }
     selected.insert("engine", Value::String(ENGINE_VERSION.to_owned()));
@@ -170,22 +170,33 @@ pub fn fingerprint(definition: &Value) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn canonical(value: &Value) -> Value {
-    match value {
+const MAX_CANONICAL_DEPTH: usize = 128;
+fn canonical(value: &Value, remaining: usize) -> Result<Value, String> {
+    let next = || {
+        remaining
+            .checked_sub(1)
+            .ok_or_else(|| "workflow nesting exceeds 128 levels".to_owned())
+    };
+    Ok(match value {
         Value::Object(object) => {
             let mut sorted = serde_json::Map::new();
             let mut keys = object.keys().collect::<Vec<_>>();
             keys.sort();
             for key in keys {
                 if let Some(value) = object.get(key) {
-                    sorted.insert(key.clone(), canonical(value));
+                    sorted.insert(key.clone(), canonical(value, next()?)?);
                 }
             }
             Value::Object(sorted)
         }
-        Value::Array(values) => Value::Array(values.iter().map(canonical).collect()),
+        Value::Array(values) => Value::Array(
+            values
+                .iter()
+                .map(|v| canonical(v, next()?))
+                .collect::<Result<_, _>>()?,
+        ),
         _ => value.clone(),
-    }
+    })
 }
 
 #[cfg(test)]

@@ -222,6 +222,7 @@ mod tests {
         ] {
             let request = Request::builder()
                 .uri(format!("/web/github/subscriptions?{query}"))
+                .header("origin", "http://localhost")
                 .header("host", "localhost")
                 .body(axum::body::Body::empty())?;
             let response = tower::ServiceExt::oneshot(router.clone(), request).await?;

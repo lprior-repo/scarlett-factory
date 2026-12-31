@@ -25,6 +25,7 @@ async fn status(
     let request = Request::builder()
         .method(method)
         .uri(format!("/web/factory/projects/{PROJECT}/attention{suffix}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     Ok(router.clone().oneshot(request).await?.status())
@@ -38,6 +39,7 @@ async fn send(
     let request = Request::builder()
         .method(method)
         .uri(format!("/web/factory/projects/{PROJECT}/attention{suffix}"))
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;

@@ -12,19 +12,28 @@ pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
     }
 }
 
-fn owned_value(value: &Value) -> Value {
-    match value {
-        Value::Null => Value::Null,
-        Value::Bool(flag) => Value::Bool(*flag),
-        Value::Number(number) => owned_number(number),
-        Value::String(text) => Value::String(text.to_owned()),
-        Value::Array(items) => Value::Array(items.iter().map(owned_value).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| (key.to_owned(), owned_value(value)))
-                .collect(),
-        ),
+pub(super) fn owned_value(value: &Value) -> Value {
+    let mut result = Value::Null;
+    let mut stack = vec![(value, &mut result)];
+    while let Some((src, dest)) = stack.pop() {
+        match src {
+            Value::Number(n) => *dest = owned_number(n),
+            Value::Array(items) => {
+                *dest = Value::Array(vec![Value::Null; items.len()]);
+                if let Value::Array(out) = dest {
+                    stack.extend(items.iter().zip(out));
+                }
+            }
+            Value::Object(fields) => {
+                *dest = Value::Object(fields.keys().map(|k| (k.to_owned(), Value::Null)).collect());
+                if let Value::Object(out) = dest {
+                    stack.extend(fields.values().zip(out.values_mut()));
+                }
+            }
+            _ => *dest = src.clone(),
+        }
     }
+    result
 }
 
 fn owned_number(number: &Number) -> Value {
@@ -320,24 +329,28 @@ pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String
 }
 
 pub(crate) fn exact_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Null, Value::Null) => true,
-        (Value::Bool(left), Value::Bool(right)) => left == right,
-        (Value::String(left), Value::String(right)) => left == right,
-        (Value::Number(left), Value::Number(right)) => exact_number_equal(left, right),
-        (Value::Array(left), Value::Array(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(a, b)| exact_equal(a, b))
+    let mut stack = vec![(a, b)];
+    while let Some(pair) = stack.pop() {
+        match pair {
+            (Value::Null, Value::Null) => {}
+            (Value::Bool(a), Value::Bool(b)) if a == b => {}
+            (Value::String(a), Value::String(b)) if a == b => {}
+            (Value::Number(a), Value::Number(b)) if exact_number_equal(a, b) => {}
+            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+                stack.extend(a.iter().zip(b))
+            }
+            (Value::Object(a), Value::Object(b)) if a.len() == b.len() => {
+                for (key, value) in a {
+                    let Some(other) = b.get(key) else {
+                        return false;
+                    };
+                    stack.push((value, other));
+                }
+            }
+            _ => return false,
         }
-        (Value::Object(left), Value::Object(right)) => {
-            left.len() == right.len()
-                && left.iter().all(|(key, value)| {
-                    right
-                        .get(key)
-                        .is_some_and(|other| exact_equal(value, other))
-                })
-        }
-        _ => false,
     }
+    true
 }
 
 fn exact_number_equal(left: &Number, right: &Number) -> bool {

@@ -215,6 +215,7 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
     let upload = Request::builder()
         .method(Method::POST)
         .uri("/web/voice/transcribe")
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "audio/wav")
         .body(Body::from(AUDIO))?;

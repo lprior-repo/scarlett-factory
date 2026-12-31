@@ -30,13 +30,16 @@ fn is_present(value: &Value) -> bool {
 }
 
 fn metadata_path_segments(key_path: &str) -> Result<Vec<&str>, UnsafeMetadataPath> {
+    const MAX_PATH_DEPTH: usize = 128;
     let segments: Vec<&str> = key_path
         .split('.')
         .filter(|segment| !segment.is_empty())
+        .take(MAX_PATH_DEPTH + 1)
         .collect();
-    if segments
-        .iter()
-        .any(|segment| UNSAFE_PATH_SEGMENTS.contains(segment))
+    if segments.len() > MAX_PATH_DEPTH
+        || segments
+            .iter()
+            .any(|segment| UNSAFE_PATH_SEGMENTS.contains(segment))
     {
         return Err(UnsafeMetadataPath {
             key_path: key_path.to_owned(),
@@ -46,23 +49,23 @@ fn metadata_path_segments(key_path: &str) -> Result<Vec<&str>, UnsafeMetadataPat
 }
 
 fn set_at_path(map: &mut Map<String, Value>, segments: &[&str], value: Value) {
-    match segments {
-        [] => {}
-        [last] => {
-            map.insert((*last).to_owned(), value);
+    let Some((last, parents)) = segments.split_last() else {
+        return;
+    };
+    let mut current = map;
+    for key in parents {
+        let child = current
+            .entry((*key).to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !child.is_object() {
+            *child = Value::Object(Map::new());
         }
-        [first, rest @ ..] => {
-            let child = map
-                .entry((*first).to_owned())
-                .or_insert_with(|| Value::Object(Map::new()));
-            if !child.is_object() {
-                *child = Value::Object(Map::new());
-            }
-            if let Value::Object(child_map) = child {
-                set_at_path(child_map, rest, value);
-            }
-        }
+        let Value::Object(next) = child else {
+            return;
+        };
+        current = next;
     }
+    current.insert((*last).to_owned(), value);
 }
 
 pub fn build_thread_metadata_from_extracted_values(
@@ -194,6 +197,7 @@ pub fn last_observed_message_cursor(
 }
 
 pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
+    let time = time_clip(time);
     if !time.is_finite() {
         return None;
     }
@@ -207,7 +211,7 @@ pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     let year_text = if (0..=9999).contains(&year) {
         format!("{year:04}")
     } else if year < 0 {
-        format!("-{:06}", -year)
+        format!("-{:06}", year.unsigned_abs())
     } else {
         format!("+{year:06}")
     };

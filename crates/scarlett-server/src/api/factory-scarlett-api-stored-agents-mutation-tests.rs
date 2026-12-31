@@ -86,6 +86,10 @@ impl Mounted {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let client = Client::builder()
+            .default_headers(axum::http::HeaderMap::from_iter([(
+                axum::http::header::ORIGIN,
+                axum::http::HeaderValue::from_str(&origin)?,
+            )]))
             .no_proxy()
             .timeout(Duration::from_secs(15))
             .build()?;

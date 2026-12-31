@@ -138,11 +138,21 @@ async fn check_output(
 }
 
 fn log_tail(path: &Path) -> String {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let start = bytes.len().saturating_sub(LOG_TAIL_BYTES);
-            String::from_utf8_lossy(&bytes[start..]).into_owned()
-        }
-        Err(_) => String::new(),
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let Ok(len) = file.seek(SeekFrom::End(0)) else {
+        return String::new();
+    };
+    let limit = LOG_TAIL_BYTES as u64;
+    let mut bytes = Vec::new();
+    if file
+        .seek(SeekFrom::Start(len.saturating_sub(limit)))
+        .is_err()
+        || file.take(limit).read_to_end(&mut bytes).is_err()
+    {
+        return String::new();
     }
+    String::from_utf8_lossy(&bytes).into_owned()
 }

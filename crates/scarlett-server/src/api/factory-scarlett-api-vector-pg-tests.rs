@@ -55,6 +55,7 @@ async fn request(
     let builder = Request::builder()
         .method(method)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost");
     let request = match body {
         Some(value) => builder

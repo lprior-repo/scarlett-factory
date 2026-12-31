@@ -2,10 +2,12 @@ use indexmap::IndexMap;
 
 use crate::pg::js_value::{JsStr, JsValue};
 
+const MAX_JSON_DEPTH: usize = 128;
+
 pub fn parse_js(text: &str) -> Option<JsValue> {
     let mut parser = Parser { src: text, pos: 0 };
     parser.skip_ws();
-    let value = parser.value()?;
+    let value = parser.value(MAX_JSON_DEPTH)?;
     parser.skip_ws();
     (parser.pos == text.len()).then_some(value)
 }
@@ -35,10 +37,10 @@ impl Parser<'_> {
         }
     }
 
-    fn value(&mut self) -> Option<JsValue> {
+    fn value(&mut self, remaining: usize) -> Option<JsValue> {
         match self.peek()? {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' => self.object(remaining.checked_sub(1)?),
+            b'[' => self.array(remaining.checked_sub(1)?),
             b'"' => self.string().map(JsValue::Str),
             b't' => self.literal("true", JsValue::Bool(true)),
             b'f' => self.literal("false", JsValue::Bool(false)),
@@ -131,7 +133,7 @@ impl Parser<'_> {
         u16::from_str_radix(digits, 16).ok()
     }
 
-    fn array(&mut self) -> Option<JsValue> {
+    fn array(&mut self, remaining: usize) -> Option<JsValue> {
         self.pos += 1;
         let mut items = Vec::new();
         self.skip_ws();
@@ -140,7 +142,7 @@ impl Parser<'_> {
         }
         loop {
             self.skip_ws();
-            items.push(self.value()?);
+            items.push(self.value(remaining)?);
             self.skip_ws();
             if self.eat(b']') {
                 return Some(JsValue::Array(items));
@@ -151,7 +153,7 @@ impl Parser<'_> {
         }
     }
 
-    fn object(&mut self) -> Option<JsValue> {
+    fn object(&mut self, remaining: usize) -> Option<JsValue> {
         self.pos += 1;
         let mut entries = IndexMap::new();
         self.skip_ws();
@@ -169,7 +171,7 @@ impl Parser<'_> {
                 return None;
             }
             self.skip_ws();
-            entries.insert(key, self.value()?);
+            entries.insert(key, self.value(remaining)?);
             self.skip_ws();
             if self.eat(b'}') {
                 return Some(JsValue::Object(entries));
@@ -185,6 +187,13 @@ impl Parser<'_> {
 mod tests {
     use super::parse_js;
     use crate::pg::js_value::JsValue;
+
+    #[test]
+    fn mixed_containers_share_one_depth_budget() {
+        let nested = |depth| format!("{}0{}", "[{\"a\":".repeat(depth), "}]".repeat(depth));
+        assert!(parse_js(&nested(64)).is_some());
+        assert!(parse_js(&nested(65)).is_none());
+    }
 
     #[test]
     fn accepts_leading_zeroes_in_fraction_and_exponent() -> Result<(), String> {

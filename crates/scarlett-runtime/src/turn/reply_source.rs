@@ -6,6 +6,20 @@ use crate::turn::responses_stream::StreamReducer;
 use crate::turn::step_observer::StepObserver;
 use crate::turn::{FactoryError, turn_wire::WireKind};
 
+const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
+
+fn append_chunk(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<(), FactoryError> {
+    if buffer
+        .len()
+        .checked_add(chunk.len())
+        .is_none_or(|n| n > MAX_REPLY_BYTES)
+    {
+        return Err(FactoryError::new("provider reply exceeds 16 MiB"));
+    }
+    buffer.extend_from_slice(chunk);
+    Ok(())
+}
+
 /// One provider call read as a stream and reduced to its final body.
 pub struct Streamed<'a, S, O> {
     pub kind: WireKind,
@@ -23,7 +37,7 @@ where
         if !(200..300).contains(&status) {
             let mut bytes = Vec::new();
             while let Some(chunk) = body.next().await {
-                bytes.extend_from_slice(&chunk?);
+                append_chunk(&mut bytes, &chunk?)?;
             }
             let body = serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
@@ -37,7 +51,7 @@ where
         let mut raw = Vec::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
-            raw.extend_from_slice(&chunk);
+            append_chunk(&mut raw, &chunk)?;
             reducer.push(&chunk, self.observer)?;
         }
         Ok(ProviderReply {
@@ -50,6 +64,15 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reply_limit_rejects_before_mutation() {
+        let mut bytes = vec![0; super::MAX_REPLY_BYTES - 1];
+        assert!(super::append_chunk(&mut bytes, &[1]).is_ok());
+        assert!(super::append_chunk(&mut bytes, &[2]).is_err());
+        assert_eq!(bytes.len(), super::MAX_REPLY_BYTES);
+        assert_eq!(bytes.last(), Some(&1));
+    }
+
     use std::sync::Mutex;
 
     use bytes::Bytes;

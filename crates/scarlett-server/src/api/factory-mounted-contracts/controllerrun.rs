@@ -225,6 +225,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
         .uri(format!(
             "/api/agent-controller/code/sessions/{session_id}/stream"
         ))
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .body(Body::empty())?;
     let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
@@ -265,6 +266,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
             .uri(format!(
                 "/api/agent-controller/code/sessions/{session_id}/stream?approvalInstance=true"
             ))
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .body(Body::empty())?;
         let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;

@@ -113,6 +113,7 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
             .oneshot(
                 Request::builder()
                     .uri(format!("/web/factory/projects/{PROJECT}/run-queue"))
+                    .header("origin", "http://localhost")
                     .header("host", "localhost")
                     .body(Body::empty())?,
             )

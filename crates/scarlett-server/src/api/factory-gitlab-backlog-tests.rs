@@ -119,6 +119,7 @@ async fn create_project(storage: &ProjectReads, name: &str) -> TestResult<String
         .oneshot(
             axum::http::Request::post("/web/factory/projects")
                 .header("host", "localhost")
+                .header("origin", "http://localhost")
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(json!({"name":name}).to_string()))?,
         )

@@ -29,6 +29,7 @@ async fn post(
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;

@@ -1,3 +1,4 @@
+use super::eval::owned_value as duplicate_value;
 use regex::Regex;
 use serde_json::Value;
 
@@ -135,35 +136,6 @@ pub(crate) fn call(
     Ok(value)
 }
 
-fn duplicate_value(value: &Value) -> Value {
-    match value {
-        Value::Null => Value::Null,
-        Value::Bool(flag) => Value::Bool(*flag),
-        Value::Number(number) => {
-            if let Some(value) = number.as_i64() {
-                Value::Number(value.into())
-            } else if let Some(value) = number.as_u64() {
-                Value::Number(value.into())
-            } else if let Ok(parsed) = number.to_string().parse::<serde_json::Number>() {
-                Value::Number(parsed)
-            } else {
-                number
-                    .as_f64()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .unwrap_or(Value::Null)
-            }
-        }
-        Value::String(text) => Value::String(text.to_owned()),
-        Value::Array(items) => Value::Array(items.iter().map(duplicate_value).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| (key.to_owned(), duplicate_value(value)))
-                .collect(),
-        ),
-    }
-}
-
 fn arg(args: &[Value], index: usize) -> Result<&Value, String> {
     args.get(index)
         .ok_or_else(|| "missing builtin argument".to_string())
@@ -234,7 +206,9 @@ fn normalize(value: &Value) -> Result<String, String> {
 
 fn get(value: &Value, key: &Value) -> Result<Value, String> {
     match (value, key) {
-        (Value::Object(map), Value::String(k)) => Ok(map.get(k).map(duplicate_value).unwrap_or(Value::Null)),
+        (Value::Object(map), Value::String(k)) => {
+            Ok(map.get(k).map(duplicate_value).unwrap_or(Value::Null))
+        }
         (Value::Array(items), Value::Number(n)) => Ok(n
             .as_u64()
             .and_then(|i| items.get(usize::try_from(i).ok()?))
@@ -344,7 +318,9 @@ fn compare_sort_key_cached(
         (Value::String(a), Value::String(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_)) => {
-            left_serialized.unwrap_or_default().cmp(right_serialized.unwrap_or_default())
+            left_serialized
+                .unwrap_or_default()
+                .cmp(right_serialized.unwrap_or_default())
         }
         _ => stringify(left)
             .unwrap_or_default()
@@ -394,7 +370,12 @@ fn pluck(value: &Value, field: &Value) -> Result<Value, String> {
         let object = item
             .as_object()
             .ok_or_else(|| "pluck expects list items to be objects".to_string())?;
-        out.push(object.get(field).map(duplicate_value).unwrap_or(Value::Null));
+        out.push(
+            object
+                .get(field)
+                .map(duplicate_value)
+                .unwrap_or(Value::Null),
+        );
     }
     bounded(&out)?;
     Ok(Value::Array(out))

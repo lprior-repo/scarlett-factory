@@ -21,6 +21,7 @@ async fn malformed_json(router: &Router, path: &str) -> TestResult<(StatusCode, 
     let request = Request::builder()
         .method(Method::PUT)
         .uri(path)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from("{"))?;

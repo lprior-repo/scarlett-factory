@@ -495,6 +495,7 @@ mod mounted_reroute {
             .uri(format!(
                 "/web/factory/projects/{PROJECT}/intake-routes/reroute"
             ))
+            .header("origin", "http://localhost")
             .header("host", "localhost")
             .body(Body::empty())?;
         let response =

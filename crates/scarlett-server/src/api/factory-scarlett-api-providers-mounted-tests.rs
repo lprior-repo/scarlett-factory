@@ -33,6 +33,7 @@ async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
     let request = axum::http::Request::builder()
         .method(Method::GET)
         .uri(path)
+        .header("origin", "http://localhost")
         .header("host", "localhost")
         .body(Body::empty())
         .expect("valid fixture request");
@@ -63,6 +64,7 @@ async fn send_json(
             axum::http::Request::builder()
                 .method(method)
                 .uri(path)
+                .header("origin", "http://localhost")
                 .header("host", "localhost")
                 .header("content-type", "application/json")
                 .body(Body::from(
@@ -82,6 +84,7 @@ async fn delete(router: &Router, path: &str) -> axum::response::Response {
             axum::http::Request::builder()
                 .method(Method::DELETE)
                 .uri(path)
+                .header("origin", "http://localhost")
                 .header("host", "localhost")
                 .body(Body::empty())
                 .expect("valid disconnect request"),
@@ -642,6 +645,7 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
                     axum::http::Request::builder()
                         .method(Method::DELETE)
                         .uri(uri)
+                        .header("origin", "http://localhost")
                         .header("host", "localhost")
                         .body(Body::empty())
                         .expect("valid disconnect request"),

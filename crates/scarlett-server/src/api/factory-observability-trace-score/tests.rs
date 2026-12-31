@@ -159,6 +159,7 @@ async fn post(router: &Router, body: Value) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/observability/traces/score")
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;

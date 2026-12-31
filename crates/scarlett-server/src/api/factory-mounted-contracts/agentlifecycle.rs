@@ -122,6 +122,7 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
         Request::builder()
             .method(Method::POST)
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(input.to_string()))

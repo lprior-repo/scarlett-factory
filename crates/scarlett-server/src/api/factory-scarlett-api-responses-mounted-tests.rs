@@ -62,6 +62,7 @@ impl Fixture {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
+            .header("origin", "http://localhost")
             .header(header::HOST, "localhost");
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));

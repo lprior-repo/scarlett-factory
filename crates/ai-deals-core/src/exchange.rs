@@ -191,13 +191,25 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             fail(cause, matches!(cause, Cause::Timeout | Cause::Stream)),
         ),
         (Head, event) => (Done, fail(cut_off(event), true)),
-        (Error { status, mut body }, Event::Chunk(chunk))
-            if body.len() + chunk.len() <= ERROR_BODY =>
-        {
+        (Error { status, body }, event) => advance_error(status, body, event),
+        (Scan(pre), event) => advance_scan(tail, pre, event),
+        (Whole(body), event) => advance_whole(body, event),
+        (Relay, Event::Chunk(chunk)) => {
+            tail.push(chunk);
+            (Relay, Step::Relay)
+        }
+        (Relay, _) => (Done, Step::Finish(tail.usage())),
+    }
+}
+
+fn advance_error(status: u16, mut body: Vec<u8>, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Error};
+    match event {
+        Event::Chunk(chunk) if body.len().saturating_add(chunk.len()) <= ERROR_BODY => {
             body.extend_from_slice(chunk);
             (Error { status, body }, Step::Wait)
         }
-        (Error { status, .. }, Event::Chunk(_)) => (
+        Event::Chunk(_) => (
             Done,
             Step::Fail(Failure {
                 cause: Cause::Status(status),
@@ -206,7 +218,7 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 unknown: false,
             }),
         ),
-        (Error { status, body }, event) => {
+        event => {
             let bill = wire::usage(&body);
             let detail = if event == Event::End {
                 body
@@ -225,7 +237,13 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             };
             (Done, Step::Fail(failure))
         }
-        (Scan(mut pre), Event::Chunk(chunk)) => {
+    }
+}
+
+fn advance_scan(tail: &mut Tail, mut pre: Precommit, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Relay, Scan};
+    match event {
+        Event::Chunk(chunk) => {
             let fits = chunk.len().min(pre.remaining());
             match pre.push(chunk) {
                 Verdict::Pending => (Scan(pre), Step::Wait),
@@ -250,7 +268,7 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 }
             }
         }
-        (Scan(pre), event) => {
+        event => {
             let failure = Failure {
                 cause: cut_off(event),
                 detail: None,
@@ -259,14 +277,20 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             };
             (Done, Step::Fail(failure))
         }
-        (Whole(mut body), Event::Chunk(chunk)) => {
-            if body.len() + chunk.len() > FULL_BODY {
+    }
+}
+
+fn advance_whole(mut body: Vec<u8>, event: Event<'_>) -> (State, Step) {
+    use State::{Done, Settled, Whole};
+    match event {
+        Event::Chunk(chunk) => {
+            if body.len().saturating_add(chunk.len()) > FULL_BODY {
                 return (Done, fail(Cause::Stream, true));
             }
             body.extend_from_slice(chunk);
             (Whole(body), Step::Wait)
         }
-        (Whole(body), Event::End) => {
+        Event::End => {
             let usage = wire::usage(&body);
             let seen = wire::classify(&body);
             if seen == wire::Event::Visible {
@@ -287,7 +311,7 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 (Done, Step::Fail(failure))
             }
         }
-        (Whole(body), event) => {
+        event => {
             let bill = wire::usage(&body);
             (
                 Done,
@@ -299,11 +323,6 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
                 }),
             )
         }
-        (Relay, Event::Chunk(chunk)) => {
-            tail.push(chunk);
-            (Relay, Step::Relay)
-        }
-        (Relay, _) => (Done, Step::Finish(tail.usage())),
     }
 }
 

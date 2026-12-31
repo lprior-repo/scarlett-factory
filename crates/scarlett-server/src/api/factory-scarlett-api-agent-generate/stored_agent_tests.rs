@@ -56,6 +56,7 @@ async fn send_raw(
     let builder = axum::http::Request::builder()
         .method(method)
         .uri(uri)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost");
     let request = if let Some(body) = body {
         builder

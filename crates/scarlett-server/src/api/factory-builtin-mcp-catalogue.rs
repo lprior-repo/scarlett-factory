@@ -407,6 +407,7 @@ impl<'a> Catalogue<'a> {
             })
             .uri(path)
             .header(header::HOST, "localhost")
+            .header("origin", "http://localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json")
             .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))

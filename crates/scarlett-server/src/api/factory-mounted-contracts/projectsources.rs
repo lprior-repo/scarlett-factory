@@ -430,8 +430,8 @@ async fn source_control_routes_block_non_local_origins_without_mutating_local_re
         "http://evil.example",
     )
     .await?;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{catalog}");
-    assert_eq!(catalog["error"], "unauthorized");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{catalog}");
+    assert_eq!(catalog["error"], "Forbidden");
     let (status, list) = send_with_origin(
         &router,
         Method::GET,

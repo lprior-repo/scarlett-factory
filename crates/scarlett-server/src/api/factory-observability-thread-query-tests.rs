@@ -15,6 +15,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 
 async fn submit(app: &axum::Router, body: Value, expected: StatusCode) -> TestResult<Value> {
     let req = Request::post(PATH)
+        .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

@@ -65,8 +65,17 @@ fn validate_mapping(
     request_context_schema: Option<&Value>,
     issues: &mut Vec<Issue>,
 ) -> Rc<Schema> {
-    let raw = entry["mapConfig"].as_str().expect("admitted mapping");
-    let config: Map<String, Value> = serde_json::from_str(raw).expect("admitted mapConfig");
+    let Some(config) = entry["mapConfig"]
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw).ok())
+    else {
+        issues.push(issue(
+            "invalid-map-config",
+            &format!("{path}.mapConfig"),
+            "Mapping configuration must encode a JSON object.",
+        ));
+        return Schema::json(json!({}));
+    };
     let mut properties = HashMap::with_capacity(config.len());
     for (key, descriptor) in config {
         let descriptor_path = format!("{path}.mapConfig.{key}");
@@ -321,17 +330,38 @@ pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issu
                 );
             }
             Some("parallel") => {
-                let children = entry["steps"].as_array().expect("admitted parallel steps");
+                let Some(children) = entry["steps"].as_array() else {
+                    issues.push(issue(
+                        "invalid-graph",
+                        &format!("graph.{index}.steps"),
+                        "Parallel steps must be an array.",
+                    ));
+                    continue;
+                };
                 let mut properties = HashMap::with_capacity(children.len());
-                for child in children {
-                    let id = child["id"].as_str().expect("admitted timer id");
+                for (position, child) in children.iter().enumerate() {
+                    let Some(id) = child["id"].as_str() else {
+                        issues.push(issue(
+                            "invalid-graph",
+                            &format!("graph.{index}.steps.{position}.id"),
+                            "Timer id must be a string.",
+                        ));
+                        continue;
+                    };
                     step_outputs.insert(id, Rc::clone(&current));
                     properties.insert(id.to_owned(), Rc::clone(&current));
                 }
                 current = Rc::new(Schema::Object(properties));
             }
             Some("sleep" | "sleepUntil") => {}
-            _ => unreachable!("admitted graph entry"),
+            _ => {
+                issues.push(issue(
+                    "invalid-graph",
+                    &format!("graph.{index}.type"),
+                    "Unknown graph entry.",
+                ));
+                continue;
+            }
         }
         if let Some(id) = entry.get("id").and_then(Value::as_str) {
             step_outputs.insert(id, Rc::clone(&current));

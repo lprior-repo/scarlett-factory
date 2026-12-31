@@ -192,6 +192,41 @@ fn low_escape_at(bytes: &[u8], at: usize) -> bool {
         && escape_unit(bytes, at).is_some_and(|unit| (0xDC00..=0xDFFF).contains(&unit))
 }
 
+/// Check all descendants before cloning or recursively processing a request.
+pub fn within_json_limits(root: &Value, max_depth: usize, max_nodes: usize) -> bool {
+    let mut pending = vec![(root, 0usize)];
+    let Some(mut remaining) = max_nodes.checked_sub(1) else {
+        return false;
+    };
+    while let Some((node, depth)) = pending.pop() {
+        let count = match node {
+            Value::Object(fields) => fields.len(),
+            Value::Array(items) => items.len(),
+            _ => continue,
+        };
+        if depth >= max_depth || count > remaining {
+            return false;
+        }
+        remaining -= count;
+        match node {
+            Value::Object(fields) => {
+                pending.extend(fields.values().map(|child| (child, depth + 1)))
+            }
+            Value::Array(items) => pending.extend(items.iter().map(|child| (child, depth + 1))),
+            _ => {}
+        }
+    }
+    true
+}
+
+#[test]
+fn traversal_limits_count_siblings_and_containers() {
+    let value = serde_json::json!({"x":[1,2]});
+    assert!(within_json_limits(&value, 2, 4));
+    assert!(!within_json_limits(&value, 1, 4));
+    assert!(!within_json_limits(&value, 2, 3));
+}
+
 pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
     out.push('{');
     for (index, (key, value)) in ordered_entries(map).into_iter().enumerate() {
@@ -314,25 +349,57 @@ pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
 }
 
 pub fn write_js_value(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => match number.as_f64().filter(|value| value.is_finite()) {
-            Some(value) => out.push_str(ryu_js::Buffer::new().format_finite(value)),
-            None => out.push_str("null"),
-        },
-        Value::String(text) => write_js_string(text, out),
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_js_value(item, out);
+    // Visit each item once. Closing delimiters and keys live on the heap.
+    enum Task<'a> {
+        Visit(&'a Value),
+        Key(&'a str),
+        Token(char),
+    }
+    let mut stack = vec![Task::Visit(value)];
+    while let Some(task) = stack.pop() {
+        let value = match task {
+            Task::Visit(value) => value,
+            Task::Key(key) => {
+                write_js_string(key, out);
+                out.push(':');
+                continue;
             }
-            out.push(']');
+            Task::Token(c) => {
+                out.push(c);
+                continue;
+            }
+        };
+        match value {
+            Value::Null => out.push_str("null"),
+            Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+            Value::Number(number) => match number.as_f64().filter(|value| value.is_finite()) {
+                Some(value) => out.push_str(ryu_js::Buffer::new().format_finite(value)),
+                None => out.push_str("null"),
+            },
+            Value::String(text) => write_js_string(text, out),
+
+            Value::Array(items) => {
+                out.push('[');
+                stack.push(Task::Token(']'));
+                for (index, item) in items.iter().enumerate().rev() {
+                    stack.push(Task::Visit(item));
+                    if index > 0 {
+                        stack.push(Task::Token(','));
+                    }
+                }
+            }
+            Value::Object(fields) => {
+                out.push('{');
+                stack.push(Task::Token('}'));
+                for (index, (key, item)) in ordered_entries(fields).into_iter().enumerate().rev() {
+                    stack.push(Task::Visit(item));
+                    stack.push(Task::Key(key));
+                    if index > 0 {
+                        stack.push(Task::Token(','));
+                    }
+                }
+            }
         }
-        Value::Object(map) => write_js_object(map, out),
     }
 }
 

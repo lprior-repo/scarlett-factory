@@ -20,6 +20,7 @@ async fn submit_with_type(
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from(raw))?;
     let response = timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??;

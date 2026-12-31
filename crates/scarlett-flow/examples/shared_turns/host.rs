@@ -306,6 +306,7 @@ fn tagged_status(
                 message,
                 metrics: serde_json::Map::new(),
                 original: nested,
+                splice: None,
             }
         };
         return Ok((Status::PartialSuccess, None, None, Some(Box::new(original))));
@@ -321,10 +322,7 @@ pub(super) fn outcome(value: &Value) -> Res<Outcome> {
             .get("status")
             .ok_or_else(|| "missing outcome status".to_owned())?,
     )?;
-    let mut result = Outcome::new(
-        status,
-        object.get("output").map_or(Ok(Value::Null), owned)?,
-    );
+    let mut result = Outcome::new(status, object.get("output").map_or(Ok(Value::Null), owned)?);
     result.class = class;
     result.message = tagged_message;
     result.original = tagged_original;
@@ -622,11 +620,7 @@ fn routing(value: &Value, t: &Translator) -> Res<Event> {
 pub(super) fn event(input: &Value, t: &Translator) -> Res<Event> {
     match string(input, "event")?.as_str() {
         "execution.started" => {
-            let context = std::rc::Rc::new(
-                input
-                    .get("context")
-                    .map_or(Ok(Value::Null), owned)?,
-            );
+            let context = std::rc::Rc::new(input.get("context").map_or(Ok(Value::Null), owned)?);
             let entry = entry(input, t)?;
             let execution = u32::try_from(number(input, "execution_index")?)
                 .map_err(|_| "execution is out of range".to_owned())?;
@@ -752,8 +746,7 @@ mod tests {
         };
         assert!(super::entry(&json!({"entry": "4294967295"}), &translator).is_err());
         assert_eq!(
-            super::entry(&json!({"entry": "7"}), &translator)?
-                .map(|node| node.get()),
+            super::entry(&json!({"entry": "7"}), &translator)?.map(|node| node.get()),
             Some(1)
         );
         Ok(())
@@ -782,7 +775,6 @@ mod tests {
         let input = json!({"decision_id":{"route":{"firing":0,"attempt":1}},"groups":[{"group":0,"decision":{"block":{"reason":"paused"}},"trace":[]}]});
         assert!(routing(&input, &translator).is_ok());
     }
-
 
     #[test]
     fn routing_block_requires_nested_reason_object() {

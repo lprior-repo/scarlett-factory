@@ -440,6 +440,11 @@ impl Attempt<'_> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
         if native {
+            // An accepted phase move revokes its binding. A retry after that
+            // commit may acknowledge the exact closed run, never run it again.
+            if run.closed_at.is_some() && phase_move_committed(tx, &run.run).await? {
+                return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
+            }
             lock_settling_binding(tx, run).await?;
         }
         let outcome = if native && interrupted && is_open(run) {
@@ -494,6 +499,18 @@ impl Attempt<'_> {
             }
         }
     }
+}
+
+async fn phase_move_committed(tx: &mut Tx<'_>, run: &FactoryOpenRun) -> Result<bool, sqlx::Error> {
+    let ingress = format!("phase-outcome:{}:{}", run.binding_id, run.kickoff_id);
+    let receipt = super::super::factory_work_item_transition_store::replay(
+        tx,
+        &run.org_id,
+        &run.factory_project_id,
+        &ingress,
+    )
+    .await?;
+    Ok(receipt.is_some_and(|r| r["status"] == "accepted" && r["itemId"] == run.work_item_id))
 }
 
 async fn published(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {

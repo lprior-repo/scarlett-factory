@@ -119,11 +119,32 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     let ticket = issued["ticket"].as_str().ok_or("missing ticket")?;
     let ws = format!("ws://{address}/browser/code-agent/stream?threadId=one");
     let upgrade = format!("{ws}&ticket={ticket}");
-    reject(&upgrade.replace("threadId=one", "threadId=two"), None).await?;
-    reject(&upgrade.replace("code-agent", "workflow-builder"), None).await?;
-    reject(&upgrade.replace("code-agent", "no-such-agent"), None).await?;
+    let origin = format!("http://{address}");
+    let local = |url: &str| -> TestResult<_> {
+        let mut request = url.into_client_request()?;
+        request
+            .headers_mut()
+            .insert(header::ORIGIN, origin.parse()?);
+        Ok(request)
+    };
+    reject(&upgrade, None).await?;
+    reject(
+        &upgrade.replace("threadId=one", "threadId=two"),
+        Some(&origin),
+    )
+    .await?;
+    reject(
+        &upgrade.replace("code-agent", "workflow-builder"),
+        Some(&origin),
+    )
+    .await?;
+    reject(
+        &upgrade.replace("code-agent", "no-such-agent"),
+        Some(&origin),
+    )
+    .await?;
     reject(&upgrade, Some("https://other.invalid")).await?;
-    let (mut first, response) = connect_async(&upgrade).await?;
+    let (mut first, response) = connect_async(local(&upgrade)?).await?;
     assert_eq!(response.status(), 101);
     assert_eq!(
         serde_json::from_str::<Value>(
@@ -134,7 +155,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
         "connected"
     );
     wait_status(&mut first, "browser_starting").await?;
-    reject(&upgrade, None).await?;
+    reject(&upgrade, Some(&origin)).await?;
     wait_status(&mut first, "streaming").await?;
     let (_, launched) = send(
         &router,
@@ -173,7 +194,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
             json!({"hasSession":expected,"screencastAvailable":true})
         );
     }
-    let (mut second, _) = connect_async(&ws).await?;
+    let (mut second, _) = connect_async(local(&ws)?).await?;
     get_frame(&mut second).await?;
     first.close(None).await?;
     for event in ["mousePressed", "mouseReleased"] {

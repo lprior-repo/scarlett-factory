@@ -59,6 +59,7 @@ pub(super) async fn assert_queued_admission_busy(
 
     let request = Request::post(path)
         .header(header::HOST, "localhost")
+        .header("origin", "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;
     let permits = OBSERVABILITY_ADMISSION

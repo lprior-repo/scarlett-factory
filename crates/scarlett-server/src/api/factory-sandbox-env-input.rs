@@ -21,6 +21,8 @@ const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone)
         .with_decode_allow_trailing_bits(true),
 );
+const CURRENT_KEY_ID: &str = "v2";
+const CURRENT_AAD: &[u8] = b"v2|v2|";
 const ENVELOPE_PREFIX: &str = "scarlett:factory-secret:v1:";
 
 // Existing databases can still contain envelopes written before the rename.
@@ -158,7 +160,7 @@ pub(crate) struct SecretKey(Aes256Gcm);
 pub(super) struct EncryptError;
 
 #[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Envelope<T> {
     key_id: T,
     iv: T,
@@ -199,7 +201,7 @@ impl SecretKey {
         let mut nonce = Nonce::default();
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| EncryptError)?;
         let plaintext = serde_json::to_vec(secret).map_err(|_| EncryptError)?;
-        let aad = b"v2|v2|";
+        let aad = CURRENT_AAD;
         let bytes = self
             .0
             .encrypt(
@@ -215,7 +217,7 @@ impl SecretKey {
         let ciphertext = URL_SAFE_NO_PAD.encode(ciphertext);
         let tag = URL_SAFE_NO_PAD.encode(tag);
         let json = serde_json::to_vec(&Envelope {
-            key_id: "v2",
+            key_id: CURRENT_KEY_ID,
             iv: iv.as_str(),
             ciphertext: ciphertext.as_str(),
             tag: tag.as_str(),
@@ -248,9 +250,13 @@ impl SecretKey {
             .map_err(|_| DecryptError::Envelope)?;
         let envelope: Envelope<String> =
             serde_json::from_slice(&envelope).map_err(|_| DecryptError::Envelope)?;
-        if envelope.key_id != "v1" {
-            return Err(DecryptError::Key);
-        }
+        // The legacy format has no associated data. Never retry a failed v2
+        // authentication with the legacy parameters.
+        let aad: &[u8] = match envelope.key_id.as_str() {
+            "v1" => &[],
+            CURRENT_KEY_ID => CURRENT_AAD,
+            _ => return Err(DecryptError::Key),
+        };
         let decode = |text| {
             URL_SAFE_NO_PAD
                 .decode(text)
@@ -266,7 +272,13 @@ impl SecretKey {
         ciphertext.extend_from_slice(&tag);
         let plaintext = self
             .0
-            .decrypt(&Nonce::from(iv), ciphertext.as_slice())
+            .decrypt(
+                &Nonce::from(iv),
+                aes_gcm::aead::Payload {
+                    msg: &ciphertext,
+                    aad,
+                },
+            )
             .map_err(|_| DecryptError::Decode)?;
         serde_json::from_slice(&plaintext).map_err(|_| DecryptError::Decode)
     }
@@ -354,6 +366,21 @@ mod tests {
         assert!(!json_content_type(b"application/jsonp"));
         assert!(!json_content_type(b"application/json_1"));
         assert!(!json_content_type(b" application/json"));
+    }
+
+    #[test]
+    fn envelope_version_is_authenticated() {
+        let key = SecretKey::from_config(&URL_SAFE_NO_PAD.encode([7u8; 32])).expect("test key");
+        let stored = key.encrypt("fixture").expect("test ciphertext");
+        let decoded = URL_SAFE_NO_PAD
+            .decode(envelope_payload(&stored).expect("prefix"))
+            .expect("base64");
+        let mut envelope: Value = serde_json::from_slice(&decoded).expect("envelope");
+        for id in ["v1", "unknown"] {
+            envelope["keyId"] = json!(id);
+            let encoded = URL_SAFE_NO_PAD.encode(envelope.to_string());
+            assert!(key.decrypt_envelope(&encoded).is_err());
+        }
     }
 
     #[test]

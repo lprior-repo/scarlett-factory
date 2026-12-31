@@ -48,11 +48,17 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
+    // Activity ingestion also validates the configured public URL.
+    let host = if path == "/web/telemetry/activity" {
+        "localhost:4111"
+    } else {
+        "localhost"
+    };
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
-        .header(header::HOST, "localhost")
-        .header(header::ORIGIN, "http://localhost");
+        .header(header::HOST, host)
+        .header(header::ORIGIN, format!("http://{host}"));
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

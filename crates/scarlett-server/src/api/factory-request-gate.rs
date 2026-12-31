@@ -427,6 +427,7 @@ mod tests {
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:4111")
+            .header("origin", "http://127.0.0.1:4111")
             .body(Body::empty())
             .expect("valid request")
     }
@@ -603,10 +604,13 @@ mod tests {
             "omitted HTTP port must match the request's effective default port"
         );
 
-        let no_origin = local("POST", path);
-        assert!(
-            response(&no_origin).is_none(),
-            "same-origin local requests without Origin must remain accepted"
+        let mut no_origin = local("POST", path);
+        no_origin.headers_mut().remove("origin");
+        assert_eq!(
+            response(&no_origin)
+                .expect("missing Origin must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
         );
 
         let forwarded_https = Request::builder()
@@ -624,17 +628,20 @@ mod tests {
     }
 
     #[test]
-    fn factory_reads_do_not_require_a_local_origin_at_the_gate() {
+    fn private_factory_reads_require_a_local_origin_at_the_gate() {
         let project_skills = format!("{PROJECT}/skills");
         for (method, path) in [
             ("GET", "/web/config/default-model".to_owned()),
             ("GET", project_skills),
         ] {
             let remote_origin = request(method, &path, "127.0.0.1:4111", "https://example.com");
-            assert!(
-                response(&remote_origin).is_none(),
-                "{method} {path} was gated as a mutation"
+            assert_eq!(
+                response(&remote_origin)
+                    .expect("foreign Origin must be rejected")
+                    .status(),
+                StatusCode::UNAUTHORIZED
             );
+            assert!(response(&local(method, &path)).is_none());
         }
     }
 }

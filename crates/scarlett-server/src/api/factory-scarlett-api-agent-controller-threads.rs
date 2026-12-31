@@ -360,6 +360,7 @@ mod tests {
         );
         let request = axum::http::Request::builder()
             .uri("/api/agent-controller/code/sessions/live-draft/threads")
+            .header("origin", "http://localhost")
             .header(axum::http::header::HOST, "localhost")
             .body(axum::body::Body::empty())
             .unwrap();

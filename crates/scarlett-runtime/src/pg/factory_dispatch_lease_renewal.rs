@@ -72,8 +72,12 @@ where
 {
     let lease_window = Duration::from_millis(u64::try_from(lease_ms.max(1)).unwrap_or(1));
     let started = Instant::now();
-    let mut next_tick = started + period;
-    let mut deadline = started + lease_window;
+    let Some(mut next_tick) = started.checked_add(period) else {
+        return Some(LeaseFailure::Lost);
+    };
+    let Some(mut deadline) = started.checked_add(lease_window) else {
+        return Some(LeaseFailure::Lost);
+    };
     let mut ticks = interval_at(next_tick, period);
     // Rebase after a slow renewal instead of immediately running an overdue tick.
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -100,7 +104,10 @@ where
             // failure recorded by an earlier tick so it cannot postpone a healthy run.
             Ok(true) => {
                 failure = None;
-                deadline = renewal_started + lease_window;
+                let Some(next) = renewal_started.checked_add(lease_window) else {
+                    return Some(LeaseFailure::Lost);
+                };
+                deadline = next;
                 if Instant::now() >= deadline {
                     return Some(LeaseFailure::Lost);
                 }
@@ -113,7 +120,10 @@ where
         if stop.try_recv().is_ok() {
             return failure;
         }
-        next_tick = (Instant::now() + period).min(deadline);
+        let Some(next) = Instant::now().checked_add(period) else {
+            return Some(LeaseFailure::Lost);
+        };
+        next_tick = next.min(deadline);
         ticks = interval_at(next_tick, period);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     }
