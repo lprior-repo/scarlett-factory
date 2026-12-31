@@ -77,6 +77,8 @@ pub struct Node {
     pub run_on_cancel: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub tolerates_failure: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fresh_workspace: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_group: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -123,6 +125,7 @@ impl Node {
             fanout: None,
             run_on_cancel: false,
             tolerates_failure: false,
+            fresh_workspace: false,
             cancel_group: None,
             splice: Permission::default(),
         }

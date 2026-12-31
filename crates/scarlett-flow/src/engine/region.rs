@@ -192,6 +192,7 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
                     .map(|fanout| fanout.to_owned()),
                 run_on_cancel: source.run_on_cancel,
                 tolerates_failure: source.tolerates_failure,
+                fresh_workspace: source.fresh_workspace,
                 cancel_group: source.cancel_group.as_ref().map(String::from),
                 splice: source.splice,
             };

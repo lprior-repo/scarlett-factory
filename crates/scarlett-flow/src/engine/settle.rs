@@ -19,13 +19,13 @@ pub(super) fn finish(s: &mut State, o: &mut Out) {
         RunStatus::Cancelled
     } else if !s.errors.is_empty() {
         RunStatus::Failed
+    } else if s.untolerated {
+        RunStatus::Failed
     } else if let Some(node) = s.live.graph().finish {
         match s.result(node) {
             Some(result) if result.status.success() => RunStatus::Success,
             _ => RunStatus::Failed,
         }
-    } else if s.untolerated {
-        RunStatus::Failed
     } else {
         RunStatus::Success
     };

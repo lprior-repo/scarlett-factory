@@ -55,6 +55,17 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
             push_once(errors, "InvalidEdge", Some(edge.from));
         }
     }
+
+    if let Some(finish) = graph.finish {
+        if finish.as_usize() < graph.nodes.len()
+            && graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == finish && !edge.back && !edge.restart)
+        {
+            push_once(errors, "FinishNotTerminal", Some(finish));
+        }
+    }
 }
 
 fn node_index(graph: &DiGraph<(), EdgeId>, node: NodeId) -> Option<petgraph::graph::NodeIndex> {
