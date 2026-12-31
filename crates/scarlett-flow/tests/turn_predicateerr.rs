@@ -158,6 +158,143 @@ fn runtime_predicate_error_records_failure_and_routes_without_starting_attempt()
     Ok(())
 }
 
+fn retry_graph(condition: &str) -> Result<scarlett_flow::CheckedGraph, String> {
+    let mut node = Node::new("step");
+    node.condition = Some(condition.to_owned());
+    node.retry.attempts = 2;
+    node.retry.initial_ms = 10;
+    node.retry.factor = 2;
+    node.retry.max_ms = 20;
+    check(Graph {
+        nodes: vec![node],
+        edges: vec![],
+        scopes: vec![Scope::default()],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(0)),
+    })
+    .map_err(|issues| format!("retry graph rejected: {issues:?}"))
+}
+
+fn run_first_attempt(state: State) -> (State, Out) {
+    let (state, _) = apply_event(
+        state,
+        Event::Started {
+            context: Rc::new(json!({})),
+            entry: None,
+            execution: 1,
+            max_executions: 1,
+        },
+    );
+    let (state, _) = apply_event(
+        state,
+        Event::Admitted {
+            firing: None,
+            attempt: 0,
+            decision: Admission::Admit,
+        },
+    );
+    let (state, _) = apply_event(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+    );
+    let (state, _) = apply_event(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(1),
+            attempt: 1,
+        },
+    );
+    apply_event(
+        state,
+        Event::Finished {
+            firing: FiringId::new(1),
+            attempt: 1,
+            outcome: Outcome::new(Status::Failure, json!({})),
+        },
+    )
+}
+
+#[test]
+fn retry_refire_bad_if_is_node_failure_not_engine_error() -> Result<(), String> {
+    // Truthy on attempt 1 (1 / -1 >= -1), division by zero on attempt 2.
+    let state = start(retry_graph("attempt / (attempt - 2) >= -1")?);
+    let (state, out) = run_first_attempt(state);
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Retry { firing, attempt: 1, .. } if *firing == FiringId::new(1)
+    )));
+    let (state, out) = apply_event(
+        state,
+        Event::Elapsed {
+            firing: FiringId::new(1),
+            attempt: 1,
+        },
+    );
+    assert_eq!(
+        state.result(NodeId::new(0)).map(|result| result.status),
+        Some(Status::Failure)
+    );
+    assert!(state.errors().is_empty());
+    assert!(!out.records.iter().any(|record| matches!(record, Record::Error(_))));
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Resolve { firing, attempt, .. } if *firing == FiringId::new(1) && *attempt == 1
+    )));
+    assert!(!out.commands.iter().any(|command| matches!(
+        command,
+        Command::Admit { firing: Some(firing), attempt: 2 } if *firing == FiringId::new(1)
+    )));
+    assert!(!out.commands.iter().any(|command| matches!(
+        command,
+        Command::Start { firing, attempt: 2, .. } if *firing == FiringId::new(1)
+    )));
+    Ok(())
+}
+
+#[test]
+fn retry_refire_good_if_starts_second_attempt_unchanged() -> Result<(), String> {
+    let state = start(retry_graph("attempt >= 1")?);
+    let (state, out) = run_first_attempt(state);
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Retry { firing, attempt: 1, .. } if *firing == FiringId::new(1)
+    )));
+    let (state, out) = apply_event(
+        state,
+        Event::Elapsed {
+            firing: FiringId::new(1),
+            attempt: 1,
+        },
+    );
+    assert_eq!(
+        out.commands,
+        vec![Command::Admit {
+            firing: Some(FiringId::new(1)),
+            attempt: 2
+        }]
+    );
+    assert!(state.errors().is_empty());
+    let (state, out) = apply_event(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 2,
+            decision: Admission::Admit,
+        },
+    );
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Start { firing, node, attempt: 2, .. }
+            if *firing == FiringId::new(1) && *node == NodeId::new(0)
+    )));
+    assert!(state.result(NodeId::new(0)).is_none());
+    Ok(())
+}
+
 #[test]
 fn empty_context_records_predicate_evaluation_failure() -> Result<(), String> {
     let state = start(checked_graph()?);
