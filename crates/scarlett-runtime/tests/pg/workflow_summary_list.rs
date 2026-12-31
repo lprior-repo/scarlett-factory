@@ -145,7 +145,7 @@ async fn lists_only_native_runs_with_shared_scope_and_order() -> TestResult {
         assert_eq!(background_ids(&background), ["b"]);
         assert_eq!(background.total, 1);
 
-        sqlx::query("DROP TABLE public.scarlett_workflow_runs").execute(&pool).await?;
+        sqlx::query("ALTER TABLE public.scarlett_workflow_runs RENAME TO hidden_workflow_runs").execute(&pool).await?;
         let public = list_public_v2_workflow_runs(&pool, public_filter()).await;
         let background = list_v2_workflow_run_summaries(&pool, background_filter("public")).await;
         assert!(matches!(public, Err(WorkflowRunListError::Database(_))));

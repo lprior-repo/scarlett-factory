@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
-use gloo_net::http::{Request, Response};
+use gloo_net::http::{Method, Request, RequestBuilder, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -195,12 +195,25 @@ struct CreateProject<'a> {
     name: &'a str,
 }
 
+// Browsers omit Origin on same-origin GETs. These private, bodyless reads
+// use QUERY so the browser supplies the origin required by the server.
+async fn board_read<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+    let response = RequestBuilder::new(url)
+        .method(Method::QUERY)
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    decode(response).await
+}
+
 pub(super) async fn projects() -> Result<Vec<Project>, ApiError> {
-    Ok(get::<ProjectList>(PROJECTS).await?.projects)
+    Ok(board_read::<ProjectList>(PROJECTS).await?.projects)
 }
 
 pub(super) async fn project(id: &str) -> Result<Project, ApiError> {
-    Ok(get::<ProjectResponse>(&project_path(id)).await?.project)
+    Ok(board_read::<ProjectResponse>(&project_path(id))
+        .await?
+        .project)
 }
 
 pub(super) async fn create_project(name: &str) -> Result<Project, ApiError> {
@@ -241,7 +254,7 @@ pub(super) struct CatalogPhase {
 }
 
 pub(super) async fn catalog(id: String) -> Result<BoardCatalog, ApiError> {
-    get(&format!("{}/boards", project_path(&id))).await
+    board_read(&format!("{}/boards", project_path(&id))).await
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -292,7 +305,9 @@ struct BoardResponse {
 }
 
 pub(super) async fn board(id: &str, key: &str) -> Result<Board, ApiError> {
-    Ok(get::<BoardResponse>(&board_path(id, key)).await?.board)
+    Ok(board_read::<BoardResponse>(&board_path(id, key))
+        .await?
+        .board)
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -474,7 +489,9 @@ pub(super) async fn board_view(
     windows: &[(String, usize)],
 ) -> Result<BoardView, ApiError> {
     let path = format!("{}/phases", board_path(id, key));
-    let request = Request::get(&path).query([("cards", "true"), ("sort", sort)]);
+    let request = RequestBuilder::new(&path)
+        .method(Method::QUERY)
+        .query([("cards", "true"), ("sort", sort)]);
     let request = if query.is_empty() {
         request
     } else {

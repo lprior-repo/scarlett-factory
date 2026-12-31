@@ -9,12 +9,16 @@ use sqlx::PgPool;
 mod support;
 
 async fn ensure_rejection_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('verification_rejections_test_ddl'))")
+        .execute(&mut *tx)
+        .await?;
     sqlx::raw_sql(include_str!(
         "../../../../migrations/verification-rejections.sql"
     ))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await
 }
 
 #[tokio::test]

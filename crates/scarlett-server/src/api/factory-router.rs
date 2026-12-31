@@ -111,6 +111,11 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         return super::factory_scarlett_api_gate::handle(request, next).await;
     }
+    if request.method() == Method::QUERY
+        && let Some(denial) = factory_request_gate::board_query(&mut request)
+    {
+        return denial;
+    }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
             *response.body_mut() = Body::empty();

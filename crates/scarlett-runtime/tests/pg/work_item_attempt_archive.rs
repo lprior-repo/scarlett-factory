@@ -230,7 +230,8 @@ async fn archive_row(
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResult {
-    factory_schema::with_factory_pool("attemptarchive", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(801), 200, 100).await?;
         let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
@@ -280,7 +281,8 @@ async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResul
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn unresolved_provider_usage_prevents_archive_and_keeps_attempt_leased() -> TestResult {
-    factory_schema::with_factory_pool("archiveunresolved", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(804), 200, 100).await?;
         reserve_next_call(&pool, &identity, 20, "provider", "model", SCOPE).await?;
@@ -313,7 +315,8 @@ async fn unresolved_provider_usage_prevents_archive_and_keeps_attempt_leased() -
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn unchanged_parent_does_not_retire_or_archive_the_attempt() -> TestResult {
-    factory_schema::with_factory_pool("archiveunchanged", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
         let authorization = policy(3, 100).authorize(RUN, SCOPE)?;
@@ -342,7 +345,8 @@ async fn unchanged_parent_does_not_retire_or_archive_the_attempt() -> TestResult
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestResult {
-    factory_schema::with_factory_pool("archivegeneration", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(802), 200, 100).await?;
         let authorization = policy(1, 100).authorize(RUN, SCOPE)?;
@@ -393,7 +397,8 @@ async fn a_successor_the_project_limit_does_not_cover_ends_as_exhausted() -> Tes
         .as_bytes(),
     )?;
     let authorization = policy.authorize(RUN, SCOPE)?;
-    factory_schema::with_factory_pool("archiveproject", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
         setup_attempt_for_item(
@@ -428,7 +433,8 @@ async fn a_successor_the_project_limit_does_not_cover_ends_as_exhausted() -> Tes
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
 async fn insufficient_successor_budget_rolls_back_lineage_before_terminal_archive() -> TestResult {
-    factory_schema::with_factory_pool("archivebudget", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, factory_schema::DDL, |pool| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(803), 80, 80).await?;
         let ticket = reserve_next_call(&pool, &identity, 40, "provider", "model", SCOPE).await?;

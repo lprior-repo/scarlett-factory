@@ -38,9 +38,6 @@ fn admin_url() -> Result<String, Box<dyn Error>> {
 
 async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     let url = admin_url()?;
-    let (base, _) = url
-        .rsplit_once('/')
-        .ok_or("SCARLETT_PG_TEST_URL must be a postgres URL")?;
     let database = format!(
         "adapter_turn_{}_{}",
         std::process::id(),
@@ -56,7 +53,7 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
     drop(admin);
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect(&format!("{base}/{database}"))
+        .connect_with(PgConnectOptions::from_str(&url)?.database(&database))
         .await?;
     raw_sql(DDL).execute(&pool).await?;
     ensure_schema(&pool).await?;

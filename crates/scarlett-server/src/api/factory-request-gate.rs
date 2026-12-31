@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -66,6 +66,32 @@ const ROUTES: &[Route] = &[
 ];
 
 const CONTRACT_ROUTES: &[Route] = include!("factory-request-gate-contract-routes.rs");
+// Chromium sends Origin on QUERY but omits it on same-origin GET. Authorize
+// the original request before routing these bodyless reads through the GET gate.
+pub(super) fn board_query(request: &mut Request) -> Option<Response> {
+    let route = matching_routes(request.uri().path(), "GET").1;
+    if !matches!(
+        route.map(|r| r.path),
+        Some(
+            "/web/factory/projects"
+                | "/web/factory/projects/{id}"
+                | "/web/factory/projects/{id}/boards"
+                | "/web/factory/projects/{id}/boards/{board_key}"
+                | "/web/factory/projects/{id}/boards/{board_key}/phases"
+        )
+    ) {
+        return Some(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    }
+    if !browser_mutation_allowed(request) || request.body().size_hint().exact() != Some(0) {
+        return Some(bad_request(request.headers()));
+    }
+    if !local_request(request) {
+        return Some(unauthorized(RouteAuth::Standard, request.headers()));
+    }
+    *request.method_mut() = Method::GET;
+    None
+}
+
 pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
